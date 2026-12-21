@@ -36,6 +36,7 @@ import {
 } from '@hermes-flux/core';
 import { createNodeBinaryWsTransport } from './nodeBinaryWsTransport.js';
 import type { OtpChallengeSolver } from './otpChallengeWindow.js';
+import { createControlPlaneFetch } from './controlPlaneFetch.js';
 import type { DesktopRelayHostBridge } from './relayHostBridge.js';
 import type { SecretStore } from './secretStore.js';
 
@@ -196,6 +197,7 @@ export function createDesktopRelayAccountService(deps: {
   relayBridge: DesktopRelayHostBridge;
   getSecretStore: () => SecretStore;
   accountClient?: RelayAccountClient;
+  controlPlaneFetch?: typeof fetch;
   transportFactory?: BinaryWsTransportFactory;
   hostname?: string;
   platform?: string;
@@ -203,7 +205,9 @@ export function createDesktopRelayAccountService(deps: {
   appVersion?: string;
   solveOtpChallenge?: OtpChallengeSolver;
 }): DesktopRelayAccountService {
-  const accountClient = deps.accountClient ?? createRelayAccountClient();
+  const accountClient =
+    deps.accountClient ??
+    createRelayAccountClient({ fetchImpl: deps.controlPlaneFetch ?? createControlPlaneFetch() });
   const transportFactory = deps.transportFactory ?? createNodeBinaryWsTransport;
   const effectivePlatform = deps.platform?.trim() || process.platform;
   const osLabel = deps.labelSuffix?.trim() || resolveDesktopOsLabel(effectivePlatform);
@@ -390,8 +394,11 @@ export function createDesktopRelayAccountService(deps: {
     }
   }
 
+  const INTERACTIVE_AUTH_ME_TIMEOUT_MS = 5_000;
+
   async function buildStatusFromSession(
     session: StoredAccountSession | null,
+    interactiveAuth = false,
   ): Promise<RelayAccountStatusView> {
     if (!session) {
       return buildCachedRelayAccountStatus({
@@ -405,6 +412,7 @@ export function createDesktopRelayAccountService(deps: {
       const me = await accountClient.getMe({
         controlPlaneUrl: session.controlPlaneUrl,
         sessionToken: session.sessionToken,
+        ...(interactiveAuth ? { timeoutMs: INTERACTIVE_AUTH_ME_TIMEOUT_MS, maxRetries: 1 } : {}),
       });
       const identity = await ensureClientIdentityForUser(session.userId, me);
       const view = buildRelayAccountStatusFromOverview({
@@ -427,7 +435,7 @@ export function createDesktopRelayAccountService(deps: {
       const msg = formatRelayFetchError(err);
       const [cache, identity] = await Promise.all([
         readStoredAccountCache(),
-        readIdentityIfPresentForUser(session.userId),
+        ensureClientIdentityForUser(session.userId),
       ]);
       return buildOfflineRelayAccountStatus({
         session,
@@ -463,7 +471,7 @@ export function createDesktopRelayAccountService(deps: {
       const controlPlaneUrl = normalizeControlPlaneUrl(rawControlPlaneUrl ?? resolveDefaultControlPlaneUrl());
       const loginRes = await authenticate(controlPlaneUrl);
       const session = await saveAccountSession(controlPlaneUrl, loginRes);
-      const status = await buildStatusFromSession(session);
+      const status = await buildStatusFromSession(session, true);
       return { ok: true, status };
     } catch (err) {
       return {

@@ -182,7 +182,8 @@ test('AppBootstrap: RIGHT_RAIL_WIDTH 默认 640px，restoreRailWidths 与双击�
 
     // 状态栏 / 子Agent 独立变量与夹取边界验证
     assert.equal(STATUS_RAIL_WIDTH.min, 264);
-    assert.equal(STATUS_RAIL_WIDTH.defaultValue, 288);
+    assert.equal(STATUS_RAIL_WIDTH.defaultValue, 352);
+    assert.equal(clampStatusRailWidth('288'), 288);
     assert.equal(clampStatusRailWidth('120'), 264);
     assert.equal(clampStatusRailWidth('900'), 400);
     assert.equal(SUBAGENT_RAIL_WIDTH.min, 360);
@@ -196,8 +197,8 @@ test('AppBootstrap: RIGHT_RAIL_WIDTH 默认 640px，restoreRailWidths 与双击�
     globalThis.document.getElementById = (id) =>
       id === 'flux-inspector-pod' ? { dataset: { podMode: 'status' } } : null;
     handle.ondblclick({ stopPropagation() {} });
-    assert.equal(rootProps.get('--rail-w-status'), '288px');
-    assert.equal(store.get('hermes_flux_rail_w_status'), '288');
+    assert.equal(rootProps.get('--rail-w-status'), '352px');
+    assert.equal(store.get('hermes_flux_rail_w_status'), '352');
 
     globalThis.document.getElementById = (id) =>
       id === 'flux-inspector-pod' ? { dataset: { podMode: 'subagent' } } : null;
@@ -700,5 +701,130 @@ test('AppBootstrap: hermes_flux_gateways_v1 为 [] 时禁止复活默认网关�
   } finally {
     if (prevStorage) Object.defineProperty(globalThis, 'localStorage', prevStorage);
     else delete globalThis.localStorage;
+  }
+});
+
+test('AppBootstrap: deduplicates unchanged hermes-mobile-network-change and filters navigator.connection rtt/downlink jitter', () => {
+  const savedDoc = globalThis.document;
+  const savedWin = globalThis.window;
+  const savedNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const netListeners = new Map();
+  const addTo = (map, type, fn) => {
+    if (!map.has(type)) map.set(type, []);
+    map.get(type).push(fn);
+  };
+  const removeFrom = (map, type, fn) => {
+    map.set(type, (map.get(type) ?? []).filter((f) => f !== fn));
+  };
+  const emit = (map, type, ev = {}) => {
+    for (const fn of [...(map.get(type) ?? [])]) fn(ev);
+  };
+
+  globalThis.document = {
+    visibilityState: 'visible',
+    documentElement: { dataset: {}, style: { setProperty() {}, removeProperty() {} } },
+    addEventListener: (t, fn) => addTo(docListeners, t, fn),
+    removeEventListener: (t, fn) => removeFrom(docListeners, t, fn),
+  };
+  globalThis.window = {
+    addEventListener: (t, fn) => addTo(winListeners, t, fn),
+    removeEventListener: (t, fn) => removeFrom(winListeners, t, fn),
+  };
+
+  try {
+    // 2A-1: downlink-only telemetry object without type change must not emit netinfo-change
+    const wakeReasons = [];
+    let offlineCalls = 0;
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        connection: {
+          downlink: 10,
+          addEventListener: (t, fn) => addTo(netListeners, t, fn),
+          removeEventListener: (t, fn) => removeFrom(netListeners, t, fn),
+        },
+      },
+    });
+    const { deps: depsDownlink } = createMockDeps();
+    depsDownlink.onWakeOrRetry = (reason) => { wakeReasons.push(reason); };
+    depsDownlink.onNetworkOffline = () => { offlineCalls += 1; };
+    const cleanupDownlink = createAppBootstrap(depsDownlink).setupGlobalEventListeners();
+    emit(netListeners, 'change');
+    assert.deepEqual(wakeReasons, []);
+    cleanupDownlink();
+
+    // 2A-2: full telemetry object filters rtt jitter, ignores type='none', fires on type switch, and skips when hermesMobile is present
+    const connObj = {
+      type: 'wifi',
+      effectiveType: '4g',
+      rtt: 80,
+      addEventListener: (t, fn) => addTo(netListeners, t, fn),
+      removeEventListener: (t, fn) => removeFrom(netListeners, t, fn),
+    };
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { connection: connObj },
+    });
+    const { deps } = createMockDeps();
+    deps.onWakeOrRetry = (reason) => { wakeReasons.push(reason); };
+    deps.onNetworkOffline = () => { offlineCalls += 1; };
+    const cleanup = createAppBootstrap(deps).setupGlobalEventListeners();
+
+    connObj.rtt = 140;
+    emit(netListeners, 'change');
+    assert.deepEqual(wakeReasons, []);
+
+    connObj.type = 'none';
+    emit(netListeners, 'change');
+    assert.deepEqual(wakeReasons, []);
+
+    connObj.type = 'cellular';
+    emit(netListeners, 'change');
+    assert.deepEqual(wakeReasons, ['netinfo-change']);
+
+    globalThis.window.hermesMobile = {};
+    connObj.type = 'wifi';
+    emit(netListeners, 'change');
+    assert.deepEqual(wakeReasons, ['netinfo-change']);
+    delete globalThis.window.hermesMobile;
+
+    // 2B: renderer defense-in-depth on hermes-mobile-network-change
+    emit(winListeners, 'hermes-mobile-network-change', {
+      detail: { connected: true, connectionType: 'wifi', previousType: 'wifi' },
+    });
+    assert.deepEqual(wakeReasons, ['netinfo-change']);
+
+    emit(winListeners, 'hermes-mobile-network-change', {
+      detail: { connected: true, connectionType: 'cellular', previousType: 'wifi' },
+    });
+    assert.deepEqual(wakeReasons, ['netinfo-change', 'mobile-network-change']);
+
+    emit(winListeners, 'hermes-mobile-network-change', {
+      detail: { connected: true, connectionType: 'cellular', previousType: 'wifi' },
+    });
+    assert.deepEqual(wakeReasons, ['netinfo-change', 'mobile-network-change']);
+
+    emit(winListeners, 'hermes-mobile-network-change', {
+      detail: { connected: false, connectionType: 'none', previousType: 'cellular' },
+    });
+    emit(winListeners, 'hermes-mobile-network-change', {
+      detail: { connected: false, connectionType: 'none', previousType: 'cellular' },
+    });
+    assert.equal(offlineCalls, 1);
+
+    emit(winListeners, 'hermes-mobile-network-change', {
+      detail: { connected: true, connectionType: 'cellular', previousType: 'none' },
+    });
+    assert.deepEqual(wakeReasons, ['netinfo-change', 'mobile-network-change', 'mobile-network-change']);
+
+    cleanup();
+  } finally {
+    globalThis.document = savedDoc;
+    globalThis.window = savedWin;
+    if (savedNavDesc) Object.defineProperty(globalThis, 'navigator', savedNavDesc);
+    else delete globalThis.navigator;
   }
 });

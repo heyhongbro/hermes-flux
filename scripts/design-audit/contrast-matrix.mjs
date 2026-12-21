@@ -16,14 +16,7 @@
  *   node scripts/design-audit/contrast-matrix.mjs           # 打印表格
  *   node scripts/design-audit/contrast-matrix.mjs --check   # 有低于 AA 的对则以 1 退出
  */
-
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(HERE, '../..');
-const SKINS_PATH = path.join(REPO_ROOT, 'packages/ui/src/tokens/skins.ts');
+import { SKINS as skins } from '../../packages/ui/src/tokens/skins.ts';
 
 /**
  * 真正会叠在一起的前景/背景对。
@@ -68,24 +61,6 @@ function contrast(fg, bg) {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-function loadSkins() {
-  const src = fs.readFileSync(SKINS_PATH, 'utf8');
-  const skins = {};
-  const blockRe = /"([\w-]+)":\s*\{\s*\n\s*"label":\s*"([^"]*)",\s*\n\s*"variant":\s*"(\w+)",\s*\n\s*"slots":\s*\{([\s\S]*?)\n\s*\},/g;
-  let m;
-  while ((m = blockRe.exec(src)) !== null) {
-    const [, id, label, variant, body] = m;
-    const slots = {};
-    for (const line of body.split('\n')) {
-      const slot = /"(--[\w-]+)":\s*"([^"]+)"/.exec(line);
-      if (slot) slots[slot[1]] = slot[2];
-    }
-    skins[id] = { label, variant, slots };
-  }
-  return skins;
-}
-
-const skins = loadSkins();
 const ids = Object.keys(skins);
 if (ids.length === 0) {
   console.error('[contrast-matrix] 未能从 skins.ts 解析出任何皮肤');

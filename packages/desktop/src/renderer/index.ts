@@ -32,7 +32,6 @@ import { createDesktopStreamViewport, streamSettleState } from './viewport/deskt
 import { PromptNavigatorManager } from './navigation/promptNavigatorManager.js';
 import { createLeftRailController } from './events/leftRailController.js';
 import { createPresenceController } from './events/presenceController.js';
-import { createOnboardingController } from './events/onboardingController.js';
 import { createTitlebarController } from './titlebarController.js';
 import {
   createAppBootstrap,
@@ -56,6 +55,7 @@ import {
   loadActivityIndicatorVariant, saveActivityIndicatorVariant, resolveActivityIndicatorVariant,
   type ActivityIndicatorVariant, setLocale, type FontPreferences,
   formatLeftRailTime,
+  replaceToolMarkup,
 } from '@hermes-flux/ui';
 import { createToolPatchQueue, revealMobileTraceContainers } from './toolPatchQueue.js';
 import { resolveColdStartFocus } from './coldStartFocus.js';
@@ -408,7 +408,7 @@ const toolPatchQueue = createToolPatchQueue({
     if (!shouldPatchStreamingTools({ isStreamingActive: isStreamingActiveForCurrentSession(), activeStreamingMessageId, messageId })) return true;
     const el = document.getElementById(`msg-tools-${messageId}`);
     if (!el) return false;
-    el.innerHTML = html;
+    replaceToolMarkup(el, html);
     revealMobileTraceContainers(el, html);
     return true;
   },
@@ -1062,6 +1062,7 @@ const handleRetryConnect = async (): Promise<void> => {
 };
 
 const renderCoordinator = createRenderCoordinator({
+  isGatewayEnabled: id => multiGateway.runtime.getSlot(id)?.config.enabled !== false,
   getState: () => state, messageWindowManager, modalInteractionController,
   isStreamingActiveForCurrentSession: () => isStreamingActiveForCurrentSession(), resolveSessionKnownFiles: () => resolveSessionKnownFiles(),
   getVerifiedDeliverablePaths: deliverableCoordinator.getVerifiedPaths, getSubagentWrittenPaths: deliverableCoordinator.getSubagentWrittenPaths,
@@ -1222,6 +1223,7 @@ gatewayPluginUpdateService = createGatewayPluginUpdateService({
   onStateChange: () => render(), showToast, t,
 });
 const settingsDataService = createSettingsDataService({
+  openBotChat,
   getState: () => state, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient,
   getGatewaySlot: (gw) => multiGateway.runtime.getSlot(gw),
   getGatewayUrlForGateway: (gw) => multiGateway.coordinator.getGatewayUrl(gw),
@@ -1346,7 +1348,6 @@ function bindEvents(): void {
   conversationStreamController.bindDomEvents();
   modalInteractionController.bindDomEvents();
   if (renderCoordinator.isMobileShellActive()) return;
-  onboardingController.bindDomEvents();
   inputDockController.bindDomEvents();
   const attachBtn = document.getElementById('dock-attach-file-btn');
   if (attachBtn) attachBtn.onclick = () => inputDockController.openBrowserFilePicker();
@@ -1398,14 +1399,6 @@ const conversationStreamController = createConversationStreamController({
   isSessionEnterPending: () => streamViewportManager?.isSessionEnterPending() ?? false,
   cancelSessionEnter: () => streamViewportManager?.cancelSessionEnter(),
   STICK_TO_BOTTOM_THRESHOLD_PX, MESSAGE_WINDOW_CAPACITY,
-});
-
-const onboardingController = createOnboardingController({
-  getState: () => state, render: () => render(), connect: () => { void connect(state.gatewayUrl.trim() || undefined); },
-  syncConfiguredGateways: (opts) => multiGateway.syncConfiguredGateways(opts),
-  testConnection: (url, user, pass) => testConnection(url, user, pass),
-  getDesktopApi: () => desktopApi, t,
-  onOpenCloudSettings: () => { state.isSettingsOpen = true; state.settingsSection = 'gateway'; ensureSettingsSectionData('gateway', true); render(); },
 });
 
 const handleCopyMessage = (btn: HTMLElement) => conversationStreamController.handleCopyMessage(btn);

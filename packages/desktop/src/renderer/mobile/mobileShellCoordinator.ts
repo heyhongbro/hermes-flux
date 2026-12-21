@@ -696,7 +696,9 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
     },
     ...(deps.automationBridge ? {
       automationActions: deps.automationBridge.getActions(),
-      onOpenBotAutomation: (botName: string) => { deps.automationBridge?.setProfileFilter(botName); homeTab = 'automation'; botSubpage = null; searchOpen = false; deps.automationBridge?.ensureLoaded(); deps.render(); },
+      onOpenBotAutomation: (botName: string, gatewayId?: string) => {
+        if (gatewayId) deps.automationBridge?.getActions().onSelectGateway?.(gatewayId);
+        deps.automationBridge?.setProfileFilter(botName); homeTab = 'automation'; botSubpage = null; searchOpen = false; deps.automationBridge?.ensureLoaded(); deps.render(); },
     } : {}),
     onSelectBotSubpage: (subpage) => {
       botSubpage = subpage;
@@ -1266,8 +1268,8 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
         }
         deps.render();
       },
-      onSelectBotSettle: (botId) => {
-        baseSettingsActions.onSelectBotSettle?.(botId);
+      onSelectBotSettle: (botId, gatewayId) => {
+        baseSettingsActions.onSelectBotSettle?.(botId, gatewayId);
         if (botSubpage === 'memory') {
           const gwId = deps.getState().settingsGatewayId || undefined;
           void deps.loadLearningGraph?.({ profile: botId, ...(gwId ? { gatewayId: gwId } : {}), force: false });

@@ -12,6 +12,7 @@
     "paths": {
       "@hermes-flux/core": ["../core/src/index.ts"],
       "@hermes-flux/ui": ["../ui/src/index.ts"],
+      "@hermes-flux/ui/skins": ["../ui/src/tokens/skins.ts"],
       "@hermes-flux/ui/copy-feedback": ["../ui/src/lib/messageCopyFeedback.ts"]
     }
   },

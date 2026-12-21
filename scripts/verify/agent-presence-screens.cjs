@@ -80,7 +80,7 @@ const SCENES = [
     text: '<span class="conv-presence__verb">正在读</span><span class="conv-presence__target">core/gateway.ts</span>' },
   { label: 'dock-idle', theme: 'obsidian-gold', layout: 'dock', kind: 'idle',
     text: '<span class="conv-presence__verb">闲着也是闲着，顺手擦了擦工具</span>' },
-  { label: 'dock-writing-light', theme: 'warm-paper', layout: 'dock', kind: 'writing',
+  { label: 'dock-writing-light', theme: 'jade-white', layout: 'dock', kind: 'writing',
     text: '<span class="conv-presence__verb">努力工作中</span><span class="conv-presence__bars" aria-hidden="true"><i></i><i></i><i></i></span>' },
 ];
 

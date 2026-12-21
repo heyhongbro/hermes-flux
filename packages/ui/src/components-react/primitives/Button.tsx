@@ -8,14 +8,16 @@ import { cn } from '../../lib/utils.js';
  *   消除刺眼的纯色实心块与生硬直角，三档尺寸共用同一语义圆角。
  * 约束与规则(Rules)：圆角只允许出现在 base 一层，尺寸档禁止再覆盖 radius。
  */
-const buttonVariants = cva('box-border inline-flex items-center justify-center gap-2 rounded-card border border-transparent text-body font-medium tracking-wide transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50', {
+const buttonVariants = cva('box-border inline-flex items-center justify-center gap-2 rounded-card border border-transparent text-body font-medium tracking-wide transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50', {
   variants: {
     variant: {
       default: 'btn-tint-primary',
-      secondary: 'bg-secondary text-secondary-foreground border-border-subtle hover:bg-card-hover',
-      outline: 'border-border bg-transparent text-foreground hover:bg-card-hover',
-      ghost: 'bg-transparent text-foreground hover:bg-card-hover',
+      secondary: 'bg-secondary text-secondary-foreground border-border-subtle hover:bg-card-hover active:bg-card-active',
+      outline: 'border-border bg-transparent text-foreground hover:bg-card-hover active:bg-card-active',
+      ghost: 'bg-transparent text-foreground hover:bg-card-hover active:bg-card-active',
       destructive: 'btn-tint-destructive',
+      link: 'bg-transparent text-info hover:bg-card-hover active:bg-card-active',
+      'ghost-destructive': 'bg-transparent text-destructive hover:bg-card-hover active:bg-card-active',
     },
     /*
      * 【设计意图 (Why)】xs 档服务"贴在密集行内的确认动作"（行内确认条、行内表单），

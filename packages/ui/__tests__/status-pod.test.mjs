@@ -87,6 +87,8 @@ function makeSnapshot(overrides = {}) {
         status: 'running',
         progressPercent: 40,
         currentActionText: 'read_file: index.ts',
+        tokensInput: 12000,
+        tokensOutput: 400,
       },
       {
         subagentId: 'sub-done-1',
@@ -217,8 +219,7 @@ test('RightPodRoot & SessionStatusPanel：v3 极简卡片、Agent 头像名、�
   assert.match(normalHtml, /data-testid="status-cwd-btn"/);
   assert.match(normalHtml, /feat\/status-bar/);
   assert.match(normalHtml, /data-testid="status-subagents-toggle"/);
-  assert.equal(normalHtml.includes('status-running-count'), false, '子 Agent 标题栏严禁显示进行中/总数统计');
-  assert.equal(/1 进行中|共 7/.test(normalHtml), false);
+  assert.match(normalHtml, /class="sp-sub-count">1 进行中 · 共 7</);
   assert.equal((normalHtml.match(/class="sp-agent-row /g) ?? []).length, 3, '默认仅渲染 3 行（1 进行中 + 2 已完成）');
   assert.match(normalHtml, /data-testid="status-toggle-more-terminal"/);
   assert.match(normalHtml, />显示更多</);
@@ -226,10 +227,27 @@ test('RightPodRoot & SessionStatusPanel：v3 极简卡片、Agent 头像名、�
   assert.match(normalHtml, />已完成</);
   assert.equal(normalHtml.includes('2m05s'), false, '主列表行不得显示秒数耗时');
   assert.equal(normalHtml.includes('125.4s'), false);
-  assert.equal(normalHtml.includes('status-usage-strip'), false, '上下文区只保留紧凑单行条');
+  assert.match(normalHtml, /data-testid="status-usage-strip"[\s\S]*>12K<[\s\S]*>3\.4K</);
+  assert.match(normalHtml, /read_file: index\.ts · 12\.4K/);
+  assert.match(normalHtml, /status-row__chevron/);
+  const small = makeSnapshot();
+  small.subagents[0].currentActionText = '';
+  small.subagents[0].lastTool = undefined;
+  small.subagents[1].summary = undefined;
+  small.subagents[1].lastTool = 'write_file';
+  small.scope.usage.input = 1280000;
+  small.scope.usage.output = 820;
+  const scaled = renderToStaticMarkup(React.createElement(RightPodRoot, { snapshot: small, actions: NOOP_ACTIONS }));
+  assert.match(scaled, /class="sp-agent-sub">12\.4K</);
+  assert.match(scaled, /class="sp-agent-sub">write_file</);
+  assert.match(scaled, /data-testid="status-usage-strip"[\s\S]*>1\.3M<[\s\S]*>820</);
+  assert.match(normalHtml, /已压缩 1 次/);
+  assert.match(normalHtml, /自动压缩阈值 50%<\//);
   assert.match(normalHtml, /data-testid="status-context-trigger"/);
+  assert.match(normalHtml, /当前会话/);
+  assert.ok(normalHtml.indexOf('status-context-readout') < normalHtml.indexOf('status-context-percent'));
   assert.match(normalHtml, /data-testid="status-context-percent"[^>]*>49%</);
-  assert.match(normalHtml, /data-testid="status-context-readout"[^>]*>491K \/ 1M</);
+  assert.match(normalHtml, /data-testid="status-context-readout"[^>]*>491,000 \/ 1,000,000</);
   assert.match(normalHtml, /data-testid="status-cache-row"[\s\S]*>80%</);
   assert.match(normalHtml, /class="sp-agent-status-icon" data-tone="running"/);
   assert.match(normalHtml, /class="sp-agent-status-icon" data-tone="success"/);
@@ -246,6 +264,11 @@ test('RightPodRoot & SessionStatusPanel：v3 极简卡片、Agent 头像名、�
     })
   );
   assert.equal(noThresholdHtml.includes('status-compression-tick'), false);
+  const snapshot = makeSnapshot();
+  snapshot.scope.usage.cacheHitPct = null;
+  const noCache = renderToStaticMarkup(React.createElement(RightPodRoot, { snapshot, actions: NOOP_ACTIONS }));
+  assert.doesNotMatch(noCache, /status-cache-row/);
+  assert.match(noCache, /status-usage-strip[\s\S]*>12K</);
 
   // 3. 群聊研讨室：隐藏下区用量/上下文，展示只读 member_activity，不渲染子 Agent 中断按钮
   const groupHtml = renderToStaticMarkup(
@@ -346,7 +369,7 @@ test('SubagentDetailView：自绘切换菜单、单色状态点文本、degraded
   assert.match(lockedSteerHtml, /data-testid="subagent-steer-input"[^>]*disabled/);
   assert.match(lockedSteerHtml, /data-testid="subagent-steer-submit"[^>]*disabled/);
   assert.match(lockedSteerHtml, /data-testid="subagent-telemetry-tokens"/);
-  assert.match(lockedSteerHtml, /输入 2K · 输出 420 · 推理 2K/);
+  assert.match(lockedSteerHtml, /输入 1\.5K · 输出 420 · 推理 2\.1K/);
 
   // 耗时格式化与 hXXm 补零、非法 startedAt<=0 守卫
   assert.equal(formatDurationSecondsCompact(125.4), '2m05s');
@@ -680,7 +703,7 @@ test('A2 仪表盘 StatusPanelGlyph 与 B4 成果收纳盘 InspectionPod 图标�
   assert.ok(podHtml.includes('M5.45 5.11'), 'InspectionPod 成果物竖轨按钮必须使用 B4 收纳盘路径');
 });
 
-test('SessionStatusPanel - 4 号 Network 图标、Agent 行右侧记忆按钮、统一 20px 图标列与休眠空态文案', async () => {
+test('SessionStatusPanel - 子 Agent 标题、Agent 行右侧记忆按钮、统一 20px 图标列与休眠空态文案', async () => {
   const panelHtml = renderToStaticMarkup(
     React.createElement(RightPodRoot, {
       snapshot: makeSnapshot(),
@@ -689,7 +712,7 @@ test('SessionStatusPanel - 4 号 Network 图标、Agent 行右侧记忆按钮、
   );
 
   // 1. 子 Agent 标题使用 4 号 Network 图标，不再残留旧方块机器人 SVG
-  assert.equal(panelHtml.includes('lucide-network'), true, '子 Agent 标题必须使用 Lucide Network 图标');
+  assert.equal(panelHtml.includes('lucide-network'), false, '子 Agent 标题与用量标题左对齐');
   assert.equal(panelHtml.includes('<rect x="3" y="11"'), false, '不得残留旧方块机器人 SVG');
 
   // 2. 记忆按钮嵌入 Agent 名字行最右侧，不再独占一行
@@ -705,10 +728,10 @@ test('SessionStatusPanel - 4 号 Network 图标、Agent 行右侧记忆按钮、
   assert.match(statusCss, /\.sp-agent-status-icon\s*\{[^}]*width:\s*20px;\s*height:\s*20px;/);
   assert.match(statusCss, /\.sp-sub-head-left\s*\{[^}]*gap:\s*8px;/);
   assert.match(statusCss, /\.sp-ctx-title\s*\{[^}]*gap:\s*8px;/);
-  assert.match(statusCss, /\.sp-section--sub\s*\{[^}]*border-top:\s*none;/);
-  assert.match(statusCss, /\.sp-section--bottom\s*\{[^}]*border-top:\s*none;/);
+  assert.match(statusCss, /\.sp-section \+ \.sp-section\s*\{[^}]*border-top: 1px solid var\(--border-subtle\)/);
+  assert.match(statusCss, /\.sp-usage-strip\s*\{[^}]*grid-auto-columns: minmax\(0, 1fr\)/);
   assert.match(statusCss, /\.sp-ctx-pct\s*\{[^}]*font-size:\s*var\(--fs-aux\);[^}]*font-weight:\s*500;/);
-  assert.match(statusCss, /\.sp-ctx-nums\s*\{[^}]*font-size:\s*var\(--fs-aux\);/);
+  assert.match(statusCss, /\.sp-ctx-nums\s*\{[^}]*font-size:\s*var\(--fs-caption\);/);
   assert.match(statusCss, /\.sp-env-mono\s*\{[^}]*font-size:\s*var\(--fs-aux\);/);
   assert.match(statusCss, /\.sp-env-action\s*\{[^}]*font-size:\s*var\(--fs-aux\);/);
 
@@ -748,10 +771,10 @@ test('SessionStatusPanel - 4 号 Network 图标、Agent 行右侧记忆按钮、
   assert.equal(lazyHtml.includes('data-tone="danger"'), true);
   assert.equal(lazyHtml.includes('data-tone="muted"'), true);
 
-  // 6. 上下文明细中文化、百分比、箭头与中性灰进度条
+  // 6. 上下文明细中文化、百分比、箭头与用量进度条
   assert.match(panelHtml, /sp-env-chevron/);
   assert.match(panelHtml, /sp-ctx-chevron/);
-  assert.equal(statusCss.includes('color-mix(in oklab, var(--foreground) 65%, transparent)'), true);
+  assert.match(statusCss, /\.sp-bar-fill\s*\{[^}]*background: var\(--info\)/);
   const { formatTokenShort } = await import('../dist/components-react/status/statusFormatters.js');
   assert.equal(formatTokenShort(1_500_000), '1.5M');
 });
@@ -945,7 +968,7 @@ test('SessionStatusPanel: 子 Agent 自动展开随会话切换与 0->N 到达�
   tree = renderPanel({ ...baseSnap, activeScopeKey: 's1', subagents: baseSnap.subagents });
   toggle = findByPred(tree, (n) => n.props?.['data-testid'] === 'status-subagents-toggle')[0];
   assert.equal(toggle.props['aria-expanded'], true);
-  assert.equal(findByPred(tree, (n) => n.props?.className === 'sp-sub-count')[0].props.children, 2);
+  assert.equal(findByPred(tree, (n) => n.props?.className === 'sp-sub-count')[0].props.children, '1 进行中 · 共 2');
 
   // 3. Switch scopeKey to s2 with 0 subagents -> collapses
   renderPanel({ ...baseSnap, activeScopeKey: 's2', subagents: [] });

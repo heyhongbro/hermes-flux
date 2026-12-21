@@ -11,7 +11,7 @@
  *      严禁为分组模式复制第二套行 JSX，防止底色、圆角与字号梯次漂移；
  *   2. 折叠几何差异：经典双轨折叠保留微轨（clamp(56px)+1px），本模式无微轨，
  *      折叠态必须彻底收拢至 0px（rail-collapsed），不渲染抽屉与拖拽把手；
- *   3. 三段标题严格不带数量数字，普通会话大标题严禁显示运行状态动画；
+ *   3. 分组标题独立于折叠数量，普通会话大标题严禁显示运行状态动画；
  *   4. 所有间距与圆角严格遵循 4px 整数网格与语义 Token，避免视觉契约违规。
  *
  * 【约束与规则 (Rules)】
@@ -21,7 +21,7 @@
  */
 
 import * as React from 'react';
-import { ChevronRight, Search, X } from 'lucide-react';
+import { Bot, MessagesSquare, Users, ChevronRight, Search, X } from 'lucide-react';
 import { t } from '../i18n/index.js';
 import { useMotionPresence } from '../motion/index.js';
 import type { ActivityIndicatorVariant } from '../tokens/activityIndicator.js';
@@ -58,6 +58,7 @@ export interface GroupedLeftRailProps extends LeftRailProps {
 
 interface GroupedSectionProps {
   section: 'bots' | 'groups' | 'sessions';
+  count: number;
   triggerId: string;
   listId: string;
   title: string;
@@ -70,6 +71,7 @@ interface GroupedSectionProps {
 
 function GroupedSection({
   section,
+  count,
   triggerId,
   listId,
   title,
@@ -79,8 +81,9 @@ function GroupedSection({
   onToggle,
   children,
 }: GroupedSectionProps): React.ReactElement {
+  const Icon = section === 'bots' ? Bot : section === 'groups' ? Users : MessagesSquare;
   return (
-    <section className="flux-grouped-section mb-3" data-section={section} data-expanded={expanded ? 'true' : 'false'}>
+    <section className="flux-grouped-section mb-4 tall:mb-5" data-section={section} data-expanded={expanded ? 'true' : 'false'}>
       <button
         type="button"
         id={triggerId}
@@ -90,7 +93,9 @@ function GroupedSection({
         onClick={onToggle}
         className="group flex min-h-8 w-full items-center gap-2 rounded-card px-2 py-1 text-left text-aux font-medium text-muted-foreground transition-colors hover:bg-card-hover hover:text-foreground"
       >
+        <Icon size={14} aria-hidden="true" />
         <span className="truncate">{title}</span>
+        <span data-rail-count={count} className="text-caption tabular-nums">{expanded ? null : count}</span>
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {headerStatus ? (
             <ActivityIndicator
@@ -430,9 +435,9 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
           className="flux-context-drawer flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden bg-sidebar"
           {...drawerPresence.motionProps}
         >
-          {/* 顶部搜索框：静止态无边框无底色与侧栏融为一体，聚焦后浮出 1px 描边；新建按钮已迁至顶栏左段右缘。 */}
+          {/* 顶部搜索框：外层承载搜索底色，聚焦后浮出描边；新建按钮已迁至顶栏左段右缘。 */}
           <div className="flux-grouped-top-actions flex items-center gap-2 px-2 py-2">
-            <div className="relative min-w-0 flex-1">
+            <div className="relative min-w-0 flex-1 rounded-panel bg-card">
               <Search
                 size={14}
                 strokeWidth={1.8}
@@ -497,6 +502,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
               section="bots"
               triggerId="rail-bots-accordion-trigger"
               listId="rail-bots-nested-list"
+              count={botsSection.items.length}
               title={t(botsSection.titleKey)}
               expanded={botsSection.effectiveExpanded}
               headerStatus={botsSection.headerStatus}
@@ -570,6 +576,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
                 section="groups"
                 triggerId="rail-groups-accordion-trigger"
                 listId="rail-groups-nested-list"
+                count={groupsSection.items.length}
                 title={t(groupsSection.titleKey)}
                 expanded={groupsSection.effectiveExpanded}
                 headerStatus={groupsSection.headerStatus}
@@ -585,6 +592,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
               section="sessions"
               triggerId="rail-sessions-accordion-trigger"
               listId="rail-sessions-nested-list"
+              count={sessionsSection.items.length}
               title={t(sessionsSection.titleKey)}
               expanded={sessionsSection.effectiveExpanded}
               headerStatus={null}

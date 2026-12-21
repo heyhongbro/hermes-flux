@@ -37,6 +37,7 @@ import type { SettingsActionResult } from './settingsModel.js';
 export interface McpAddDialogProps {
   open: boolean;
   presentation?: 'dialog' | 'page';
+  pageDensity?: 'desktop' | 'mobile';
   targetProfile: string;
   targetLabel: string;
   installedNames: ReadonlySet<string>;
@@ -89,6 +90,7 @@ function resolveValidationMessage(
 export function McpAddDialog({
   open,
   presentation = 'dialog',
+  pageDensity = 'mobile',
   targetProfile,
   targetLabel,
   installedNames,
@@ -99,7 +101,7 @@ export function McpAddDialog({
   onNotify,
 }: McpAddDialogProps): React.ReactElement | null {
   const isPage = presentation === 'page';
-  const controlDensity = isPage ? 'mobile' : 'desktop';
+  const controlDensity = isPage ? pageDensity : 'desktop';
   const [draft, setDraft] = React.useState<McpServerAddDraft>(INITIAL_DRAFT);
   const [catalogQuery, setCatalogQuery] = React.useState('');
   const [catalog, setCatalog] = React.useState<{ loading: boolean; items: McpCatalogItem[]; error?: string }>({
@@ -558,7 +560,7 @@ export function McpAddDialog({
           <Button
             type="button"
             variant="outline"
-            density="mobile"
+            density={controlDensity}
             disabled={submitting}
             onClick={onClose}
             className="w-full"
@@ -568,7 +570,7 @@ export function McpAddDialog({
           {draft.mode === 'custom' || selectedPreset ? (
             <Button
               type="button"
-              density="mobile"
+              density={controlDensity}
               disabled={submitting || !onAddServer}
               onClick={() => {
                 void submitDraft(draft);

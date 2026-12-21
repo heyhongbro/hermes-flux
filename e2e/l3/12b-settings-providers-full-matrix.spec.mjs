@@ -71,6 +71,7 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
 
       // 2. Bug #3 (claude-code): disconnectable=false shows disconnect_command, NEVER cli_command, and sends NO DELETE
       const reqCountBefore = gw.getRequestCounts().httpRequests.length;
+      await page.getByTestId('provider-manage-claude-code').click();
       await page.getByTestId('provider-row-logout-claude-code').click();
       const confirmOverlay = page.locator('#flux-confirm-modal-overlay');
       await expect(confirmOverlay).toBeVisible();
@@ -86,6 +87,8 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
       expect(deleteCallsAfterManual).toHaveLength(0);
 
       // 3. Bug #3 (anthropic): external + disconnectable=true calls DELETE and removes row
+      await page.getByTestId('provider-page-back').click();
+      await page.getByTestId('provider-manage-anthropic').click();
       await page.getByTestId('provider-row-logout-anthropic').click();
       await expect(confirmOverlay).toBeVisible();
       await expect(confirmOverlay).not.toContainText('hermes auth add anthropic');
@@ -100,6 +103,7 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
       await page.getByTestId('provider-add-btn').click();
       const addDialog = page.getByTestId('provider-add-dialog');
       await expect(addDialog).toBeVisible();
+      await page.getByTestId('provider-tab-subscription').click();
       await expect(addDialog.locator('[data-subscription-id="codex-unverified"]')).toBeVisible();
       await expect(addDialog.locator('[data-subscription-id="anthropic"]')).toBeVisible();
 
@@ -212,6 +216,7 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
       // 1. Bug #5: Secondary-only subscription shows default=absent, researcher=ready & deletes with ?profile=researcher
       const xaiRow = settingsDialog.locator('[data-provider-key="subscription:xai-oauth"]');
       await expect(xaiRow).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('provider-manage-xai-oauth').click();
       await expect(xaiRow.locator('[data-agent-state="absent"] [data-agent-profile="default"]')).toBeVisible();
       await expect(xaiRow.locator('[data-agent-state="ready"] [data-agent-profile="researcher"]')).toBeVisible();
       await expect(xaiRow.locator('[data-agent-profile="default"]')).toBeDisabled();
@@ -227,6 +232,7 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
       // 2. Bug #5: Inherited subscription deletes owner profile (default) ONLY without hitting researcher HTTP 400
       const mmRow = settingsDialog.locator('[data-provider-key="subscription:minimax-oauth"]');
       await expect(mmRow).toBeVisible();
+      await page.getByTestId('provider-manage-minimax-oauth').click();
       await expect(mmRow.locator('[data-agent-state="ready"] [data-agent-profile="default"]')).toBeVisible();
       await expect(mmRow.locator('[data-agent-state="ready"] [data-agent-profile="researcher"]')).toBeVisible();
       await page.getByTestId('provider-row-logout-minimax-oauth').click();
@@ -234,17 +240,22 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
       await expect(mmRow).toHaveCount(0, { timeout: 10_000 });
 
       // 3. Bug #6: Full-locked Nous keeps logout button, disables View Models; Partial-locked Nous hides locked model
+      await page.getByTestId('provider-manage-nous').click();
       await expect(page.getByTestId('provider-row-models-nous')).toBeDisabled();
       await expect(page.getByTestId('provider-row-logout-nous')).toBeEnabled();
+      await page.getByTestId('provider-page-back').click();
+      await page.getByTestId('provider-manage-nous-partial').click();
       await page.getByTestId('provider-row-models-nous-partial').click();
       await expect(settingsDialog.getByText('nous-open').or(settingsDialog.getByText('Nous Open'))).toBeVisible();
       await expect(settingsDialog.getByText('nous-locked-only')).toHaveCount(0);
-      await settingsDialog.getByRole('button', { name: /Close|关闭/i }).last().click();
+      await page.getByTestId('provider-page-back').click();
+      await page.getByTestId('provider-page-back').click();
 
       // 4. Bug #7: PKCE submit flow (error then valid callback -> approved) & unknown flow unsupported message
       await page.getByTestId('provider-add-btn').click();
       const addDialog = page.getByTestId('provider-add-dialog');
       await expect(addDialog).toBeVisible();
+      await page.getByTestId('provider-tab-subscription').click();
       await expect(page.getByTestId('provider-sub-unsupported-future-sub')).toBeVisible();
       await expect(page.getByTestId('provider-sub-login-future-sub')).toHaveCount(0);
 
@@ -263,7 +274,8 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
         timeout: 10_000,
       });
       await page.getByTestId('provider-login-dismiss').click();
-      await page.keyboard.press('Escape');
+      await page.getByTestId('provider-step-back').click();
+      await page.getByTestId('provider-step-back').click();
       await expect(settingsDialog.locator('[data-provider-key="subscription:plugin-pkce"]')).toBeVisible({
         timeout: 10_000,
       });
@@ -377,13 +389,15 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
           await page.getByTestId('provider-add-btn').click();
           const addDialog = page.getByTestId('provider-add-dialog');
           await expect(addDialog).toBeVisible();
+          await page.getByTestId('provider-tab-subscription').click();
           const retryBtn = addDialog.getByRole('button', { name: /重试|Retry/i });
           await expect(retryBtn).toBeVisible({ timeout: 10_000 });
           await retryBtn.click();
           await expect(addDialog).toContainText(/没有可登录的订阅|No subscription/i, { timeout: 10_000 });
-          await page.keyboard.press('Escape');
+          await page.getByTestId('provider-step-back').click();
+          await page.getByTestId('provider-step-back').click();
           await expect(addDialog).toHaveCount(0);
-          await page.waitForTimeout(100);
+
         },
       );
 
@@ -391,16 +405,21 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
       const fnRow = settingsDialog.locator('[data-provider-key="custom:fn"]');
       await expect(fnRow).toBeVisible({ timeout: 10_000 });
       await expect(settingsDialog.locator('[role="alert"]').first()).toContainText(/Broken Bot|broken-bot/i);
+      await page.getByTestId('provider-manage-fn').click();
       await expect(fnRow.locator('[data-agent-state="error"] [data-agent-profile="broken-bot"]')).toBeVisible();
       await expect(fnRow.locator('[data-agent-profile="broken-bot"]')).toBeDisabled();
 
       // 3. Ready bot detach (researcher on alpha-alt) -> reload shows absent -> delete cancel keeps row
+      await page.getByTestId('provider-page-back').click();
       const alphaAltRow = settingsDialog.locator('[data-provider-key="custom:alpha-alt"]');
       await expect(alphaAltRow).toBeVisible();
+      await page.getByTestId('provider-manage-alpha-alt').click();
       await alphaAltRow.locator('[data-agent-profile="researcher"]').click();
       await expect(alphaAltRow.locator('[data-agent-profile="researcher"] input')).not.toBeChecked({ timeout: 10_000 });
 
       // 4. ModelPickerDialog >6 search & no-match empty state
+      await page.getByTestId('provider-page-back').click();
+      await page.getByTestId('provider-manage-fn').click();
       await page.getByTestId('provider-row-models-fn').click();
       const pickerSearch = settingsDialog.locator('input[placeholder*="搜索"], input[placeholder*="Search"]').last();
       await expect(pickerSearch).toBeVisible();
@@ -409,7 +428,7 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
       await expect(settingsDialog.getByText('alpha-1')).toHaveCount(0);
       await pickerSearch.fill('zz-nonexistent');
       await expect(settingsDialog.getByText(/未找到|No matching|没有/i)).toBeVisible();
-      await settingsDialog.getByRole('button', { name: /关闭|Close/i }).last().click();
+      await page.getByTestId('provider-page-back').click();
 
       // 5. SwitchDefaultProviderDialog: HorizontalSourceRail filter, >6 search + clear search, Cancel button
       await fnRow.locator('[data-agent-profile="default"]').click();
@@ -428,6 +447,7 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
       await expect(switchDialog).toHaveCount(0);
 
       // 6. Add Custom Endpoint: empty bot warning + ModelPickerField (>6 dropdown + manual switch) + partial fanout failure + Cancel
+      await page.getByTestId('provider-page-back').click();
       await page.getByTestId('provider-add-btn').click();
       await page.getByTestId('provider-tab-custom').click();
       await page.locator('#provider-endpoint-name').fill('FanOut Test');
@@ -437,10 +457,16 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
       await expect(page.getByTestId('provider-add-dialog')).toContainText(/7/);
 
       // Switch ModelPickerField to manual input and back to list
-      await page.getByTestId('provider-add-dialog').getByRole('button', { name: /默认模型|Default model/i }).click();
-      await page.getByRole('menuitem', { name: /手动输入|Type a model ID/i }).click();
-      await expect(page.getByRole('button', { name: /从列表选择|Pick from list/i })).toBeVisible();
-      await page.getByRole('button', { name: /从列表选择|Pick from list/i }).click();
+      await page.getByTestId('provider-next-model').click();
+      const modelEntry = page.getByPlaceholder('gpt-5.4');
+      await modelEntry.fill('custom-test-model');
+      await expect(modelEntry).toHaveValue('custom-test-model');
+      await page.getByTestId('provider-add-dialog').getByRole('button', {name:'probe-1', exact:true}).click();
+      await expect(modelEntry).toHaveValue('probe-1');
+
+
+
+await page.getByTestId('provider-next-bots').click();
 
       // Toggle off default so 0 bots selected shows warning & disables Save
       const fanoutDefault = page.getByTestId('provider-add-dialog').locator('[data-agent-profile="default"]');
@@ -454,10 +480,10 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
         { urlPattern: /\/(__gw\/proxy|api\/providers\/custom-endpoints)/, statuses: [500, 502] },
         async () => {
           await page.getByTestId('provider-save-btn').click();
-          await expect(page.getByTestId('provider-add-dialog')).toContainText(/Researcher|researcher|部分|Partial/i, {
+          await expect(page.getByTestId('provider-add-dialog').getByRole('status')).toContainText(/(?:部分 BOT 写入失败|Some BOTs failed to save).*Researcher/i, {
             timeout: 10_000,
           });
-          await page.waitForTimeout(100);
+
         },
       );
       await page.getByTestId('provider-cancel-btn').click();
@@ -472,6 +498,7 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
       await expect(fnRow).toHaveCount(0);
 
       // SwitchDefaultProviderDialog on GW-B where 0 candidates exist -> empty message & disabled confirm
+      await page.getByTestId('provider-manage-gwb-ep').click();
       await settingsDialog.locator('[data-provider-key="custom:gwb-ep"] [data-agent-profile="default"]').click();
       await expect(switchDialog).toBeVisible();
       await expect(page.getByTestId('switch-default-confirm-btn')).toBeDisabled();
@@ -482,6 +509,7 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
       await scopeBar.getByTestId('settings-gateway-select').click();
       await page.locator('[role="menuitemradio"]', { hasText: /127\.0\.0\.1|PROV-A|Default/i }).first().click();
       await expect(alphaAltRow).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('provider-manage-alpha-alt').click();
       await page.getByTestId('provider-row-delete-alpha-alt').click();
       await page.locator('#btn-confirm-modal-cancel').click();
       await expect(alphaAltRow).toBeVisible();

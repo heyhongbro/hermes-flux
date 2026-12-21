@@ -456,7 +456,7 @@ test('ModelSelector, Switch, Select, Input & Button primitives exercise desktop/
       density: 'desktop',
     }),
   );
-  assert.match(desktopSearchHtml, /surface-inset/);
+  assert.match(desktopSearchHtml, /bg-input focus-within:border-ring/);
   assert.match(desktopSearchHtml, /\bh-8\b/);
   sheetMount.rerender();
   const opt = findAll(sheetMount.tree, (n) => n.type === 'button' && n.props?.onClick && n.props['data-testid'] !== 'model-sheet-trigger')
@@ -594,4 +594,14 @@ test('Gallery renders canonical primitives and patterns showcase cleanly', () =>
   findAll(mount.tree, (n) => n.type === BotSelector).forEach((el) => el.props.onChange?.('ops'));
   findAll(mount.tree, (n) => n.type === ModelSelector).forEach((el) => el.props.onChange?.('claude-opus-4'));
   mount.unmount();
+});
+
+test('skill document presents unboxed markdown, aligned metadata and individual tags', () => {
+  const html = renderToStaticMarkup(React.createElement(SkillMarkdownView, {
+    markdown: '---\nname: inspector\ntags: ["code", "analysis"]\n---\n# Inspector',
+    viewMode: 'rendered', surface: 'document',
+  }));
+  assert.match(html, /w-28[^>]*>name</);
+  assert.match(html, />code<\/span>.*>analysis<\/span>/);
+  assert.match(html, /skill-document/);
 });

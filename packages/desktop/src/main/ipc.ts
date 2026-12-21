@@ -2,7 +2,7 @@
  * Hermes Flux Desktop IPC Handler Registration
  */
 
-import { ipcMain, BrowserWindow, shell, dialog, app, clipboard, protocol, safeStorage } from 'electron';
+import { ipcMain, BrowserWindow, shell, dialog, app, clipboard, protocol, safeStorage, net } from 'electron';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -53,6 +53,7 @@ import {
   sendDesktopTelemetryPayload,
   type DesktopTelemetryStore,
 } from './telemetryStore';
+import { createControlPlaneFetch } from './controlPlaneFetch';
 import { createDesktopRelayAccountService, type DesktopRelayAccountService } from './relayAccountService';
 import {
   classifyConnectionError,
@@ -228,6 +229,13 @@ export function registerIpcHandlers(
     createDesktopRelayAccountService({
     relayBridge,
     getSecretStore,
+    controlPlaneFetch: createControlPlaneFetch({
+      electronNetFetch:
+        typeof net?.fetch === 'function'
+          ? (input, init) =>
+              net.fetch(input as string, { ...(init ?? {}), bypassCustomProtocolHandlers: true })
+          : undefined,
+    }),
     appVersion: typeof app?.getVersion === 'function' ? app.getVersion() : undefined,
     solveOtpChallenge: createElectronOtpChallengeSolver({
       getParentWindow: () => (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null),

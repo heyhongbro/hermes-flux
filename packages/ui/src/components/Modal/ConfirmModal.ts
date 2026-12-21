@@ -1,3 +1,4 @@
+import { renderConfirmClose, renderConfirmInput, renderConfirmActions } from '../../components-react/patterns/StaticControls.js';
 /**
  * Hermes Flux 二次确认对话框组件 (ConfirmModal)
  *
@@ -36,18 +37,15 @@ export function renderConfirmModal(props?: ConfirmModalProps): string {
 
   const safeTitle = escapeHtml(props.title || t('common.confirm'));
   const safeMessage = escapeHtml(props.message || '');
-  const confirmText = escapeHtml(props.confirmLabel || (props.isDanger ? t('ctx.delete') : t('common.confirm')));
-  const cancelText = escapeHtml(props.cancelLabel || t('common.cancel'));
+  const confirmText = props.confirmLabel || (props.isDanger ? t('ctx.delete') : t('common.confirm'));
+  const cancelText = props.cancelLabel || t('common.cancel');
   const hasInput =
     props.inputPlaceholder !== undefined ||
     props.inputDefaultValue !== undefined ||
     props.inputLabel !== undefined;
-  const safeInputDefault = escapeHtml(props.inputDefaultValue ?? '');
-  const safeInputPlaceholder = escapeHtml(props.inputPlaceholder ?? '');
-  const safeInputLabel = escapeHtml(props.inputLabel ?? props.title ?? t('common.confirm'));
 
   return `
-    <div id="flux-confirm-modal-overlay" role="presentation" style="
+    <div id="flux-confirm-modal-overlay" data-flux-island="" role="presentation" style="
       position: fixed;
       inset: 0;
       pointer-events: auto;
@@ -86,18 +84,7 @@ export function renderConfirmModal(props?: ConfirmModalProps): string {
             }
             <span>${safeTitle}</span>
           </div>
-          <button id="btn-confirm-modal-close" class="flux-confirm-close" type="button" aria-label="${cancelText}" style="
-            border: none;
-            cursor: pointer;
-            width: 32px;
-            height: 32px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            border-radius: var(--radius-card);
-          ">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
-          </button>
+          ${renderConfirmClose(cancelText)}
         </div>
 
         <!-- Body Message -->
@@ -107,14 +94,7 @@ export function renderConfirmModal(props?: ConfirmModalProps): string {
         ${
           hasInput
             ? `<div style="padding: 0 24px 20px;">
-          <input
-            id="flux-confirm-modal-input"
-            class="flux-confirm-input"
-            type="text"
-            value="${safeInputDefault}"
-            placeholder="${safeInputPlaceholder}"
-            aria-label="${safeInputLabel}"
-          />
+          ${renderConfirmInput(props.inputLabel ?? props.title ?? t('common.confirm'), props.inputDefaultValue, props.inputPlaceholder)}
         </div>`
             : ''
         }
@@ -127,23 +107,7 @@ export function renderConfirmModal(props?: ConfirmModalProps): string {
           justify-content: flex-end;
           gap: 8px;
         ">
-          <button id="btn-confirm-modal-cancel" class="flux-confirm-cancel" type="button" style="
-            padding: 0 16px;
-            min-height: 44px;
-            border: 1px solid transparent;
-            border-radius: var(--radius-card);
-            font-size: var(--fs-aux);
-            font-weight: 500;
-            cursor: pointer;
-          ">${cancelText}</button>
-          <button id="btn-confirm-modal-ok" class="flux-confirm-ok${props.isDanger ? ' flux-confirm-ok--danger' : ''}" type="button" style="
-            padding: 0 16px;
-            min-height: 44px;
-            border-radius: var(--radius-card);
-            font-size: var(--fs-aux);
-            font-weight: 600;
-            cursor: pointer;
-          ">${confirmText}</button>
+          ${renderConfirmActions(cancelText, confirmText, props.isDanger)}
         </div>
       </div>
     </div>

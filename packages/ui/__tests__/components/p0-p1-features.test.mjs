@@ -5,7 +5,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LeftRail } from '../../dist/components-react/LeftRail.js';
 import { buildGroupedLeftRailModel } from '../../dist/components-react/groupedLeftRailModel.js';
-import { renderNewTaskModal } from '../../dist/components/TaskModal/NewTaskModal.js';
+import { NewChatDialog } from '../../dist/components-react/NewChatDialog.js';
 import { renderInputDock } from '../../dist/components-react/input-dock/index.js';
 import { renderContextMenu } from '../../dist/components/ContextMenu/ContextMenu.js';
 import { BotManagerView } from '../../dist/components-react/settings/BotManagerView.js';
@@ -186,9 +186,10 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
           timestamp: '14:22',
         },
       ]);
+    assert.match(runningToolsHtml, /class="flux-turn-trace"[^>]*>[\s\S]*?data-status="running"/);
     assert.ok(runningToolsHtml.includes('conv-package'), '多工具必须渲染打包卡片');
     assert.ok(runningToolsHtml.includes('open'), '有正在执行的工具时卡片必须自动 open 展开');
-    assert.ok(runningToolsHtml.includes('Running'), '包含运行中工具时必须显示正在执行状态');
+    assert.ok(runningToolsHtml.includes('执行中'), '包含运行中工具时必须显示正在执行状态');
     assert.ok(runningToolsHtml.includes('npm test'), '卡片头部必须实时渲染当前正在执行的命令');
     assert.ok(!runningToolsHtml.includes('[object Object]'), '严禁泄露 [object Object] 裸文本');
 
@@ -205,8 +206,22 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
           timestamp: '14:23',
         },
       ]);
-    assert.ok(failedToolsHtml.includes('1 failed'), '包含失败工具时必须展示失败汇总文案');
-    assert.ok(!failedToolsHtml.includes('<details class="conv-package" open'), '无运行态工具时严禁默认展开');
+    assert.ok(failedToolsHtml.includes('失败 1'), '包含失败工具时必须展示失败汇总文案');
+    assert.match(failedToolsHtml, /<details class="conv-package"[^>]*data-status="failed"/);
+    assert.doesNotMatch(failedToolsHtml, /<details class="conv-package"[^>]*\bopen\b/, '无运行态工具时严禁默认展开');
+
+    // 3.4 CSS 布局契约：长命令预览不得把「工具调用 · N」挤成竖排，也不得把「执行中 1/N」挤压截断
+    const convCss = fs.readFileSync(new URL('../../src/styles/conversation.css', import.meta.url), 'utf8');
+    const titleRule = /\.conv-package__title,\s*\.tool-package__title\s*\{([\s\S]*?)\}/.exec(convCss);
+    const cmdRule = /\.conv-package__cmd\s*\{([\s\S]*?)\}/.exec(convCss);
+    const statusRule = /\.conv-package__status,\s*\.tool-package__status\s*\{([\s\S]*?)\}/.exec(convCss);
+    assert.ok(titleRule && cmdRule && statusRule, '必须定义 conv-package 头部三段式布局规则');
+    assert.match(titleRule[1], /flex-shrink:\s*0/, '标题必须禁止收缩换行');
+    assert.match(titleRule[1], /white-space:\s*nowrap/, '标题必须单行显示');
+    assert.match(cmdRule[1], /flex:\s*1\s+1\s+0%/, '命令预览必须独占弹性中间列');
+    assert.match(cmdRule[1], /min-width:\s*0/, '命令预览必须允许收缩省略');
+    assert.match(statusRule[1], /flex:\s*0\s+0\s+auto/, '有命令时状态摘要必须固定宽度避免截断');
+    assert.match(statusRule[1], /margin-left:\s*auto/, '状态摘要必须右对齐');
   });
 
   await t.test('4. 输入框自适应增高与 220px 上限', () => {
@@ -229,7 +244,8 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
   });
 
   await t.test('5. 新建任务弹窗: 单选与多选 Agent 真实头像渲染、Workspace 下拉选择与标题自动生成', () => {
-    const modalHtml = renderNewTaskModal({
+    const renderDialog = initialMode => renderToStaticMarkup(React.createElement(NewChatDialog, { actions: {}, snapshot: {
+      initialMode, gatewayConnected: true, selectedProjectId: 'proj-1',
       isOpen: true,
       selectedProfile: 'default',
       profiles: [
@@ -250,21 +266,22 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
           path: '/workspace/shop',
         },
       ],
-    });
+    }}));
+    const modalHtml = renderDialog("solo");
+    const groupHtml = renderDialog("group");
 
     // 5.1 智能体头像变异断言：若删除头像代码，用例必须变红！
     assert.ok(modalHtml.includes('data:image/png;base64,arch-avatar-bytes'), '必须真实渲染指定 Agent 的图片头像');
-    assert.ok(modalHtml.includes('modal-agent-option'), '必须渲染智能体选择列表');
+    assert.ok(modalHtml.includes('data-new-chat-bot="arch-wang"'), '必须渲染智能体选择列表');
 
     // 5.2 群聊多选模式下的头像渲染
-    assert.ok(modalHtml.includes('modal-group-member-checkbox'), '必须包含群聊多选勾选框');
+    assert.ok(groupHtml.includes('data-new-chat-member="arch-wang"') && groupHtml.includes('arch-avatar-bytes'), '必须包含群聊多选勾选框');
 
     // 5.3 Workspace 下拉选择
-    assert.ok(modalHtml.includes('modal-project-select'), '必须包含项目/工作区选择下拉框');
+    assert.ok(modalHtml.includes('new-chat-project-select'), '必须包含项目/工作区选择下拉框');
     assert.ok(modalHtml.includes('电商重构工程'), '必须渲染候选工作区名称');
 
-    // 5.4 标题留空智能自动命名提示
-    assert.ok(modalHtml.includes('留空将根据首轮对话自动生成'), '必须包含标题自动生成友好提示');
+    assert.doesNotMatch(modalHtml + groupHtml, /new-chat-title-input|modal-task-title-input/);
   });
 
   await t.test('6. 项目甲板入口拔除后，左轨不再渲染项目卡片层（防死层复活）', () => {

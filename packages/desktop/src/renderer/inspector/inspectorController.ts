@@ -126,7 +126,7 @@ export class InspectorController {
   }
 
   private flashSuccessColor(el: HTMLElement): void {
-    el.style.color = 'var(--accent)';
+    el.style.color = 'var(--primary)';
     setTimeout(() => {
       el.style.color = '';
     }, 1200);

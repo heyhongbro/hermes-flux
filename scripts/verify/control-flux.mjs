@@ -398,9 +398,9 @@ export async function runFeature(featureId) {
       const primaryShot = path.join(featureArtifactsDir, 'screenshot.png');
       await session.screenshot(primaryShot);
 
-      console.log('  2.5 浅色皮肤（warm-paper）下复核骨架可见性（合成对比度）...');
+      console.log('  2.5 浅色皮肤（jade-white）下复核骨架可见性（合成对比度）...');
       await session.evaluate(`(() => {
-        document.documentElement.setAttribute('data-theme', 'warm-paper');
+        document.documentElement.setAttribute('data-theme', 'jade-white');
         // 主题切换带 150ms 过渡：立即截图会抓到旧皮肤的中间态（上一轮浅色图里的深灰块即此）。
         const settle = document.createElement('style');
         settle.id = 'skeleton-transition-settle';
@@ -478,7 +478,7 @@ export async function runFeature(featureId) {
         if (!(entry.ratio >= 1.12)) throw new Error(`暖白皮肤下 ${slot} 骨架不可辨（对比度 ${entry.ratio}:1，需 ≥1.12:1）`);
         if (entry.ratio > 2.2) throw new Error(`暖白皮肤下 ${slot} 骨架过于抢眼（对比度 ${entry.ratio}:1，需 ≤2.2:1）`);
       }
-      const lightShot = path.join(featureArtifactsDir, 'skeleton-warm-paper.png');
+      const lightShot = path.join(featureArtifactsDir, 'skeleton-jade-white.png');
       await session.screenshot(lightShot);
       await session.evaluate(`(() => {
         document.getElementById('skeleton-transition-settle')?.remove();
@@ -826,31 +826,31 @@ export async function runFeature(featureId) {
       fs.writeFileSync(path.join(featureArtifactsDir, 'evidence.json'), JSON.stringify(evidence, null, 2));
       console.log(`  ✔ 验证成功！证据已落盘: ${screenshotPath}`);
       return true;
-    } else if (featureId === 'clean-light-theme' || featureId === 'warm-paper-theme' || featureId === 'ayu-light-theme') {
-      console.log('  1. 切换至 Ayu 晨曦浅色皮肤 (Ayu Light / ayu-light)...');
+    } else if (featureId === 'clean-light-theme' || featureId === 'jade-white-theme' || featureId === 'jade-white-theme') {
+      console.log('  1. 切换至 Ayu 晨曦浅色皮肤 (Ayu Light / jade-white)...');
       await session.evaluate(`(() => {
         const app = window.cdpApp || window.__fluxState;
         if (app) {
-          app.theme = 'ayu-light';
-          localStorage.setItem('hermes_flux_theme', 'ayu-light');
-          localStorage.setItem('hermes_aura_theme', 'ayu-light');
-          document.documentElement.setAttribute('data-theme', 'ayu-light');
+          app.theme = 'jade-white';
+          localStorage.setItem('hermes_flux_theme', 'jade-white');
+          localStorage.setItem('hermes_aura_theme', 'jade-white');
+          document.documentElement.setAttribute('data-theme', 'jade-white');
           document.documentElement.setAttribute('data-variant', 'light');
           if (typeof app.render === 'function') app.render();
           else if (typeof window.__fluxRender === 'function') window.__fluxRender();
         }
       })()`);
 
-      await session.waitFor('document.documentElement.getAttribute("data-theme") === "ayu-light"', 5000, 'theme attribute');
+      await session.waitFor('document.documentElement.getAttribute("data-theme") === "jade-white"', 5000, 'theme attribute');
 
       console.log('  2. 验证核心 Ayu Light Token 计算样式 (羊皮纸暖白底板 #FDFAF4 与天青蓝强调 #4AA8C8)...');
       const themeMetrics = await session.evaluate(`(() => {
         const cs = getComputedStyle(document.documentElement);
         const bodyCs = getComputedStyle(document.body);
         return {
-          bgWindow: cs.getPropertyValue('--bg-window').trim(),
-          textMain: cs.getPropertyValue('--text-main').trim(),
-          accent: cs.getPropertyValue('--accent').trim(),
+          bgWindow: cs.getPropertyValue('--background').trim(),
+          textMain: cs.getPropertyValue('--foreground').trim(),
+          accent: cs.getPropertyValue('--primary').trim(),
           bodyBg: bodyCs.backgroundColor,
           bodyColor: bodyCs.color,
         };
@@ -902,7 +902,7 @@ export async function runFeature(featureId) {
 
       const evidence = {
         featureId,
-        theme: 'ayu-light',
+        theme: 'jade-white',
         timestamp: new Date().toISOString(),
         durationMs: Date.now() - startTime,
         status: 'PASSED',
@@ -1135,6 +1135,8 @@ export async function runFeature(featureId) {
         return 'ok';
       })()`);
       if (String(injected) !== 'ok') throw new Error(`提供商状态注入失败: ${injected}`);
+      await session.waitFor('document.querySelector("[data-provider-key]") !== null', 8000, 'provider list');
+      await session.click('[data-provider-key]');
       await session.waitFor('document.querySelector("[data-agent-profile=aura]") !== null', 8000, 'aura avatar');
 
       console.log('  2. 未配置头像点击前不得有任何确认条，也不得写入配置...');

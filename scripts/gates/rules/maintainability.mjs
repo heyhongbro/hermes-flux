@@ -300,7 +300,6 @@ export const KNOWN_REAL_SLEEP_TESTS = {
   'packages/desktop/__tests__/unit/session-subtitles-offline.test.mjs': { max: 1 },
   'packages/desktop/__tests__/unit/settings-controller.test.mjs': { max: 1 },
   'packages/desktop/__tests__/unit/settingsDataService.test.mjs': { max: 3 },
-  'packages/ui/__tests__/mobile-workspace-shell.test.mjs': { max: 4 },
 };
 
 /** 存量开启了 mock.timers 但暂未配对 reset() 的冻结清单（只降不升） */

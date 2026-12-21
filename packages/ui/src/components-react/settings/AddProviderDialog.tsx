@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Eye, EyeOff, Server, User } from 'lucide-react';
+import { Check, ArrowLeft, ArrowRight, ChevronRight, Eye, EyeOff, Server, User } from 'lucide-react';
 import {
   deriveEndpointId,
   type CustomEndpointRow,
@@ -121,8 +121,10 @@ export function AddProviderDialog({
   actions,
   editing,
   editingProfiles,
-  defaultTab = 'subscription',
+  defaultTab: initialTab,
   presentation = 'dialog',
+  density,
+  pageBack,
 }: {
   open: boolean;
   onClose: () => void;
@@ -134,14 +136,19 @@ export function AddProviderDialog({
   editingProfiles?: readonly string[];
   defaultTab?: AddProviderTab;
   presentation?: 'dialog' | 'page';
+  density?: 'mobile' | 'desktop';
+  pageBack?: React.MutableRefObject<(() => void) | null>;
 }): React.ReactElement | null {
   const isEditing = Boolean(editing);
   const isPage = presentation === 'page';
-  const controlDensity = isPage ? 'mobile' : 'desktop';
+  const controlDensity = density ?? (isPage ? 'mobile' : 'desktop');
+  const defaultTab = initialTab ?? 'subscription';
+  const firstStep = editing || initialTab === 'custom' ? 'connection' : initialTab === 'subscription' ? 'subscription' : 'choice';
+  const [step, setStep] = React.useState<'choice'|'connection'|'subscription'|'models'|'assign'>(firstStep);
   const [tab, setTab] = React.useState<AddProviderTab>(() => (editing ? 'custom' : defaultTab));
   const [login, setLogin] = React.useState<LoginState | null>(null);
   const [showKey, setShowKey] = React.useState(false);
-  const [form, dispatch] = React.useReducer(
+  const [form, dispatchForm] = React.useReducer(
     formReducer,
     undefined,
     () => initialFormState(editing, editingProfiles, bots, defaultProfile),
@@ -172,6 +179,11 @@ export function AddProviderDialog({
 
   /** 保护在途 `probe` / `save` 的代数令牌，关闭或重开后作废迟滞回写。 */
   const opEpochRef = React.useRef(0);
+  const dispatch = (action: Parameters<typeof dispatchForm>[0]): void => {
+    if (action.type === 'field' && !action.patch.models &&
+        ('baseUrl' in action.patch || 'apiKey' in action.patch || 'id' in action.patch)) opEpochRef.current++;
+    dispatchForm(action);
+  };
   const prevSessionKeyRef = React.useRef<string>(
     open ? (editing ? `edit:${editing.id}` : 'add') : 'closed',
   );
@@ -190,6 +202,7 @@ export function AddProviderDialog({
   React.useEffect(() => {
     if (prevSessionKeyRef.current === sessionKey) return;
     prevSessionKeyRef.current = sessionKey;
+    setStep(firstStep);
     opEpochRef.current += 1;
     oauthRef.current?.dispose();
     setShowKey(false);
@@ -220,6 +233,18 @@ export function AddProviderDialog({
     onClose();
   };
 
+  const goBack = (): void => {
+    if (form.savePending || snapshot.providerAdminBusy) return;
+    if (login) { oauthRef.current?.dispose(); setLogin(null); return; }
+    if (step === 'choice' || (step === 'connection' && isEditing)) { closeWithCleanup(); return; }
+    setShowKey(false);
+    setStep(step === 'assign' ? 'models' : step === 'models' ? 'connection' : 'choice');
+  };
+  React.useLayoutEffect(() => {
+    if (!pageBack) return;
+    pageBack.current = goBack;
+    return () => { pageBack.current = null; };
+  });
   if (!open) return null;
 
   const { draft } = form;
@@ -240,7 +265,7 @@ export function AddProviderDialog({
     || !draft.model.trim();
 
   const probe = async (): Promise<void> => {
-    const runEpoch = opEpochRef.current;
+    const runEpoch = ++opEpochRef.current;
     dispatch({ type: 'probeStart' });
     try {
       const result = await actionsRef.current.onProbeEndpoint(draft);
@@ -487,6 +512,7 @@ export function AddProviderDialog({
 
   const customFormBody = (
     <div className="flex flex-col gap-4">
+      {!isPage || step === 'connection' ? <>
       <SettingTwoColumn>
         <SettingField label={t('settings.customEndpointName')} htmlFor="provider-endpoint-name">
           <Input
@@ -595,6 +621,9 @@ export function AddProviderDialog({
         <ProbeLine probe={form.probe} surface={isPage ? 'card' : 'raised'} />
       ) : null}
 
+      {isPage ? <p className="text-caption text-muted-foreground">{t('flow.manual')}</p> : null}
+      </> : null}
+      {!isPage || step === 'models' ? <>
       <SettingField
         label={t('settings.customEndpointModel')}
         meta={draft.models && draft.models.length > 0 ? (
@@ -606,7 +635,7 @@ export function AddProviderDialog({
         <ModelPickerField
           density={controlDensity}
           value={draft.model}
-          models={draft.models ?? []}
+          models={isPage ? [] : draft.models ?? []}
           providerName={draft.name || draft.id}
           placeholder="gpt-5.4"
           ariaLabel={t('settings.customEndpointModel')}
@@ -614,6 +643,14 @@ export function AddProviderDialog({
         />
       </SettingField>
 
+      {isPage && draft.models?.length ? <div className="flux-choice-list">
+        {draft.models.map((id) => <button type="button" key={id} aria-pressed={draft.model === id}
+          onClick={() => dispatch({ type: 'field', patch: { model: id } })}>
+          <Server aria-hidden size={16}/><span>{id}</span>{id === draft.model ? <Check size={16} aria-hidden/> : null}
+        </button>)}
+      </div> : null}
+      </> : null}
+      {!isPage || step === 'assign' ? <>
       {!isEditing && bots.length > 0 ? (
         <div
           role="group"
@@ -676,55 +713,70 @@ export function AddProviderDialog({
           />
         </Surface>
       ) : null}
+      </> : null}
     </div>
   );
 
   if (isPage) {
+    const choosing = step === 'choice';
+    const connection = step === 'connection';
+    const choosingModel = step === 'models';
+    const editingModel = isEditing && choosingModel;
+    const last = editingModel || step === 'assign';
+    const title = choosing ? t('flow.method') : step === 'subscription' ? t('settings.addTabSubscription') :
+      connection ? t('flow.connection') : choosingModel ? t('flow.models') : t('flow.bind');
+    const stepIndex = connection ? 1 : choosingModel ? 2 : 3;
+    const total = isEditing ? 2 : 3;
     return (
-      <div
-        className="hf-nav-push flex flex-col gap-4 pb-6"
-        data-testid="provider-add-dialog"
-        data-presentation="page"
-      >
-        <p className="px-1 text-caption leading-relaxed text-muted-foreground">{headerHint}</p>
-
-        {subHeaderTabs}
-
-        {tab === 'subscription' ? subscriptionBody : customFormBody}
-
-        {tab === 'custom' ? (
-          <>
-            {footerNoticeNode ? (
-              <div className="flex flex-col gap-1 px-1">{footerNoticeNode}</div>
-            ) : null}
-            {footerLeftNode ? <div className="px-1">{footerLeftNode}</div> : null}
-            <div className="flex flex-col-reverse gap-2 pt-2">
-              <Button
-                variant="ghost"
-                size="default"
-                density="mobile"
-                type="button"
-                className="w-full justify-center"
-                data-testid="provider-cancel-btn"
-                onClick={closeWithCleanup}
-              >
-                {t('settings.cancel')}
-              </Button>
-              <Button
-                size="default"
-                density="mobile"
-                type="button"
-                className="w-full justify-center"
-                data-testid="provider-save-btn"
-                disabled={saveDisabled}
-                onClick={() => { void save(); }}
-              >
+      <section data-testid="provider-add-dialog" data-presentation="page" data-step={step} className="flux-flow-page">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {(!pageBack || controlDensity === 'desktop') && <Button variant="ghost" density={controlDensity} type="button" size="sm"
+            disabled={disabled} data-testid="provider-step-back" onClick={goBack}>
+            <ArrowLeft size={16} aria-hidden />{t('flow.back')}
+          </Button>}
+          {!choosing && tab === 'custom' ? <span className="text-caption text-muted-foreground">
+            {t(isEditing ? 'settings.editTitle' : 'settings.addTabCustom')} · {stepIndex} / {total}
+          </span> : null}
+        </div>
+        {!choosing && tab === 'custom' ? <progress className="flux-flow-progress" value={stepIndex} max={total} /> : null}
+        <div key={step} className="flex min-w-0 flex-col gap-5">
+          <h3 className="text-title font-semibold">{title}</h3>
+          {choosing ? (
+            <div className="flux-choice-list">
+              <button type="button" data-testid="provider-tab-subscription" onClick={() => { setTab('subscription'); setStep('subscription'); }}>
+                <User aria-hidden size={20} /><span><strong>{t('settings.addTabSubscription')}</strong><small>{t('flow.viaAccount')}</small></span><ChevronRight aria-hidden size={16} />
+              </button>
+              <button type="button" data-testid="provider-tab-custom" onClick={() => { setTab('custom'); setStep('connection'); }}>
+                <Server aria-hidden size={20} /><span><strong>{t('settings.addTabCustom')}</strong><small>{t('flow.viaUrl')}</small></span><ChevronRight aria-hidden size={16} />
+              </button>
+            </div>
+          ) : tab === 'subscription' ? subscriptionBody : (
+            <>
+              {connection ? <p className="text-caption text-muted-foreground">{headerHint}</p> : null}
+              {step === 'assign' ? <p className="break-words text-body text-secondary-foreground">{draft.name} · {draft.model}</p> : null}
+              <Surface level="card" padding="normal" bordered>{customFormBody}</Surface>
+              {footerNoticeNode}
+              {footerLeftNode}
+            </>
+          )}
+        </div>
+        {!choosing && tab === 'custom' ? (
+          <div className="flux-flow-actions">
+            <Button variant="ghost" density={controlDensity} type="button" disabled={disabled} data-testid="provider-cancel-btn" onClick={closeWithCleanup}>{t('settings.cancel')}</Button>
+            {last ? (
+              <Button density={controlDensity} type="button" data-testid="provider-save-btn" disabled={saveDisabled} onClick={() => { void save(); }}>
                 {form.savePending ? t('settings.customEndpointSaving') : t('settings.customEndpointSave')}
               </Button>
-            </div>
-          </>
+            ) : (
+              <Button density={controlDensity} type="button" data-testid={connection ? 'provider-next-model' : 'provider-next-bots'}
+                disabled={disabled || form.probePending || (connection ? keyMissing || !draft.name.trim() || !draft.baseUrl.trim() : !draft.model.trim())}
+                onClick={() => { setShowKey(false); setStep(connection ? 'models' : 'assign'); }}>
+                {t(connection ? 'flow.models' : 'flow.bind')}<ArrowRight aria-hidden size={16} />
+              </Button>
+            )}
+          </div>
         ) : null}
-      </div>
+      </section>
     );
   }
 

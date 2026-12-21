@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
@@ -10,6 +12,7 @@ import {
   setLocale,
   t,
 } from '../dist/index.js';
+import { MobileFloatingBackBar } from '../dist/components-react/mobile/MobileMenuPrimitives.js';
 import { ModelPickerDialog } from '../dist/components-react/settings/ModelPicker.js';
 import { FilterTabs } from '../dist/components-react/patterns/FilterTabs.js';
 import { findAll, findByTestId } from './helpers/reactHookDriver.mjs';
@@ -632,7 +635,7 @@ async function withDomGlobals(fn) {
   }
 }
 
-test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部改为全屏新页面且桌面端保持 Dialog', () => withDomGlobals(async () => {
+test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部改为全屏新页面且桌面端使用同一流程', () => withDomGlobals(async () => {
   setLocale('zh-CN');
   const driver = createReducerHookDriver();
   const nestedBackCalls = [];
@@ -659,7 +662,7 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
   view.rerender();
 
   assert.ok(findByTestId(view.tree, 'settings-gateway-scope-bar'));
-  const viewModelsBtn = findByTestId(view.tree, 'provider-row-models-fn');
+  const viewModelsBtn = findByTestId(view.tree, 'provider-manage-fn');
   assert.equal(viewModelsBtn.props['aria-haspopup'], undefined, '移动端查看模型按钮不得声明 aria-haspopup=dialog');
 
   // 1. 添加提供商 -> 全屏页面
@@ -690,11 +693,16 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
   // 点击顶部返回键退回提供商列表
   findByTestId(view.tree, 'mobile-settings-back').props.onClick();
   view.rerender();
+  assert.ok(findByTestId(view.tree, 'provider-tab-custom'));
+  findByTestId(view.tree, 'mobile-settings-back').props.onClick();
+  view.rerender();
   assert.equal(findByTestId(view.tree, 'provider-add-dialog'), null);
   assert.ok(findByTestId(view.tree, 'settings-gateway-scope-bar'));
   assert.equal(nestedBackCalls[nestedBackCalls.length - 1], null);
 
   // 2. 编辑提供商 -> 全屏页面
+  findByTestId(view.tree, 'provider-manage-fn').props.onClick();
+  view.rerender();
   findByTestId(view.tree, 'provider-row-edit-fn').props.onClick();
   view.rerender();
   const editPage = findByTestId(view.tree, 'provider-add-dialog');
@@ -706,12 +714,14 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
     t('settings.editTitle'),
   );
   assert.ok(textContent(editPage).includes(t('settings.customEndpointMembersHint', { count: 2 })));
+  findByTestId(view.tree, 'provider-next-model').props.onClick();
+  view.rerender();
   findByTestId(view.tree, 'provider-save-btn').props.onClick();
   await flushMicrotasks();
   view.rerender();
   assert.equal(savedPayloads.length, 1);
-  assert.equal(findByTestId(view.tree, 'provider-add-dialog'), null, '保存编辑后应返回提供商列表');
-  assert.ok(findByTestId(view.tree, 'settings-gateway-scope-bar'));
+  assert.equal(findByTestId(view.tree, 'provider-add-dialog'), null, '保存编辑后应返回提供方详情');
+  assert.ok(findByTestId(view.tree, 'provider-row-models-fn'));
 
   // 3. 查看模型 -> 全屏页面 + 搜索过滤 + 系统返回退回列表
   findByTestId(view.tree, 'provider-row-models-fn').props.onClick();
@@ -742,6 +752,8 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
   modelsBack();
   view.rerender();
   assert.equal(findByTestId(view.tree, 'provider-models-page'), null);
+  nestedBackCalls.at(-1)();
+  view.rerender();
   assert.ok(findByTestId(view.tree, 'settings-gateway-scope-bar'));
   view.unmount();
 
@@ -799,7 +811,7 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
       actions: makeActions(),
     }),
   );
-  assert.ok(desktopProvidersHtml.includes('aria-haspopup="dialog"'));
+  assert.ok(desktopProvidersHtml.includes('data-testid="provider-manage-fn"'));
 
   const desktopCreateHtml = renderToStaticMarkup(
     React.createElement(CreateProjectDialog, {
@@ -812,3 +824,56 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
   );
   assert.ok(desktopCreateHtml.includes('role="dialog"'));
 }));
+
+test('MobileFloatingBackBar restores pointer-events: auto inside pointer-events: none floating header and uses mobile Button primitive', () => {
+  const cssPath = path.resolve(import.meta.dirname, '../src/styles/mobile-shell.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+
+  const headerRule = css.match(/\.m-float-topbar,\s*\.m-float-back-bar\s*\{([^}]+)\}/);
+  assert.ok(headerRule, 'expected .m-float-back-bar CSS rule');
+  assert.match(headerRule[1], /pointer-events:\s*none/, '.m-float-back-bar must keep pointer-events: none so scrolled content underneath remains clickable');
+
+  const backBtnRule = css.match(/(?:^|\n)\.m-float-back-btn\s*\{([^}]+)\}/);
+  assert.ok(backBtnRule, 'expected .m-float-back-btn CSS rule');
+  assert.match(backBtnRule[1], /pointer-events:\s*auto/);
+  assert.match(backBtnRule[1], /flex-shrink:\s*0/);
+
+  const backBtnDisabledRule = css.match(/(?:^|\n)\.m-float-back-btn:disabled\s*\{([^}]+)\}/);
+  assert.ok(backBtnDisabledRule, 'expected .m-float-back-btn:disabled CSS rule');
+  assert.match(backBtnDisabledRule[1], /pointer-events:\s*none/);
+
+  let backCalls = 0;
+  const driver = createReducerHookDriver();
+  let backDisabled = false;
+  const view = driver.mount(() =>
+    React.createElement(MobileFloatingBackBar, {
+      title: 'Test',
+      backAriaLabel: 'Back',
+      backTestId: 'test-float-back',
+      backDisabled,
+      onBack: () => {
+        backCalls += 1;
+      },
+    }),
+  );
+
+  const enabledBtn = findByTestId(view.tree, 'test-float-back');
+  assert.ok(enabledBtn);
+  assert.equal(enabledBtn.props['data-density'], 'mobile');
+  assert.equal(enabledBtn.props.disabled, false);
+  const enabledCls = String(enabledBtn.props.className ?? '');
+  assert.ok(enabledCls.includes('m-float-back-btn'), enabledCls);
+  assert.ok(enabledCls.includes('pointer-events-auto'), enabledCls);
+  assert.ok(enabledCls.includes('min-h-11'), enabledCls);
+  enabledBtn.props.onClick();
+  assert.equal(backCalls, 1);
+
+  backDisabled = true;
+  view.rerender();
+  const disabledBtn = findByTestId(view.tree, 'test-float-back');
+  assert.ok(disabledBtn);
+  assert.equal(disabledBtn.props.disabled, true);
+  disabledBtn.props.onClick();
+  assert.equal(backCalls, 1);
+  view.unmount();
+});

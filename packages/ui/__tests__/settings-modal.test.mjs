@@ -1,3 +1,4 @@
+import { ProviderRow } from '../dist/components-react/settings/ProvidersAdminPanel.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -91,7 +92,6 @@ const emptyBotManagement = () => ({
   highlightBotId: undefined,
   isBusy: false,
 });
-
 function snapshot(overrides = {}) {
   return {
     isOpen: true,
@@ -165,7 +165,6 @@ const noopActions = {
   onDisconnectGateway() {},
   onSwitchDefaultAndDisableProvider: async () => ({ ok: true }),
 };
-
 function render(overrides = {}) {
   const { actionsOverride, ...snapshotOverrides } = overrides;
   return renderToStaticMarkup(
@@ -199,19 +198,18 @@ test('图标必须是 lucide 描边 SVG，不得出现任何 emoji', () => {
   assert.equal(EMOJI.test(html), false, '设置页不得出现 emoji 图标（与全站图标语言冲突）');
 });
 
-test('外观页渲染真实皮肤真值表：五张皮肤卡，激活态互斥', () => {
+test('外观页只提供深浅两种主题，所有旧皮肤都能正确回显', () => {
   setLocale('zh-CN');
-  const html = render({ section: 'appearance', theme: 'ayu-light' });
-  for (const id of ['obsidian-gold', 'ayu-dark', 'jade-white', 'warm-paper', 'ayu-light']) {
-    assert.ok(html.includes(`data-theme-option="${id}"`), `缺少皮肤 ${id}`);
+  for (const [expected, ids] of [['obsidian-gold',['obsidian-gold','ayu-dark']],['jade-white',['jade-white','ayu-light','warm-paper','suet-jade']]]) {
+    for (const theme of ids) {
+      const html = render({ section: 'appearance', theme });
+      const options = [...html.matchAll(/aria-checked="(true|false)" data-theme-option="([^"]+)"/g)];
+      assert.deepEqual(options.map(m=>m[2]), ['obsidian-gold','jade-white']);
+      assert.deepEqual(options.filter(m=>m[1]==='true').map(m=>m[2]),[expected],theme);
+      assert.ok(html.includes('id="settings-ui-font"'));
+      assert.ok(html.includes('id="settings-mono-font"'));
+    }
   }
-  const active = html.match(/aria-checked="true" data-theme-option="([^"]+)"/);
-  assert.ok(active, '必须恰好有一个皮肤被标记为选中');
-  assert.equal(active[1], 'ayu-light');
-  assert.equal((html.match(/aria-checked="true" data-theme-option=/g) || []).length, 1, '皮肤选中态必须互斥');
-  assert.equal((html.match(/aria-checked="false" data-theme-option=/g) || []).length, 4, '其余四张皮肤卡必须明确未选中');
-  assert.ok(html.includes('id="settings-ui-font"'));
-  assert.ok(html.includes('id="settings-mono-font"'));
 });
 
 test('外观页的活动指示器：三张旗舰变体卡互斥选中，且每张卡内渲染真实运行态动效与完整文案', () => {
@@ -246,7 +244,7 @@ test('外观页的活动指示器：三张旗舰变体卡互斥选中，且每�
     const start = markup.indexOf(`data-activity-variant="${variant}"`);
     const card = markup.slice(start, markup.indexOf('</button>', start));
     assert.equal(card.includes('<svg'), false, `变体卡 ${variant} 沿用纯 HTML/CSS 约束，不得引入 SVG`);
-    const texts = [...card.matchAll(/<span class="truncate[^"]*">([^<]*)<\/span>/g)].map((m) => m[1].trim());
+    const texts = [...card.matchAll(/<span data-activity-text="(?:label|hint)"[^>]*>([^<]*)<\/span>/g)].map((m) => m[1].trim());
     assert.equal(texts.length, 2, `变体卡 ${variant} 必须精确渲染名称与说明两行文案`);
     assert.ok(texts[0].length > 0 && texts[1].length > 0, `变体卡 ${variant} 名称与说明不得为空串`);
     return texts;
@@ -308,7 +306,6 @@ function botDetail(overrides = {}) {
     ...overrides,
   };
 }
-
 function botManagement(overrides = {}) {
   return {
     ...emptyBotManagement(),
@@ -328,6 +325,8 @@ test('BOT 页默认渲染画廊总览，工作台承载基础身份字段，不�
     activeDetail: botDetail({ id: 'arch', displayName: '架构老王', description: '负责架构评审', isDefault: false }),
   });
   const galleryHtml = render({ section: 'agents', botManagement: bm });
+  assert.match(galleryHtml, /data-bot-card="arch"[^>]*aria-label="架构老王"/);
+  assert.ok(galleryHtml.includes('data-bot-model="arch"'));
   assert.ok(galleryHtml.includes('data-bot-view="gallery"'), '必须默认进入 BOT 画廊总览');
   assert.equal((galleryHtml.match(/data-bot-card=/g) || []).length, 2, 'N=2 时按实际数量平铺，不补空槽位也不截断');
   assert.equal(galleryHtml.includes(t('settings.agentOpen')), false, '旧的只读列表入口必须删除');
@@ -473,7 +472,7 @@ test('BOT 下方主体区：默认展开列表 + 扁平五菜单（零数字徽�
     assert.equal(basicPanel.includes(t('bot.memoryTitle')), false, 'basic 页签不得再渲染长期记忆只读卡');
     assert.equal(basicPanel.includes(t('bot.memoryLocked')), false, 'basic 页签不得再渲染长期记忆隔离徽标');
   }
-  assert.ok(dirtyHtml.includes('lg:grid-cols-2'), '能力开关列表在宽屏下必须走双列网格');
+  assert.ok(dirtyHtml.includes('flex flex-col divide-y divide-border-subtle') && !dirtyHtml.includes('lg:grid-cols-2'), '能力开关列表在宽屏下逐行显示');
   assert.ok(dirtyHtml.includes(t('bot.capFilterAll', { count: 2 })), '分页筛选胶囊必须展示全部计数');
   assert.ok(dirtyHtml.includes(t('bot.capabilityReadonly')), '非权威能力区必须展示只读摘要');
   assert.ok(dirtyHtml.includes(t('bot.soulLines', { count: 1 })), 'SOUL Studio 页脚必须展示实时行数');
@@ -1125,6 +1124,12 @@ const providerSnapshot = (overrides = {}) => ({
 });
 
 /** 造一行统一提供商视图：默认三个 Agent，可按状态覆盖。 */
+function renderProviderDetail(snapshot) {
+  return renderToStaticMarkup(React.createElement(ProviderRow, {
+    view: snapshot.providerViews.data[0], busy: false, pending: false, error: '', bots: snapshot.bots ?? [],
+    attachFlow: null, rowDensity: 'desktop',
+  }));
+}
 function providerView(overrides = {}) {
   const agents = overrides.agents ?? [
     { profile: 'default', displayName: 'default', state: 'active' },
@@ -1186,7 +1191,7 @@ function agentCell(html, profile) {
 
 test('生效范围是每个 Agent 一个格子：头像 + 名称 + 勾选框，不再用计数代替', () => {
   setLocale('zh-CN');
-  const html = render(providerSnapshot({
+  const html = renderProviderDetail(providerSnapshot({
     providerViews: {
       status: 'ready',
       data: [
@@ -1224,10 +1229,10 @@ test('生效范围是每个 Agent 一个格子：头像 + 名称 + 勾选框，�
   assert.equal(/data-profile-slot=/.test(html), false, '不得再出现首字母头像槽位');
 });
 
-test('Agent 成员网格：36px 头像、80px 宽轨道、常规名完整展示但 title 保留全名，不再绘默认绿环', () => {
+test('Agent 绑定列表：36px 头像、整行状态、常规名完整展示但 title 保留全名，不再绘默认绿环', () => {
   setLocale('zh-CN');
   const longName = 'auralis-infrastructure-ops';
-  const html = render(providerSnapshot({
+  const html = renderProviderDetail(providerSnapshot({
     providerViews: {
       status: 'ready',
       data: [providerView({
@@ -1241,34 +1246,28 @@ test('Agent 成员网格：36px 头像、80px 宽轨道、常规名完整展示�
       })],
     },
   }));
-  assert.ok(html.includes('w-20'), '成员轨道收紧至 80px（w-20），减小横向空隙');
-  assert.ok(html.includes('size-9'), '头像尺寸为 36px（size-9，与 BOT 列表一致）');
-  assert.equal(html.includes('min-h-15'), false, '不再保留 60px 高的正方形卡片');
-  assert.ok(html.includes('w-20'), '格宽收到 80px（w-20）');
-  assert.ok(html.includes('agent-grid'), '网格按 80px 固定轨道自动铺列，行数随数量增长');
-  const tailwindCss = fs.readFileSync(path.resolve(import.meta.dirname, '../src/tailwind-entry.css'), 'utf8');
-  assert.ok(
-    /@utility agent-grid\s*\{[\s\S]*--spacing:\s*4px;[\s\S]*80px/.test(tailwindCss),
-    'tailwind-entry.css 的 .agent-grid 必须锁定 --spacing: 4px 与 80px 轨道，避免受 13px 根字号缩放错位',
-  );
+  assert.ok(html.includes('data-testid="provider-access"'));
+  assert.ok(html.includes('min-h-16 w-full items-center'), '整行显示绑定状态和可选操作');
+  assert.ok(html.includes('size-9'), '头像使用 36px');
+  assert.ok(html.includes(t('flow.assigned')));
   const longNameCell = agentCell(html, 'default');
   assert.ok(
     /class="[^"]*\btext-caption\b[^"]*"[^>]*>auralis-infrast/.test(longNameCell),
     '名称字号必须走 text-caption 语义档，与其余说明文字同源',
   );
   assert.equal(longNameCell.includes('font-size'), false, '名称不得再用内联 fontSize 覆写字号档');
-  assert.ok(html.includes('auralis-infrast…'), '超长英文名按 16 个半角单位截断，与 112px 轨道匹配');
+  assert.ok(longNameCell.includes('>' + longName + '<'), '横排名称保留原文，由可用宽度决定是否省略');
   assert.ok(html.includes('>基础设施运维助手<'), '8 个汉字以内中文名完整显示，不再腰斩');
-  assert.ok(html.includes('基础设施运维保…'), '超出 16 单位的超长中文名按预算预留省略号');
+  assert.ok(html.includes('>基础设施运维保障团队助手<'), '中文名称仍可完整复制');
   assert.ok(html.includes('>flux-product<'), 'flux-product 完整显示，不得截断');
   assert.ok(html.includes('>xiaofawang<'), 'xiaofawang 完整显示，不得提前截断');
   assert.ok(html.includes(`title="${longName} · fn"`), '完整名称与 provider 保留在 title');
   assert.equal(html.includes('ring-success'), false, '列表页头像区只表达开启或关闭，不得再绘默认模型绿环');
 });
 
-test('Agent 成员网格：普通勾选与当前默认以名字下方微标区分，不遮挡头像且无冗余开启于标题', () => {
+test('Agent 成员网格：普通勾选与当前默认以名字旁微标区分，不遮挡头像且无冗余开启于标题', () => {
   setLocale('zh-CN');
-  const html = render(providerSnapshot({
+  const html = renderProviderDetail(providerSnapshot({
     providerViews: {
       status: 'ready',
       data: [providerView({
@@ -1282,7 +1281,7 @@ test('Agent 成员网格：普通勾选与当前默认以名字下方微标区�
   const active = agentCell(html, 'default');
   const ready = agentCell(html, 'aura');
   assert.ok(active.includes('data-bot-badge="default"'), '当前默认提供方应渲染克制的默认角标');
-  assert.equal((active.match(/data-bot-badge="default"/g) ?? []).length, 1, '默认微标只能出现在名字下方一次，不得重复输出到头像角标');
+  assert.equal((active.match(/data-bot-badge="default"/g) ?? []).length, 1, '默认微标只能出现在名字旁一次，不得重复输出到头像角标');
   assert.ok(active.includes('bg-primary text-primary-foreground'), '可编辑的当前默认成员仍保留主色对号角标');
   assert.ok(active.includes('lucide-check'), '可编辑默认成员必须保留勾选对号图标');
   const defaultBadgeTag = active.match(/<span[^>]*data-bot-badge="default"[^>]*>/);
@@ -1294,7 +1293,7 @@ test('Agent 成员网格：普通勾选与当前默认以名字下方微标区�
   const faceImgPos = active.indexOf('size-9');
   const defaultBadgePos = active.indexOf('data-bot-badge="default"');
   const namePos = active.indexOf('>default<');
-  assert.ok(faceImgPos > 0 && namePos > faceImgPos && defaultBadgePos > namePos, '默认微标应放在 BOT 名称下方，不得遮挡头像');
+  assert.ok(faceImgPos > 0 && namePos > faceImgPos && defaultBadgePos > namePos, '默认微标应放在 BOT 名称旁，不得遮挡头像');
   assert.ok(ready.includes('data-bot-badge="checked"'), '已开启的非默认成员应渲染对号角标');
   assert.ok(ready.includes('bg-primary text-primary-foreground'), '已开启勾选使用主色对号角标');
   assert.equal(active.includes('border-success bg-success'), false, '不得再用绿色实底对号区分当前模型');
@@ -1349,7 +1348,7 @@ test('Agent 成员网格点击分发：点默认成员走 onRequestSwitchDefault
     ['toggle', 'newbie', true],
   ]);
 
-  const noModelSubHtml = render(providerSnapshot({
+  const noModelSubHtml = renderProviderDetail(providerSnapshot({
     providerViews: {
       status: 'ready',
       data: [providerView({
@@ -1368,7 +1367,7 @@ test('Agent 成员网格点击分发：点默认成员走 onRequestSwitchDefault
     false,
     '无模型数量前导文案时不得渲染孤立分隔圆点 ·',
   );
-  const withModelsHtml = render(providerSnapshot({
+  const withModelsHtml = renderProviderDetail(providerSnapshot({
     providerViews: {
       status: 'ready',
       data: [providerView({
@@ -1706,7 +1705,7 @@ test('提供商页三态显式：空态与失败态不能长成同一张脸', ()
 
 test('某个 Agent 读取失败：格子锁定并带原始原因，不得折进"未配置"', () => {
   setLocale('zh-CN');
-  const html = render({
+  const failureSnapshot = {
     section: 'providers',
     providerViews: {
       status: 'ready',
@@ -1720,8 +1719,9 @@ test('某个 Agent 读取失败：格子锁定并带原始原因，不得折进"
       })],
     },
     providerFailures: [{ profile: 'aura', displayName: 'aura', message: 'HTTP 500: boom' }],
-  });
-  assert.ok(html.includes('HTTP 500: boom'), '失败原因必须透出');
+  };
+  const html = renderProviderDetail(failureSnapshot);
+  assert.ok(render(failureSnapshot).includes('HTTP 500: boom'), '失败原因必须透出');
   assert.ok(html.includes('data-agent-state="error"'), '读取失败必须是独立状态');
 
   const broken = agentCell(html, 'aura');
@@ -1741,13 +1741,13 @@ test('添加提供商是按钮 + 弹框：默认不渲染表单，点开才出�
 
 test('行内不再有笼统的「使用」：模型列表按需展开，动作全部可自解释', () => {
   setLocale('zh-CN');
-  const html = render(providerSnapshot({
+  const html = renderProviderDetail(providerSnapshot({
     providerViews: { status: 'ready', data: [providerView()] },
   }));
   assert.equal(html.includes('>设为当前模型<'), false, '不得再有不说作用于哪个 Agent 的「使用」');
   assert.equal(html.includes('>设为默认<'), false, '不得再有笼统的「设为默认」动作按钮');
   assert.ok(html.includes(t('settings.providerModelsExpand')), '模型列表要有明确入口');
-  assert.ok(html.includes('aria-haspopup="dialog"'), '入口必须打开弹框，不再在行内直接展开');
+  assert.ok(!html.includes('aria-haspopup="dialog"'), '模型入口进入下一级页面');
   assert.equal(html.includes('data-model-id='), false, '模型列表默认折叠，不能把所有模型铺在行里');
   assert.ok(html.includes(t('settings.providerEdit')), '编辑入口必须存在');
   assert.ok(html.includes(t('settings.providerDelete')), '删除入口必须存在');
@@ -2303,7 +2303,7 @@ test('providerDialogLogic：OAuth 轮询协调器在关闭、取消与迟滞返�
 
 test('没有模型的提供商：模型区说明为空，且不存在可点的空列表', () => {
   setLocale('zh-CN');
-  const html = render(providerSnapshot({
+  const html = renderProviderDetail(providerSnapshot({
     providerViews: {
       status: 'ready',
       data: [providerView({ models: [], availability: 'ready' })],
@@ -2323,12 +2323,12 @@ test('B 策略在界面上先挡一道：有 Agent 正在用，删除按钮必�
 
   const isDisabled = (tag) => /\sdisabled(=|>|\s)/.test(tag);
 
-  const busy = render(providerSnapshot({
+  const busy = renderProviderDetail(providerSnapshot({
     providerViews: { status: 'ready', data: [providerView()] },
   }));
   assert.ok(isDisabled(deleteTag(busy)), '有 active 的 Agent 时删除必须禁用，不能等壳层拒绝才告诉用户');
 
-  const idle = render(providerSnapshot({
+  const idle = renderProviderDetail(providerSnapshot({
     providerViews: {
       status: 'ready',
       data: [providerView({
@@ -2345,7 +2345,7 @@ test('B 策略在界面上先挡一道：有 Agent 正在用，删除按钮必�
 
 test('订阅默认对所有 Agent 生效：格子只读，不能逐 Agent 取消', () => {
   setLocale('zh-CN');
-  const html = render(providerSnapshot({
+  const html = renderProviderDetail(providerSnapshot({
     providerViews: {
       status: 'ready',
       data: [providerView({
@@ -2367,7 +2367,7 @@ test('订阅默认对所有 Agent 生效：格子只读，不能逐 Agent 取消
   const bossInput = boss.match(/<input[^>]*>/);
   assert.ok(bossInput && bossInput[0].includes('checked'), '订阅行当前默认成员 input 必须保留已启用无障碍态');
   assert.ok(bossInput && bossInput[0].includes('disabled'), '订阅行当前默认成员 input 必须保留只读禁用态');
-  assert.ok(boss.includes('data-bot-badge="default"'), '订阅行当前默认成员仍需在名字下方展示默认微标');
+  assert.ok(boss.includes('data-bot-badge="default"'), '订阅行当前默认成员仍需在名字旁展示默认微标');
   assert.equal(boss.includes('data-bot-badge="checked"'), false, '只读订阅默认头像不得渲染可点击勾选角标');
   assert.equal(boss.includes('bg-primary text-primary-foreground'), false, '只读订阅默认头像不得渲染主色对号圆圈');
 
@@ -2420,7 +2420,6 @@ const DIALOG_FAMILY = [
   'SkillDetailDialog.tsx',
   'SkillInstallDialog.tsx',
 ];
-
 function readSettingsSource(file) {
   return fs.readFileSync(path.join(SETTINGS_SRC_DIR, file), 'utf8');
 }
@@ -2606,6 +2605,7 @@ test('检索索引与锚点双向一致：索引项都能跳到，面板锚点�
     readSettingsSource('SettingsModal.tsx'),
     readSettingsSource('GeneralSettingsPanel.tsx'),
     readSettingsSource('PrivacyDiagnosticsPanel.tsx'),
+    readSettingsSource('AppearanceSettingsPanel.tsx'),
     readSettingsSource('GatewaySettingsPanel.tsx'),
     readSettingsSource('GatewayManageSubpage.tsx'),
     readSettingsSource('CloudSettingsPanel.tsx'),
@@ -2782,7 +2782,7 @@ test('提供商页简化：已去除顶部按 BOT 下拉框与搜索提供商输
 });
 
 test('扁平排版：设置页静态区块零底色（完整守卫见 settings-flat-layout.test.mjs）', () => {
-  const modal = readSettingsSource('SettingsModal.tsx');
+  const modal = readSettingsSource('SettingsModal.tsx') + readSettingsSource('AppearanceSettingsPanel.tsx');
   assert.ok(
     modal.includes("active ? 'bg-card-active text-foreground' : 'hover:bg-card-hover'"),
     '主题卡与活动卡：未选中零底色，仅悬停出 --card-hover、选中出 --card-active',
@@ -2876,7 +2876,7 @@ test('配置内容必须自适应填满可用宽度：禁止限宽居中留白',
 
   // 正向：内容容器仍是 flex-1 + 可滚动，收窄窗口时跟随父级收缩，agents 全高布局保留 flex-1 min-h-0。
   assert.ok(modal.includes("'flex-1 overflow-y-auto px-6 py-4 scrollbar-thin'"), '内容区必须保留 flex-1 自适应、滚动与超细滚动条');
-  assert.ok(modal.includes("'flex-1 min-h-0'"), 'BOT 工作台须占满弹窗剩余高度');
+  assert.ok(modal.includes("'flex-1 min-h-0 px-6'"), 'BOT 工作台须占满弹窗剩余高度');
 });
 
 test('二级弹窗高度收敛为语义档位：不得用任意值类或内联 maxHeight 规避审计', () => {
@@ -3796,5 +3796,18 @@ test('桌面端 Bot 认知星图页签、跨 Bot 阻断、starMapViewport 数学
   } finally {
     globalThis.document = origDocument;
     globalThis.window = origWindow;
+  }
+});
+
+test('settings title and content use the same responsive gutters on every page', () => {
+  const gutter = 'xl:px-8 2xl:px-10';
+  for (const section of ['general', 'appearance', 'gateway', 'cloud', 'projects', 'providers', 'agents', 'about']) {
+    const html = render({ section, providerViews: { status: 'ready', data: [] }, botManagement: botManagement() });
+    const header = html.match(/<header[^>]+>/)?.[0];
+    const content = html.split('</header>')[1]?.split('>')[0];
+    for (const tag of [header, content]) {
+      assert.ok(tag?.includes('px-6'), section);
+      assert.ok(tag.includes(gutter), section);
+    }
   }
 });

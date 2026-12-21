@@ -95,6 +95,8 @@ test('DropdownKeybindController - 模型下拉与全局热键领域纯行为测�
     };
     controller.pickReasoningLevel(fakeValidItem);
     assert.equal(sideEffects.switchedReasoning, 'high');
+    controller.pickReasoningLevel({ getAttribute: () => 'medium' });
+    assert.equal(sideEffects.switchedReasoning, 'medium');
   });
 
   await t.test('2. resetModelSearchOnOpen 清空搜索词并同步 inputDock 快照', () => {
@@ -262,6 +264,7 @@ test('DropdownKeybindController - 模型下拉与全局热键领域纯行为测�
         removeEventListener() {},
       };
       const root = {
+        getAttribute: (key) => key === 'data-track-style' ? 'solid' : null,
         querySelector: (sel) => (sel === '.reasoning-scrub__track' ? track : null),
         querySelectorAll: (sel) => (sel === '.reasoning-scrub__stop' ? stops : []),
       };

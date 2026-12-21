@@ -115,9 +115,12 @@ export function MobileFloatingBackBar({
 }: MobileFloatingBackBarProps): React.ReactElement {
   return (
     <header className="m-float-back-bar m-no-swipe">
-      <button
+      <Button
         type="button"
-        className="m-float-circle-btn m-float-back-btn"
+        variant="ghost"
+        size="icon"
+        density="mobile"
+        className="m-icon-btn m-float-back-btn pointer-events-auto shrink-0 rounded-full"
         data-testid={backTestId}
         aria-label={backAriaLabel}
         disabled={backDisabled}
@@ -126,7 +129,7 @@ export function MobileFloatingBackBar({
         }}
       >
         <ChevronLeft size={20} strokeWidth={2} />
-      </button>
+      </Button>
       {title ? <div className="m-float-back-bar__title">{title}</div> : <span className="m-float-back-bar__spacer" />}
       {rightAction ? <div className="m-float-back-bar__right">{rightAction}</div> : <span className="m-float-back-bar__spacer-end" />}
     </header>
@@ -134,6 +137,8 @@ export function MobileFloatingBackBar({
 }
 
 export interface MobileBotSaveBarProps {
+  choosingModel?: boolean;
+  persistent?: boolean;
   dirty: boolean;
   saving: boolean;
   onReset: () => void;
@@ -142,16 +147,18 @@ export interface MobileBotSaveBarProps {
 }
 
 export function MobileBotSaveBar({
+  choosingModel = false,
+  persistent = false,
   dirty,
   saving,
   onReset,
   onSave,
   testId,
 }: MobileBotSaveBarProps): React.ReactElement | null {
-  if (!dirty && !saving) return null;
+  if (!persistent && !dirty && !saving) return null;
   return (
     <div className="m-bot-save-bar" data-flux-island="" role="status" data-testid={testId}>
-      <span className="m-bot-save-bar__notice">{t('bot.draftNotice')}</span>
+      <span className="sr-only" aria-live="polite">{dirty && !choosingModel && t('bot.draftNotice')}</span>
       <div className="m-bot-save-bar__actions">
         <Button
           type="button"
@@ -159,10 +166,10 @@ export function MobileBotSaveBar({
           size="sm"
           density="mobile"
           data-testid="mobile-bot-save-reset"
-          disabled={saving}
+          disabled={(!choosingModel && !dirty) || saving}
           onClick={onReset}
         >
-          {t('bot.resetBtn')}
+          {t(choosingModel ? 'common.cancel' : 'bot.resetBtn')}
         </Button>
         <Button
           type="button"
@@ -173,7 +180,7 @@ export function MobileBotSaveBar({
           disabled={!dirty || saving}
           onClick={onSave}
         >
-          {saving ? t('bot.saving') : t('bot.saveBtn')}
+          {saving ? t('bot.saving') : t(choosingModel ? 'flow.select' : 'agent.saveChanges')}
         </Button>
       </div>
     </div>

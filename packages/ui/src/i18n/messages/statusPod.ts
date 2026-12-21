@@ -6,6 +6,10 @@
  *   2. 一行一词条，中英文严格对齐且占位符一一对应。
  */
 export const zhStatusPod = {
+  'statusPod.heading': '状态与用量',
+  'statusPod.usage': 'Token 用量',
+  'statusPod.currentSession': '当前会话',
+  'statusPod.cacheHit': '缓存命中',
   'statusPod.toggleBtn': '状态与监控面板',
   'statusPod.close': '关闭面板',
   'statusPod.backToStatus': '返回状态栏',
@@ -91,6 +95,10 @@ export const zhStatusPod = {
 };
 
 export const enStatusPod = {
+  'statusPod.heading': 'Status & usage',
+  'statusPod.usage': 'Token usage',
+  'statusPod.currentSession': 'Current session',
+  'statusPod.cacheHit': 'Cache hit',
   'statusPod.toggleBtn': 'Status & Monitor Panel',
   'statusPod.close': 'Close panel',
   'statusPod.backToStatus': 'Back to Status Bar',

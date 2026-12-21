@@ -128,6 +128,12 @@ jobs:
       - name: Gate 1b · Build workspace layers
         run: npm run build
 
+      - name: Install Chromium for Flux 2.0
+        run: npx playwright install --with-deps chromium
+
+      - name: Verify Flux 2.0 components in Chromium
+        run: npm run verify:flux-gallery
+
       - name: Gate 2 · Single-pass unit census + LCOV
         run: node scripts/gates/census-check.mjs unit --lcov-out=${{ runner.temp }}/unit.lcov
 

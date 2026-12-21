@@ -13,6 +13,7 @@ import { ModalShell } from '../patterns/ModalShell.js';
 import {
   HorizontalSourceRail,
   ModelOptionRow,
+  modelOptionState,
   ModelSearchBar,
   ProviderVendorIcon,
   type HorizontalSourceRailItem,
@@ -39,6 +40,7 @@ import type { SettingsActionResult } from './settingsModel.js';
 export function SwitchDefaultProviderDialog({
   open,
   presentation = 'dialog',
+  pageDensity = 'mobile',
   onClose,
   onBusyChange,
   botProfile,
@@ -51,6 +53,7 @@ export function SwitchDefaultProviderDialog({
 }: {
   open: boolean;
   presentation?: 'dialog' | 'page';
+  pageDensity?: 'desktop' | 'mobile';
   onClose: () => void;
   onBusyChange?: (busy: boolean) => void;
   botProfile: string;
@@ -66,7 +69,7 @@ export function SwitchDefaultProviderDialog({
   }) => Promise<SettingsActionResult & { confirmRequired?: boolean; step?: 'switch' | 'disable' }>;
 }): React.ReactElement | null {
   const isPage = presentation === 'page';
-  const controlDensity = isPage ? 'mobile' : 'desktop';
+  const controlDensity = isPage ? pageDensity : 'desktop';
   const groups = React.useMemo(
     () => (providerView ? collectReplacementModels(allViews, providerView.id, botProfile) : []),
     [allViews, providerView, botProfile],
@@ -256,7 +259,7 @@ export function SwitchDefaultProviderDialog({
       visibleGroups.map((group) => (
         <div
           key={group.providerKey}
-          className={isPage ? 'border-t border-border-subtle px-2 py-2 first:border-t-0' : 'mb-2 last:mb-0'}
+          className={isPage ? 'border-t border-border-subtle px-2 py-1 first:border-t-0' : 'mb-2 last:mb-0'}
         >
           <div className="flex items-center justify-between gap-2 px-2 py-1 text-caption font-medium text-muted-foreground">
             <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -291,7 +294,7 @@ export function SwitchDefaultProviderDialog({
                   className={cn(
                     'flex w-full items-center gap-2 rounded-card px-3 text-left transition-colors disabled:opacity-60',
                     isPage ? 'min-h-11' : 'min-h-10',
-                    active ? 'bg-card-active font-medium text-foreground' : 'hover:bg-card-hover',
+                    modelOptionState(active),
                   )}
                 >
                   <ModelOptionRow
@@ -322,7 +325,7 @@ export function SwitchDefaultProviderDialog({
                   onChange={setQuery}
                   placeholder={t('settings.providerModelSearchPlaceholder')}
                   disabled={pending || busy}
-                  density="mobile"
+                  density={pageDensity}
                 />
               </div>
             ) : null}
@@ -330,7 +333,7 @@ export function SwitchDefaultProviderDialog({
               <div className="px-3">
                 <FilterTabs
                   variant="underline"
-                  density="mobile"
+                  density={pageDensity}
                   value={effectiveProviderFilter ?? 'all'}
                   options={railItems.map((item) => ({
                     id: item.id,
@@ -404,7 +407,7 @@ export function SwitchDefaultProviderDialog({
         <div className="flex items-center gap-2 pt-1">
           <Button
             variant="ghost"
-            density="mobile"
+            density={pageDensity}
             type="button"
             data-testid="switch-default-cancel-btn"
             disabled={pending}
@@ -414,7 +417,7 @@ export function SwitchDefaultProviderDialog({
             {t('settings.cancel')}
           </Button>
           <Button
-            density="mobile"
+            density={pageDensity}
             type="button"
             data-testid="switch-default-confirm-btn"
             disabled={!selected || groups.length === 0 || pending || busy}

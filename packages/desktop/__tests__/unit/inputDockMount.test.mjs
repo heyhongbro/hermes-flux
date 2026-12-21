@@ -149,6 +149,17 @@ test('createInputDockMountController mounts once, dedupes identical fingerprints
     assert.equal(latestSnap.modelMenuOpen, true);
     assert.equal(latestSnap.hasDraft, true);
 
+    state.modelCatalog[0].capabilities = { reasoning: true, reasoning_efforts: ['medium'] };
+    ctrl.syncDesktopHost(true, { hasDraft: true });
+    assert.equal(updateCount, 3);
+    assert.equal(mountCount, 1);
+
+    ctrl.buildProps().onProviderFilterChange('anthropic');
+    assert.equal(ctrl.getFilterState().modelProviderFilter, 'anthropic');
+    ctrl.buildProps().onProviderFilterChange(null);
+    assert.equal(ctrl.getFilterState().modelProviderFilter, null);
+    assert.equal(updateCount, 5);
+
     // Disconnecting unmounts synchronously
     assert.equal(ctrl.syncDesktopHost(false), true);
     assert.equal(unmountCount, 1);

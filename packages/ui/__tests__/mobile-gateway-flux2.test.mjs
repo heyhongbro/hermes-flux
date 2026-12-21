@@ -1,0 +1,689 @@
+/**
+ * Flux Design System 2.0 — Mobile Gateway 3-Screen Spec Unit Tests
+ *
+ * Screen 01: 网关连接 (root MobileSettingsPage + GatewaySettingsPanel)
+ * Screen 02: 网关详情 (GatewayManageSubpage mobileSheet)
+ * Screen 03: 添加网关 (gateway-add-choice-page)
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MobileSettingsPage, setLocale } from '../dist/index.js';
+import { GatewaySettingsPanel } from '../dist/components-react/settings/GatewaySettingsPanel.js';
+import { GatewayManageSubpage } from '../dist/components-react/settings/GatewayManageSubpage.js';
+import { GatewayCloudAccountCard } from '../dist/components-react/settings/GatewayCloudAccountCard.js';
+import { Switch } from '../dist/components-react/primitives/Switch.js';
+import { createHookDriver, findAll, findByTestId } from './helpers/reactHookDriver.mjs';
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+function makeGateways() {
+  return [
+    {
+      id: 'gw_studio',
+      name: 'Studio Mac',
+      url: 'https://inst-1.relay.hermes.internal',
+      username: 'preview',
+      hasStoredPassword: true,
+      enabled: true,
+      status: 'connected',
+      routeKind: 'relay',
+      activeRouteKind: 'relay',
+      hasRelay: true,
+      relayInstanceId: 'inst-1',
+      latencyMs: 28,
+      version: '0.24.0',
+      protocolMode: 'JSON-RPC 2.0',
+      endpoints: [
+        { id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.10:9119', enabled: true },
+      ],
+      pluginUpdate: {
+        installed: true,
+        phase: 'up_to_date',
+        currentVersion: '0.3.2',
+        autoUpdateSupported: true,
+      },
+    },
+    {
+      id: 'gw_homelab',
+      name: 'Home Lab',
+      url: 'http://192.168.1.20:9119',
+      username: '',
+      hasStoredPassword: false,
+      enabled: true,
+      status: 'connected',
+      routeKind: 'lan',
+      activeRouteKind: 'lan',
+      latencyMs: 6,
+      version: '0.24.0',
+    },
+    {
+      id: 'gw_dev',
+      name: 'Dev Server',
+      url: 'https://dev.example.com',
+      enabled: false,
+      status: 'disabled',
+      routeKind: 'public',
+    },
+  ];
+}
+
+function makeSnapshot(overrides = {}) {
+  return {
+    isOpen: true,
+    section: 'gateway',
+    locale: 'zh',
+    theme: 'ayu-dark',
+    fontPrefs: { uiFont: 'system', codeFont: 'system', sizeScale: 'medium' },
+    activityVariant: 'surf-ribbon',
+    conversationWidth: 'wide',
+    platform: 'ios',
+    appVersion: '1.0.0',
+    providerViews: { status: 'ready', data: [] },
+    profiles: { status: 'ready', data: [] },
+    mcp: { status: 'ready', data: [] },
+    skills: { status: 'ready', data: [] },
+    bots: [],
+    botManagement: { view: 'list', drafts: {}, dirty: false },
+    scopedProfile: '',
+    providerFailures: [],
+    subscriptionCatalog: { status: 'ready', data: [] },
+    customEndpoints: { status: 'ready', data: [] },
+    endpointProfiles: {},
+    endpointFailures: [],
+    providerAdminBusy: false,
+    gateway: { status: 'connected', url: '', username: '', hasStoredPassword: false, latencyMs: 28 },
+    gateways: makeGateways(),
+    relayAccount: {
+      status: 'signed_in',
+      controlPlaneUrl: 'https://cloud.hermesflux.com',
+      email: 'qoder@example.com',
+      instances: [
+        {
+          instanceId: 'inst-1',
+          hostname: 'studio-mac',
+          displayName: 'Studio Mac',
+          gwPubKeyHex: 'aa',
+          activePopId: 'pop-1',
+          activePopRegion: 'us-west',
+          activePopHealthy: true,
+          online: true,
+          lastSeenMs: Date.now() - 2 * 60_000,
+          deviceCount: 2,
+          endpoints: [{ id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.10:9119', enabled: true }],
+        },
+      ],
+      devices: [
+        { deviceId: 'dev-1', label: 'iPhone', revokedAtMs: null, lastSeenMs: Date.now() - 2 * 60_000 },
+      ],
+      busy: false,
+    },
+    ...overrides,
+  };
+}
+
+const dummyBinding = {
+  draft: { url: '', username: '', password: '', profileName: 'default' },
+  onDraftChange: () => {},
+  testedDraft: null,
+  onTested: () => {},
+};
+
+test('Screen 01 (zh-CN & en-US): mobile gateway root renders 2-row Cloud card, top-right devices icon, link add CTA, grouped list, and footer caption', () => {
+  setLocale('zh-CN');
+  const headerActions = [];
+  const driver = createHookDriver({}, { shallowComponents: [Switch] });
+  const mounted = driver.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeSnapshot(),
+      actions: {
+        onAddGateway: async () => ({ ok: true }),
+        onToggleGatewayEnabled: async () => ({ ok: true }),
+        onRelayRefreshInstances: async () => {},
+        onRelayLogout: async () => {},
+      },
+      gateway: dummyBinding,
+      mobileShell: {
+        onNestedNavChange: () => {},
+        onHeaderActionChange: (node) => headerActions.push(node),
+      },
+    }),
+  );
+
+  try {
+    const html = renderToStaticMarkup(mounted.tree);
+    // Cloud 2-row card
+    assert.match(html, /data-testid="gateway-cloud-signedin-card"/);
+    assert.match(html, /Hermes Flux Cloud/);
+    assert.match(html, /qoder@example\.com/);
+    assert.match(html, /已同步/);
+    assert.match(html, /data-testid="cloud-refresh-btn"/);
+    assert.match(html, /data-testid="cloud-logout-btn"/);
+
+    // Top-right devices icon emitted via onHeaderActionChange (not duplicated inside card)
+    const lastHeaderAction = headerActions.at(-1);
+    assert.ok(lastHeaderAction, 'signed-in mobile root must emit header devices button');
+    assert.equal(lastHeaderAction.props['data-testid'], 'gateway-open-devices-btn');
+    assert.equal(lastHeaderAction.props.density, 'mobile');
+    assert.equal(html.includes('gateway-open-devices-btn'), false, 'devices button moves to top bar when header host is provided');
+
+    // Add gateway link button
+    const addBtnMatch = html.match(/<button[^>]*data-testid="gateway-add-btn"[^>]*>/);
+    assert.ok(addBtnMatch, 'must render gateway-add-btn');
+    assert.match(addBtnMatch[0], /data-variant="link"/);
+    assert.match(addBtnMatch[0], /data-density="mobile"/);
+
+    // Grouped gateway list + inline route/latency + footer caption
+    assert.match(html, /data-testid="gateway-list-count"[^>]*>3<\/span>/);
+    assert.match(html, /data-testid="gateway-active-route-gw_studio"[^>]*>云端中继<\/span>/);
+    assert.match(html, /28 ms/);
+    assert.match(html, /data-testid="gateway-active-route-gw_homelab"[^>]*>直连<\/span>/);
+    assert.match(html, /6 ms/);
+    assert.match(html, /已停用/);
+    assert.match(html, /点按网关查看连接详情。关闭开关后将停止自动连接。/);
+
+    // Full MobileSettingsPage renders top bar devices button cleanly
+    const pageHtml = renderToStaticMarkup(
+      React.createElement(MobileSettingsPage, {
+        open: true,
+        subpage: 'gateway',
+        appearancePref: 'dark',
+        snapshot: makeSnapshot(),
+        onClose: () => {},
+        onSelectSubpage: () => {},
+        onSetAppearancePreference: () => {},
+        settingsActions: {
+          onAddGateway: async () => ({ ok: true }),
+          onToggleGatewayEnabled: async () => ({ ok: true }),
+        },
+      }),
+    );
+    assert.match(pageHtml, /m-float-back-bar__title[^>]*>网关连接<\/div>/);
+
+    // English parity
+    setLocale('en-US');
+    const enHtml = renderToStaticMarkup(
+      React.createElement(GatewaySettingsPanel, {
+        snapshot: makeSnapshot({ locale: 'en' }),
+        actions: { onAddGateway: async () => ({ ok: true }) },
+        gateway: dummyBinding,
+        mobileShell: { onNestedNavChange: () => {}, onHeaderActionChange: () => {} },
+      }),
+    );
+    assert.match(enHtml, /Synced/);
+    assert.match(enHtml, /Cloud relay/);
+    assert.match(enHtml, /Direct/);
+    assert.match(enHtml, /Tap a gateway to view connection details/);
+  } finally {
+    mounted.unmount();
+    setLocale('zh-CN');
+  }
+});
+
+test('Screen 01: Mobile GatewayCloudAccountCard signed-in row opens logout impact dialog and formats relative sync times', () => {
+  setLocale('zh-CN');
+  const cardDriver = createHookDriver();
+  const mounted = cardDriver.mount(() =>
+    React.createElement(GatewayCloudAccountCard, {
+      relayAccount: {
+        status: 'signed_in',
+        controlPlaneUrl: 'https://cloud.hermesflux.com',
+        email: 'qoder@example.com',
+        instances: [],
+        devices: [{ deviceId: 'd1', label: 'Phone', revokedAtMs: null, lastSeenMs: Date.now() - 3 * 60 * 60_000 }],
+        busy: false,
+      },
+      syncedGatewayCount: 3,
+      onlineRelayCount: 1,
+      mobileSheet: true,
+      onOpenCloudLogin: () => {},
+      onRefresh: async () => {},
+      onOpenDevices: () => {},
+      onLogout: async () => {},
+    }),
+  );
+  try {
+    const html = renderToStaticMarkup(mounted.tree);
+    assert.match(html, /已同步/);
+    assert.match(html, /3 小时前/);
+    findByTestId(mounted.tree, 'cloud-logout-btn').props.onClick();
+    mounted.rerender();
+    assert.ok(findByTestId(mounted.tree, 'gateway-logout-confirm-dialog'));
+  } finally {
+    mounted.unmount();
+  }
+});
+
+test('Screen 02: mobile GatewayManageSubpage renders hero topology, Connection & Service groups, ghost-destructive remove, rename dialog, service sheet, and plugin sheet', async () => {
+  setLocale('zh-CN');
+  const gw = makeGateways()[0];
+  let renamed = null;
+  let reprobed = 0;
+  let disconnected = 0;
+  let navState = null;
+
+  const driver = createHookDriver({}, { shallowComponents: [Switch] });
+  const panelMounted = driver.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeSnapshot(),
+      actions: {
+        onUpdateGateway: async (_id, draft) => {
+          renamed = draft.name;
+          return { ok: true };
+        },
+        onReprobeGatewayRoutes: async () => { reprobed += 1; },
+        onDisconnectGatewayInstance: () => { disconnected += 1; },
+        onCheckGatewayPluginUpdate: async () => {},
+        onToggleGatewayEnabled: async () => ({ ok: true }),
+      },
+      gateway: dummyBinding,
+      mobileShell: {
+        onNestedNavChange: (nav) => { navState = nav; },
+        onHeaderActionChange: () => {},
+      },
+    }),
+  );
+
+  try {
+    findByTestId(panelMounted.tree, 'gateway-manage-btn-gw_studio').props.onClick();
+    panelMounted.rerender();
+
+    assert.equal(navState?.title, '网关详情');
+    assert.ok(navState?.rightAction, 'manage screen must provide top-right rename Pencil button');
+    assert.equal(navState.rightAction.props['data-testid'], 'gateway-mobile-rename-btn');
+
+    const html = renderToStaticMarkup(panelMounted.tree);
+    assert.match(html, /data-testid="gateway-manage-telemetry-gw_studio"/);
+    assert.match(html, /本机/);
+    assert.match(html, /网关/);
+    assert.match(html, /28/);
+    assert.match(html, /连接管理/);
+    assert.match(html, /启用网关/);
+    assert.match(html, /直连地址/);
+    assert.match(html, /访问凭据/);
+    assert.match(html, /preview/);
+    assert.match(html, /服务信息/);
+    assert.match(html, /网关服务/);
+    assert.match(html, /v0\.24\.0/);
+    assert.match(html, /中继插件/);
+    assert.match(html, /v0\.3\.2/);
+    assert.match(html, /data-settings-anchor="gateway-plugin-update"/);
+
+    // Ghost-destructive remove button
+    const removeBtn = html.match(/<button[^>]*data-testid="gateway-manage-remove-btn"[^>]*>/);
+    assert.ok(removeBtn, 'must render remove button');
+    assert.match(removeBtn[0], /data-variant="ghost-destructive"/);
+    assert.match(html, /移除此网关/);
+
+    // Desktop 4-col telemetry headings must NOT be in mobile hero
+    assert.equal(html.includes('当前通道'), false);
+
+    // Open rename dialog via top-right Pencil action
+    navState.rightAction.props.onClick();
+    panelMounted.rerender();
+    assert.ok(findByTestId(panelMounted.tree, 'gateway-mobile-rename-dialog'));
+    findByTestId(panelMounted.tree, 'gateway-manage-name-input').props.onChange({ target: { value: 'Studio Renamed' } });
+    panelMounted.rerender();
+    await findByTestId(panelMounted.tree, 'gateway-manage-name-save-btn').props.onClick();
+    await flush();
+    assert.equal(renamed, 'Studio Renamed');
+
+    // Open service sheet -> reprobe & disconnect
+    findByTestId(panelMounted.tree, 'gateway-mobile-service-row').props.onClick();
+    panelMounted.rerender();
+    assert.ok(findByTestId(panelMounted.tree, 'gateway-mobile-service-sheet'));
+    findByTestId(panelMounted.tree, 'gateway-manage-reprobe-btn').props.onClick();
+    await flush();
+    findByTestId(panelMounted.tree, 'gateway-manage-disconnect-btn').props.onClick();
+    assert.equal(reprobed, 1);
+    assert.equal(disconnected, 1);
+
+    // Close service sheet via footer close button
+    findByTestId(panelMounted.tree, 'gateway-mobile-service-close-btn').props.onClick();
+    panelMounted.rerender();
+    assert.equal(findByTestId(panelMounted.tree, 'gateway-mobile-service-sheet'), null);
+
+    // Open plugin sheet
+    findByTestId(panelMounted.tree, 'gateway-mobile-plugin-row').props.onClick();
+    panelMounted.rerender();
+    assert.ok(findByTestId(panelMounted.tree, 'gateway-mobile-plugin-sheet'));
+    assert.ok(findByTestId(panelMounted.tree, 'gateway-plugin-check-btn'));
+
+    // Standalone GatewayManageSubpage (no header host) still exposes rename trigger inline
+    const standalone = renderToStaticMarkup(
+      React.createElement(GatewayManageSubpage, {
+        gateway: gw,
+        cloudSignedIn: true,
+        canRemove: true,
+        hideBackHeader: true,
+        mobileSheet: true,
+        onBack: () => {},
+        onBindRelay: () => {},
+        onOpenCredentials: () => {},
+        onOpenRemoveConfirm: () => {},
+        actions: {},
+      }),
+    );
+    assert.match(standalone, /data-testid="gateway-mobile-rename-btn"/);
+
+    // Post-update phase ('updated') keeps mobile inline status badge mounted for confirmation
+    const updatedStandalone = renderToStaticMarkup(
+      React.createElement(GatewayManageSubpage, {
+        gateway: {
+          ...gw,
+          pluginUpdate: {
+            installed: true,
+            phase: 'updated',
+            currentVersion: '0.1.10',
+            updateAvailable: false,
+            autoUpdateSupported: true,
+          },
+        },
+        cloudSignedIn: true,
+        canRemove: true,
+        hideBackHeader: true,
+        mobileSheet: true,
+        onBack: () => {},
+        onBindRelay: () => {},
+        onOpenCredentials: () => {},
+        onOpenRemoveConfirm: () => {},
+        actions: {},
+      }),
+    );
+    assert.match(updatedStandalone, /data-testid="gateway-plugin-status-badge"/);
+    assert.match(updatedStandalone, /data-testid="gateway-plugin-check-btn"/);
+  } finally {
+    panelMounted.unmount();
+  }
+});
+
+test('Screen 03: mobile Add Gateway choice page works both signed in and signed out with Flux 2.0 copy', () => {
+  setLocale('zh-CN');
+  const driver = createHookDriver({}, { shallowComponents: [Switch] });
+  const signedOutMounted = driver.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeSnapshot({
+        relayAccount: { status: 'signed_out', controlPlaneUrl: 'https://cloud.hermesflux.com', instances: [], busy: false },
+      }),
+      actions: { onAddGateway: async () => ({ ok: true }) },
+      gateway: dummyBinding,
+      mobileShell: { onNestedNavChange: () => {}, onHeaderActionChange: () => {} },
+    }),
+  );
+
+  try {
+    findByTestId(signedOutMounted.tree, 'gateway-add-btn').props.onClick();
+    signedOutMounted.rerender();
+    const html = renderToStaticMarkup(signedOutMounted.tree);
+    assert.match(html, /data-testid="gateway-add-choice-page"/);
+    assert.match(html, /选择连接方式/);
+    assert.match(html, /将已有的 Hermes agent 接入这台设备。/);
+    assert.match(html, /通过 Flux Cloud 绑定/);
+    assert.match(html, /无需公网地址。通过边缘节点加速，连接全程端到端加密。/);
+    assert.match(html, /直连网关/);
+    assert.match(html, /已知网关地址时使用。支持局域网、Tailscale 和公网地址。/);
+    assert.match(html, /同一个网关可以同时配置云端中继和直连地址。/);
+
+    // Signed out -> tapping Cloud option navigates to cloud-auth subpage
+    findByTestId(signedOutMounted.tree, 'gateway-choice-relay-btn').props.onClick();
+    signedOutMounted.rerender();
+    assert.ok(findByTestId(signedOutMounted.tree, 'gateway-cloud-auth-subpage'));
+  } finally {
+    signedOutMounted.unmount();
+  }
+
+  // English copy check
+  setLocale('en-US');
+  const enDriver = createHookDriver({}, { shallowComponents: [Switch] });
+  const enMounted = enDriver.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeSnapshot({ locale: 'en' }),
+      actions: { onAddGateway: async () => ({ ok: true }) },
+      gateway: dummyBinding,
+      mobileShell: { onNestedNavChange: () => {}, onHeaderActionChange: () => {} },
+    }),
+  );
+  try {
+    findByTestId(enMounted.tree, 'gateway-add-btn').props.onClick();
+    enMounted.rerender();
+    const enHtml = renderToStaticMarkup(enMounted.tree);
+    assert.match(enHtml, /Connect an existing Hermes agent to this device\./);
+    assert.match(enHtml, /A single gateway can configure both Cloud Relay and direct addresses\./);
+  } finally {
+    enMounted.unmount();
+    setLocale('zh-CN');
+  }
+});
+
+test('Screen 04A & 04B: mobile Cloud bind renders as full-screen push page (no modal) with single-method switch, prompt disclosure, CLI steps, standalone collapse, and discovered state', async () => {
+  setLocale('zh-CN');
+  let navState = null;
+  let generatedCount = 0;
+  let copiedTexts = [];
+  let snap = makeSnapshot({
+    relayAccount: {
+      ...makeSnapshot().relayAccount,
+      bindingCode: { preAuthKey: 'hf_pre_abcdef1234569a2f', expiresAtMs: Date.now() + 14 * 60_000, ttlSec: 900 },
+    },
+  });
+
+  const driver = createHookDriver({}, { shallowComponents: [Switch] });
+  const mounted = driver.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: snap,
+      actions: {
+        onAddGateway: async () => ({ ok: true }),
+        onCopy: async (text) => { copiedTexts.push(text); return true; },
+        onNotify: () => {},
+        onRelayCreateBindingCode: async () => {
+          generatedCount += 1;
+          return { ok: true, preAuthKey: 'hf_pre_next9999', expiresAtMs: Date.now() + 900_000, ttlSec: 900 };
+        },
+        onRelayRefreshInstances: async () => {},
+      },
+      gateway: dummyBinding,
+      mobileShell: {
+        onNestedNavChange: (nav) => { navState = nav; },
+        onHeaderActionChange: () => {},
+      },
+    }),
+  );
+
+  try {
+    findByTestId(mounted.tree, 'gateway-add-btn').props.onClick();
+    mounted.rerender();
+    findByTestId(mounted.tree, 'gateway-choice-relay-btn').props.onClick();
+    mounted.rerender();
+
+    assert.ok(findByTestId(mounted.tree, 'gateway-relay-subpage'), 'must render full-screen relay subpage');
+    assert.equal(findByTestId(mounted.tree, 'gateway-binding-guide'), null, 'must NOT wrap mobile Cloud bind in ModalShell dialog');
+    assert.equal(navState?.title, '通过 Flux Cloud 绑定');
+    assert.equal(navState?.rightAction?.props?.['data-testid'], 'gateway-mobile-regenerate-code-btn');
+
+    // Waiting state + default Agent tab only
+    const html04a = renderToStaticMarkup(mounted.tree);
+    assert.match(html04a, /等待网关上线/);
+    assert.match(html04a, /data-testid="cloud-binding-code-value"/);
+    assert.match(html04a, /data-testid="cloud-bind-tab-agent"/);
+    assert.equal(html04a.includes('data-testid="cloud-bind-tab-manual"'), false, 'Agent tab must hide CLI commands');
+    assert.match(html04a, /复制 Agent 绑定指令/);
+
+    // Copy code & expand prompt disclosure
+    findByTestId(mounted.tree, 'cloud-copy-code-btn').props.onClick();
+    await flush();
+    assert.equal(copiedTexts.at(-1), 'hf_pre_abcdef1234569a2f');
+    findByTestId(mounted.tree, 'cloud-toggle-prompt-preview-btn').props.onClick();
+    mounted.rerender();
+    assert.match(renderToStaticMarkup(mounted.tree), /收起指令/);
+    findByTestId(mounted.tree, 'cloud-copy-agent-prompt-btn').props.onClick();
+    await flush();
+    assert.ok(copiedTexts.at(-1).includes('hf_pre_abcdef1234569a2f'));
+
+    // Switch to CLI tab (04B)
+    findAll(mounted.tree, (n) => n.props?.['data-segmented-value'] === 'manual')[0].props.onClick();
+    mounted.rerender();
+    const html04b = renderToStaticMarkup(mounted.tree);
+    assert.equal(html04b.includes('data-testid="cloud-bind-tab-agent"'), false);
+    assert.match(html04b, /data-testid="cloud-bind-tab-manual"/);
+    assert.match(html04b, /安装中继插件/);
+    assert.match(html04b, /写入绑定码并启动/);
+    assert.equal(html04b.includes('data-testid="cloud-copy-serve-btn"'), false, 'standalone commands collapsed by default');
+
+    // Toggle Windows platform
+    findAll(mounted.tree, (n) => n.props?.['data-segmented-value'] === 'win')[0].props.onClick();
+    mounted.rerender();
+    assert.ok(findByTestId(mounted.tree, 'cloud-copy-win-btn'));
+    assert.ok(findByTestId(mounted.tree, 'cloud-copy-win-up-btn'));
+
+    // Expand standalone commands
+    findByTestId(mounted.tree, 'cloud-toggle-standalone-btn').props.onClick();
+    mounted.rerender();
+    assert.ok(findByTestId(mounted.tree, 'cloud-copy-serve-btn'));
+    assert.ok(findByTestId(mounted.tree, 'cloud-copy-browser-btn'));
+
+    // Top-right regenerate button invokes binding code generation
+    navState.rightAction.props.onClick();
+    await flush();
+    assert.equal(generatedCount, 1);
+
+    // Discovered gateway banner
+    snap = makeSnapshot({
+      relayAccount: {
+        ...snap.relayAccount,
+        instances: [
+          ...snap.relayAccount.instances,
+          {
+            instanceId: 'inst-new',
+            hostname: 'mini-node',
+            displayName: 'Mini Node',
+            gwPubKeyHex: 'bb',
+            activePopId: 'pop-2',
+            activePopRegion: 'sg-1',
+            activePopHealthy: true,
+            online: true,
+            deviceCount: 1,
+          },
+        ],
+      },
+    });
+    mounted.rerender();
+    const foundHtml = renderToStaticMarkup(mounted.tree);
+    assert.match(foundHtml, /data-testid="onboard-discovered-banner"/);
+    assert.match(foundHtml, /Mini Node/);
+    assert.ok(findByTestId(mounted.tree, 'onboard-discovered-login-btn'));
+
+    // English copy check
+    setLocale('en-US');
+    mounted.rerender();
+    assert.match(renderToStaticMarkup(mounted.tree), /Detected Mini Node/);
+    assert.match(renderToStaticMarkup(mounted.tree), /Single-use code valid for 15 minutes/);
+  } finally {
+    mounted.unmount();
+    setLocale('zh-CN');
+  }
+});
+
+test('Screens 05, 06, 07: mobile direct addresses list, add, and edit render as full-screen push pages with zero modals', async () => {
+  setLocale('zh-CN');
+  let navState = null;
+  let updatedDraft = null;
+  const gw = {
+    ...makeGateways()[0],
+    endpoints: [
+      { id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.10:9119', label: '办公室', enabled: true },
+      { id: 'ep_ts', kind: 'tailscale', url: 'https://studio.tailnet.ts.net', enabled: true },
+    ],
+  };
+
+  const driver = createHookDriver({}, { shallowComponents: [Switch] });
+  const mounted = driver.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeSnapshot({ gateways: [gw] }),
+      actions: {
+        onUpdateGateway: async (_id, draft) => {
+          updatedDraft = draft;
+          return { ok: true };
+        },
+        onTestGatewayInstance: async () => ({ ok: true, latency: 8 }),
+      },
+      gateway: dummyBinding,
+      mobileShell: {
+        onNestedNavChange: (nav) => { navState = nav; },
+        onHeaderActionChange: () => {},
+      },
+    }),
+  );
+
+  try {
+    findByTestId(mounted.tree, 'gateway-manage-btn-gw_studio').props.onClick();
+    mounted.rerender();
+    findByTestId(mounted.tree, 'gateway-open-addresses').props.onClick();
+    mounted.rerender();
+
+    // Screen 05: Direct addresses list
+    assert.equal(navState?.title, '直连地址');
+    assert.equal(navState?.rightAction?.props?.['data-testid'], 'gateway-manage-add-address-btn');
+    const html05 = renderToStaticMarkup(mounted.tree);
+    assert.match(html05, /接入策略/);
+    assert.match(html05, /已配置地址/);
+    assert.match(html05, /data-testid="gateway-manage-edit-addr-ep_lan"/);
+    assert.match(html05, /data-testid="gateway-manage-edit-addr-ep_ts"/);
+    assert.equal(html05.includes('data-testid="gateway-manage-del-addr-ep_lan"'), false, 'list rows must not crowd inline delete buttons');
+    assert.equal(html05.includes('data-testid="gateway-manage-pin-addr-ep_lan"'), false, 'list rows must not crowd inline pin buttons');
+
+    // Screen 06: Tap top-right '+' -> full-screen add address page (no modal)
+    navState.rightAction.props.onClick();
+    mounted.rerender();
+    assert.equal(navState?.title, '添加直连地址');
+    assert.ok(findByTestId(mounted.tree, 'gateway-address-subpage'));
+    assert.equal(findByTestId(mounted.tree, 'gateway-add-address-dialog'), null, 'must NOT render ModalShell dialog on mobile');
+    const html06 = renderToStaticMarkup(mounted.tree);
+    assert.match(html06, /线路类型/);
+    assert.match(html06, /连接信息/);
+    assert.match(html06, /保存并验证地址/);
+
+    // Quick scheme pill fills scheme
+    findByTestId(mounted.tree, 'gateway-addr-scheme-https').props.onClick();
+    mounted.rerender();
+    assert.equal(findByTestId(mounted.tree, 'gateway-add-addr-url-input').props.value, 'https://');
+
+    // Pop back to 05
+    navState.onBack();
+    mounted.rerender();
+    assert.equal(findByTestId(mounted.tree, 'gateway-address-subpage'), null);
+
+    // Screen 07: Tap ep_ts row -> full-screen edit address page with pin switch + remove ghost-destructive button
+    findByTestId(mounted.tree, 'gateway-manage-edit-addr-ep_ts').props.onClick();
+    mounted.rerender();
+    assert.equal(navState?.title, '编辑直连地址');
+    assert.ok(findByTestId(mounted.tree, 'gateway-address-subpage'));
+    const html07 = renderToStaticMarkup(mounted.tree);
+    assert.match(html07, /设为首选线路/);
+    assert.match(html07, /移除此地址/);
+    const delBtnMatch = html07.match(/<button[^>]*data-testid="gateway-manage-del-addr-ep_ts"[^>]*>/);
+    assert.ok(delBtnMatch);
+    assert.match(delBtnMatch[0], /data-variant="ghost-destructive"/);
+
+    // Toggle pin switch and save
+    findByTestId(mounted.tree, 'gateway-manage-pin-addr-ep_ts').props.onCheckedChange(true);
+    mounted.rerender();
+    await findByTestId(mounted.tree, 'gateway-address-subpage').props.onSubmit({ preventDefault: () => {} });
+    await flush();
+    mounted.rerender();
+    assert.equal(updatedDraft?.routePolicy, 'pinned:ep_ts');
+
+    // Re-open edit and remove address -> pops back to 05 with undo banner
+    findByTestId(mounted.tree, 'gateway-manage-edit-addr-ep_ts').props.onClick();
+    mounted.rerender();
+    await findByTestId(mounted.tree, 'gateway-manage-del-addr-ep_ts').props.onClick();
+    await flush();
+    mounted.rerender();
+    assert.equal(findByTestId(mounted.tree, 'gateway-address-subpage'), null);
+    assert.ok(findByTestId(mounted.tree, 'gateway-manage-undo-banner'));
+  } finally {
+    mounted.unmount();
+    setLocale('zh-CN');
+  }
+});

@@ -46,13 +46,13 @@ export function BlueprintCard({
     <div
       data-testid={isMobile ? `mobile-bp-card-${blueprint.slug}` : `blueprint-card-${blueprint.slug}`}
       className={cn(
-        'box-border flex flex-col justify-between gap-2 border-b border-border-subtle transition-colors hover:bg-card-hover',
+        'box-border flex flex-col justify-between gap-3 rounded-panel transition-colors hover:bg-card-hover',
         isMobile ? 'px-4 py-3' : 'px-3 py-3',
       )}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-card border border-border-subtle bg-panel text-secondary-foreground">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-panel bg-card-active text-info">
             <Icon size={14} aria-hidden="true" />
           </span>
           <div className="flex min-w-0 flex-col">

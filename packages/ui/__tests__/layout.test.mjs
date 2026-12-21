@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { renderInspectionPod } from '../dist/components/InspectionPod/InspectionPod.js';
 import { renderStatusBar } from '../dist/components/StatusBar/StatusBar.js';
+import { readFileSync } from 'node:fs';
 import { renderMessages } from './helpers/renderMessages.mjs';
 
 test('UI Components Layout & Engineering Guardrails', async (t) => {
@@ -135,12 +136,14 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
       const zhConnecting = renderStatusBar({ connectionStatus: 'connecting', latencyMs: 0 });
       const zhDisconnected = renderStatusBar({ connectionStatus: 'disconnected', latencyMs: 0 });
 
-      assert.ok(zhConnected.includes('var(--success)'), 'Connected dot must use var(--success)');
-      assert.ok(zhConnecting.includes('var(--warning)'), 'Connecting dot must use var(--warning)');
-      assert.ok(zhDisconnected.includes('var(--destructive)'), 'Disconnected dot must use var(--destructive)');
-
-      for (const html of [zhConnected, zhConnecting, zhDisconnected]) {
-        assert.ok(html.includes('color-mix(in srgb, var(--'), 'Dot glow must use valid color-mix CSS');
+      const css = readFileSync(new URL('../../desktop/src/renderer/styles.css', import.meta.url), 'utf8');
+      assert.match(css, /--geo-statusbar:\s*0px/);
+      assert.match(css, /\.status-dot\[data-status="connected"\]\s*\{\s*background: var\(--success\)/);
+      assert.match(css, /\.status-dot\[data-status="connecting"\]\s*\{\s*background: var\(--warning\)/);
+      assert.match(css, /\.status-dot\s*\{[^}]*background: var\(--destructive\)/);
+      for (const [state, html] of Object.entries({connected: zhConnected, connecting: zhConnecting, disconnected: zhDisconnected})) {
+        assert.match(html, /height: 22px/);
+        assert.ok(html.includes('data-status="' + state + '"'));
         assert.ok(!/var\(--[^)]+\)aa/i.test(html), 'Must not append hex alpha to CSS var()');
         assert.ok(!/\binfinite\b/i.test(html), 'StatusBar must not declare infinite CSS animation');
       }
@@ -154,7 +157,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
     }
   });
 
-  await t.test('MiddlePod Onboarding must provide Username & Password fields for Dashboard', async () => {
+  await t.test('React owns the only Dashboard login form', async () => {
     const { renderMiddlePod } = await import('../dist/components/MiddlePod/MiddlePod.js');
     const html = renderMiddlePod({
       gatewayConnected: false,
@@ -165,9 +168,29 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
       messages: [],
     });
 
-    assert.ok(html.includes('id="onboarding-username"'), 'Onboarding must have username input');
-    assert.ok(html.includes('id="onboarding-password"'), 'Onboarding must have password input');
-    assert.ok(html.includes('id="btn-test-connection"'), 'Onboarding must have test button');
+    assert.match(html, /react-onboarding-host/);
+    assert.doesNotMatch(html, /<input\b/);
+    const { createElement } = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { GatewayOnboardingDirectForm } = await import('../dist/components-react/onboarding/GatewayOnboardingDirectForm.js');
+    const { t, getLocale, setLocale } = await import('../dist/i18n/index.js');
+    const prev = getLocale();
+    try {
+      for (const locale of ['zh-CN', 'en-US']) {
+        setLocale(locale);
+        const snapshot = { gateway: { url: 'ws://localhost:9119', password: 'never-prefill' } };
+        const form = renderToStaticMarkup(createElement(GatewayOnboardingDirectForm, { snapshot, actions: {} }));
+        for (const id of ['direct-user', 'direct-pass', 'connect-btn', 'ws-warning', 'convert-ws-btn']) {
+          assert.ok(form.includes('data-testid="onboard-' + id + '"'), id);
+        }
+        assert.doesNotMatch(form, /never-prefill/);
+        assert.match(form, /type="password"/);
+        for (const key of ['settings.onboardDirectUserLabel','settings.onboardDirectPassLabel','settings.onboardDirectConnectBtn']) {
+          assert.ok(form.includes(t(key)), key);
+        }
+        if (locale === 'en-US') assert.doesNotMatch(form, /\p{Script=Han}/u);
+      }
+    } finally { setLocale(prev); }
   });
 
   await t.test('MiddlePod must localize onboarding/connecting/welcome states with token purity and no infinite animation', async () => {
@@ -178,16 +201,12 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
     try {
       setLocale('zh-CN');
       const zhOnboarding = renderMiddlePod({ gatewayConnected: false, messages: [] });
-      assert.ok(zhOnboarding.includes('连接至 Hermes Gateway'));
-      assert.ok(zhOnboarding.includes('color: var(--primary-foreground);'), 'Primary button must use var(--primary-foreground)');
+      assert.match(zhOnboarding, /react-onboarding-host/);
       assert.ok(!zhOnboarding.includes('#090A0F'), 'Onboarding must not hardcode #090A0F');
 
       setLocale('en-US');
       const enOnboarding = renderMiddlePod({ gatewayConnected: false, gatewayConnecting: false, messages: [] });
-      assert.ok(enOnboarding.includes('Connect to Hermes Gateway'));
-      assert.ok(enOnboarding.includes('Gateway URL'));
-      assert.ok(enOnboarding.includes('Test connection'));
-      assert.ok(enOnboarding.includes('Save and connect'));
+      assert.match(enOnboarding, /react-onboarding-host/);
       assert.ok(!/[\u4e00-\u9fa5]/.test(stripHtmlComments(enOnboarding)), 'en-US onboarding must not leak hardcoded Chinese');
 
       const enConnecting = renderMiddlePod({ gatewayConnected: false, gatewayConnecting: true, messages: [] });
@@ -510,7 +529,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
     assert.ok(highlighted.includes('font-style: italic'), 'Comments must have italic styling');
   });
 
-  await t.test('Ayu Light CSS styles must strictly enforce neutral dock border and sunken surface layers', async () => {
+  await t.test('Flux light CSS styles must strictly enforce neutral dock border and sunken surface layers', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
     const { fileURLToPath } = await import('node:url');
@@ -520,21 +539,9 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
     assert.ok(fs.existsSync(stylesPath), 'styles.css must physically exist');
     const cssContent = fs.readFileSync(stylesPath, 'utf8');
 
-    // 1. Invariant: Conversation stream in ayu-light must use var(--bg-window) rather than pure white
-    assert.ok(
-      cssContent.includes('[data-theme="ayu-light"] #conversation-stream'),
-      'Must define ayu-light conversation-stream selector'
-    );
-    assert.ok(
-      cssContent.includes('background: var(--bg-window) !important'),
-      'Conversation stream must use var(--bg-window) instead of hardcoded white'
-    );
-
-    // 2. Invariant: Left rail in ayu-light must use var(--bg-rail)
-    assert.ok(
-      cssContent.includes('[data-theme="ayu-light"] #flux-left-rail'),
-      'Must define ayu-left-rail selector'
-    );
+    assert.match(cssContent, /\[data-theme="jade-white"\] #conversation-stream[^{]*\{\s*background: var\(--stage-canvas\)/);
+    assert.match(cssContent, /background: var\(--sidebar\)/);
+    assert.doesNotMatch(cssContent, /data-theme="(?:ayu-light|warm-paper|suet-jade|ayu-dark)"/);
 
     // 3. Invariant: 输入舱外壳在任何皮肤下都只用语义发丝线 + 内陷输入面，禁止强调色
     const convCss = fs.readFileSync(
@@ -583,9 +590,9 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
     assert.equal(getToggleTheme('jade-white'), 'obsidian-gold');
     assert.equal(getToggleTheme('suet-jade'), 'obsidian-gold');
 
-    // Dark themes must transition to ayu-light
-    assert.equal(getToggleTheme('obsidian-gold'), 'ayu-light');
-    assert.equal(getToggleTheme('ayu-dark'), 'ayu-light');
+    // Dark themes must transition to jade-white
+    assert.equal(getToggleTheme('obsidian-gold'), 'jade-white');
+    assert.equal(getToggleTheme('ayu-dark'), 'jade-white');
   });
 
   await t.test('Gate 4e: 长会话基准可执行性冒烟（预算判定见 test:perf）', async () => {

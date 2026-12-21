@@ -176,6 +176,7 @@ export interface LiveStreamCoordinator {
     userText: string,
     userRowId?: number | null,
     gatewayId?: string,
+    turnStartedAtMs?: number,
   ): boolean;
   syncFocusedStreamingProjection(preferredSessionId?: string, gatewayId?: string): void;
   attachLiveTurnFromResume(input: {
@@ -347,12 +348,14 @@ export function createLiveStreamCoordinator(deps: LiveStreamCoordinatorDeps): Li
     userText: string,
     userRowId?: number | null,
     gatewayId?: string,
+    turnStartedAtMs?: number,
   ): boolean {
     const list = [...readSessionMessages(storedSessionId, gatewayId)];
     const plan = planRemoteUserPromptInsert(list, {
       assistantMessageId,
       userText,
       userRowId,
+      turnStartedAtMs,
     });
     if (!plan) return false;
     const streamRegistry = resolveStreamRegistry(gatewayId);
@@ -517,6 +520,7 @@ export function createLiveStreamCoordinator(deps: LiveStreamCoordinatorDeps): Li
           resumeState.inflightUser,
           undefined,
           gatewayId,
+          resumeState.turnStartedAtMs,
         );
       } else if (!curStream.userMessageSynced && typeof client.fetchSessionMessages === 'function') {
         const outcome = await client.fetchSessionMessages(storedSessionId, {
@@ -540,6 +544,7 @@ export function createLiveStreamCoordinator(deps: LiveStreamCoordinatorDeps): Li
                 parsed[i].content,
                 parsed[i].rowId,
                 gatewayId,
+                resumeState.turnStartedAtMs,
               );
               break;
             }
@@ -599,6 +604,7 @@ export function createLiveStreamCoordinator(deps: LiveStreamCoordinatorDeps): Li
           resumeState.inflightUser,
           undefined,
           targetGw,
+          resumeState.turnStartedAtMs,
         );
       }
       if (ensureAssistantMessagePresent(
@@ -675,6 +681,7 @@ export function createLiveStreamCoordinator(deps: LiveStreamCoordinatorDeps): Li
         resumeState.inflightUser,
         undefined,
         targetGw,
+        resumeState.turnStartedAtMs,
       );
     }
 

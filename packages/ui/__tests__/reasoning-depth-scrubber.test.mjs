@@ -25,8 +25,9 @@ import {
   sampleAuroraHaloSpectrum,
   stepSpringPhysics,
 } from '../dist/lib/reasoningDepthScrubber.js';
+import { Select } from '../dist/components-react/primitives/Select.js';
 import { ReasoningDepthBar } from '../dist/components-react/primitives/ReasoningDepthBar.js';
-import { MobileModelPickerSheet } from '../dist/components-react/mobile/MobileMorphingComposer.js';
+import { MobileModelPickerSheet, MobileMorphingComposer } from '../dist/components-react/mobile/MobileMorphingComposer.js';
 import {
   GroupedModelSelect,
   ModelPickerDialog,
@@ -197,6 +198,7 @@ function createMockScrubberDom({ withCanvas = true, canvasZero = false, throwPoi
   hairline.getBoundingClientRect = () => ({ left: 60, top: 34, width: 200, height: 2 });
 
   const fill = createFakeElement('div');
+  const value = createFakeElement('span');
   const needle = createFakeElement('div');
   const ticks = REASONING_SCRUB_STOPS.map((stop) => createFakeElement('span', { 'data-tick': String(stop.index) }));
   const stops = REASONING_SCRUB_STOPS.map((stop) => createFakeElement('button', { 'data-level': stop.level }));
@@ -228,6 +230,7 @@ function createMockScrubberDom({ withCanvas = true, canvasZero = false, throwPoi
       if (sel === '.reasoning-scrub__hairline') return hairline;
       if (sel === '.reasoning-scrub__fill') return fill;
       if (sel === '.reasoning-scrub__needle') return needle;
+      if (sel === '.reasoning-scrub__value') return value;
       return null;
     },
     querySelectorAll(sel) {
@@ -237,7 +240,7 @@ function createMockScrubberDom({ withCanvas = true, canvasZero = false, throwPoi
     },
   };
 
-  return { root, canvas, core, track, hairline, fill, needle, ticks, stops, drawOps, frames, captureLog };
+  return { root, canvas, core, track, hairline, fill, needle, value, ticks, stops, drawOps, frames, captureLog };
 }
 
 function createHookDriver(refFactory) {
@@ -285,6 +288,7 @@ function createHookDriver(refFactory) {
           ? innerType
           : null;
 
+    if (elType === Select) return node;
     if (compFn) {
       const scopedKey = node.key != null ? `${key}#k=${String(node.key)}` : key;
       let slot = slots.get(scopedKey);
@@ -504,7 +508,7 @@ test('reasoningDepthScrubber - 纯函数归一化、物理弹簧、磁吸位置�
   assert.equal(normalizeReasoningScrubLevel('none'), 'none');
   assert.equal(normalizeReasoningScrubLevel('OFF'), 'none');
   assert.equal(normalizeReasoningScrubLevel('  LoW  '), 'low');
-  assert.equal(normalizeReasoningScrubLevel('medium'), 'high');
+  assert.equal(normalizeReasoningScrubLevel('medium'), 'medium');
   assert.equal(normalizeReasoningScrubLevel('high'), 'high');
   assert.equal(normalizeReasoningScrubLevel('max'), 'max');
   assert.equal(normalizeReasoningScrubLevel('unknown'), 'default');
@@ -514,8 +518,9 @@ test('reasoningDepthScrubber - 纯函数归一化、物理弹簧、磁吸位置�
   assert.equal(reasoningLevelToIndex('none'), 0);
   assert.equal(reasoningLevelToIndex('default'), 1);
   assert.equal(reasoningLevelToIndex('low'), 2);
-  assert.equal(reasoningLevelToIndex('high'), 3);
-  assert.equal(reasoningLevelToIndex('max'), 4);
+  assert.equal(reasoningLevelToIndex('medium'), 3);
+  assert.equal(reasoningLevelToIndex('high'), 4);
+  assert.equal(reasoningLevelToIndex('max'), 5);
   assert.equal(indexToReasoningLevel(-5), 'none');
   assert.equal(indexToReasoningLevel(99), 'max');
   assert.equal(indexToReasoningLevel(Number.NaN), 'default');
@@ -609,6 +614,15 @@ test('mountReasoningDepthScrubber - 点击、指针拖拽、键盘导航、Canva
 
   try {
     // 1. 静态 none 档（dark）：校验无光晕/磨砂静息玻璃环 + 高光月牙/刻痕/光针灰调/Canvas 绘制
+    const solid = createMockScrubberDom();
+    solid.root.setAttribute('data-track-style', 'solid');
+    const solidHandle = mountReasoningDepthScrubber(solid.root, { initialLevel: 'max', onSelectLevel: () => {} });
+    assert.equal(solid.fill.style.width, '100.00%');
+    assert.equal(solid.needle.style.left, '100.00%');
+    assert.ok(!solid.fill.style.background && !solid.needle.style.background);
+    assert.ok(solid.frames.length > 0);
+    solidHandle.dispose();
+
     const noneDom = createMockScrubberDom();
     const noneHandle = mountReasoningDepthScrubber(noneDom.root, {
       initialLevel: 'none',
@@ -660,11 +674,14 @@ test('mountReasoningDepthScrubber - 点击、指针拖拽、键盘导航、Canva
     // 3. 交互闭环：点击、拖拽、捕获、键盘、rAF 帧推进与 dispose
     const selected = [];
     const dom = createMockScrubberDom({ throwPointerCapture: true });
+    dom.stops[1].textContent = '默认';
+    dom.stops[4].textContent = '最高';
     const handle = mountReasoningDepthScrubber(dom.root, {
       initialLevel: 'default',
       onSelectLevel: (lvl) => selected.push(lvl),
     });
 
+    assert.equal(dom.value.textContent, '默认');
     assert.equal(dom.track.getAttribute('aria-valuenow'), '1');
     assert.equal(dom.stops[1].classList.contains('is-active'), true);
     assert.equal(dom.stops[1].getAttribute('aria-pressed'), 'true');
@@ -673,6 +690,7 @@ test('mountReasoningDepthScrubber - 点击、指针拖拽、键盘导航、Canva
     const stopClickRes = dom.stops[4].dispatch('click');
     assert.equal(stopClickRes.stats.stopped, true);
     assert.deepEqual(selected, ['max']);
+    assert.equal(dom.value.textContent, '最高');
     assert.equal(dom.track.getAttribute('aria-valuetext'), 'max');
     assert.equal(dom.stops[4].getAttribute('aria-pressed'), 'true');
     assert.equal(dom.stops[1].getAttribute('aria-pressed'), 'false');
@@ -800,7 +818,7 @@ test('mountReasoningDepthScrubber - 点击、指针拖拽、键盘导航、Canva
     assert.equal(lightDom.needle.style.boxShadow, '0 0 12.5px rgba(180, 104, 22, 0.360)');
     const lf = lightDom.frames[lightDom.frames.length - 1];
     assert.equal(lf.gradients.length, 1);
-    assert.equal(lf.gradients[0].stops[1][1], 'rgba(192, 132, 252, 0.240)');
+    assert.equal(lf.gradients[0].stops[1][1], 'rgba(147, 51, 234, 0.240)');
     lightHandle.dispose();
 
     // 5. 能力位门控：supported=false 禁止点击与拖拽；canDisable=false 禁闭 none 档并夹取至 default..max
@@ -843,10 +861,16 @@ test('ReasoningDepthBar - SSR 渲染与 React Hook 挂载/同步/卸载闭环', 
   );
   assert.ok(html.includes('reasoning-scrub custom-scrub'));
   assert.ok(html.includes('role="slider"'));
-  assert.ok(html.includes('aria-valuenow="3"'));
+  assert.ok(html.includes('aria-valuenow="4"'));
   assert.ok(html.includes('aria-valuetext="high"'));
   assert.equal((html.match(/class="reasoning-scrub__stop is-active"/g) ?? []).length, 1);
 
+  const lockedBar = renderToStaticMarkup(React.createElement(ReasoningDepthBar, {
+    level: 'none', supported: true, canDisable: false, efforts: ['low', 'high'], onChange() {},
+  }));
+  assert.match(lockedBar, /<button[^>]*disabled=""[^>]*data-level="none"/);
+  assert.doesNotMatch(lockedBar, /data-level="medium"/);
+  assert.match(lockedBar, /aria-valuetext="default"/);
   const dom = createMockScrubberDom();
   const picked = [];
   const driver = createHookDriver((node) => (node.props?.['data-reasoning-scrubber'] === 'true' ? dom.root : undefined));
@@ -1018,6 +1042,7 @@ test('Settings ModelPicker 改版 - 2列卡片网格、无外框高亮与提供�
     styleSheet: null,
   };
   const bodyAttrs = new Map();
+  const documentHandlers = new Map();
   globalThis.MutationObserver = class {
     observe() {}
     disconnect() {}
@@ -1052,8 +1077,10 @@ test('Settings ModelPicker 改版 - 2列卡片网格、无外框高亮与提供�
     querySelectorAll: () => [],
     createElement: () => ({ ...fakeStyleEl, style: {} }),
     createTextNode: (txt) => ({ nodeValue: txt }),
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(name, handler) { documentHandlers.set(name, handler); },
+    removeEventListener(name, handler) {
+      if (documentHandlers.get(name) === handler) documentHandlers.delete(name);
+    },
   };
   globalThis.window = {
     innerWidth: 1200,
@@ -1180,45 +1207,38 @@ test('Settings ModelPicker 改版 - 2列卡片网格、无外框高亮与提供�
     trigger.props.onClick();
     sTree = renderSelect();
     sTree = renderSelect();
-    assert.ok(findNodes(sTree, (n) => n.props?.['data-provider-filter-strip'] === 'true').length === 1);
-    assert.equal(findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'all')[0].props['aria-pressed'], true);
-    assert.equal(findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'openai')[0].props['aria-pressed'], false);
+    const providerFilter = () => findNodes(sTree, n => n.props?.['data-testid'] === 'model-provider-filter')[0];
+    assert.ok(providerFilter());
+    const portalOption = { closest: selector => selector === '.model-provider-menu' ? fakeHost : null };
+    documentHandlers.get('mousedown')({ target: portalOption });
+    documentHandlers.get('keydown')({ key: 'Escape', target: portalOption });
+    sTree = renderSelect();
+    assert.ok(providerFilter(), '在提供方浮层内点选或按 Escape 不能关闭外面的模型选择器');
+    documentHandlers.get('mousedown')({ target: fakeHost });
+    sTree = renderSelect();
+    assert.equal(providerFilter(), undefined, '点击外部区域时关闭模型选择器');
+    findNodes(sTree, n => n.props?.id === 'bot-primary-model')[0].props.onClick();
+    sTree = renderSelect();
+    sTree = renderSelect();
     assert.equal(findNodes(sTree, (n) => n.props?.['data-model-group'] === 'anthropic')[0].props.disabled, false);
-
-    // 点击 OpenAI 筛选胶囊 -> 禁用分组折叠 + 隐藏箭头 + 仅显示 OpenAI
-    const openaiPill = findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'openai')[0];
-    openaiPill.props.onClick();
-    sTree = renderSelect();
+    const choose = value => {
+      const menu = providerFilter();
+      assert.ok(menu.props.groups[0].options.some(option => option.value === (value ?? '')));
+      menu.props.onChange(value ?? '');
+      sTree = renderSelect();
+    };
+    choose('openai');
     assert.equal(findNodes(sTree, (n) => Boolean(n.props?.['data-model-group'])).length, 1);
-    assert.equal(findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'all')[0].props['aria-pressed'], false);
-    assert.equal(findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'openai')[0].props['aria-pressed'], true);
     assert.equal(findNodes(sTree, (n) => n.props?.['data-model-group'] === 'openai')[0].props.disabled, true);
-
-    // 再次点击当前筛选胶囊复位为全部
-    const openaiPillActive = findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'openai')[0];
-    openaiPillActive.props.onClick();
-    sTree = renderSelect();
+    choose(null);
     assert.equal(findNodes(sTree, (n) => Boolean(n.props?.['data-model-group'])).length, 2);
-
-    // 切到 OpenAI 后直接点「全部」胶囊复原
-    findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'openai')[0].props.onClick();
+    const search = findNodes(sTree, n => n.props?.['data-grouped-model-search'] === 'true')[0];
+    search.props.onChange({ target: { value: 'claude' }, currentTarget: { value: 'claude' } });
     sTree = renderSelect();
-    assert.equal(findNodes(sTree, (n) => Boolean(n.props?.['data-model-group'])).length, 1);
-    findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'all')[0].props.onClick();
+    assert.equal(providerFilter(), undefined);
+    search.props.onChange({ target: { value: '' }, currentTarget: { value: '' } });
     sTree = renderSelect();
-    assert.equal(findNodes(sTree, (n) => Boolean(n.props?.['data-model-group'])).length, 2);
-
-    // 搜索关键词隐藏筛选条，清空恢复筛选条；选中模型并关闭菜单复位筛选状态
-    const searchInput = findNodes(sTree, (n) => n.props?.['data-grouped-model-search'] === 'true')[0];
-    searchInput.props.onChange({ target: { value: 'gpt' } });
-    sTree = renderSelect();
-    assert.equal(findNodes(sTree, (n) => n.props?.['data-provider-filter-strip'] === 'true').length, 0);
-    const clearSearch = findNodes(sTree, (n) => n.props?.['aria-label'] === t('rail.clearSearch'))[0];
-    clearSearch.props.onClick();
-    sTree = renderSelect();
-    assert.equal(findNodes(sTree, (n) => n.props?.['data-provider-filter-strip'] === 'true').length, 1);
-    findNodes(sTree, (n) => n.props?.['data-provider-filter'] === 'openai')[0].props.onClick();
-    sTree = renderSelect();
+    choose('openai');
     const optBtn = findNodes(sTree, (n) => n.props?.['data-model-option'] === 'openai/gpt-5.4')[0];
     optBtn.props.onClick();
     assert.deepEqual(picked, [['openai/gpt-5.4', 'openai']]);
@@ -1250,4 +1270,40 @@ test('Settings ModelPicker 改版 - 2列卡片网格、无外框高亮与提供�
     globalThis.MutationObserver = prevMO;
     globalThis.ResizeObserver = prevRO;
   }
+});
+
+test('模型档位更新后偏好回退默认，移动端按钮与弹层一致', () => {
+  setLocale('zh-CN');
+  const props = {
+    selectedModel: 'm', currentProvider: 'p', reasoningLevel: 'high', availableModels: ['m'],
+    modelDetails: [
+      { id: 'm', provider: 'other', reasoningEfforts: ['high'] },
+      { id: 'm', provider: 'p', reasoningEfforts: ['medium'] },
+    ],
+    onSelectReasoning() {}, onSelectModel() {}, onSend() {}, onClose() {}, attachments: [], placeholder: '',
+  };
+  const sheet = renderToStaticMarkup(React.createElement(MobileModelPickerSheet, { ...props, open: true }));
+  assert.match(sheet, /data-level="medium"/);
+  assert.doesNotMatch(sheet, /data-level="high"/);
+  assert.match(sheet, /aria-valuetext="default"/);
+  for (const currentProvider of ['p', '']) {
+    const html = renderToStaticMarkup(React.createElement(MobileMorphingComposer, { ...props, currentProvider }));
+    assert.ok(html.includes('m-composer__model-level">' + (currentProvider ? '默认' : '高') + '<'));
+  }
+  assert.equal(reasoningLevelToIndex('max', ['none', 'default', 'medium']), 1);
+});
+
+test('动态刻度使用实际数量计算键盘边界，缺失标签时仍能操作轨道', () => {
+  const dom = createMockScrubberDom();
+  dom.stops.splice(2, 3, createFakeElement('button', { 'data-level': 'medium' }));
+  const changes = [];
+  const handle = mountReasoningDepthScrubber(dom.root, { initialLevel: 'default', onSelectLevel: level => changes.push(level) });
+  dom.track.dispatch('keydown', { key: 'End', preventDefault() {} });
+  assert.deepEqual(changes, ['medium']);
+  assert.equal(dom.track.getAttribute('aria-valuemax'), '2');
+  handle.dispose();
+  dom.stops.length = 0;
+  const fallback = mountReasoningDepthScrubber(dom.root, { initialLevel: 'medium', onSelectLevel: level => changes.push(level) });
+  assert.equal(dom.track.getAttribute('aria-valuenow'), '3');
+  fallback.dispose();
 });

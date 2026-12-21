@@ -54,6 +54,7 @@ async function fetchMockStats() {
 async function connectDesktopRealGateway(page, baseUrl) {
   await page.goto(`${baseUrl}/?reset=1`);
   await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('onboard-direct').click();
   await page.getByTestId('onboard-direct-host').fill(REAL_GW_URL);
   await page.getByTestId('onboard-direct-user').fill(REAL_GW_USER);
   await page.getByTestId('onboard-direct-pass').fill(REAL_GW_PASSWORD);

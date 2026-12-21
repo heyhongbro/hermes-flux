@@ -26,7 +26,7 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
     await cloud?.close();
   });
 
-  test('Desktop (1280x800): fullscreen 50/50 split, hidden workspace, top-right Settings overlay, strict http/https URL, and direct/Cloud onboarding', async ({ page }, testInfo) => {
+  test('Desktop (1280x800): fullscreen choice of connection, hidden workspace, top-right Settings overlay, strict http/https URL, and direct/Cloud onboarding', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name === 'mobile', 'desktop viewport test');
     const guard = attachPageErrorGuard(page);
     let proxyRequests = 0;
@@ -77,26 +77,7 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
             insideOnboarding: Boolean(hit?.closest('[data-testid="desktop-onboarding-page"]')),
           };
         });
-        const card = document.querySelector('.hf-onboard-split-card');
-        const left = document.querySelector('.hf-onboard-split-left');
-        const right = document.querySelector('.hf-onboard-split-right');
-        const cardCs = card ? getComputedStyle(card) : null;
-        const rightCs = right ? getComputedStyle(right) : null;
-        return {
-          htmlAttr,
-          hiddenStyles,
-          hitPoints,
-          leftRect: left?.getBoundingClientRect().toJSON() ?? null,
-          rightRect: right?.getBoundingClientRect().toJSON() ?? null,
-          cardStyle: cardCs
-            ? {
-                borderRadius: cardCs.borderRadius,
-                boxShadow: cardCs.boxShadow,
-                borderTopWidth: cardCs.borderTopWidth,
-              }
-            : null,
-          rightBorderLeft: rightCs ? parseFloat(rightCs.borderLeftWidth || '0') : 0,
-        };
+        return { htmlAttr, hiddenStyles, hitPoints };
       });
 
       expect(domGeometry.htmlAttr).toBe('true');
@@ -108,30 +89,16 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
       for (const pt of domGeometry.hitPoints) {
         expect(pt.insideOnboarding, `Point (${pt.x},${pt.y}) must hit desktop-onboarding-page`).toBe(true);
       }
-
-      // 2. Full-bleed 50/50 split verification
-      expect(domGeometry.leftRect).toBeTruthy();
-      expect(domGeometry.rightRect).toBeTruthy();
-      expect(domGeometry.leftRect.x).toBe(0);
-      expect(domGeometry.leftRect.y).toBe(0);
-      expect(Math.abs(domGeometry.leftRect.height - 800)).toBeLessThanOrEqual(2);
-      expect(domGeometry.rightRect.y).toBe(0);
-      expect(Math.abs(domGeometry.rightRect.height - 800)).toBeLessThanOrEqual(2);
-      expect(Math.abs((domGeometry.rightRect.x + domGeometry.rightRect.width) - 1280)).toBeLessThanOrEqual(2);
-      expect(Math.abs(domGeometry.leftRect.width - domGeometry.rightRect.width)).toBeLessThanOrEqual(2);
-      expect(Math.abs((domGeometry.leftRect.x + domGeometry.leftRect.width) - domGeometry.rightRect.x)).toBeLessThanOrEqual(2);
-      expect(domGeometry.cardStyle.borderRadius).toBe('0px');
-      expect(domGeometry.cardStyle.boxShadow).toBe('none');
-      expect(domGeometry.cardStyle.borderTopWidth).toBe('0px');
-      expect(domGeometry.rightBorderLeft).toBeGreaterThanOrEqual(1);
-
-      // Verify both primary CTA buttons fit inside viewport
-      for (const id of ['onboard-connect-btn', 'onboard-cloud-entry-btn']) {
-        const box = await page.getByTestId(id).boundingBox();
-        expect(box).toBeTruthy();
-        expect(box.x + box.width).toBeLessThanOrEqual(1280);
-      }
-
+      const first = page.getByTestId('onboard-cloud-entry-btn');
+      const next = page.getByTestId('onboard-direct');
+      await expect(first).toBeVisible();
+      await expect(page.getByTestId('onboard-direct-host')).toHaveCount(0);
+      const a = await first.boundingBox(), b = await next.boundingBox();
+      expect(a.y + a.height).toBeLessThan(b.y);
+      expect(a.width).toEqual(b.width);
+      expect(Math.abs(a.x + a.width / 2 - 640)).toBeLessThan(3);
+      await next.click();
+      await expect(page.getByTestId('onboard-direct-name')).toBeVisible();
       // 3. No protocol dropdown, empty initial input with http/https placeholder, preserves draft across Settings modal
       const onboardingPage = page.getByTestId('desktop-onboarding-page');
       await expect(
@@ -174,15 +141,15 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
       // Switch language EN -> verify onboarding heading live-translates -> switch back ZH
       const enBtn = settingsDlg.getByRole('button', { name: 'English' });
       await enBtn.click();
-      await expect(page.getByTestId('desktop-onboarding-page')).toContainText('Connect to Hermes Gateway');
+      await expect(page.getByTestId('desktop-onboarding-page')).toContainText('Direct connection');
       const zhBtn = settingsDlg.getByRole('button', { name: '简体中文' });
       await zhBtn.click();
-      await expect(page.getByTestId('desktop-onboarding-page')).toContainText('连接到 Hermes Gateway');
+      await expect(page.getByTestId('desktop-onboarding-page')).toContainText('直连网关');
 
       // Switch theme to light skin -> verify light appearance & background on onboarding -> switch back dark
-      const readCloudCtaParity = async () =>
+      const readDirectCtaParity = async () =>
         page.evaluate(() => {
-          const cta = document.querySelector('[data-testid="onboard-cloud-entry-btn"]');
+          const cta = document.querySelector('[data-testid="onboard-connect-btn"]');
           if (!cta) return null;
           const probe = document.createElement('button');
           probe.type = 'button';
@@ -212,7 +179,8 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
       await expect(page.locator('html')).toHaveAttribute('data-appearance', 'light');
       const lightBg = await page.getByTestId('desktop-onboarding-page').evaluate((el) => getComputedStyle(el).backgroundColor);
       expect(lightBg).toMatch(/rgb\(\s*24[0-9]/);
-      const lightCta = await readCloudCtaParity();
+      await page.getByTestId('onboard-connect-btn').evaluate(el => Promise.all(el.getAnimations().map(a=>a.finished)));
+      const lightCta = await readDirectCtaParity();
       expect(lightCta).not.toBeNull();
       expect(lightCta.backgroundImage).toBe('none');
       expect(lightCta.boxShadow).toBe('none');
@@ -221,14 +189,16 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
 
       await settingsDlg.locator('[data-theme-option="obsidian-gold"]').click();
       await expect(page.locator('html')).toHaveAttribute('data-appearance', 'dark');
-      const darkCta = await readCloudCtaParity();
+      await page.mouse.move(1, 1);
+      await page.getByTestId('onboard-connect-btn').evaluate(el => Promise.all(el.getAnimations().map(a=>a.finished)));
+      const darkCta = await readDirectCtaParity();
       expect(darkCta).not.toBeNull();
       expect(darkCta.backgroundImage).toBe('none');
       expect(darkCta.boxShadow).toBe('none');
       expect(darkCta.backgroundColor).toBe(darkCta.probeBackgroundColor);
       expect(darkCta.color).toBe(darkCta.probeColor);
-      expect(darkCta.backgroundColor).toBe('rgb(255, 255, 255)');
-      expect(darkCta.color).toBe('rgb(14, 15, 19)');
+      expect(darkCta.backgroundColor).toBe('rgb(238, 238, 242)');
+      expect(darkCta.color).toBe('rgb(22, 23, 27)');
 
       await page.keyboard.press('Escape');
       await expect(settingsDlg).toHaveCount(0);
@@ -241,27 +211,10 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
         if (w <= 768) {
           await page.keyboard.press('ControlOrMeta+b');
         }
-        const narrowState = await page.evaluate(() => {
-          const left = document.querySelector('.hf-onboard-split-left')?.getBoundingClientRect();
-          const right = document.querySelector('.hf-onboard-split-right')?.getBoundingClientRect();
-          const rail = document.querySelector('#flux-left-rail');
-          const railCs = rail ? getComputedStyle(rail) : null;
-          const hiddenBodies = Array.from(document.querySelectorAll('.flux-grouped-section__body')).every(
-            (el) => getComputedStyle(el).visibility === 'hidden' && getComputedStyle(el).pointerEvents === 'none',
-          );
-          const hit = document.elementFromPoint(100, 400);
-          return {
-            leftY: left?.y ?? 0,
-            rightY: right?.y ?? 0,
-            railHidden: Boolean(railCs && railCs.visibility === 'hidden' && railCs.pointerEvents === 'none'),
-            hiddenBodies,
-            hitOnboarding: Boolean(hit && hit.closest('[data-testid="desktop-onboarding-page"]')),
-          };
-        });
-        expect(narrowState.leftY).toBeLessThan(narrowState.rightY);
-        expect(narrowState.railHidden).toBe(true);
-        expect(narrowState.hiddenBodies).toBe(true);
-        expect(narrowState.hitOnboarding).toBe(true);
+        const box = await hostInput.boundingBox();
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(w);
+        await expect(page.locator('#flux-left-rail')).toHaveCSS('visibility','hidden');
         await assertNoHorizontalOverflow(page);
       }
       await page.setViewportSize({ width: 1280, height: 800 });
@@ -306,13 +259,14 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
       await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible();
 
       // 9. Cloud password login -> centered sub-screens over fullscreen canvas -> Skip opens Settings -> close returns
+      await page.getByTestId('onboard-back-direct-btn').click();
       await page.getByTestId('onboard-cloud-entry-btn').click();
       await expect(page.getByTestId('onboard-cloud-auth')).toBeVisible();
-      const cloudCardBox = await page.locator('.hf-onboard-center-card').boundingBox();
+      const cloudCardBox = await page.getByTestId('onboard-cloud-auth').boundingBox();
       expect(cloudCardBox).toBeTruthy();
       expect(Math.abs((cloudCardBox.x + cloudCardBox.width / 2) - 640)).toBeLessThanOrEqual(6);
       await page.getByTestId('onboard-back-direct-btn').click();
-      await expect(page.locator('.hf-onboard-split-card')).toBeVisible();
+      await expect(page.getByTestId('onboard-direct')).toBeVisible();
 
       await page.getByTestId('onboard-cloud-entry-btn').click();
       await page.getByTestId('onboard-toggle-auth-mode').click();
@@ -328,6 +282,7 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
 
       // 10. Valid direct connect enters Desktop workspace cleanly & restores full workspace interactivity
       await page.goto(`${live.baseUrl}/?reset=1`);
+      await next.click();
       await page.getByTestId('onboard-direct-host').fill(gw.baseUrl);
       await page.getByTestId('onboard-direct-user').fill(gw.username);
       await page.getByTestId('onboard-direct-pass').fill(gw.password);
@@ -385,7 +340,7 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
     }
   });
 
-  test('Mobile (390x844 ?shell=mobile): tabbed onboarding, 44px touch targets, strict http/https URL, invalid credentials rejection, direct connect, and session entry without overflow', async ({ page }, testInfo) => {
+  test('Mobile (390x844 ?shell=mobile): onboarding routes, 44px touch targets, strict http/https URL, invalid credentials rejection, direct connect, and session entry without overflow', async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== 'mobile', 'mobile viewport test');
     const guard = attachPageErrorGuard(page);
     let proxyRequests = 0;
@@ -398,11 +353,10 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
     try {
       await page.goto(`${live.baseUrl}/?shell=mobile&reset=1`);
       await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible();
-      await expect(page.getByTestId('onboard-mobile-mode-tabs')).toBeVisible();
+      await expect(page.getByTestId('onboard-mobile-tab-direct')).toBeVisible();
       await assertNoHorizontalOverflow(page);
 
       for (const id of [
-        'onboard-mobile-tab-cloud',
         'onboard-mobile-tab-direct',
         'onboard-cloud-entry-btn',
         'mobile-onboarding-settings-btn',
@@ -413,7 +367,7 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
       }
 
       // Switch between Cloud tab and Direct Connect tab on mobile
-      await expect(page.getByTestId('onboard-mobile-cloud-panel')).toBeVisible();
+      await expect(page.getByTestId('onboard-cloud-entry-btn')).toBeVisible();
       await page.getByTestId('onboard-mobile-tab-direct').click();
       await expect(page.getByTestId('onboard-mobile-direct-screen')).toBeVisible();
       await assertNoHorizontalOverflow(page);
@@ -440,8 +394,8 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
       expect(placeholder).toContain('http://');
       expect(placeholder).toContain('https://');
 
-      await page.getByTestId('onboard-mobile-tab-cloud').click();
-      await expect(page.getByTestId('onboard-mobile-cloud-panel')).toBeVisible();
+      await page.getByTestId('onboard-back-direct-btn').click();
+      await expect(page.getByTestId('onboard-cloud-entry-btn')).toBeVisible();
       await assertNoHorizontalOverflow(page);
 
       // Bare host rejection with zero probes on Mobile

@@ -155,7 +155,9 @@ function createReactHookDriver(driverOpts = {}) {
       };
       let rendered;
       try {
-        rendered = compFn(node.props);
+        rendered = compFn.prototype?.isReactComponent
+          ? new compFn(node.props).render()
+          : compFn(node.props);
       } finally {
         internals.H = prevH;
       }

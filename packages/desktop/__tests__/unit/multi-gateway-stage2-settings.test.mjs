@@ -497,7 +497,9 @@ test('settingsDataService multi-gateway scoped routing, drafts isolation, learni
     { id: 'gw-b', name: 'Beta', url: 'http://127.0.0.1:18643', username: 'b', enabled: true, routeKind: 'direct' },
   ];
 
+  const openedChats = [];
   const svc = createSettingsDataService({
+    openBotChat: (name, gatewayId) => openedChats.push([name, gatewayId]),
     getState: () => state,
     getGatewayClient: () => clientA,
     getClientForGateway: (id) => (id === 'gw-b' ? clientB : clientA),
@@ -574,7 +576,20 @@ test('settingsDataService multi-gateway scoped routing, drafts isolation, learni
   // 3. Switch gateway with dirty bot drafts saved & restored in botDraftsByGateway
   const actions = svc.createSettingsActions();
   state.settingsSection = 'agents';
+  state.botManagementBusy = true;
+  actions.onSelectSettingsGateway('gw-a');
+  assert.equal(state.settingsGatewayId, 'gw-b', 'save pins the settings target');
+  state.botManagementBusy = false;
   state.botDrafts = { 'beta-bot': { displayName: 'Draft Beta' } };
+  actions.onOpenBotChat('beta-bot', 'gw-b');
+  actions.onCancelBotExit();
+  assert.equal(state.isSettingsOpen, true);
+  assert.deepEqual(openedChats, []);
+  actions.onOpenBotChat('beta-bot', 'gw-b');
+  actions.onConfirmBotExit('keep');
+  assert.deepEqual(openedChats, [['beta-bot', 'gw-b']]);
+  assert.equal(state.isSettingsOpen, false);
+  state.isSettingsOpen = true;
   actions.onSelectSettingsGateway('gw-b'); // no-op same gw
   actions.onSelectSettingsGateway('gw-a'); // prompts dirty exit
   actions.onConfirmBotExit('keep');

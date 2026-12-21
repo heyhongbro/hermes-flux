@@ -32,7 +32,7 @@ import {
   DockMentionPopper,
   DockSlashPopper,
 } from '../input-dock/InputDock.js';
-import { normalizeReasoningScrubLevel, type ReasoningScrubLevel } from '../../lib/reasoningDepthScrubber.js';
+import { reasoningScrubLabel, resolveEffectiveReasoningLevel, type ReasoningScrubLevel } from '../../lib/reasoningDepthScrubber.js';
 import { MessageAttachments } from '../conversation/MessageAttachments.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
@@ -46,14 +46,6 @@ import {
 } from '../patterns/ModelSelector.js';
 import { buildMobileModelPickerItems, resolveShortModelName } from './mobileShellModel.js';
 import type { MobileModelOption } from './types.js';
-
-const REASONING_LABEL_KEY: Readonly<Record<ReasoningScrubLevel, I18nKey>> = {
-  none: 'dock.reasoningNone',
-  default: 'dock.reasoningDefault',
-  low: 'dock.reasoningLow',
-  high: 'dock.reasoningHigh',
-  max: 'dock.reasoningMax',
-};
 
 export interface MobileModelPickerSheetProps {
   open: boolean;
@@ -333,6 +325,7 @@ export function MobileModelPickerSheet({
         <div className="m-sheet-reasoning" data-testid="mobile-model-reasoning-bar">
           <ReasoningDepthBar
             level={reasoningLevel}
+            efforts={activeModelItem?.reasoningEfforts}
             supported={activeReasoningSupported}
             canDisable={activeReasoningCanDisable}
             onChange={onSelectReasoning}
@@ -628,8 +621,13 @@ export function MobileMorphingComposer({
       : approvalMode === 'off'
         ? 'dock.approvalOff'
         : 'dock.approvalSmart';
+  const selectedDetail = modelDetails.find(item => item.id === selectedModel && (!currentProvider || !item.provider || item.provider === currentProvider));
   const levelLabel = onSelectReasoning
-    ? t(REASONING_LABEL_KEY[normalizeReasoningScrubLevel(reasoningLevel)])
+    ? reasoningScrubLabel(resolveEffectiveReasoningLevel(reasoningLevel, {
+        supported: selectedDetail?.reasoningSupported !== false,
+        canDisable: selectedDetail?.reasoningCanDisable !== false,
+        efforts: selectedDetail?.reasoningEfforts,
+      }))
     : '';
 
   return (

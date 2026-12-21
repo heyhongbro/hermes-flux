@@ -514,6 +514,8 @@ export function modelCatalogFingerprint(entries: readonly ModelCatalogEntry[]): 
         e.featured ? '1' : '0',
         e.pricing ? `${e.pricing.input}/${e.pricing.output}/${e.pricing.free ? 'free' : ''}` : '',
         e.capabilities ? `${e.capabilities.fast ? 'f' : ''}${e.capabilities.reasoning ? 'r' : ''}` : '',
+        e.capabilities?.can_disable_reasoning === false ? 'required' : '',
+        JSON.stringify(e.capabilities?.reasoning_efforts ?? null),
         e.contextLength ?? '',
         e.supportsVision ? 'v' : '',
         e.providerWarning ?? '',

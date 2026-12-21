@@ -50,6 +50,7 @@ test('REAL_GATEWAY_PATTERNS 必须命中网关核心渲染与缓存合流模块'
 
 test('MACOS_E2E_PATTERNS 必须命中主进程桥接、core relay/rpc、onboarding 与锁文件', () => {
   const macMainFiles = [
+    'controlPlaneFetch',
     'relayHostBridge',
     'relayAccountService',
     'nodeBinaryWsTransport',

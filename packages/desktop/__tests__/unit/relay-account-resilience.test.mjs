@@ -732,3 +732,185 @@ test('Startup local-first relay account hydration: getCachedStatus, background s
   assert.equal(errCacheCtrl.getSnapshot().status, 'signed_in');
   assert.equal(errCacheCtrl.getSnapshot().email, 'fresh@test.com');
 });
+
+test('interactive login/verifyOtp decouples slow sync & pushLocalDirectToCloud and bounds getMe timeout', async () => {
+  const store = createMemorySecretStore();
+  let seenGetMeArgs = null;
+  const svc = createDesktopRelayAccountService({
+    getSecretStore: () => store,
+    relayBridge: {
+      manager: { getClient: () => null, disposeSession: () => false, openRpcSocketForUrl: () => { throw new Error('unused'); } },
+      registerSession: () => { throw new Error('unused'); },
+      disposeAll: () => {},
+    },
+    accountClient: {
+      login: async () => ({
+        ok: true,
+        user: { userId: 'u_fast', email: 'fast@test.com', displayName: null, policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 },
+        sessionToken: 'sess_fast',
+        expiresAtMs: Date.now() + 60_000,
+      }),
+      getMe: async (input) => {
+        seenGetMeArgs = input;
+        throw new Error('fetch failed (UND_ERR_CONNECT_TIMEOUT)');
+      },
+    },
+  });
+
+  const loginOut = await svc.login({ email: 'fast@test.com', password: 'pw' });
+  assert.equal(loginOut.ok, true);
+  assert.equal(seenGetMeArgs?.timeoutMs, 5_000);
+  assert.equal(seenGetMeArgs?.maxRetries, 1);
+  assert.match(loginOut.status?.deviceId || '', /^[0-9a-f]{24}$/);
+  assert.match(loginOut.status?.error || '', /UND_ERR_CONNECT_TIMEOUT/);
+
+  // Non-blocking renderer post-auth sync: login resolves signed_in before sync/upsert deferreds settle,
+  // and logout fences out late background completion.
+  let resolveSync;
+  let syncCalls = 0;
+  let resolveUpsert;
+  let refreshCalls = 0;
+  let configs = [{ id: 'direct_1', name: 'Local', url: 'http://192.168.1.10:9119', enabled: true, routeKind: 'direct' }];
+  const ctrl = createSettingsRelayController({
+    getState: () => ({ gatewayUrl: '', username: '', profileName: 'default' }),
+    getDesktopApi: () => ({
+      relayLogin: async () => ({
+        ok: true,
+        status: {
+          loggedIn: true,
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          user: { userId: 'u_fast', email: 'fast@test.com', displayName: null, policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 },
+          deviceId: 'dev_fast',
+          clientPubKeyHex: 'aa'.repeat(32),
+          instances: [{ instanceId: 'inst_fast', hostname: 'box', gwPubKeyHex: '22'.repeat(32), activePopId: 'pop-1', activePopRegion: 'cn', activePopHealthy: true, online: true, devices: [] }],
+          error: 'temporary /v1/me timeout',
+        },
+      }),
+      relayUpsertDirectInstance: () => new Promise((r) => { resolveUpsert = r; }),
+      relayGetAccountStatus: async () => {
+        refreshCalls += 1;
+        return {
+          loggedIn: true,
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          user: { userId: 'u_fast', email: 'fast@test.com', displayName: null, policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 },
+          deviceId: 'dev_fast',
+          clientPubKeyHex: 'aa'.repeat(32),
+          instances: [],
+        };
+      },
+      relayLogout: async () => {},
+    }),
+    getGatewayConfigs: () => configs,
+    saveGatewayConfigs: (next) => {
+      configs = [...next];
+      return { ok: true };
+    },
+    syncConfiguredGateways: () => {
+      syncCalls += 1;
+      if (syncCalls === 1) return new Promise((r) => { resolveSync = r; });
+      return Promise.resolve();
+    },
+    render: () => {},
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    t: (k) => k,
+  });
+
+  const res = await ctrl.actions.onRelayLogin({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'fast@test.com', password: 'pw' });
+  assert.equal(res.ok, true);
+  assert.equal(ctrl.getSnapshot().status, 'signed_in');
+  assert.equal(ctrl.getSnapshot().busy, false);
+  assert.ok(configs.some((c) => c.id === 'relay_inst_fast'));
+
+  // Logout before background sync/upsert resolve -> late completion must not re-sign in or clobber state
+  await ctrl.actions.onRelayLogout();
+  assert.equal(ctrl.getSnapshot().status, 'signed_out');
+  resolveUpsert?.({
+    ok: true,
+    instanceId: 'inst_late',
+    status: {
+      loggedIn: true,
+      controlPlaneUrl: 'https://cloud.hermesflux.com',
+      user: { userId: 'u_fast', email: 'fast@test.com', displayName: null, policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 },
+      deviceId: 'dev_fast',
+      clientPubKeyHex: 'aa'.repeat(32),
+      instances: [],
+    },
+  });
+  resolveSync?.();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(ctrl.getSnapshot().status, 'signed_out');
+  assert.equal(refreshCalls, 0);
+
+  // Background recovery refreshes /v1/me when initial login status was degraded, and logs errors without signing out
+  let bgRefreshCalls = 0;
+  let warnCount = 0;
+  const recoverCtrl = createSettingsRelayController({
+    getState: () => ({ gatewayUrl: '', username: '', profileName: 'default' }),
+    getDesktopApi: () => ({
+      relayLogin: async () => ({
+        ok: true,
+        status: {
+          loggedIn: true,
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          user: { userId: 'u_rec', email: 'rec@test.com', displayName: null, policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 },
+          deviceId: 'dev_rec',
+          clientPubKeyHex: 'bb'.repeat(32),
+          instances: [],
+          error: 'initial /v1/me degraded',
+        },
+      }),
+      relayGetAccountStatus: async () => {
+        bgRefreshCalls += 1;
+        return {
+          loggedIn: true,
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          user: { userId: 'u_rec', email: 'rec@test.com', displayName: null, policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 },
+          deviceId: 'dev_rec',
+          clientPubKeyHex: 'bb'.repeat(32),
+          instances: [],
+        };
+      },
+    }),
+    getGatewayConfigs: () => [],
+    saveGatewayConfigs: () => ({ ok: true }),
+    render: () => {},
+    bootLog: { warn: () => { warnCount += 1; } },
+    showToast: () => {},
+    t: (k) => k,
+  });
+  assert.equal((await recoverCtrl.actions.onRelayLogin({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'rec@test.com', password: 'pw' })).ok, true);
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  assert.equal(bgRefreshCalls, 1);
+
+  const errBgCtrl = createSettingsRelayController({
+    getState: () => ({ gatewayUrl: '', username: '', profileName: 'default' }),
+    getDesktopApi: () => ({
+      relayLogin: async () => ({
+        ok: true,
+        status: {
+          loggedIn: true,
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          user: { userId: 'u_err', email: 'err@test.com', displayName: null, policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 },
+          deviceId: 'dev_err',
+          clientPubKeyHex: 'cc'.repeat(32),
+          instances: [],
+        },
+      }),
+      relayUpsertDirectInstance: async () => {
+        throw new Error('bg upsert boom');
+      },
+    }),
+    getGatewayConfigs: () => [{ id: 'direct_err', name: 'Local', url: 'http://192.168.1.12:9119', enabled: true, routeKind: 'direct' }],
+    saveGatewayConfigs: () => ({ ok: true }),
+    render: () => {},
+    bootLog: { warn: () => { warnCount += 1; } },
+    showToast: () => {},
+    t: (k) => k,
+  });
+  assert.equal((await errBgCtrl.actions.onRelayLogin({ controlPlaneUrl: 'https://cloud.hermesflux.com', email: 'err@test.com', password: 'pw' })).ok, true);
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  assert.equal(errBgCtrl.getSnapshot().status, 'signed_in');
+  assert.equal(warnCount, 1);
+});

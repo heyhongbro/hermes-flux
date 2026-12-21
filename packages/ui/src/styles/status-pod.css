@@ -170,11 +170,6 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
   max-height: 100%;
 }
 
-[data-testid="session-status-panel"] {
-  padding: 10px 8px;
-  gap: 6px;
-}
-
 #flux-inspector-pod[data-pod-mode="subagent"] .status-pod-window,
 .subagent-detail-window {
   flex: 1 1 0%;
@@ -183,8 +178,8 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
 
 @media (min-width: 769px) {
   #flux-inspector-pod[data-pod-mode="status"] {
-    flex: 0 0 var(--rail-w-status, 288px);
-    width: var(--rail-w-status, 288px);
+    flex: 0 0 var(--rail-w-status, 352px);
+    width: var(--rail-w-status, 352px);
     min-width: 264px;
     max-width: 400px;
     height: 100%;
@@ -225,6 +220,17 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
     min-width: 280px;
   }
 
+  /* Budget the entire inspector including the 44px vertical rail.
+     The conversation keeps 320px until the inspector reaches its minimum. */
+  .flux-main-block > .flux-inspector-shell:not(:has(.inspector-fullscreen)) {
+    max-width: max(424px, calc(100% - 320px));
+    min-width: 0;
+  }
+
+  #flux-inspector-pod[data-pod-mode]:not(.inspector-fullscreen):not(.inspector-collapsed) {
+    flex-shrink: 1;
+  }
+
   #flux-inspector-pod.inspector-fullscreen[data-pod-mode] {
     position: absolute;
     inset: 0;
@@ -255,26 +261,19 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
 
 /* 3. 整体状态栏卡片分区：无内部横线、一体式轻分组（上环境 / 中子Agent / 下上下文） */
 .sp-section {
-  padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   flex-shrink: 0;
+  padding: 12px;
 }
 
-.sp-section--sub {
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow: hidden;
-  border-top: none;
+.sp-section + .sp-section {
+  border-top: 1px solid var(--border-subtle);
 }
 
 .sp-section--bottom {
-  border-top: none;
-  border-bottom: none;
-  background: transparent;
-  padding: 0;
-  gap: 4px;
+  gap: 12px;
 }
 
 /* 上区：无框头像 + 图标引导行 */
@@ -430,8 +429,8 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: var(--fs-aux);
-  font-weight: 500;
+  font-size: var(--fs-body);
+  font-weight: 600;
   line-height: 16px;
   color: var(--secondary-foreground);
 }
@@ -446,6 +445,11 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+}
+
+.sp-sub-count {
+  font-family: var(--font-sans);
+  font-size: var(--fs-caption);
 }
 
 .sp-sub-chevron {
@@ -478,7 +482,6 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
 
 /* 单行极简子 Agent 列表行（零卡片边框、零红绿状态框、零秒数杂讯） */
 .sp-agent-row {
-  position: relative;
   min-height: 28px;
   border-radius: var(--radius-inner);
   display: flex;
@@ -509,6 +512,12 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
   gap: 8px;
   text-align: left;
   cursor: pointer;
+}
+
+.status-row__chevron {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--muted-foreground);
 }
 
 .status-row__main--readonly {
@@ -561,16 +570,25 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
   background: var(--muted-foreground);
 }
 
+.sp-agent-row:not([data-variant="room_member"]) .status-row__main {
+  align-items: flex-start;
+  padding-block: 10px;
+}
+
+.sp-agent-row + .sp-agent-row {
+  border-top: 1px solid var(--border-subtle);
+}
+
 .sp-agent-text {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 6px;
 }
 
 .sp-agent-goal {
-  font-size: var(--fs-aux);
+  font-size: var(--fs-body);
   line-height: 16px;
   font-weight: 500;
   color: var(--foreground);
@@ -597,8 +615,12 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
   text-align: right;
 }
 
+.sp-agent-state[data-tone="success"] {
+  color: var(--success);
+}
+
 .sp-agent-state--running {
-  color: var(--secondary-foreground);
+  color: var(--info);
   font-weight: 500;
 }
 
@@ -623,6 +645,28 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
 .sp-agent-row:focus-within .sp-stop-mini,
 .sp-stop-mini:focus-visible {
   opacity: 1;
+}
+
+@media (min-width: 769px) and (hover: hover) and (pointer: fine) {
+  .sp-agent-row[data-variant="active"] {
+    position: relative;
+  }
+
+  .sp-agent-row .sp-stop-mini {
+    position: absolute;
+    right: 0;
+    top: 4px;
+    margin: 0;
+    pointer-events: none;
+  }
+
+  .sp-agent-row:is(:hover, :focus-within) .sp-stop-mini {
+    pointer-events: auto;
+  }
+
+  .sp-agent-row[data-variant="active"]:is(:hover, :focus-within) .status-row__chevron {
+    visibility: hidden;
+  }
 }
 
 .sp-stop-mini:disabled {
@@ -680,36 +724,36 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
   color: var(--foreground);
 }
 
-/* 下区：单行用量统计条 + 可直点细上下文进度条 */
+/* 会话用量和上下文分开显示，缺少缓存命中率时其余两列均分宽度。 */
+.sp-usage {
+  padding: 0 4px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sp-usage h2 {
+  margin: 0;
+}
+
 .sp-usage-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 2px 5px 4px;
-  font-size: var(--fs-caption);
-  line-height: 15px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  margin: 8px 0 0;
+  font-size: var(--fs-aux);
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
 
-.sp-usage-pair {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
+.sp-usage-strip > div + div {
+  border-left: 1px solid var(--border-subtle);
+  padding-left: 12px;
 }
 
-.sp-usage-val {
-  font-family: var(--font-mono);
-  font-size: var(--fs-caption);
-  font-weight: 500;
-  color: var(--secondary-foreground);
-}
-
-.sp-usage-sep {
-  width: 1px;
-  height: 9px;
-  background: var(--border-subtle);
-  flex-shrink: 0;
+.sp-usage-strip dd {
+  margin: 4px 0 0;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  color: var(--foreground);
 }
 
 .sp-ctx-trigger {
@@ -737,6 +781,7 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
 }
 
 .sp-ctx-head {
+  flex-wrap: wrap;
   min-height: 20px;
   display: flex;
   align-items: center;
@@ -758,17 +803,16 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
 
 .sp-ctx-meta {
   display: inline-flex;
+  margin-left: auto;
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
 }
 
 .sp-ctx-label {
-  flex-shrink: 0;
-  font-size: var(--fs-aux);
-  line-height: 16px;
-  font-weight: 500;
-  color: var(--secondary-foreground);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--foreground);
 }
 
 .sp-ctx-pct {
@@ -777,15 +821,12 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
   line-height: 16px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  color: var(--foreground);
+  color: var(--info);
 }
 
 .sp-ctx-nums {
-  flex-shrink: 0;
-  font-family: var(--font-mono);
-  font-size: var(--fs-aux);
+  font-size: var(--fs-caption);
   line-height: 16px;
-  font-weight: 400;
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
 }
@@ -802,15 +843,6 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
   opacity: 1;
 }
 
-.sp-cache-row {
-  min-height: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 6px;
-}
-
 .sp-bar-wrap {
   position: relative;
   width: 100%;
@@ -822,7 +854,7 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
 
 .sp-bar-track {
   width: 100%;
-  height: 4px;
+  height: 6px;
   border-radius: var(--radius-pill);
   background: color-mix(in oklab, var(--foreground) 8%, transparent);
   overflow: hidden;
@@ -831,8 +863,8 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
 .sp-bar-fill {
   height: 100%;
   border-radius: var(--radius-pill);
-  background: color-mix(in oklab, var(--foreground) 65%, transparent);
-  transition: width 220ms var(--ease-spring);
+  background: var(--info);
+  transition: width 180ms var(--ease-spring);
 }
 
 .sp-bar-fill[data-threshold-zone="warn"] {
@@ -845,9 +877,9 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
 
 .sp-bar-tick {
   position: absolute;
-  top: 1px;
-  bottom: 1px;
-  width: 1.5px;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
   border-radius: 1px;
   background: color-mix(in oklab, var(--warning) 78%, var(--foreground));
   pointer-events: none;
@@ -855,6 +887,7 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
 
 .sp-ctx-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;

@@ -72,6 +72,7 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 export interface DialogContentProps extends React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> {
   /** 是否把内容 Portal 到 body。设置中心传 false，见上方规则 3。 */
   portal?: boolean;
+  surface?: 'popover' | 'card';
   /** 遮罩附加类；只用于调整层级或定位，不得改底色档位。 */
   overlayClassName?: string;
   /** 移动端/窄屏是否以底部抽屉 Sheet 形态呈现，提升单手可达性与层次感。 */
@@ -84,6 +85,7 @@ export const DialogContent = React.forwardRef<React.ElementRef<typeof DialogPrim
       className,
       children,
       portal = true,
+      surface = 'popover',
       overlayClassName,
       mobileSheet = false,
       onEscapeKeyDown,
@@ -99,7 +101,8 @@ export const DialogContent = React.forwardRef<React.ElementRef<typeof DialogPrim
   ) {
     const dialogOpen = React.useContext(DialogOpenContext);
     const dialogClassName = cn(
-      'box-border fixed z-50 grid w-full gap-4 border border-border-subtle bg-popover text-foreground shadow-window focus:outline-none',
+      'box-border fixed z-50 grid w-full gap-4 border border-border-subtle text-foreground shadow-window focus:outline-none',
+      surface === 'card' ? 'bg-card' : 'bg-popover',
       mobileSheet
         ? 'hf-dialog-sheet hf-sheet-in z-menu left-0 right-0 bottom-0 top-auto max-w-none rounded-window p-6'
         : 'inset-0 m-auto h-fit max-w-lg rounded-window p-6 hf-modal-in',

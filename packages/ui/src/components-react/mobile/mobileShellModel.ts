@@ -20,7 +20,7 @@
  *   - 所有时间格式化与文案输出统一委托共享 helper（`formatLeftRailTime`、`toSnippet`）与 `I18nKey`。
  */
 
-import { SKINS, SKIN_ALIASES } from '../../tokens/skins.js';
+import { SKINS, resolveSkinId } from '../../tokens/skins.js';
 import { getLocale, type I18nKey } from '../../i18n/index.js';
 import type { OrgContainerCollapseState } from '../../tokens/conversationOrgPrefs.js';
 import type { WaitingPromptReason } from '@hermes-flux/core';
@@ -94,17 +94,9 @@ export function resolveWorkspaceShellMode(input: ShellModeResolveInput): Workspa
  * 从任意皮肤 ID 推断移动端的二元极性（深邃哑光黑 或 暖白纸感）。
  */
 export function inferMobileAppearanceFromTheme(theme: string | null | undefined): 'dark' | 'light' {
-  const canonical = SKIN_ALIASES[theme || ''] ?? theme ?? 'obsidian-gold';
-  const skin = SKINS[canonical];
-  return skin?.variant === 'light' ? 'light' : 'dark';
+  return SKINS[resolveSkinId(theme)].variant;
 }
 
-/**
- * 移动端双皮肤唯一真值映射：`dark` -> `obsidian-gold`，`light` -> `jade-white`（纯净中性浅白）。
- *
- * 【设计意图 (Why)】`ayu-light` 带有明显的暖黄纸色偏（`#FDFAF4`），在移动端大面积留白与悬浮卡片下易显发黄；
- *   浅色极性统一切向 `jade-white`（`#F8F9FA` 中性白基底 + `#FFFFFF` 纯白浮层卡片），与悬浮控件一致呈现通透洁净感。
- */
 export function resolveMobileSkinId(
   preference: MobileAppearancePreference,
   systemPrefersDark: boolean,
@@ -829,6 +821,7 @@ export interface MobileModelPickerItem {
   contextLabel?: string;
   reasoningSupported: boolean;
   reasoningCanDisable: boolean;
+  reasoningEfforts?: readonly string[];
 }
 
 export type SwipeLockAxis = 'none' | 'horizontal' | 'vertical';
@@ -985,6 +978,7 @@ export function buildMobileModelPickerItems(
     contextLength?: number;
     reasoningSupported?: boolean;
     reasoningCanDisable?: boolean;
+    reasoningEfforts?: readonly string[];
   }>,
   selectedModel: string,
   currentProvider?: string,
@@ -1020,6 +1014,7 @@ export function buildMobileModelPickerItems(
       contextLabel,
       reasoningSupported: detail.reasoningSupported !== false,
       reasoningCanDisable: detail.reasoningCanDisable !== false,
+      ...(detail.reasoningEfforts ? { reasoningEfforts: detail.reasoningEfforts } : {}),
     });
   }
 

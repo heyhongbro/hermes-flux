@@ -156,6 +156,7 @@ test('UT-DBOT-01 & 02: Gallery default view, zero BotHeroCarousel rail, zero red
   return withDomGlobals(() => {
     const selectedGws = [];
     const multiGwSnap = makeStudioSnapshot({
+      selectedGatewayId:'gw-local', botDirectory:[{id:'bot_arch',gatewayId:'gw-hk',displayName:'架构老王',model:'gpt-4',isDefault:true}],
       gateways: [
         { id: 'gw-local', name: '本地网关', url: 'http://127.0.0.1:9119', status: 'connected', enabled: true, latencyMs: 12 },
         { id: 'gw-hk', name: 'HK-POP 云中继', url: 'wss://hk-pop.example.com', status: 'connected', enabled: true, latencyMs: 34 },
@@ -188,11 +189,15 @@ test('UT-DBOT-01 & 02: Gallery default view, zero BotHeroCarousel rail, zero red
     const noisePattern = /:\d{2,5}|\bms\b|https?:\/\/|wss?:\/\/|彼此隔离|共\s*\d+\s*个/i;
     assert.equal(noisePattern.test(galleryText), false, `画廊不得含地址/延迟/统计废话，实际文本: ${galleryText}`);
 
-    // Click single gateway tab -> calls onSelectSettingsGateway
+    // Gateway filters only update the visible directory
     const hkTab = findByAttr(tree, 'data-testid', 'bot-gw-tab-gw-hk')[0];
     assert.ok(hkTab);
+    assert.equal(findByAttr(tree,'data-bot-card','bot_arch').length,2);
     hkTab.props.onClick();
-    assert.deepEqual(selectedGws, ['gw-hk']);
+    tree=mounted.rerender();
+    assert.deepEqual(selectedGws, []);
+    assert.equal(findByAttr(tree,'data-bot-card','bot_arch').length,1);
+    assert.equal(findByAttr(tree,'data-bot-card','bot_arch')[0].props['data-bot-gateway'],'gw-hk');
 
     // Search filter & reset
     const searchInput = findByAttr(tree, 'data-bot-gallery-search', 'true')[0];
@@ -247,7 +252,13 @@ test('UT-DBOT-03 & 04: Enter studio from card, minimal Bar 1 (only back button),
     assert.equal(findAll(topbar, (n) => n?.type === 'img' || n?.props?.['data-bot-avatar'] === 'true').length, 0, '顶栏不得重复渲染头像');
     assert.equal(/已同步|bot_arch/.test(textContent(topbar)), false, '顶栏不得显示 bot_arch ID 或已同步徽章');
 
-    const copyBtn = findByAttr(studio, 'data-bot-copy-id', 'true')[0];
+    findByAttr(studio,'id','bot-model')[0].props.onClick();
+    const models = mounted.rerender();
+    assert.equal(findByAttr(models,'data-testid','bot-model-page').length,1);
+    assert.equal(findByAttr(models,'role','dialog').length,0);
+    findByAttr(models,'data-testid','bot-model-cancel')[0].props.onClick();
+    tree = mounted.rerender();
+    const copyBtn = findByAttr(tree, 'data-bot-copy-id', 'true')[0];
     assert.ok(copyBtn, '基本信息内应提供图标化复制 Bot ID 按钮');
     assert.equal(findByAttr(studio, 'data-bot-capability-summary', 'true').length, 0, '基本信息不得渲染冗余能力概览');
 
@@ -278,6 +289,11 @@ test('UT-DBOT-06 & 07: Skill sub-page (no modal) & Memory single-column Star/Lis
     const dialogCountBefore = findAll(tree, (n) => n?.props?.role === 'dialog' || n?.props?.['aria-modal'] === 'true' || n?.props?.['aria-modal'] === true).length;
 
     // Skills tab -> click skill -> subpage (no new dialog)
+    findByAttr(tree, 'data-bot-tab', 'soul')[0].props.onClick();
+    tree = mounted.rerender();
+    findByAttr(tree, 'data-testid', 'bot-soul-preview')[0].props.onClick();
+    tree = mounted.rerender();
+    assert.ok(findByAttr(tree, 'data-testid', 'bot-soul-rendered')[0]);
     findByAttr(tree, 'data-bot-tab', 'skills')[0].props.onClick();
     tree = mounted.rerender();
     const skillRow = findByAttr(tree, 'data-bot-capability-row', 'code-review')[0];
@@ -336,3 +352,17 @@ test('UT-DBOT-06 & 07: Skill sub-page (no modal) & Memory single-column Star/Lis
     mounted.unmount();
   });
 });
+
+test('wizard shows the gateway change guard and blocks writes until the target is settled', () => withDomGlobals(() => {
+  const snapshot = makeStudioSnapshot();
+  snapshot.botManagement.wizard.open = true;
+  snapshot.botManagement.wizard.draft.name = 'agent';
+  snapshot.botManagement.exitPrompt = {target:{kind:'gateway',gatewayId:'gw-b'}};
+  const actions = makeStudioActions();
+  const driver = createHookDriver({});
+  const mounted = driver.mount(() => React.createElement(BotManagerView,{snapshot,actions}));
+  try {
+    assert.ok(findByAttr(mounted.tree,'role','dialog').length);
+    assert.equal(findByAttr(mounted.tree,'data-testid','mobile-bot-wizard-submit')[0].props.disabled,true);
+  } finally { mounted.unmount(); }
+}));

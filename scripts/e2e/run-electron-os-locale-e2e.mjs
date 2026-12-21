@@ -32,13 +32,11 @@ async function assertVisibleOnboardingLocale(page, expectedDocLang) {
   const cloudBtn = page.getByTestId('onboard-cloud-entry-btn');
   await expect(flow).toBeVisible({ timeout: 20_000 });
   await expect(cloudBtn).toBeVisible({ timeout: 20_000 });
-  if (expectedDocLang === 'zh-CN') {
-    await expect(flow).toContainText(/连接到 Hermes Gateway/);
-    await expect(cloudBtn).toContainText(/登录 \/ 注册 Hermes Flux Cloud/);
-  } else {
-    await expect(flow).toContainText(/Connect to Hermes Gateway/);
-    await expect(cloudBtn).toContainText(/Sign in or Register — Flux Cloud/);
-  }
+  const zh = expectedDocLang === 'zh-CN';
+  await expect(flow.getByRole('heading', { level: 1 })).toHaveText(
+    zh ? '连接你的 Hermes agent' : 'Connect your Hermes agent',
+  );
+  await expect(cloudBtn).toContainText(zh ? '通过 Flux Cloud 连接' : 'Connect via Flux Cloud');
 }
 
 async function triggerOtpViaRealUi(page, email, expectedDocLang) {

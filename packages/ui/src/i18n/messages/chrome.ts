@@ -8,6 +8,17 @@
  *   2. 一行一词条，禁止同行压缩：同行压缩会污染 diff 并掩盖漏译。
  */
 export const zhChrome = {
+  'gateway.feedback.relay': 'Relay 隧道连接失败',
+  'gateway.feedback.status': '服务返回异常 HTTP {status}',
+  'gateway.feedback.direct': '网关直连就绪 (无需认证) · 延迟 {latency}ms',
+  'gateway.feedback.credentials': '该网关开启了安全拦截，必须输入用户名与密码',
+  'gateway.feedback.auth': '认证失败: 用户名或密码错误 (HTTP {status})',
+  'gateway.feedback.login': '登录接口异常 HTTP {status}',
+  'gateway.feedback.ticket': '获取 WebSocket 凭证失败 HTTP {status}',
+  'gateway.feedback.empty': '认证接口未下发 WebSocket 凭证 (ticket 为空)',
+  'gateway.feedback.success': '认证成功 · 延迟 {latency}ms · Gateway v{version}',
+  'gateway.feedback.network': '网络连接失败: {detail}',
+  'gateway.feedback.unreachable': '无法访问目标网关',
   // Titlebar & Window
   'titlebar.defaultTitle': 'Hermes Flux — 请选择或新建会话',
   'titlebar.notConnected': '未连接网关',
@@ -92,9 +103,6 @@ export const zhChrome = {
   'common.codeBlock': '[代码]',
   'common.theme.obsidianLabel': '黑曜琥珀',
   'common.theme.jadeWhiteLabel': '极简冷灰',
-  'common.theme.ayuLightLabel': 'Ayu 晨曦',
-  'common.theme.ayuDarkLabel': 'Ayu 暗夜',
-  'common.theme.warmPaperLabel': '经典暖白',
   'toast.copied': '已复制到剪贴板',
   'toast.groupRenamed': '群聊已重命名',
   'toast.pinned': '已置顶: {title}',
@@ -174,6 +182,17 @@ export const zhChrome = {
 };
 
 export const enChrome = {
+  'gateway.feedback.relay': 'Could not connect to the relay tunnel',
+  'gateway.feedback.status': 'Gateway returned HTTP {status}',
+  'gateway.feedback.direct': 'Direct connection ready (no sign-in required) · {latency} ms',
+  'gateway.feedback.credentials': 'This gateway requires a username and password',
+  'gateway.feedback.auth': 'Incorrect username or password (HTTP {status})',
+  'gateway.feedback.login': 'Sign-in failed (HTTP {status})',
+  'gateway.feedback.ticket': 'Could not get a WebSocket ticket (HTTP {status})',
+  'gateway.feedback.empty': 'The gateway returned an empty WebSocket ticket',
+  'gateway.feedback.success': 'Signed in · {latency} ms · Gateway v{version}',
+  'gateway.feedback.network': 'Connection failed. {detail}',
+  'gateway.feedback.unreachable': 'Gateway unreachable',
   'titlebar.defaultTitle': 'Hermes Flux — Select or create a session',
   'titlebar.notConnected': 'Gateway Disconnected',
   'titlebar.toggleLeftRail': 'Toggle Left Rail (Ctrl+B)',
@@ -256,9 +275,6 @@ export const enChrome = {
   'common.codeBlock': '[Code]',
   'common.theme.obsidianLabel': 'Obsidian Gold',
   'common.theme.jadeWhiteLabel': 'Clean Slate',
-  'common.theme.ayuLightLabel': 'Ayu Light',
-  'common.theme.ayuDarkLabel': 'Ayu Dark',
-  'common.theme.warmPaperLabel': 'Warm Paper',
   'toast.copied': 'Copied to clipboard',
   'toast.groupRenamed': 'Group renamed',
   'toast.pinned': 'Pinned: {title}',

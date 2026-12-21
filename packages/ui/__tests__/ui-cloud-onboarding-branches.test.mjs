@@ -1394,7 +1394,7 @@ test('GatewayOnboardingDirectForm covers initial url preservation, wss conversio
   plainMount.unmount();
 });
 
-test('GatewayOnboardingFlow covers signed-in resume CTA, instance counting, mobile sub-screens, Arrow keys & dismiss', async () => {
+test('GatewayOnboardingFlow covers signed-in resume CTA, instance counting, mobile sub-screens, direct back & dismiss', async () => {
   setLocale('zh-CN');
   let dismissed = 0;
   let snap = makeSnapshot({
@@ -1415,11 +1415,10 @@ test('GatewayOnboardingFlow covers signed-in resume CTA, instance counting, mobi
     assert.ok(collectText(findByTestId(mounted.tree, 'onboard-cloud-entry-btn')).join('').includes('resume@test.com'));
 
     // ArrowRight / ArrowLeft keyboard navigation on mobile tabs
-    const tablist = findByTestId(mounted.tree, 'onboard-mobile-mode-tabs');
-    tablist.props.onKeyDown({ key: 'ArrowRight', preventDefault: () => {} });
+    findByTestId(mounted.tree, 'onboard-mobile-tab-direct').props.onClick();
     mounted.rerender();
     assert.equal(findByTestId(mounted.tree, 'gateway-onboarding-flow').props['data-screen'], 'direct');
-    findByTestId(mounted.tree, 'onboard-mobile-mode-tabs').props.onKeyDown({ key: 'ArrowLeft', preventDefault: () => {} });
+    findByTestId(mounted.tree, 'onboard-back-direct-btn').props.onClick();
     mounted.rerender();
     assert.equal(findByTestId(mounted.tree, 'gateway-onboarding-flow').props['data-screen'], 'connect');
 

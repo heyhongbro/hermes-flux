@@ -3,6 +3,7 @@ import { isRelayDeviceIdentityError } from '@hermes-flux/core';
 import { KeyRound, Power, RefreshCw, Server, Settings2 } from 'lucide-react';
 import { t, type I18nKey } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
+import { SegmentedControl } from './SegmentedControl.js';
 import { Button } from '../primitives/Button.js';
 import { Select, type SelectOption } from '../primitives/Select.js';
 
@@ -45,7 +46,8 @@ export interface GatewaySwitcherProps {
   readonly selectedGatewayId?: string;
   readonly onSelectGateway?: (gatewayId: string) => void;
   /** toolbar=顶栏无框紧凑选择器；bar=带作用域标签与地址提示的横条；sheet=移动端底部抽屉模式 */
-  readonly variant?: 'toolbar' | 'bar' | 'sheet';
+  readonly variant?: 'toolbar' | 'bar' | 'sheet' | 'segments';
+  readonly strictSelection?: boolean;
   readonly density?: 'desktop' | 'mobile';
   readonly className?: string;
   readonly selectClassName?: string;
@@ -69,6 +71,8 @@ function GatewayTriggerContent({ gateway }: { gateway: GatewaySwitcherItem }): R
           className={cn(
             'absolute bottom-0 right-0 size-1 rounded-full border border-background box-content',
             meta.dotClass,
+            gateway.status === 'offline' && 'bg-muted-foreground',
+            gateway.status === 'disabled' && 'bg-muted-foreground opacity-50',
             meta.dotPulse && 'hf-gw-status-dot--pulse',
           )}
         />
@@ -84,7 +88,9 @@ function GatewayOptionContent({ gateway }: { gateway: GatewaySwitcherItem }): Re
   return (
     <span className="flex min-w-0 flex-1 flex-col gap-0">
       <span className="flex min-w-0 items-center gap-2">
-        <span className={cn('size-2 shrink-0 rounded-full', meta.dotClass)} aria-hidden="true" />
+        <span className={cn('size-2 shrink-0 rounded-full', meta.dotClass,
+          gateway.status === 'offline' && 'bg-muted-foreground',
+          gateway.status === 'disabled' && 'bg-muted-foreground opacity-50')} aria-hidden="true" />
         <span className="truncate text-aux font-medium text-foreground">{gateway.name}</span>
         <span className="shrink-0 font-code text-micro text-muted-foreground">{t(meta.labelKey)}</span>
       </span>
@@ -104,16 +110,16 @@ export function GatewaySwitcher({
   selectedGatewayId,
   onSelectGateway,
   variant = 'toolbar',
+  strictSelection = false,
   density = 'desktop',
   className,
   selectClassName,
   'data-testid': dataTestId = 'settings-gateway-select',
 }: GatewaySwitcherProps): React.ReactElement | null {
-  if (!gateways || gateways.length < 2) {
-    return null;
-  }
-
-  const selected = gateways.find((gw) => gw.id === selectedGatewayId) ?? gateways[0];
+  const uid = React.useId();
+  if (!gateways?.length) return null;
+  const selected = gateways.find(g => g.id === selectedGatewayId) ?? (strictSelection ? undefined : gateways[0]);
+  if (gateways.length === 1 && selected) return null;
   const byId = new Map<string, GatewaySwitcherItem>(gateways.map((gw) => [gw.id, gw]));
   const options: SelectOption[] = gateways.map((gw) => ({
     value: gw.id,
@@ -121,26 +127,32 @@ export function GatewaySwitcher({
   }));
   const isSheet = variant === 'sheet' || density === 'mobile';
 
+  if (variant === 'segments' && selected && gateways.length === 2 && gateways.every(g => g.name.length <= 8)) {
+    return <SegmentedControl density={density} fullWidth={density === 'mobile'} ariaLabel={t('settings.gatewayScopeLabel')}
+      value={selected.id} options={options} disabled={!onSelectGateway}
+      onChange={id => onSelectGateway?.(id)} />;
+  }
+
   const selectControl = (
     <Select
-      id="settings-gateway-scope-select"
+      id={strictSelection ? uid : 'settings-gateway-scope-select'}
       data-testid={dataTestId}
       variant="ghost"
       size={isSheet && variant !== 'toolbar' ? 'sm' : 'xs'}
-      density="desktop"
+      density={strictSelection ? density : 'desktop'}
       indicator="chevrons"
       align="end"
       presentation={isSheet ? 'sheet' : 'menu'}
       className={cn('w-auto min-w-0 max-w-44 gap-2 px-2', selectClassName)}
       contentClassName="w-64"
       ariaLabel={t('settings.gatewayScopeLabel')}
-      value={selected.id}
+      value={selected?.id ?? ''}
       disabled={!onSelectGateway}
       groups={[{ label: t('settings.gatewayScopeLabel'), options }]}
       onChange={(nextId) => onSelectGateway?.(nextId)}
       renderValue={(val) => {
         const gw = byId.get(val) ?? selected;
-        return <GatewayTriggerContent gateway={gw} />;
+        return gw ? <GatewayTriggerContent gateway={gw} /> : <span>{t('flux.choose')}</span>;
       }}
       renderOption={(option) => {
         const gw = byId.get(option.value);
@@ -149,14 +161,14 @@ export function GatewaySwitcher({
     />
   );
 
-  if (variant === 'toolbar') {
+  if (variant === 'toolbar' || variant === 'segments') {
     return selectControl;
   }
 
   return (
     <div
       data-testid="settings-gateway-scope-bar"
-      title={selected.url}
+      title={selected?.url}
       className={cn(
         'm-settings-scope-bar flex items-center justify-between gap-3 border-b border-border-subtle py-2',
         className,
@@ -183,6 +195,7 @@ export interface GatewayScopeGuardProps {
   readonly onRelayReauthorizeDevice?: () => Promise<{ ok: boolean; message?: string } | void> | void;
   readonly relayBusy?: boolean;
   readonly onOpenGatewaySettings: (gatewayId?: string) => void;
+  readonly includeSingle?: boolean;
   readonly fillHeight?: boolean;
   readonly density?: 'desktop' | 'mobile';
   readonly children: React.ReactNode;
@@ -200,6 +213,7 @@ export function GatewayScopeGuard({
   relayBusy = false,
   onOpenGatewaySettings,
   fillHeight = false,
+  includeSingle = false,
   density = 'desktop',
   children,
 }: GatewayScopeGuardProps): React.ReactElement {
@@ -209,7 +223,7 @@ export function GatewayScopeGuard({
     setReauthError(null);
   }, [selectedIdForReset]);
 
-  if (!gateways || gateways.length < 2) {
+  if (!gateways?.length || (!includeSingle && gateways.length < 2)) {
     return <>{children}</>;
   }
   const selected = gateways.find((gw) => gw.id === selectedGatewayId) ?? gateways[0];

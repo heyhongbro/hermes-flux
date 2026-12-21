@@ -1,3 +1,4 @@
+import { modelCatalogFingerprint } from '@hermes-flux/core';
 import {
   mountInputDock,
   reasoningLevelLabel,
@@ -88,6 +89,7 @@ export function buildInputDockProps(options: {
   filterState: InputDockFilterState;
   rollbackBanner: RollbackBannerView | null;
   onSelectReasoningLevel: (level: ReasoningScrubLevel) => void;
+  onProviderFilterChange?: InputDockProps['onProviderFilterChange'];
   onCommitted?: () => void;
 }): InputDockProps {
   const { state, hasDraft, isStreaming, filterState, rollbackBanner, onSelectReasoningLevel, onCommitted } = options;
@@ -129,6 +131,7 @@ export function buildInputDockProps(options: {
     mentionPopperOpen: state.mentionPopperOpen,
     followUpMode: state.followUpMode,
     onSelectReasoningLevel,
+    onProviderFilterChange: options.onProviderFilterChange,
     onCommitted,
   };
 }
@@ -139,7 +142,7 @@ function buildInputDockFingerprint(props: InputDockProps): string {
     modelsCount: props.models?.length ?? 0,
     modelsJoined: props.models?.join(',') ?? '',
     modelDetails: props.modelDetails?.map((m) => `${m.id}:${m.provider}:${m.contextLength ?? ''}:${Boolean(m.supportsVision)}`),
-    modelCatalog: props.modelCatalog?.map((entry) => `${entry.id}:${entry.name ?? ''}`),
+    modelCatalog: modelCatalogFingerprint(props.modelCatalog ?? []),
     currentProvider: props.currentProvider ?? '',
     favoriteModels: props.favoriteModels ?? [],
     recentModels: props.recentModels ?? [],
@@ -210,6 +213,10 @@ export function createInputDockMountController(deps: InputDockMountDeps): InputD
       filterState,
       rollbackBanner,
       onSelectReasoningLevel: deps.onSelectReasoningLevel,
+      onProviderFilterChange: (modelProviderFilter) => {
+        setFilterState({ modelProviderFilter });
+        syncDesktopHost(true, { force: true });
+      },
       onCommitted: deps.onCommitted,
     });
   };

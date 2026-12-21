@@ -267,6 +267,8 @@ export interface RelayAccountClient {
   getMe(input: {
     controlPlaneUrl?: string;
     sessionToken: string;
+    timeoutMs?: number;
+    maxRetries?: number;
   }): Promise<RelayAccountOverview>;
   renameInstance(input: {
     controlPlaneUrl?: string;
@@ -394,14 +396,41 @@ export function base64ToBytes(b64: string): Uint8Array {
 }
 
 const DEFAULT_GET_RETRY_DELAYS_MS: readonly number[] = [250, 750];
+const DEFAULT_MUTATION_RETRY_DELAYS_MS: readonly number[] = [250, 750];
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const DEFAULT_OTP_REQUEST_TIMEOUT_MS = 25_000;
+const REPLAY_SAFE_INITIAL_ATTEMPT_TIMEOUT_MS = 8_000;
+const REPLAY_SAFE_RETRY_ATTEMPT_TIMEOUT_MS = 12_000;
+
+type RelayRetryMode = 'idempotent' | 'replay-safe-post' | 'connect-only';
 
 interface RelayFetchResilienceConfig {
   readonly retryDelaysMs: readonly number[];
+  readonly mutationRetryDelaysMs: readonly number[];
   readonly requestTimeoutMs: number;
+  readonly hasCustomTimeout: boolean;
 }
 
 const RESILIENCE_BY_FETCH = new WeakMap<typeof fetch, RelayFetchResilienceConfig>();
+
+const CONNECT_PHASE_ERROR_RE =
+  /\b(?:und_err_connect_timeout|und_err_connect|econnrefused|enotfound|eai_again|ehostunreach|enetunreach|err_tls_handshake_timeout|err_connection_timed_out|err_connection_refused|err_name_not_resolved|err_address_unreachable|err_network_changed|err_internet_disconnected|err_proxy_connection_failed|err_socks_connection_failed)\b|connect\s+etimedout|proxy\s+connect/i;
+
+function generateIdempotencyKey(): string {
+  const c = globalThis.crypto;
+  if (typeof c?.randomUUID === 'function') {
+    return c.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof c?.getRandomValues === 'function') {
+    c.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return `idem_${bytesToHex(bytes)}`;
+}
 
 function extractCauseDetail(err: unknown): string {
   let cursor: unknown = err;
@@ -432,13 +461,21 @@ export function formatRelayFetchError(err: unknown): string {
   return `${msg} (${detail})`;
 }
 
-/** Return true for transient transport/timeout errors safe to retry on idempotent GET requests. */
+/** Return true when a transport failure happened before the HTTP request body could be sent. */
+export function isConnectPhaseRelayFetchError(err: unknown): boolean {
+  if (err instanceof RelayAccountError) return false;
+  if (err instanceof Error && err.name === 'RelayAccountError') return false;
+  return CONNECT_PHASE_ERROR_RE.test(formatRelayFetchError(err));
+}
+
+/** Return true for transient transport/timeout errors safe to retry on idempotent or replay-safe requests. */
 export function isTransientRelayFetchError(err: unknown): boolean {
   if (err instanceof RelayAccountError) return false;
   if (err instanceof Error && err.name === 'RelayAccountError') return false;
+  if (isConnectPhaseRelayFetchError(err)) return true;
   if (err instanceof TypeError) return true;
   if (err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')) return true;
-  return /fetch failed|network|socket|timeout|econnreset|etimedout|enotfound|eai_again|econnrefused|und_err_/i.test(
+  return /fetch failed|network|socket|timeout|econnreset|etimedout|enotfound|eai_again|econnrefused|ehostunreach|enetunreach|und_err_|err_connection_|err_name_not_resolved|err_address_unreachable|err_network_changed|err_internet_disconnected|err_proxy_connection_failed|err_socks_connection_failed|err_timed_out/i.test(
     formatRelayFetchError(err),
   );
 }
@@ -455,16 +492,37 @@ async function requestJson<T>(
   fetchImpl: typeof fetch,
   url: string,
   init: RequestInit,
+  options?: {
+    retryMode?: RelayRetryMode;
+    timeoutMs?: number;
+    maxRetries?: number;
+  },
 ): Promise<T> {
   const cfg = RESILIENCE_BY_FETCH.get(fetchImpl);
-  const retryDelays = (init.method || 'GET').toUpperCase() === 'GET' ? (cfg?.retryDelaysMs ?? []) : [];
-  const timeoutMs = cfg?.requestTimeoutMs ?? 0;
+  const method = (init.method || 'GET').toUpperCase();
+  const retryMode: RelayRetryMode =
+    options?.retryMode ?? (method === 'GET' ? 'idempotent' : 'connect-only');
+  const baseRetryDelays =
+    retryMode === 'idempotent'
+      ? (cfg?.retryDelaysMs ?? [])
+      : (cfg?.mutationRetryDelaysMs ?? []);
+  const retryDelays =
+    typeof options?.maxRetries === 'number' && options.maxRetries >= 0
+      ? baseRetryDelays.slice(0, options.maxRetries)
+      : baseRetryDelays;
+  const baseTimeoutMs = options?.timeoutMs ?? cfg?.requestTimeoutMs ?? 0;
 
   for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+    const attemptTimeoutMs =
+      retryMode === 'replay-safe-post' && retryDelays.length > 0 && baseTimeoutMs > 0
+        ? attempt === 0
+          ? Math.min(baseTimeoutMs, REPLAY_SAFE_INITIAL_ATTEMPT_TIMEOUT_MS)
+          : Math.min(baseTimeoutMs, REPLAY_SAFE_RETRY_ATTEMPT_TIMEOUT_MS)
+        : baseTimeoutMs;
     try {
       const attemptInit: RequestInit =
-        timeoutMs > 0 && !init.signal && typeof AbortSignal?.timeout === 'function'
-          ? { ...init, signal: AbortSignal.timeout(timeoutMs) }
+        attemptTimeoutMs > 0 && !init.signal && typeof AbortSignal?.timeout === 'function'
+          ? { ...init, signal: AbortSignal.timeout(attemptTimeoutMs) }
           : init;
       const res = await fetchImpl(url, attemptInit);
       const text = await res.text();
@@ -484,7 +542,12 @@ async function requestJson<T>(
       return parsed as T;
     } catch (err) {
       if (err instanceof RelayAccountError) throw err;
-      if (attempt < retryDelays.length && isTransientRelayFetchError(err)) {
+      const canRetry =
+        attempt < retryDelays.length &&
+        (retryMode === 'connect-only'
+          ? isConnectPhaseRelayFetchError(err)
+          : isTransientRelayFetchError(err));
+      if (canRetry) {
         await delayMs(retryDelays[attempt]);
         continue;
       }
@@ -507,6 +570,9 @@ async function callControlPlane<T>(
     sessionToken?: string;
     extraHeaders?: Record<string, string>;
     body?: Record<string, unknown>;
+    retryMode?: RelayRetryMode;
+    timeoutMs?: number;
+    maxRetries?: number;
   },
 ): Promise<T> {
   const base = normalizeControlPlaneUrl(opts.controlPlaneUrl);
@@ -514,26 +580,42 @@ async function callControlPlane<T>(
   if (opts.sessionToken !== undefined) {
     headers.authorization = `Bearer ${opts.sessionToken}`;
   }
+  if (
+    opts.method === 'POST' &&
+    !Object.keys(headers).some((k) => k.toLowerCase() === 'idempotency-key')
+  ) {
+    headers['idempotency-key'] = generateIdempotencyKey();
+  }
   const init: RequestInit = { method: opts.method, headers };
   if (opts.body !== undefined) {
     headers['content-type'] = 'application/json';
     init.body = JSON.stringify(opts.body);
   }
-  return requestJson<T>(fetchImpl, `${base}${opts.path}`, init);
+  return requestJson<T>(fetchImpl, `${base}${opts.path}`, init, {
+    retryMode: opts.retryMode,
+    timeoutMs: opts.timeoutMs,
+    maxRetries: opts.maxRetries,
+  });
 }
 
 export function createRelayAccountClient(opts?: {
   fetchImpl?: typeof fetch;
   getRetryDelaysMs?: readonly number[];
+  mutationRetryDelaysMs?: readonly number[];
   requestTimeoutMs?: number;
 }): RelayAccountClient {
   const baseFetch: typeof fetch =
     opts?.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   const fetchImpl: typeof fetch = (input, init) => baseFetch(input, init);
-  RESILIENCE_BY_FETCH.set(fetchImpl, {
+  const hasCustomTimeout = opts?.requestTimeoutMs !== undefined;
+  const resilience: RelayFetchResilienceConfig = {
     retryDelaysMs: opts?.getRetryDelaysMs ?? DEFAULT_GET_RETRY_DELAYS_MS,
+    mutationRetryDelaysMs:
+      opts?.mutationRetryDelaysMs ?? opts?.getRetryDelaysMs ?? DEFAULT_MUTATION_RETRY_DELAYS_MS,
     requestTimeoutMs: opts?.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
-  });
+    hasCustomTimeout,
+  };
+  RESILIENCE_BY_FETCH.set(fetchImpl, resilience);
 
   return {
     async login(input) {
@@ -541,6 +623,7 @@ export function createRelayAccountClient(opts?: {
         controlPlaneUrl: input.controlPlaneUrl,
         path: '/v1/auth/login',
         method: 'POST',
+        retryMode: 'replay-safe-post',
         body: {
           email: input.email.trim(),
           password: input.password,
@@ -569,6 +652,10 @@ export function createRelayAccountClient(opts?: {
         controlPlaneUrl: input.controlPlaneUrl,
         path: '/v1/auth/otp/request',
         method: 'POST',
+        retryMode: 'connect-only',
+        timeoutMs: resilience.hasCustomTimeout
+          ? resilience.requestTimeoutMs
+          : DEFAULT_OTP_REQUEST_TIMEOUT_MS,
         ...(trimmedLocale ? { extraHeaders: { 'accept-language': trimmedLocale } } : {}),
         body,
       });
@@ -579,6 +666,7 @@ export function createRelayAccountClient(opts?: {
         controlPlaneUrl: input.controlPlaneUrl,
         path: '/v1/auth/otp/verify',
         method: 'POST',
+        retryMode: 'connect-only',
         body: {
           email: input.email.trim(),
           code: input.code.trim(),
@@ -591,6 +679,7 @@ export function createRelayAccountClient(opts?: {
         controlPlaneUrl: input.controlPlaneUrl,
         path: '/v1/auth/pre-auth-keys',
         method: 'POST',
+        retryMode: 'replay-safe-post',
         sessionToken: input.sessionToken,
         body: input.ttlSec !== undefined ? { ttlSec: input.ttlSec } : {},
       });
@@ -601,6 +690,9 @@ export function createRelayAccountClient(opts?: {
         controlPlaneUrl: input.controlPlaneUrl,
         path: '/v1/me',
         method: 'GET',
+        retryMode: 'idempotent',
+        timeoutMs: input.timeoutMs,
+        maxRetries: input.maxRetries,
         sessionToken: input.sessionToken,
       });
       return {
@@ -620,6 +712,7 @@ export function createRelayAccountClient(opts?: {
           controlPlaneUrl: input.controlPlaneUrl,
           path: `/v1/me/instances/${encodeURIComponent(input.instanceId)}`,
           method: 'PATCH',
+          retryMode: 'idempotent',
           sessionToken: input.sessionToken,
           body: { displayName: input.displayName },
         },
@@ -636,6 +729,7 @@ export function createRelayAccountClient(opts?: {
         controlPlaneUrl: input.controlPlaneUrl,
         path: `/v1/me/instances/${encodeURIComponent(input.instanceId)}/endpoints`,
         method: 'PUT',
+        retryMode: 'idempotent',
         sessionToken: input.sessionToken,
         body: {
           endpoints: input.endpoints,
@@ -657,6 +751,7 @@ export function createRelayAccountClient(opts?: {
         controlPlaneUrl: input.controlPlaneUrl,
         path: '/v1/me/instances/direct',
         method: 'POST',
+        retryMode: 'replay-safe-post',
         sessionToken: input.sessionToken,
         body: {
           installId: input.installId,
@@ -675,6 +770,7 @@ export function createRelayAccountClient(opts?: {
           controlPlaneUrl: input.controlPlaneUrl,
           path: `/v1/me/instances/${encodeURIComponent(input.instanceId)}`,
           method: 'DELETE',
+          retryMode: 'connect-only',
           sessionToken: input.sessionToken,
         },
       );
@@ -687,6 +783,7 @@ export function createRelayAccountClient(opts?: {
           controlPlaneUrl: input.controlPlaneUrl,
           path: `/v1/me/devices/${encodeURIComponent(input.deviceId)}`,
           method: 'DELETE',
+          retryMode: 'connect-only',
           sessionToken: input.sessionToken,
         },
       );
@@ -697,6 +794,7 @@ export function createRelayAccountClient(opts?: {
         controlPlaneUrl: input.controlPlaneUrl,
         path: '/v1/auth/logout',
         method: 'POST',
+        retryMode: 'replay-safe-post',
         sessionToken: input.sessionToken,
       });
     },
@@ -706,6 +804,7 @@ export function createRelayAccountClient(opts?: {
         controlPlaneUrl: input.controlPlaneUrl,
         path: `/v1/instances/${encodeURIComponent(input.instanceId)}/devices`,
         method: 'POST',
+        retryMode: 'replay-safe-post',
         sessionToken: input.sessionToken,
         body: {
           ...(input.deviceId ? { device_id: input.deviceId } : {}),
@@ -723,6 +822,7 @@ export function createRelayAccountClient(opts?: {
         controlPlaneUrl: input.controlPlaneUrl,
         path: `/v1/instances/${encodeURIComponent(input.instanceId)}/devices/${encodeURIComponent(input.deviceId)}/revoke`,
         method: 'POST',
+        retryMode: 'connect-only',
         sessionToken: input.sessionToken,
       });
     },
@@ -732,6 +832,7 @@ export function createRelayAccountClient(opts?: {
         controlPlaneUrl: input.controlPlaneUrl,
         path: '/v1/scheduler/assign',
         method: 'POST',
+        retryMode: 'replay-safe-post',
         sessionToken: input.sessionToken,
         body: {
           instance_id: input.instanceId,

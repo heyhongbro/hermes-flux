@@ -84,6 +84,8 @@ export function BotAvatarToggle({
   badge = checked ? 'checked' : 'none',
   state = { kind: 'plain' },
   size = 'regular',
+  accessLabel,
+  fluidLabel = false,
   dimmed = false,
   statusText,
   expandable,
@@ -98,6 +100,8 @@ export function BotAvatarToggle({
   badge?: BotAvatarBadge;
   state?: BotAvatarState;
   size?: 'regular' | 'compact';
+  accessLabel?: string;
+  fluidLabel?: boolean;
   dimmed?: boolean;
   /** 追加到可访问名称后的状态说明，例如"当前默认提供方"或错误原因。 */
   statusText?: string;
@@ -120,7 +124,7 @@ export function BotAvatarToggle({
     <span
       className={[
         'truncate font-ui leading-tight text-caption',
-        s.name,
+        accessLabel ? 'min-w-0 flex-1 text-left' : s.name,
         compact ? 'text-left' : '',
         badge === 'locked' || badge === 'default'
           ? 'font-semibold text-foreground'
@@ -129,7 +133,7 @@ export function BotAvatarToggle({
             : 'font-medium text-secondary-foreground',
       ].join(' ')}
     >
-      {truncateProfileLabel(displayName, LABEL_MAX_UNITS)}
+      {fluidLabel ? displayName : truncateProfileLabel(displayName, LABEL_MAX_UNITS)}
     </span>
   );
   return (
@@ -139,7 +143,7 @@ export function BotAvatarToggle({
       data-avatar-size={size}
       className={[
         'group flex',
-        s.cell,
+        accessLabel ? 'min-h-16 w-full items-center gap-3 rounded-card px-3 py-3' : s.cell,
         'has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-foreground/70',
         disabled ? 'cursor-not-allowed' : 'cursor-pointer',
         !disabled && !compact ? 'hover:bg-foreground/5' : '',
@@ -212,7 +216,12 @@ export function BotAvatarToggle({
           />
         ) : null}
       </span>
-      {compact ? (
+      {accessLabel ? <>
+        {nameNode}
+        <span className="shrink-0 text-caption text-muted-foreground" data-bot-badge={badge === 'default' ? 'default' : undefined}>
+          {accessLabel}
+        </span>
+      </> : compact ? (
         nameNode
       ) : (
         <span className="flex w-full flex-col items-center gap-1">

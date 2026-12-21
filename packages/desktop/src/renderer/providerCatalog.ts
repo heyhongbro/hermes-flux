@@ -90,15 +90,25 @@ export async function loadProviderCatalog(options: LoadProviderCatalogOptions): 
   const { agents, rest, rpc, describeError } = options;
   const endpointProfiles = options.endpointProfiles ?? agents.map((agent) => agent.profile);
 
-  const optionSettled = await Promise.allSettled(
-    agents.map(async (agent) => {
-      const payload = await rpc.call<unknown>('model.options', {
-        profile: agent.profile,
-        explicit_only: true,
-      });
-      return summarizeModelOptions(agent.profile, agent.displayName, payload);
-    }),
-  );
+  // 并发拉取三份真值：model.options、端点与订阅同波全并发，避免两阶段串行累加延迟。
+  const primaryProfile = endpointProfiles[0] ?? agents[0]?.profile ?? 'default';
+  const [optionSettled, endpointSettled, oauthSettled] = await Promise.all([
+    Promise.allSettled(
+      agents.map(async (agent) => {
+        const payload = await rpc.call<unknown>('model.options', {
+          profile: agent.profile,
+          explicit_only: true,
+        });
+        return summarizeModelOptions(agent.profile, agent.displayName, payload);
+      }),
+    ),
+    Promise.allSettled(
+      endpointProfiles.map(async (profile) => ({ profile, rows: await rest.listEndpoints(profile) })),
+    ),
+    Promise.allSettled(
+      endpointProfiles.map(async (profile) => ({ profile, rows: await rest.listOauthProviders(profile) })),
+    ),
+  ]);
 
   const failed: ProviderCatalogResult['failed'] = [];
   const profileOptions: ProfileModelOption[] = [];
@@ -112,17 +122,6 @@ export async function loadProviderCatalog(options: LoadProviderCatalogOptions): 
       failed.push({ profile: agent.profile, displayName: agent.displayName, message });
     }
   });
-
-  // 端点与订阅均按 profile 并发读取：端点要回答"哪个 Agent 配了它"，订阅要回答"谁拥有/继承以及向谁退出"。
-  const primaryProfile = endpointProfiles[0] ?? agents[0]?.profile ?? 'default';
-  const [endpointSettled, oauthSettled] = await Promise.all([
-    Promise.allSettled(
-      endpointProfiles.map(async (profile) => ({ profile, rows: await rest.listEndpoints(profile) })),
-    ),
-    Promise.allSettled(
-      endpointProfiles.map(async (profile) => ({ profile, rows: await rest.listOauthProviders(profile) })),
-    ),
-  ]);
 
   // 按端点 id 收敛，记录每个端点出现在哪些 Agent 上。
   // 【规则】key 必须与视图层同口径（`normalizeEndpointId`）：同一端点在某个 Agent 上

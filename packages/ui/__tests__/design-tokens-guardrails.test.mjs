@@ -86,8 +86,7 @@ test('Design System Tokens & Architectural Invariant Guardrails (Gate 4)', async
   await t.test('Color contrast polarity invariant (dark skins use light text, light skins use dark text)', () => {
     const darkSkin = SKINS['obsidian-gold'];
     const lightSkin = SKINS['jade-white'];
-    const ayuLight = SKINS['ayu-light'];
-    const warmPaper = SKINS['warm-paper'];
+    assert.deepEqual(Object.keys(SKINS).sort(), ['jade-white', 'obsidian-gold']);
 
     // Dark skin text should be light hex
     assert.match(darkSkin.slots['--foreground'], /^#(F|E|D)/i, 'Dark skin foreground must be light high-contrast color');
@@ -99,11 +98,6 @@ test('Design System Tokens & Architectural Invariant Guardrails (Gate 4)', async
     // Light skin window background should be light hex
     assert.match(lightSkin.slots['--background'], /^#(F|E)/i, 'Light skin background must be light paper color');
 
-    assert.match(ayuLight.slots['--foreground'], /^#(0|1|2)/i, 'Ayu light foreground must be dark high-contrast color');
-    assert.match(ayuLight.slots['--background'], /^#(F|E)/i, 'Ayu light background must be light porcelain color');
-
-    assert.match(warmPaper.slots['--foreground'], /^#(0|1|2)/i, 'Warm paper foreground must be dark high-contrast color');
-    assert.match(warmPaper.slots['--background'], /^#(F|E)/i, 'Warm paper background must be light ivory color');
   });
 
   await t.test('InspectionPod must strictly adhere to Design Tokens (zero hardcoded theme colors)', async () => {

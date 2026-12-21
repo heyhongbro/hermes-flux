@@ -261,6 +261,80 @@ test('回滚事务与工具补丁队列 - 生产模块真实单测与变异检�
       ['row-202', 'row-203', 'usr-pending'],
       'firstMatchIdx === 0 时应保留末尾未落盘气泡',
     );
+
+    // 末尾乐观提问与空助手占位在远端已落盘同文本提问+助手步骤时必须去重（dropStaleUncommittedTail=false 场景）
+    const existingWithOptimisticPrompt = [
+      { id: 'row-98', rowId: 98, role: 'user', content: 'prev q' },
+      { id: 'row-99', rowId: 99, role: 'assistant', content: 'prev a' },
+      { id: 'usr-opt-a', role: 'user', content: 'Prompt A' },
+      { id: 'ast-opt-a', role: 'assistant', content: '' },
+    ];
+    const parsedWithDurablePrompt = [
+      { id: 'row-99', rowId: 99, role: 'assistant', content: 'prev a' },
+      { id: 'row-100', rowId: 100, role: 'user', content: 'Prompt A' },
+      { id: 'row-101', rowId: 101, role: 'assistant', thought: 'thinking...', content: '' },
+    ];
+    const dedupedMid = planSessionLoadMerge(parsedWithDurablePrompt, existingWithOptimisticPrompt, false, {
+      dropStaleUncommittedTail: false,
+    });
+    assert.deepEqual(
+      dedupedMid.map((m) => m.id),
+      ['row-98', 'row-99', 'row-100', 'row-101'],
+      '远端已落盘 Prompt A 与中间助手行时，不得把未绑 rowId 的 usr-opt-a 留在底部重复显示',
+    );
+    const dedupedMatchTail = planSessionLoadMerge(
+      [
+        { id: 'row-98', rowId: 98, role: 'user', content: 'prev q' },
+        { id: 'row-99', rowId: 99, role: 'assistant', content: 'prev a' },
+        { id: 'row-100', rowId: 100, role: 'user', content: 'Prompt A' },
+        { id: 'row-101', rowId: 101, role: 'assistant', thought: 'thinking...', content: '' },
+      ],
+      [
+        { id: 'row-98', rowId: 98, role: 'user', content: 'prev q' },
+        { id: 'row-99', rowId: 99, role: 'assistant', content: 'prev a' },
+        { id: 'row-100', rowId: 100, role: 'user', content: 'Prompt A' },
+        { id: 'row-101', rowId: 101, role: 'assistant', thought: 'thinking...', content: '' },
+        { id: 'usr-opt-dup', role: 'user', content: 'Prompt A' },
+        { id: 'ast-opt-dup', role: 'assistant', content: '' },
+      ],
+      false,
+    );
+    assert.deepEqual(
+      dedupedMatchTail.map((m) => m.id),
+      ['row-98', 'row-99', 'row-100', 'row-101'],
+      'matchIdx < existing.length - 1 分支也必须去重已落盘的同文本乐观提问',
+    );
+    const keepUnmatchedTail = planSessionLoadMerge(
+      [
+        { id: 'row-98', rowId: 98, role: 'user', content: 'prev q' },
+        { id: 'row-99', rowId: 99, role: 'assistant', content: 'prev a' },
+        { id: 'row-100', rowId: 100, role: 'user', content: 'Prompt A' },
+        { id: 'row-101', rowId: 101, role: 'assistant', thought: 'thinking...', content: '' },
+      ],
+      [
+        { id: 'row-98', rowId: 98, role: 'user', content: 'prev q' },
+        { id: 'row-99', rowId: 99, role: 'assistant', content: 'prev a' },
+        { id: 'row-100', rowId: 100, role: 'user', content: 'Prompt A' },
+        { id: 'row-101', rowId: 101, role: 'assistant', thought: 'thinking...', content: '' },
+        { id: 'usr-follow-up', role: 'user', content: 'Follow up B' },
+        { id: 'row-999', rowId: 999, role: 'user', content: 'Prompt A' },
+      ],
+      false,
+    );
+    assert.deepEqual(
+      keepUnmatchedTail.map((m) => m.id),
+      ['row-98', 'row-99', 'row-100', 'row-101', 'usr-follow-up', 'row-999'],
+      '未落盘的新提问与已落盘不同 rowId 行不得被误删',
+    );
+    const noUserInBody = planSessionLoadMerge(
+      [{ id: 'row-101', rowId: 101, role: 'assistant', content: 'a1' }],
+      [
+        { id: 'row-101', rowId: 101, role: 'assistant', content: 'a1' },
+        { id: 'usr-only-tail', role: 'user', content: 'tail q' },
+      ],
+      false,
+    );
+    assert.deepEqual(noUserInBody.map((m) => m.id), ['row-101', 'usr-only-tail']);
   });
 
   await t.test('2e. takeServerPriority: 一次性消费即删除（接线级证伪）', () => {

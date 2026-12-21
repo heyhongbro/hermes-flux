@@ -1,5 +1,9 @@
 import * as React from 'react';
-import { Plus } from 'lucide-react';
+import { ProviderVendorIcon } from '../patterns/ModelSelector.js';
+import { settingSectionGap, settingRowsGap } from './SettingRow.js';
+import type { FluxDensity } from '../../tokens/flux.js';
+import { GatewaySwitcher } from '../patterns/GatewaySwitcher.js';
+import { ArrowLeft, ChevronRight, Info, Plus, Search } from 'lucide-react';
 import {
   beginAttachFlow,
   isAttachFlowBusy,
@@ -22,7 +26,7 @@ import { Input } from '../primitives/Input.js';
 import { Surface } from '../primitives/Surface.js';
 import { Tooltip } from '../primitives/Tooltip.js';
 import { AddProviderDialog } from './AddProviderDialog.js';
-import { BotAvatarGrid, BotAvatarToggle, type BotAvatarState } from './BotAvatarToggle.js';
+import { BotAvatarToggle, type BotAvatarState } from './BotAvatarToggle.js';
 import { InlineStrip } from './InlineStrip.js';
 import { LoadBoundary } from './LoadBoundary.js';
 import { ModelPickerDialog } from './ModelPicker.js';
@@ -136,6 +140,7 @@ export function dispatchAgentBindingToggle(
  */
 export function AgentBindingGrid({
   view,
+  density = 'desktop',
   bots,
   busy,
   attachFlow,
@@ -147,6 +152,7 @@ export function AgentBindingGrid({
   onCancelAttach,
 }: {
   view: ProviderView;
+  density?: FluxDensity;
   bots: readonly SettingsBotRow[];
   busy: boolean;
   attachFlow: ProviderAttachFlow | null;
@@ -212,8 +218,9 @@ export function AgentBindingGrid({
     : null;
 
   return (
-    <div className="mt-3 flex flex-col gap-2 pt-3">
-      <BotAvatarGrid>
+    <div className="flux-provider-bindings flex min-w-0 flex-col gap-2">
+      <h3 className="text-aux font-medium text-muted-foreground">{t('flow.bind')}</h3>
+      <div data-testid="provider-access" className="flex flex-col divide-y divide-border-subtle">
         {view.agents.map((agent) => {
           const bot = bots.find((item) => item.profile === agent.profile);
           const checked = agent.state === 'active' || agent.state === 'ready';
@@ -253,6 +260,8 @@ export function AgentBindingGrid({
               className={isAttachTarget && !attachBusy ? 'rounded-card ring-1 ring-border-strong' : undefined}
             >
               <BotAvatarToggle
+                fluidLabel
+                accessLabel={t(agent.state === 'active' ? 'settings.agentDefault' : agent.state === 'error' ? 'settings.loadFailed' : checked ? 'flow.assigned' : 'flow.unassigned')}
                 profile={agent.profile}
                 displayName={agent.displayName}
                 avatar={bot?.avatar}
@@ -268,7 +277,7 @@ export function AgentBindingGrid({
             </div>
           );
         })}
-      </BotAvatarGrid>
+      </div>
 
       {view.agents
         .filter((agent) => agent.state === 'error')
@@ -294,6 +303,7 @@ export function AgentBindingGrid({
           >
             <div className="flex flex-wrap items-center gap-2">
               <Input
+                density={density}
                 type="password"
                 autoComplete="off"
                 data-testid="provider-attach-key-input"
@@ -305,6 +315,7 @@ export function AgentBindingGrid({
                 className="w-56 font-code"
               />
               <Button
+                density={density}
                 size="xs"
                 type="button"
                 data-testid="provider-attach-save-btn"
@@ -314,6 +325,7 @@ export function AgentBindingGrid({
                 {t('settings.providerAttachSaveAndEnable')}
               </Button>
               <Button
+                density={density}
                 variant="ghost"
                 size="xs"
                 type="button"
@@ -348,14 +360,15 @@ export function AgentBindingGrid({
  * 【设计意图】两类来源的差异只有三处：类型标签、副标题的内容、右侧动作。
  *   行骨架、圆点、Agent 勾选区完全一致，因此必须是同一个组件。
  */
-function ProviderRow({
+export function ProviderRow({
   view,
   busy,
   pending,
   error,
   bots,
   attachFlow,
-  modelsOpensDialog = true,
+  modelsOpensDialog = false,
+  rowDensity,
   onToggleAgent,
   onRequestSwitchDefault,
   onDirectAttach,
@@ -374,6 +387,7 @@ function ProviderRow({
   bots: readonly SettingsBotRow[];
   attachFlow: ProviderAttachFlow | null;
   modelsOpensDialog?: boolean;
+  rowDensity?: FluxDensity;
   onToggleAgent: (profile: string, nextChecked: boolean, apiKey?: string) => Promise<ToggleProviderAgentResult>;
   onRequestSwitchDefault: (agent: ProviderView['agents'][number]) => void;
   onDirectAttach: (profile: string) => void;
@@ -385,6 +399,7 @@ function ProviderRow({
   onDelete: () => void;
   onLogout: () => void;
 }): React.ReactElement {
+  const density = rowDensity ?? (modelsOpensDialog ? 'desktop' : 'mobile');
   const isSubscription = view.kind === 'subscription';
   const detail = describeDetail(view);
   const hasActive = view.agents.some((agent) => agent.state === 'active');
@@ -412,16 +427,20 @@ function ProviderRow({
       bordered={false}
       specular={false}
       interactive
-      className="sm:-mx-3 flex flex-col"
+      className="flux-provider-row flex flex-col gap-5"
+      data-density={density}
       data-provider-key={view.key}
     >
-      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex min-w-0 flex-1 items-start gap-2">
-          <AvailabilityDot availability={view.availability} />
+      <div className="flex min-w-0 flex-col gap-5">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <span className="flux-resource-icon">
+            <ProviderVendorIcon providerSlug={view.id} providerName={view.name} size={20} />
+            <AvailabilityDot availability={view.availability} />
+          </span>
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="min-w-0 truncate text-body font-medium text-foreground">{view.name}</span>
-              <span className="shrink-0 rounded-inner bg-popover px-1 text-micro text-muted-foreground">
+              <span className="min-w-0 truncate text-section font-semibold text-foreground">{view.name}</span>
+              <span className="shrink-0 rounded-inner bg-secondary px-2 py-1 text-caption text-muted-foreground">
                 {isSubscription ? t('settings.providerKindSubscription') : t('settings.providerKindCustom')}
               </span>
               {modelLabel ? (
@@ -445,24 +464,51 @@ function ProviderRow({
           </div>
         </div>
 
-        <div className="ml-auto flex w-full shrink-0 flex-wrap items-center justify-end gap-1 sm:w-auto">
+        <div className="flex w-full flex-col gap-2">
           <Tooltip content={t('settings.providerNoModels')} placement="bottom" disabled={view.models.length > 0}>
             <span className="inline-flex">
               <Button
-                variant="ghost"
-                size="xs"
-                type="button"
-                data-testid={`provider-row-models-${view.id}`}
+                density={density}
+                variant="outline" className="w-full justify-between" size="lg" type="button" data-testid={`provider-row-models-${view.id}`}
                 aria-haspopup={modelsOpensDialog ? 'dialog' : undefined}
                 disabled={busy || pending || view.models.length === 0}
                 onClick={onViewModels}
               >
-                {t('settings.providerModelsExpand')}
+                {t('settings.providerModelsExpand')} <ChevronRight size={16} />
               </Button>
             </span>
           </Tooltip>
+          {!isSubscription && (
+              <Button
+                density={density}
+                variant="outline" className="w-full justify-between" size="lg" type="button" data-testid={`provider-row-edit-${view.id}`}
+                disabled={busy || pending}
+                onClick={onEdit}
+              >
+                {t('settings.providerEdit')} <ChevronRight size={16} />
+              </Button>
+          )}
+        </div>
+      </div>
+
+      <AgentBindingGrid
+        density={density}
+        view={view}
+        bots={bots}
+        busy={busy || pending}
+        attachFlow={attachFlow}
+        onToggle={onToggleAgent}
+        onRequestSwitchDefault={onRequestSwitchDefault}
+        onDirectAttach={onDirectAttach}
+        onRetryAttachKey={onRetryAttachKey}
+        onEditAttachKey={onEditAttachKey}
+        onCancelAttach={onCancelAttach}
+      />
+
+      <div className="flex flex-wrap items-center gap-3 border-t border-border-subtle pt-4">
           {isSubscription ? (
             <Button
+              density={density}
               variant="ghost"
               size="xs"
               type="button"
@@ -474,19 +520,10 @@ function ProviderRow({
             </Button>
           ) : (
             <>
-              <Button
-                variant="ghost"
-                size="xs"
-                type="button"
-                data-testid={`provider-row-edit-${view.id}`}
-                disabled={busy || pending}
-                onClick={onEdit}
-              >
-                {t('settings.providerEdit')}
-              </Button>
               <Tooltip content={t('settings.providerDeleteBlockedShort')} placement="bottom" disabled={!hasActive}>
                 <span className="inline-flex">
                   <Button
+                    density={density}
                     variant="ghost"
                     size="xs"
                     type="button"
@@ -500,22 +537,8 @@ function ProviderRow({
               </Tooltip>
             </>
           )}
-        </div>
+        {hasActive && !isSubscription && <span className="text-caption text-muted-foreground">{t('settings.providerDeleteBlockedShort')}</span>}
       </div>
-
-      <AgentBindingGrid
-        view={view}
-        bots={bots}
-        busy={busy || pending}
-        attachFlow={attachFlow}
-        onToggle={onToggleAgent}
-        onRequestSwitchDefault={onRequestSwitchDefault}
-        onDirectAttach={onDirectAttach}
-        onRetryAttachKey={onRetryAttachKey}
-        onEditAttachKey={onEditAttachKey}
-        onCancelAttach={onCancelAttach}
-      />
-
       {view.manualHint ? (
         <p className="mt-1 text-caption text-muted-foreground">{view.manualHint}</p>
       ) : null}
@@ -588,6 +611,10 @@ export function ProvidersAdminPanel({
   };
 }): React.ReactElement {
   const isMobileShell = Boolean(mobileShell);
+  const density = isMobileShell ? 'mobile' : 'desktop';
+  const [managedKey, setManagedKey] = React.useState<string | null>(null);
+  const [query, setQuery] = React.useState('');
+  const pageBack = React.useRef<(() => void) | null>(null);
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<{ row: CustomEndpointRow; profiles: string[] } | null>(null);
   const [modelsProviderKey, setModelsProviderKey] = React.useState<string | null>(null);
@@ -618,6 +645,7 @@ export function ProvidersAdminPanel({
   lastViewsRef.current = picked.lastReady;
   const providerViewsState = picked.state;
   const views = providerViewsState.status === 'ready' ? providerViewsState.data : undefined;
+  const managed = views?.find(view => view.key === managedKey);
   const viewsRef = React.useRef<readonly ProviderView[] | undefined>(views);
   viewsRef.current = views;
   const activeFlow = reconcileAttachFlow(attachFlow, views);
@@ -664,7 +692,7 @@ export function ProvidersAdminPanel({
     if (dialogOpen) {
       notify({
         title: editing ? t('settings.editTitle') : t('settings.addTitle'),
-        onBack: closeAddEdit,
+        onBack: () => (pageBack.current ?? closeAddEdit)(),
       });
       return;
     }
@@ -683,8 +711,12 @@ export function ProvidersAdminPanel({
       });
       return;
     }
+    if (managed) {
+      notify({ title: t('flow.configure'), onBack: () => { setManagedKey(null); setNavDir('pop'); } });
+      return;
+    }
     notify(null);
-  }, [dialogOpen, editing, modelsTarget, switchTarget, switchBusy, isMobileShell, closeAddEdit, closeModels, closeSwitchDefault]);
+  }, [managed?.key, managed?.name, dialogOpen, editing, modelsTarget, switchTarget, switchBusy, isMobileShell, closeAddEdit, closeModels, closeSwitchDefault]);
 
   React.useEffect(() => {
     return () => {
@@ -887,10 +919,17 @@ export function ProvidersAdminPanel({
     return outcome;
   };
 
-  if (isMobileShell && dialogOpen) {
+  const selectedGateway = snapshot.gateways?.find(g => g.id === snapshot.selectedGatewayId);
+  const matches = (v: ProviderView): boolean => [v.name, v.id, ...v.models].some(value => value.toLowerCase().includes(query.trim().toLowerCase()));
+  const backButton = (onBack: () => void): React.ReactNode => isMobileShell ? null : (
+    <Button variant="ghost" type="button" size="sm" className="self-start" onClick={onBack} data-testid="provider-page-back">
+      <ArrowLeft size={16} aria-hidden/>{t('flow.back')}
+    </Button>
+  );
+  if (dialogOpen) {
     return (
       <AddProviderDialog
-        key="add-provider"
+        key="add-provider" density={density} pageBack={pageBack}
         open
         presentation="page"
         onClose={closeAddEdit}
@@ -904,9 +943,9 @@ export function ProvidersAdminPanel({
     );
   }
 
-  if (isMobileShell && modelsTarget) {
+  if (modelsTarget) {
     return (
-      <ModelPickerDialog
+      <div className="flux-flow-page">{backButton(closeModels)}<ModelPickerDialog
         key="model-picker"
         open
         presentation="page"
@@ -915,13 +954,14 @@ export function ProvidersAdminPanel({
         subtitle={t('settings.providerModelsReadonlyHint', { count: modelsTarget.models.length })}
         providerName={modelsTarget.name}
         models={modelsTarget.models}
-      />
+        pageDensity={density}
+      /></div>
     );
   }
 
-  if (isMobileShell && switchTarget) {
+  if (switchTarget) {
     return (
-      <SwitchDefaultProviderDialog
+      <div className="flux-flow-page">{backButton(closeSwitchDefault)}<SwitchDefaultProviderDialog
         key="switch-default"
         open
         presentation="page"
@@ -934,23 +974,48 @@ export function ProvidersAdminPanel({
         allViews={views ?? []}
         busy={snapshot.providerAdminBusy}
         onConfirm={handleSwitchConfirm}
-      />
+        pageDensity={density}
+      /></div>
     );
   }
 
   return (
-    <div className={cn('flex flex-col gap-4', isMobileShell && navDir === 'pop' && 'hf-nav-pop')}>
-      <section>
-        <SettingsSectionHeading
+    <div className={cn('flux-providers flex flex-col gap-4', isMobileShell && navDir === 'pop' && 'hf-nav-pop')}>
+      <section className={cn('flex flex-col', settingSectionGap(density))}>
+        {managed ? backButton(() => setManagedKey(null)) : <>
+        {isMobileShell ? (
+          <div className="flex items-start justify-between gap-2" data-testid="mobile-provider-heading">
+            <div className="min-w-0 flex-1">
+              <h1 className="text-title font-semibold">{t('mobile.botHub.providers')}</h1>
+              {(snapshot.gateways?.length ?? 0) > 1 && selectedGateway ? (
+                <div data-testid="settings-gateway-scope-bar">
+                  <GatewaySwitcher density="mobile" variant="toolbar" gateways={snapshot.gateways}
+                    selectedGatewayId={snapshot.selectedGatewayId} onSelectGateway={actions.onSelectSettingsGateway} />
+                </div>
+              ) : <p className="mt-1 truncate text-aux text-muted-foreground">{selectedGateway?.name}</p>}
+            </div>
+            <Button density="mobile" size="sm" data-testid="provider-add-btn" onClick={openAdd}>
+              <Plus size={16} aria-hidden="true" />{t('mobile.botHub.addProvider')}
+            </Button>
+          </div>
+        ) : <SettingsSectionHeading
+          density={density}
+          meta={views?.length ? <span className="text-aux tabular-nums">{views.length}</span> : undefined}
           title={t('settings.providersTitle')}
           action={
-            <Button variant="outline" size="xs" type="button" data-testid="provider-add-btn" onClick={openAdd}>
+            <Button density={density} variant="outline" size="xs" type="button" data-testid="provider-add-btn" onClick={openAdd}>
               <Plus size={12} aria-hidden="true" />
               {t('settings.providerAdd')}
             </Button>
           }
-        />
+        />}
 
+        <div className="relative flex items-center">
+          {isMobileShell && <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 text-muted-foreground" />}
+          <Input type="search" density={density} className={isMobileShell ? 'pl-9' : undefined} value={query} onChange={event => setQuery(event.target.value)}
+          aria-label={t('flow.providerSearch')} placeholder={t('flow.providerSearch')} />
+        </div>
+        </>}
         {failures.length > 0 ? (
           <div className="mb-2 flex flex-col gap-1">
             {failures.map((failure) => (
@@ -961,14 +1026,39 @@ export function ProvidersAdminPanel({
           </div>
         ) : null}
 
+        {!managed && views?.length && !views.some(matches) ? <p role="status">{t('flow.noMatch')}</p> : null}
         <LoadBoundary
           state={providerViewsState}
           onRetry={actions.onReloadProviders}
           emptyLabel={t('settings.providersEmpty')}
         >
           {(rows) => (
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col">
+              {isMobileShell && !managed && !query.trim() && (
+                <p className="mb-2 text-aux text-muted-foreground">
+                  {t('mobile.botHub.providerCount', { count: rows.filter(v => v.availability === 'active' || v.availability === 'ready').length })}
+                </p>
+              )}
               {rows.map((view) => {
+              if (managed && view.key !== managed.key) return null;
+              if (!managed) {
+                if (!matches(view)) return null;
+                const enabled = view.agents.filter(a => a.state === 'active' || a.state === 'ready').length;
+                return (
+                  <button type="button" className="flux-catalog-row" data-density={density} key={view.key} data-provider-key={view.key}
+                    data-testid={`provider-manage-${view.id}`} onClick={() => { setNavDir('push'); setManagedKey(view.key); }}>
+                    <span className="flux-resource-icon"><ProviderVendorIcon providerSlug={view.id} providerName={view.name} size={20} />
+                      <AvailabilityDot availability={view.availability}/></span>
+                    <span className="min-w-0 flex-1"><strong className="block truncate">{view.name}{!isMobileShell && describeDetail(view) && ' · ' + describeDetail(view)}</strong>
+                      <small className="mt-1 block text-caption text-muted-foreground">
+                        {t(view.kind === 'subscription' ? 'settings.providerKindSubscription' : 'settings.providerKindCustom')} · {t('settings.providerModels',{ count:view.models.length })}
+                      </small>
+                    </span>
+                    <span className="text-caption text-muted-foreground">{view.agents.length && (!isMobileShell || enabled !== view.agents.length) ? t('settings.providerBindingScopeCount',{ enabled,total:view.agents.length }) : t('settings.providerBindingScopeAll')}</span>
+                    <ChevronRight size={16} aria-hidden/>
+                  </button>
+                );
+              }
                 const rowAttachFlow = activeFlow?.providerKey === view.key ? activeFlow : null;
                 const pending =
                   (deleteState.pending && deleteState.id === view.id) ||
@@ -989,7 +1079,7 @@ export function ProvidersAdminPanel({
                     error={error}
                     bots={bots}
                     attachFlow={rowAttachFlow}
-                    modelsOpensDialog={!isMobileShell}
+                    modelsOpensDialog={false} rowDensity={density}
                     onToggleAgent={(profile, nextChecked, apiKey) => {
                       clearRowError(view.key);
                       return actions.onToggleProviderAgent(view.id, profile, nextChecked, apiKey);
@@ -1028,39 +1118,13 @@ export function ProvidersAdminPanel({
             </div>
           )}
         </LoadBoundary>
+        {isMobileShell && !managed && (
+          <p className="flex items-start gap-2 rounded-panel bg-secondary p-4 text-aux leading-relaxed">
+            <Info size={16} aria-hidden="true" className="mt-1 shrink-0 text-info" />{t('mobile.botHub.providerScope')}
+          </p>
+        )}
       </section>
 
-      <AddProviderDialog
-        open={dialogOpen}
-        onClose={closeAddEdit}
-        bots={bots}
-        defaultProfile={defaultProfile}
-        snapshot={snapshot}
-        actions={actions}
-        editing={editing?.row ?? null}
-        editingProfiles={editing?.profiles}
-      />
-
-      <ModelPickerDialog
-        open={Boolean(modelsTarget)}
-        onClose={closeModels}
-        title={modelsTarget?.name ?? ''}
-        subtitle={t('settings.providerModelsReadonlyHint', { count: modelsTarget?.models.length ?? 0 })}
-        providerName={modelsTarget?.name ?? ''}
-        models={modelsTarget?.models ?? []}
-      />
-
-      <SwitchDefaultProviderDialog
-        open={Boolean(switchTarget)}
-        onClose={() => setSwitchTarget(null)}
-        botProfile={switchTarget?.profile ?? ''}
-        botDisplayName={switchTarget?.displayName ?? ''}
-        currentModel={switchTarget?.currentModel}
-        providerView={switchTarget?.view ?? null}
-        allViews={views ?? []}
-        busy={snapshot.providerAdminBusy}
-        onConfirm={handleSwitchConfirm}
-      />
     </div>
   );
 }

@@ -82,7 +82,7 @@ export const REAL_GATEWAY_PATTERNS = [
   'packages/desktop/src/renderer/events/conversationStreamController.ts',
   'packages/desktop/src/renderer/events/inputDockController.ts',
   'packages/desktop/src/renderer/events/slashCommandRunner.ts',
-  'packages/desktop/src/renderer/events/onboardingController.ts',
+  'packages/ui/src/components-react/onboarding/GatewayOnboardingDirectForm.tsx',
   'packages/desktop/scripts/build.mjs',
   /^packages\/ui\/src\/components-react\/(?:onboarding|settings|automation|mobile|learning|interactive|input-dock)\//,
   /^packages\/ui\/src\/components-react\/LeftRail/,
@@ -108,7 +108,7 @@ const DESKTOP_E2E_PATTERNS = [
 ];
 
 const MACOS_E2E_PATTERNS = [
-  /^packages\/desktop\/src\/main\/(?:index|window|windowControl|ipc|secretStore|tray|powerEvents|appUpdater|relayHostBridge|relayAccountService|nodeBinaryWsTransport|gatewayCookiePool|stateBackupStore|otpChallengeWindow|telemetryStore|logFile|mediaStreamProtocol|previewProtocol|workspaceFs)\.ts$/,
+  /^packages\/desktop\/src\/main\/(?:index|window|windowControl|ipc|secretStore|tray|powerEvents|appUpdater|controlPlaneFetch|relayHostBridge|relayAccountService|nodeBinaryWsTransport|gatewayCookiePool|stateBackupStore|otpChallengeWindow|telemetryStore|logFile|mediaStreamProtocol|previewProtocol|workspaceFs)\.ts$/,
   /^packages\/desktop\/src\/preload\//,
   /^packages\/desktop\/build\//,
   'packages/desktop/electron-builder.json',
@@ -136,7 +136,8 @@ const ANDROID_E2E_PATTERNS = [
   'packages/desktop/src/renderer/styles.css',
   /^packages\/desktop\/src\/renderer\/(?:mobile|gateway|bootstrap)\//,
   'packages/desktop/src/renderer/state/appState.ts',
-  'packages/desktop/src/renderer/events/onboardingController.ts',
+  'packages/desktop/src/renderer/services/settingsGatewayActions.ts',
+  'packages/ui/src/components-react/onboarding/GatewayOnboardingDirectForm.tsx',
   /^packages\/desktop\/src\/renderer\/services\/settings[^/]*Actions\.ts$/,
   'packages/desktop/scripts/build.mjs',
   /^packages\/core\/src\/(?:relay|rpc|gateway|pal)\//,

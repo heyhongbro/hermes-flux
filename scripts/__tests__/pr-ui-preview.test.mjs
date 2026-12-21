@@ -33,7 +33,7 @@ test('selectPreviewScenes maps onboarding/settings/mobile/relay/i18n, deduplicat
 
   const routed = selectPreviewScenes([
     'packages/ui/src/components-react/onboarding/OnboardingFlow.tsx',
-    'packages/desktop/src/renderer/events/onboardingController.ts',
+    'packages/desktop/src/renderer/services/settingsGatewayActions.ts',
     'packages/ui/src/components-react/settings/SettingsModal.tsx',
     'packages/mobile/src/App.tsx',
     'packages/core/src/relay/noiseTunnel.ts',

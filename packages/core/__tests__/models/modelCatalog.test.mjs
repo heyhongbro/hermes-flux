@@ -300,6 +300,10 @@ test('modelCatalogFingerprint - 指纹必须覆盖全部渲染字段', async (t)
   };
 
   const fp = (entry) => modelCatalogFingerprint([entry]);
+  const efforts = (values, disable = true) => fp({ ...base, capabilities: { reasoning: true, reasoning_efforts: values, can_disable_reasoning: disable } });
+  assert.notEqual(efforts(['medium']), efforts(['high']));
+  assert.notEqual(efforts(['low']), efforts(['low'], false));
+  assert.notEqual(efforts([]), efforts(undefined));
 
   await t.test('1. 空目录返回空串', () => {
     assert.equal(modelCatalogFingerprint([]), '');

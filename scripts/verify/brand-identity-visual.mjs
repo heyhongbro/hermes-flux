@@ -6,7 +6,7 @@
  *   验证包豪斯折纸雨燕在真实 Blink 浏览器渲染下的全部用户可达态：
  *   1. 冷启动过渡屏（真实 packages/desktop/dist/renderer/index.html）：
  *      桌面 1280x800 与手机 390x844 安全区下居中无横向溢出，favicon 可加载，飞行动效运行；
- *   2. obsidian-gold（暗色）与 ayu-light（浅色）双皮肤下的真实 React 组件合集：
+ *   2. obsidian-gold（暗色）与 jade-white（浅色）双皮肤下的真实 React 组件合集：
  *      - ConversationSkeleton (variant="mark", motion="fly", 无文本、无底框)
  *      - ConversationMessageList 空会话画布 (variant="badge", motion="glide", 带 FLUX 字标)
  *      - SettingsModal AboutPanel (variant="icon", motion="static", 无 FLUX 字标)
@@ -202,7 +202,7 @@ function startStaticServer() {
       return;
     }
     if (urlPath === '/scenes') {
-      const theme = reqUrl.searchParams.get('theme') === 'ayu-light' ? 'ayu-light' : 'obsidian-gold';
+      const theme = reqUrl.searchParams.get('theme') === 'jade-white' ? 'jade-white' : 'obsidian-gold';
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(renderBrandScenesHtml(theme));
       return;
@@ -394,9 +394,9 @@ async function main() {
       if (resp.status !== 200) throw new Error(`Favicon 资源请求失败 (${href}): HTTP ${resp.status}`);
     }
 
-    // 2. 暗色 (obsidian-gold) 与浅色 (ayu-light) 工作台三场景实时渲染截屏 + 物理验证
+    // 2. 暗色 (obsidian-gold) 与浅色 (jade-white) 工作台三场景实时渲染截屏 + 物理验证
     const sceneChecks = {};
-    for (const theme of ['obsidian-gold', 'ayu-light']) {
+    for (const theme of ['obsidian-gold', 'jade-white']) {
       await navigateAndWait(`${baseUrl}/scenes?theme=${theme}`, 1280, 1060);
       const metrics = await evalJs(`(() => {
         const skelMark = document.querySelector('[data-verify-card="skeleton"] .flux-brand-swift');

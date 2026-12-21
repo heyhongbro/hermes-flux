@@ -181,16 +181,17 @@ export interface SettingsSearchEntry {
   id: string;
   sectionId: SettingsSectionId;
   labelKey: I18nKey;
+  aliasKey?: I18nKey;
 }
 
 export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = Object.freeze([
-  { id: 'language', sectionId: 'general', labelKey: 'settings.languageLabel' },
+  { id: 'language', sectionId: 'general', labelKey: 'settings.languageTitle', aliasKey: 'settings.languageLabel' },
   { id: 'show-done-section', sectionId: 'general', labelKey: 'settings.showDoneSection' },
   { id: 'auto-reopen-on-send', sectionId: 'general', labelKey: 'settings.autoReopenOnSend' },
   { id: 'show-gateway-badge', sectionId: 'general', labelKey: 'settings.showGatewayBadge' },
   { id: 'show-row-subtitle', sectionId: 'general', labelKey: 'settings.showRowSubtitle' },
-  { id: 'presence-layout', sectionId: 'general', labelKey: 'settings.presenceLayout' },
-  { id: 'follow-up-mode', sectionId: 'general', labelKey: 'settings.followUpMode' },
+  { id: 'presence-layout', sectionId: 'general', labelKey: 'settings.presenceTitle', aliasKey: 'settings.presenceLayout' },
+  { id: 'follow-up-mode', sectionId: 'general', labelKey: 'settings.followUpTitle', aliasKey: 'settings.followUpMode' },
   { id: 'telemetry-opt-in', sectionId: 'general', labelKey: 'settings.privacyToggleLabel' },
   { id: 'theme', sectionId: 'appearance', labelKey: 'settings.themeTitle' },
   { id: 'activity', sectionId: 'appearance', labelKey: 'settings.activityTitle' },
@@ -231,7 +232,8 @@ export function filterSettingsEntries(
 ): SettingsSearchEntry[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
-  return entries.filter((entry) => translate(entry.labelKey).toLowerCase().includes(needle));
+  const matches = (key: I18nKey) => translate(key).toLowerCase().includes(needle);
+  return entries.filter(({ labelKey, aliasKey }) => matches(labelKey) || (aliasKey && matches(aliasKey)));
 }
 
 /** 网关数据的三态：显式区分"没数据"与"加载失败"。 */export type SettingsLoadable<T> =
@@ -300,9 +302,9 @@ export interface BotWizardView {
 
 /** 离场拦截的待执行目标（纯数据；真正的动作闭包由壳层持有）。 */
 export type BotExitTarget =
-  | { kind: 'close' }
+  | { kind: 'close'; chat?: { botId: string; gatewayId?: string } }
   | { kind: 'section'; section: SettingsSectionId }
-  | { kind: 'gateway'; gatewayId: string };
+  | { kind: 'gateway'; gatewayId: string; botId?: string };
 
 export type SettingsGatewayStatus = 'connected' | 'connecting' | 'offline' | 'disabled' | 'auth_error';
 
@@ -555,6 +557,7 @@ export interface RelayLoginDraft {
 }
 
 export interface SettingsSnapshot {
+  botDirectory?: Array<BotRosterEntry & { gatewayId: string }>;
   isOpen: boolean;
   section: SettingsSectionId;
   /** 多网关模式下已配置的全部网关实例（供「网关」管理页与作用域下拉 selector 消费）。 */
@@ -814,7 +817,7 @@ export interface SettingsActions {
   /** 更新工作台显示「已完成」区 / 自动恢复进行中偏好。 */
   onConversationOrgPrefsChange?: (patch: Partial<ConversationOrgPrefs>) => void;
   /** 刷新网关原生项目列表。 */
-  onRefreshProjects?: () => void;
+  onRefreshProjects?: () => void | Promise<void>;
   /** 创建网关原生项目（projects.create）。 */
   onCreateProject?: (params: { name: string; path: string }) => Promise<SettingsActionResult>;
   /** 更新网关原生项目（projects.update）。 */
@@ -846,12 +849,13 @@ export interface SettingsActions {
   onPresenceLayoutChange: (layout: 'stage' | 'dock') => void;
   onFollowUpModeChange?: (mode: FollowUpMode) => void;
   onRefreshProfiles: () => void;
+  onOpenBotChat?: (name: string, gatewayId?: string) => void;
   onOpenAgent: (name: string) => void;
 
   /** 草稿实时写入（局部补丁；壳层负责与持久化快照深比较并清除空草稿）。 */
   onBotDraftChange: (botId: string, patch: Partial<BotDraftState>) => void;
   /** 选择器静止吸附后请求该 BOT 的完整详情（壳层做 160ms 防抖与令牌收敛）。 */
-  onSelectBotSettle: (botId: string) => void;
+  onSelectBotSettle: (botId: string, gatewayId?: string) => void;
   /** 原子保存当前草稿（profiles.configure + profiles.set_asset）。失败时草稿必须保留。 */
   onSaveBotConfig: (
     botId: string,

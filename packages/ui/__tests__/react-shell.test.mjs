@@ -161,9 +161,9 @@ test('shell snapshot readers preserve platform, title, connection and status lat
   assert.deepEqual(getStatusBarSnapshot({ connectionStatus: 'connected', latencyMs: 18 }), { connectionStatus: 'connected', latencyMs: 18 });
 });
 
-test('theme archive validation rejects ghosts and preserves registered aliases', () => {
+test('theme archive validation rejects ghosts and normalizes old preferences', () => {
   assert.equal(resolveSkinId('not-a-skin'), 'obsidian-gold');
-  assert.equal(resolveSkinId('suet-jade'), 'suet-jade');
+  assert.equal(resolveSkinId('suet-jade'), 'jade-white');
   assert.equal(resolveSkinId('jade-white'), 'jade-white');
 });
 

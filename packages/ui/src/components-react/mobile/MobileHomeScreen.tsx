@@ -6,7 +6,7 @@
  *      - 左上悬浮胶囊切换器：[对话气泡] ⇄ [4点 Bot Hub 图标]；
  *      - 右上悬浮圆形按钮群：在「对话」页呈现 [搜索] [+] [设置]；在「Bot」页呈现 [新建 Bot +] [设置]；
  *   2. 「对话」页维持三段无分割线可折叠列表（智能体 / 群聊 / 普通会话）与统一 `MobileEntityRow`；
- *   3. 「Bot」页承接专职数字员工中心 `MobileBotHubScreen`（头像轮播 + 分组能力菜单）。
+ *   3. 「Bot」页承接专职数字员工中心 `MobileBotHubScreen`（跨网关目录 + 分组能力菜单）。
  *
  * 【防范的历史坑 (Pitfall)】
  *   1. 顶部悬浮控制群位于内容上方，所有滚动区必须预留顶部安全距离，且控制胶囊与分段按钮须声明 `.m-no-swipe` 与 `>=44px` 热区；
@@ -18,7 +18,7 @@
 
 import * as React from 'react';
 import type { BackgroundWaitingSummary, GatewayConnectionPhase } from '@hermes-flux/core';
-import { Bot, CalendarClock, ChevronRight, Plus, Search, Settings } from 'lucide-react';
+import { Bot, CalendarClock, CheckCircle2, ChevronRight, Folder, MessagesSquare, Plus, Search, Settings, Users } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../../utils/botAvatar.js';
 import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
@@ -55,6 +55,7 @@ export interface MobileHomeScreenProps {
   searchOpen: boolean;
   settingsSnapshot: SettingsSnapshot;
   modelDetails: MobileModelOption[];
+  hubDetailBack?: React.MutableRefObject<(() => void) | null>;
   onSelectHomeTab: (tab: MobileHomeTab) => void;
   onSelectBotSubpage: (subpage: Exclude<MobileBotSubpage, null>) => void;
   onOpenSettings: () => void;
@@ -80,7 +81,7 @@ export interface MobileHomeScreenProps {
   automationActions?: AutomationDashboardActions;
   automationOverlay?: MobileAutomationOverlayState;
   onChangeAutomationOverlay?: (next: MobileAutomationOverlayState) => void;
-  onOpenBotAutomation?: (botName: string) => void;
+  onOpenBotAutomation?: (botName: string, gatewayId?: string) => void;
   hubMenuOpen?: boolean;
   onChangeHubMenuOpen?: (open: boolean) => void;
 }
@@ -160,7 +161,7 @@ function MobileContainerHeader({
       onPointerUp={clearTimer}
       onPointerCancel={clearTimer}
     >
-      <span className="m-section__title">{bucket.name}</span>
+      <span className="m-section__title"><Folder size={15} aria-hidden="true" />{bucket.name}</span>
       <span className="m-section__tail">
         <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
       </span>
@@ -192,6 +193,7 @@ export function MobileHomeScreen({
   searchOpen,
   settingsSnapshot,
   modelDetails,
+  hubDetailBack,
   onSelectHomeTab,
   onSelectBotSubpage,
   onOpenSettings,
@@ -279,10 +281,11 @@ export function MobileHomeScreen({
       : [];
   const activeBotCronCount = React.useMemo(() => {
     const viewBotId = settingsSnapshot?.botManagement?.activeBotId || activeBotName;
-    if (!viewBotId) return 0;
+    if (!viewBotId || (fallbackAutomationSnapshot.selectedGatewayId && settingsSnapshot?.selectedGatewayId &&
+        settingsSnapshot?.selectedGatewayId !== fallbackAutomationSnapshot.selectedGatewayId)) return 0;
     const lower = viewBotId.toLowerCase();
     return automationJobs.filter((j) => j.enabled && j.profile.toLowerCase() === lower).length;
-  }, [automationJobs, settingsSnapshot?.botManagement?.activeBotId, activeBotName]);
+  }, [automationJobs, fallbackAutomationSnapshot.selectedGatewayId, settingsSnapshot?.selectedGatewayId, settingsSnapshot?.botManagement?.activeBotId, activeBotName]);
 
   const activeAutomationCount = React.useMemo(
     () => automationJobs.filter((j) => j.enabled).length,
@@ -389,28 +392,7 @@ export function MobileHomeScreen({
 
   return (
     <section className="m-pane m-home" aria-label={t('mobile.section.sessions')}>
-      {homeTab === 'bots' ? (
-        <MobileFloatingBackBar
-          title={t('mobile.botHub.title')}
-          backAriaLabel={t('automation.backToChatsAria')}
-          backTestId="mobile-bots-back-btn"
-          onBack={() => onSelectHomeTab('chats')}
-          rightAction={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              density="mobile"
-              className="m-float-circle-btn rounded-full"
-              data-testid="mobile-bot-create-trigger"
-              aria-label={t('mobile.home.createBotAria')}
-              onClick={() => settingsActions.onOpenBotWizard('blank')}
-            >
-              <Plus size={20} strokeWidth={1.95} />
-            </Button>
-          }
-        />
-      ) : homeTab === 'automation' ? (
+      {homeTab === 'bots' ? null : homeTab === 'automation' ? (
         <MobileFloatingBackBar
           title={t('automation.title')}
           backAriaLabel={t('automation.backToChatsAria')}
@@ -596,6 +578,8 @@ export function MobileHomeScreen({
 
       {homeTab === 'bots' ? (
         <MobileBotHubScreen
+          detailBack={hubDetailBack}
+          onBackToChats={() => onSelectHomeTab('chats')}
           allProfiles={allProfiles}
           activeBotName={activeBotName}
           gatewayConnected={gatewayConnected}
@@ -662,7 +646,7 @@ export function MobileHomeScreen({
             aria-expanded={botsSection.effectiveExpanded}
             onClick={() => onToggleSection('bots')}
           >
-            <span className="m-section__title">{t(botsSection.titleKey)}</span>
+            <span className="m-section__title"><Bot size={15} aria-hidden="true" />{t(botsSection.titleKey)}</span>
             <span className="m-section__tail">
               {botsSection.headerStatus ? (
                 <ActivityIndicator
@@ -751,7 +735,7 @@ export function MobileHomeScreen({
               aria-expanded={groupsSection.effectiveExpanded}
               onClick={() => onToggleSection('groups')}
             >
-              <span className="m-section__title">{t(groupsSection.titleKey)}</span>
+              <span className="m-section__title"><Users size={15} aria-hidden="true" />{t(groupsSection.titleKey)}</span>
               <span className="m-section__tail">
                 {groupsSection.headerStatus ? (
                   <ActivityIndicator
@@ -782,7 +766,7 @@ export function MobileHomeScreen({
             aria-expanded={sessionsSection.effectiveExpanded}
             onClick={() => onToggleSection('sessions')}
           >
-            <span className="m-section__title">{t(sessionsSection.titleKey)}</span>
+            <span className="m-section__title"><MessagesSquare size={15} aria-hidden="true" />{t(sessionsSection.titleKey)}</span>
             <span className="m-section__tail">
               <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
             </span>
@@ -815,7 +799,7 @@ export function MobileHomeScreen({
               aria-expanded={doneSection.effectiveExpanded}
               onClick={() => (onToggleDoneSection ?? (() => onToggleContainer?.('done')))()}
             >
-              <span className="m-section__title">{t(doneSection.titleKey)}</span>
+              <span className="m-section__title"><CheckCircle2 size={15} aria-hidden="true" />{t(doneSection.titleKey)}</span>
               <span className="m-section__tail">
                 <ChevronRight size={14} className="m-section__chevron" aria-hidden="true" />
               </span>

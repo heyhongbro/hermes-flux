@@ -2,7 +2,7 @@
  * PR-3a 双审七项清偿的守卫测试。
  *
  * 每项对应一条复审登记项，全部断言"机器可判定的事实"而不是文案：
- *   ① SKIN_IDS 必须由 SKINS ∪ SKIN_ALIASES 派生，禁止第三份手写注册表
+ *   ① SKIN_IDS 必须由 SKINS 派生，禁止第三份手写注册表
  *   ② 连接绿灯必须由 data-status 驱动，禁止 :has([title="在线"]) 文案选择器
  *   ③ 顶栏不得再有 gatewayLatencyMs 死字段与 profile 下拉
  *   ④ 呼吸动效不得裸 infinite；孤儿 keyframes 必须删除或接入集中时钟
@@ -18,19 +18,19 @@ import path from 'node:path';
 const REPO = path.resolve(import.meta.dirname, '../../..');
 const read = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8');
 
-test('① SKIN_IDS 由 SKINS ∪ SKIN_ALIASES 派生，不得手写第三份注册表', () => {
+test('① SKIN_IDS 由 SKINS 派生，不得手写第三份注册表', () => {
   const skins = read('packages/ui/src/tokens/skins.ts');
   const skinIdsLine = /export const SKIN_IDS[\s\S]*?;/.exec(skins);
   assert.ok(skinIdsLine, '必须存在导出的 SKIN_IDS');
   assert.doesNotMatch(skinIdsLine[0], /\[[^\]]*'[a-z-]+'\s*,/, 'SKIN_IDS 不得再手写字面量皮肤名');
   assert.match(skinIdsLine[0], /Object\.keys\(\s*SKINS\s*\)/, 'SKIN_IDS 必须从 SKINS 派生');
-  assert.match(skinIdsLine[0], /Object\.keys\(\s*SKIN_ALIASES\s*\)/, 'SKIN_IDS 必须并入别名键');
+  assert.doesNotMatch(skinIdsLine[0], /savedThemes|SKIN_ALIASES/);
 });
 
-test('① resolveSkinId 的取值集合与 SKINS/别名完全一致', async () => {
-  const { SKINS, SKIN_ALIASES, SKIN_IDS, resolveSkinId } = await import('../dist/tokens/skins.js');
-  const expected = [...Object.keys(SKINS), ...Object.keys(SKIN_ALIASES)].sort();
-  assert.deepEqual([...SKIN_IDS].sort(), expected, 'SKIN_IDS 必须覆盖全部皮肤与别名');
+test('① resolveSkinId 的取值集合与 SKINS完全一致', async () => {
+  const { SKINS, SKIN_IDS, resolveSkinId } = await import('../dist/tokens/skins.js');
+  const expected = Object.keys(SKINS).sort();
+  assert.deepEqual([...SKIN_IDS].sort(), expected, 'SKIN_IDS 必须覆盖全部可选主题');
   for (const id of expected) assert.equal(resolveSkinId(id), id, `${id} 必须被原样接受`);
   assert.equal(resolveSkinId('ghost-skin'), 'obsidian-gold', '未知皮肤必须回退默认皮肤');
 });

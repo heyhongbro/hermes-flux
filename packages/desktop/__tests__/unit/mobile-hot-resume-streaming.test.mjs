@@ -1048,3 +1048,83 @@ test('Scenario 4: 多网关聚焦 gw-a 半开探活失败进入 reconnecting 而
     else Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
   }
 });
+
+test('re-entering a multi-step running turn does not duplicate the user prompt below intermediate thoughts/tools', () => {
+  const state = {
+    activeSessionId: 'sess-multi-step',
+    activeGatewayId: '__default__',
+    gatewayCount: 1,
+    activeFocus: { type: 'session', sessionId: 'sess-multi-step', gatewayId: '__default__' },
+    isStreaming: false,
+    turnStartedAt: undefined,
+    activeLiveSessionId: null,
+    sessions: [],
+    messages: [],
+  };
+  state.messages = [
+    { id: 'row-100', rowId: 100, role: 'user', content: 'Prompt A', rawTimestamp: 10_000, timestamp: '10:00' },
+    {
+      id: 'row-101',
+      rowId: 101,
+      role: 'assistant',
+      content: '',
+      thought: 'The user wants me to configure relay',
+      toolCalls: [{ id: 'tc-1', name: 'execute_shell', status: 'completed', args: '{}' }],
+      rawTimestamp: 11_000,
+      timestamp: '10:01',
+    },
+    {
+      id: 'row-102',
+      rowId: 102,
+      role: 'assistant',
+      content: '',
+      thought: 'Hermes 0.23.2 detected',
+      rawTimestamp: 12_000,
+      timestamp: '10:02',
+    },
+  ];
+  const sessionMessagesCache = new Map([['sess-multi-step', state.messages]]);
+  const liveStreamRegistry = new LiveStreamRegistry();
+  const dispatcher = createGatewayEventDispatcher({
+    getState: () => state,
+    getGatewayClient: () => null,
+    getLiveStreamRegistry: () => liveStreamRegistry,
+    getSessionMessagesCache: () => sessionMessagesCache,
+    getActiveRunningSessionIds: () => new Set(),
+    getActiveRunningBotNames: () => new Set(),
+    getActiveStreamingContext: () => ({
+      activeStreamingMessageId: null,
+      activeStreamingStoredSessionId: null,
+      activeStreamingLiveId: null,
+      activeStreamingBotName: null,
+    }),
+    setActiveStreamingContext: () => {},
+    setTurnStartedSessionId: () => {},
+    toStoredSessionId: (id) => id || null,
+    setMessageContent: () => {},
+    armTurnWatchdog: () => {},
+    disarmTurnWatchdog: () => {},
+    clearPresenceTerminal: () => {},
+    syncAgentPresence: () => {},
+    render: () => {},
+    getConnectionEpoch: () => 1,
+    getTokenCoalescer: () => new TokenCoalescer(() => {}),
+    getHandleRegistry: () => new SessionHandleRegistry(),
+    getActivityTransitionTracker: () => ({ clear: () => {} }),
+  });
+
+  const attached = dispatcher.attachLiveTurnFromResume({
+    storedSessionId: 'sess-multi-step',
+    liveSessionId: 'live-multi-step',
+    resumeResult: {
+      running: true,
+      turn_started_at: 10_000,
+      inflight: { streaming: true, user: 'Prompt A', assistant: 'replying...' },
+    },
+  });
+  assert.equal(attached, true);
+  const userRows = state.messages.filter((m) => m.role === 'user');
+  assert.equal(userRows.length, 1, 'Prompt A must appear strictly once');
+  assert.equal(state.messages[0].content, 'Prompt A');
+  assert.equal(state.messages[state.messages.length - 1].content, 'replying...');
+});

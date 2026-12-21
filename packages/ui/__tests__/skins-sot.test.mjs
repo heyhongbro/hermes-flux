@@ -1,11 +1,3 @@
-/**
- * 皮肤单一真值表守卫测试（PR-1a，双审二轮返工版）
- * 设计意图(Why)：守卫必须能独立证伪生成器——判据不复用生成器的选择器判型逻辑（二轮审查 P1：
- *   同源判型=同义反复，皮肤级变量藏进组件级 [data-theme] 块会双双失明）；新槽值按 HEAD 来源
- *   符号精确等值（值域包含式允许跨皮肤同值挪用，正是"皮肤串味"缺陷形态）。
- * 防范的历史坑(Pitfall)：marker 缺失时 indexOf=-1 令 slice 静默退化、报错指向伪因。
- * 约束与规则(Rules)：本 PR 一次性改名锚点用例（InputDock 7/MiddlePod 2/LeftRail 1）在波③舱迁移时随组件重写删除。
- */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -19,7 +11,7 @@ const MARK_START = '/* ═══ AUTO-GENERATED SKIN TABLE — 唯一真值源 p
 const MARK_END = '/* ═══ END AUTO-GENERATED SKIN TABLE ═══ */';
 
 function loadSkinsTable() {
-  const script = `import('file:///${path.join(ROOT, 'packages/ui/src/tokens/skins.ts').replace(/\\/g, '/')}').then(m => process.stdout.write(JSON.stringify({ slotIds: m.SLOT_IDS, skins: m.SKINS, palettes: m.BADGE_PALETTES, aliases: m.SKIN_ALIASES, legacy: m.LEGACY_VAR_NAMES })))`;
+  const script = `import('file:///${path.join(ROOT, 'packages/ui/src/tokens/skins.ts').replace(/\\/g, '/')}').then(m => process.stdout.write(JSON.stringify({ slotIds: m.SLOT_IDS, skins: m.SKINS, palettes: m.BADGE_PALETTES })))`;
   return JSON.parse(execFileSync(process.execPath, ['--experimental-strip-types', '-e', script], { encoding: 'utf8' }));
 }
 const T = loadSkinsTable();
@@ -31,20 +23,16 @@ test('前置：标记区两个 marker 均存在且顺序正确（缺失即报本
   assert.ok(e > s, '结束标记缺失或先于起始标记');
 });
 
-test('槽表结构：44 槽、5 皮肤、别名表、字段仅 label/variant/slots/sources、中文名在表', () => {
+test('Flux publishes exactly two complete 44-slot themes', () => {
   assert.equal(T.slotIds.length, 44);
-  assert.equal(Object.keys(T.skins).length, 5);
-  assert.deepEqual(T.aliases, { 'suet-jade': 'jade-white' });
-  for (const skin of Object.values(T.skins)) {
-    assert.deepEqual(Object.keys(skin).sort(), ['label', 'slots', 'sources', 'variant']);
-  }
-  assert.ok(T.skins['obsidian-gold'].label.includes('黑曜'));
-});
-
-test('variant 明暗精确断言', () => {
+  assert.deepEqual(Object.keys(T.skins).sort(), ['jade-white', 'obsidian-gold']);
   assert.equal(T.skins['obsidian-gold'].variant, 'dark');
-  assert.equal(T.skins['ayu-dark'].variant, 'dark');
-  for (const id of ['jade-white', 'ayu-light', 'warm-paper']) assert.equal(T.skins[id].variant, 'light');
+  assert.equal(T.skins['jade-white'].variant, 'light');
+  assert.equal(Object.keys(T.palettes).length, 2);
+  for (const def of Object.values(T.skins)) {
+    assert.deepEqual(Object.keys(def.slots).sort(), T.slotIds.slice().sort());
+    assert.deepEqual(Object.keys(def).sort(), ['label', 'slots', 'variant']);
+  }
 });
 
 test('槽完备 + 调色板五语言齐全', () => {
@@ -61,7 +49,7 @@ test('再生成幂等：check 模式零差异', () => {
 
 test('标记区外全文件禁止出现任何皮肤槽名（SLOT_IDS ∪ LEGACY 旧名）的 --x: 定义行——不依赖判型器的独立判据', () => {
   const outside = CSS.slice(0, CSS.indexOf(MARK_START)) + CSS.slice(CSS.indexOf(MARK_END) + MARK_END.length);
-  const forbidden = new Set([...T.slotIds, ...T.legacy]);
+  const forbidden = new Set([...T.slotIds, ...Object.keys(T.palettes['palette-1']).flatMap(lang => ['bg','text','border'].map(part => '--badge-' + lang + '-' + part))]);
   const hits = [...outside.matchAll(/(--[a-z0-9-]+)\s*:/gi)].map((m) => m[1]).filter((n) => forbidden.has(n));
   assert.deepEqual(hits, [], `标记区外存在皮肤槽级定义（无论藏在何种选择器内均非法）: ${[...new Set(hits)].join(',')}`);
 });
@@ -128,12 +116,9 @@ test('组件 var() 全部可解析：引用面 ⊆ 定义面（剥块注释/行�
   assert.deepEqual(ghosts, [], `存在无定义的幽灵引用: ${ghosts.map((g) => g[0]).join(',')}`);
 });
 
-test('经典暖白 warm-paper 右侧画布上下一致：--panel 必须等于 --card，且渐变遮罩绑定 --stage-canvas', () => {
-  assert.equal(
-    T.skins['warm-paper'].slots['--panel'],
-    T.skins['warm-paper'].slots['--card'],
-    'warm-paper 的 --panel 必须与右侧对话舞台底色 --card (#FFFFFF) 一致，避免顶栏与上下遮罩出现灰黄断层',
-  );
+test('Flux 画布与渐变遮罩统一使用 --stage-canvas', () => {
+  assert.match(CSS, /--stage-canvas:\s*var\(--panel\)/);
+  assert.match(CSS, /\[data-variant="light"\] .flux-main-block\s*\{\s*--stage-canvas:\s*var\(--card\)/);
   const convCss = fs.readFileSync(path.join(ROOT, 'packages/ui/src/styles/conversation.css'), 'utf8');
   assert.match(
     convCss,

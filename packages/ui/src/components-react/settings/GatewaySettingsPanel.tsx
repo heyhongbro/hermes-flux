@@ -1,3 +1,4 @@
+import { gatewayFeedback } from '../../i18n/gatewayFeedback.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
@@ -10,6 +11,7 @@ import {
   Monitor,
   Network,
   Plus,
+  Smartphone,
   Wifi,
 } from 'lucide-react';
 import {
@@ -30,8 +32,10 @@ import {
   OnboardingCloudAuthStep,
   OnboardingPluginWizardStep,
 } from '../onboarding/GatewayOnboardingCloudSteps.js';
-import { SettingField, SettingInset, SettingSection, SettingTwoColumn } from './SettingRow.js';
+import { SettingsSectionHeading } from './SettingsSectionHeading.js';
+import { settingsStack, settingSectionGap, settingRowsGap, SettingField, SettingInset, SettingSection, SettingTwoColumn } from './SettingRow.js';
 import { GatewayCloudAccountCard } from './GatewayCloudAccountCard.js';
+import { MobileGatewayAddChoiceView, MobileGatewayListCard } from './GatewayMobileViews.js';
 import { GatewayDirectSubpage } from './GatewayDirectSubpage.js';
 import { GatewayManageSubpage } from './GatewayManageSubpage.js';
 import { GatewayDevicesSubpage } from './GatewayDevicesSubpage.js';
@@ -181,7 +185,8 @@ export function GatewaySettingsPanel({
   actions: SettingsActions;
   gateway: GatewayFormBinding;
   mobileShell?: {
-    onNestedNavChange: (nav: { title: string; onBack: () => void } | null) => void;
+    onNestedNavChange: (nav: { title: string; onBack: () => void; rightAction?: React.ReactNode } | null) => void;
+    onHeaderActionChange?: (action: React.ReactNode) => void;
   };
   focusRequest?: { gatewayId?: string; anchorId: string; seq: number } | null;
 }): React.ReactElement {
@@ -190,6 +195,7 @@ export function GatewaySettingsPanel({
   const relayAccount = snapshot.relayAccount;
   const cloudSignedIn = relayAccount?.status === 'signed_in';
   const isMobileShell = Boolean(mobileShell);
+  const density = isMobileShell ? 'mobile' : 'desktop';
 
   const [subpage, setSubpageState] = useState<GatewaySubpage>(null);
   const [navDir, setNavDir] = useState<'push' | 'pop'>('push');
@@ -205,11 +211,15 @@ export function GatewaySettingsPanel({
   const [removeTarget, setRemoveTarget] = useState<SettingsGatewayItem | null>(null);
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<string | null>(null);
-  const [togglingIds, setTogglingIds] = useState<Record<string, boolean>>({});
+  const [optimisticEnabled, setOptimisticEnabled] = useState<Record<string, boolean>>({});
+  const [reconnectingIds, setReconnectingIds] = useState<Record<string, boolean>>({});
   const [otpStepBack, setOtpStepBack] = useState<{ title: string; onBack: () => void } | null>(null);
-  const [subModalBack, setSubModalBack] = useState<{ title: string; onBack: () => void } | null>(null);
+  const [subModalBack, setSubModalBack] = useState<{ title: string; onBack: () => void; rightAction?: React.ReactNode } | null>(null);
+  const [manageRenameAction, setManageRenameAction] = useState<React.ReactNode>(null);
+  const [relayBindAction, setRelayBindAction] = useState<React.ReactNode>(null);
 
   const panelRef = useRef<HTMLDivElement>(null);
+  const openedAddFromChoicesRef = useRef<boolean>(false);
 
   const setSubpage = React.useCallback((next: GatewaySubpage): void => {
     setNavDir(next ? 'push' : 'pop');
@@ -220,10 +230,11 @@ export function GatewaySettingsPanel({
   }, []);
 
   useEffect(() => {
-    if (!cloudSignedIn || subpage !== null) {
+    if (!cloudSignedIn && subpage?.kind === 'add-relay') setSubpage(null);
+    if ((!isMobileShell && !cloudSignedIn) || subpage !== null) {
       setAddChoiceOpen(false);
     }
-  }, [cloudSignedIn, subpage]);
+  }, [cloudSignedIn, subpage, setSubpage, isMobileShell]);
 
   useEffect(() => {
     if (reauthTarget) {
@@ -280,14 +291,44 @@ export function GatewaySettingsPanel({
     }
   }, [focusRequest, unifiedGateways, setSubpage]);
 
+  const returnToChoices = React.useCallback(() => {
+    setSubpage(null);
+    setAddChoiceOpen(true);
+  }, [setSubpage]);
+
   const nestedNavCallbackRef = React.useRef(mobileShell?.onNestedNavChange);
   nestedNavCallbackRef.current = mobileShell?.onNestedNavChange;
+  const headerActionCallbackRef = React.useRef(mobileShell?.onHeaderActionChange);
+  headerActionCallbackRef.current = mobileShell?.onHeaderActionChange;
+
+  useEffect(() => {
+    const notifyHeader = headerActionCallbackRef.current;
+    if (!notifyHeader) return;
+    if (isMobileShell && !subpage && !addChoiceOpen && !reauthTarget && !removeTarget && cloudSignedIn) {
+      notifyHeader(
+        <Button
+          density="mobile"
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="hf-press"
+          aria-label={t('settings.gatewaySubpageDevices')}
+          data-testid="gateway-open-devices-btn"
+          onClick={() => setSubpage({ kind: 'devices' })}
+        >
+          <Smartphone size={18} aria-hidden="true" />
+        </Button>,
+      );
+      return;
+    }
+    notifyHeader(null);
+  }, [isMobileShell, subpage, addChoiceOpen, reauthTarget, removeTarget, cloudSignedIn, setSubpage]);
 
   useEffect(() => {
     const notify = nestedNavCallbackRef.current;
     if (!notify) return;
     if (addChoiceOpen) {
-      notify({ title: t('settings.gatewayAddChoiceTitle'), onBack: () => setAddChoiceOpen(false) });
+      notify({ title: t('settings.gatewayMobileAdd'), onBack: () => setAddChoiceOpen(false) });
       return;
     }
     if (reauthTarget) {
@@ -321,21 +362,34 @@ export function GatewaySettingsPanel({
       return;
     }
     let title = t('settings.gatewayManageBtn');
+    let rightAction: React.ReactNode = undefined;
     if (subpage.kind === 'manage') {
       const target = unifiedGateways.find((item) => item.id === subpage.gatewayId);
-      title = target?.name || t('settings.gatewayManageBtn');
+      title = isMobileShell ? t('settings.gatewayMobileDetailTitle') : target?.name || t('settings.gatewayManageBtn');
+      if (isMobileShell && manageRenameAction) {
+        rightAction = manageRenameAction;
+      }
     } else if (subpage.kind === 'add-direct') {
       title = t('settings.gatewaySubpageAddDirect');
     } else if (subpage.kind === 'add-relay') {
-      title = t('settings.gatewaySubpageAddRelay');
+      title = isMobileShell ? t('settings.gatewayMobileCloud') : t('settings.gatewaySubpageAddRelay');
+      if (isMobileShell && relayBindAction) {
+        rightAction = relayBindAction;
+      }
     } else if (subpage.kind === 'devices') {
       title = t('settings.gatewaySubpageDevices');
     } else if (subpage.kind === 'cloud-auth') {
       title = t('settings.gatewayCloudPitchTitle');
     }
-    notify({ title, onBack: () => setSubpage(null) });
+    if (isMobileShell && openedAddFromChoicesRef.current && (subpage.kind === 'add-relay' || subpage.kind === 'add-direct')) {
+      notify({ title, onBack: returnToChoices, ...(rightAction ? { rightAction } : {}) });
+      return;
+    }
+    notify({ title, onBack: () => setSubpage(null), ...(rightAction ? { rightAction } : {}) });
   }, [
     subpage,
+    cloudSignedIn,
+    returnToChoices,
     unifiedGateways,
     isMobileShell,
     addChoiceOpen,
@@ -345,12 +399,15 @@ export function GatewaySettingsPanel({
     removing,
     otpStepBack,
     subModalBack,
+    manageRenameAction,
+    relayBindAction,
     setSubpage,
   ]);
 
   useEffect(() => {
     return () => {
       nestedNavCallbackRef.current?.(null);
+      headerActionCallbackRef.current?.(null);
     };
   }, []);
 
@@ -362,7 +419,7 @@ export function GatewaySettingsPanel({
   };
 
   const handleOpenAdd = (): void => {
-    if (cloudSignedIn) {
+    if (isMobileShell || cloudSignedIn) {
       setAddChoiceOpen(true);
     } else {
       setSubpage({ kind: 'add-direct' });
@@ -439,14 +496,34 @@ export function GatewaySettingsPanel({
   };
 
   const handleToggleEnabled = async (item: SettingsGatewayItem, checked: boolean): Promise<void> => {
-    if (!actions.onToggleGatewayEnabled || togglingIds[item.id] || item.status === 'connecting') {
+    if (!actions.onToggleGatewayEnabled || Object.prototype.hasOwnProperty.call(optimisticEnabled, item.id) || item.status === 'connecting') {
       return;
     }
-    setTogglingIds((prev) => ({ ...prev, [item.id]: true }));
+    setOptimisticEnabled((prev) => ({ ...prev, [item.id]: checked }));
     try {
       await actions.onToggleGatewayEnabled(item.id, checked);
     } finally {
-      setTogglingIds((prev) => ({ ...prev, [item.id]: false }));
+      setOptimisticEnabled((prev) => {
+        if (!Object.prototype.hasOwnProperty.call(prev, item.id)) return prev;
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+    }
+  };
+
+  const handleReconnect = async (gatewayId: string): Promise<void> => {
+    if (!actions.onConnectGatewayInstance || reconnectingIds[gatewayId]) return;
+    setReconnectingIds((prev) => ({ ...prev, [gatewayId]: true }));
+    try {
+      await actions.onConnectGatewayInstance(gatewayId);
+    } finally {
+      setReconnectingIds((prev) => {
+        if (!prev[gatewayId]) return prev;
+        const next = { ...prev };
+        delete next[gatewayId];
+        return next;
+      });
     }
   };
 
@@ -477,6 +554,7 @@ export function GatewaySettingsPanel({
         {isMobileShell ? null : (
           <div className="flex items-center justify-between gap-2">
             <Button
+              density={density}
               type="button"
               variant="ghost"
               size="sm"
@@ -493,14 +571,16 @@ export function GatewaySettingsPanel({
           </div>
         )}
         <OnboardingPluginWizardStep
+          isMobile={isMobileShell}
           snapshot={snapshot}
           actions={actions}
           hideSkipButton
+          onHeaderActionChange={isMobileShell ? setRelayBindAction : undefined}
           onSkip={() => setSubpage(null)}
           onSelectGatewayForLogin={(gatewayId) => {
-            const matched = unifiedGateways.find(
-              (item) => item.id === gatewayId || item.relayInstanceId === gatewayId,
-            );
+            const instanceId = gatewayId.replace(/^relay_/, '');
+            const matched = unifiedGateways.find(item => item.relayInstanceId === instanceId)
+              ?? unifiedGateways.find(item => item.id === gatewayId);
             setSubpage(null);
             if (matched) {
               setReauthTarget(matched);
@@ -514,17 +594,13 @@ export function GatewaySettingsPanel({
       <div key="subpage-add-direct" className="hf-nav-push">
         <GatewayDirectSubpage
           hideBackHeader={isMobileShell}
-          onBack={() => setSubpage(null)}
+          onBack={() => setSubpageState(current => current === subpage ? null : current)}
           onTestConnection={actions.onTestGatewayInstance}
           onSubmit={async (nextDraft) => {
             if (!actions.onAddGateway) {
               return { ok: false, message: t('settings.loadFailed') };
             }
-            const res = await actions.onAddGateway(nextDraft);
-            if (res.ok) {
-              setSubpage(null);
-            }
-            return res;
+            return actions.onAddGateway(nextDraft);
           }}
         />
       </div>
@@ -561,8 +637,12 @@ export function GatewaySettingsPanel({
             mobileSheet={isMobileShell}
             relayBusy={Boolean(relayAccount?.busy)}
             onSubModalBackChange={setSubModalBack}
+            onRenameActionChange={isMobileShell ? setManageRenameAction : undefined}
             onBack={() => setSubpage(null)}
-            onBindRelay={() => setSubpage({ kind: 'add-relay' })}
+            onBindRelay={() => {
+              openedAddFromChoicesRef.current = false;
+              setSubpage({ kind: 'add-relay' });
+            }}
             onOpenCredentials={() => setReauthTarget(manageTarget)}
             onOpenRemoveConfirm={() => setRemoveTarget(manageTarget)}
             actions={actions}
@@ -582,51 +662,53 @@ export function GatewaySettingsPanel({
     const canShowAddBtn = Boolean(actions.onAddGateway || cloudSignedIn);
 
     body = (
-      <div key="gateway-root-view" className={cn('flex flex-col gap-5', navDir === 'pop' && 'hf-nav-pop')}>
-        <div data-settings-anchor="cloud-account">
+      <div key="gateway-root-view" className={cn(settingsStack(density), navDir === 'pop' && 'hf-nav-pop')}>
+        <SettingSection anchorId="cloud-account" className={settingSectionGap(density)}>
+          <SettingsSectionHeading density={density} title={t('settings.cloudAccountHeading')} />
           <GatewayCloudAccountCard
             relayAccount={relayAccount}
             syncedGatewayCount={unifiedGateways.length}
             onlineRelayCount={onlineRelayCount}
             mobileSheet={isMobileShell}
+            hideMobileDevicesButton={Boolean(mobileShell?.onHeaderActionChange)}
             onOpenCloudLogin={() => setSubpage({ kind: 'cloud-auth' })}
             onRefresh={() => actions.onRelayRefreshInstances?.()}
             onOpenDevices={() => setSubpage({ kind: 'devices' })}
             onLogout={() => actions.onRelayLogout?.()}
           />
-        </div>
+        </SettingSection>
 
-        <SettingSection>
-          <div className="flex items-center justify-between gap-2 px-1">
-            <div className="flex items-center gap-2">
-              <h3 className="text-section font-semibold text-foreground">
-                {t('settings.gatewaySavedListTitle')}
-              </h3>
-              {unifiedGateways.length === 0 && safeUrl.trim() ? (
-                <>
-                  <Badge variant={gwStatus === 'connected' ? 'default' : gwStatus === 'auth_error' ? 'destructive' : 'secondary'}>
-                    {gwStatus === 'connected'
-                      ? t('settings.gatewayConnected')
-                      : gwStatus === 'connecting'
-                        ? t('settings.gatewayConnecting')
-                        : gwStatus === 'auth_error'
-                          ? t('settings.gatewayStatusAuthError')
-                          : t('settings.gatewayDisconnected')}
-                  </Badge>
-                  {gwStatus === 'connected' && gwLatency > 0 ? (
-                    <span className="font-code text-caption tabular-nums text-muted-foreground">
-                      {gwLatency}ms
-                    </span>
-                  ) : null}
-                </>
-              ) : null}
-            </div>
-            {canShowAddBtn ? (
+        <SettingSection className={settingSectionGap(density)}>
+          <SettingsSectionHeading
+            density={density}
+            title={t('settings.gatewaySavedListTitle')}
+            meta={unifiedGateways.length > 0 ? (
+              <span data-testid="gateway-list-count" className="text-aux tabular-nums">{unifiedGateways.length}</span>
+            ) : safeUrl.trim() ? (
+              <>
+                <Badge variant={gwStatus === 'connected' ? 'default' : gwStatus === 'auth_error' ? 'destructive' : 'secondary'}>
+                  {gwStatus === 'connected'
+                    ? t('settings.gatewayConnected')
+                    : gwStatus === 'connecting'
+                      ? t('settings.gatewayConnecting')
+                      : gwStatus === 'auth_error'
+                        ? t('settings.gatewayStatusAuthError')
+                        : t('settings.gatewayDisconnected')}
+                </Badge>
+                {gwStatus === 'connected' && gwLatency > 0 ? (
+                  <span className="font-code text-caption tabular-nums text-muted-foreground">
+                    {gwLatency}ms
+                  </span>
+                ) : null}
+              </>
+            ) : null}
+            action={canShowAddBtn ? (
               <Button
+                density={density}
                 type="button"
-                variant="outline"
+                variant={isMobileShell ? 'link' : 'outline'}
                 size="xs"
-                className="hf-press h-8 sm:h-7"
+                className="hf-press"
                 onClick={handleOpenAdd}
                 data-testid="gateway-add-btn"
               >
@@ -634,16 +716,86 @@ export function GatewaySettingsPanel({
                 <span>{t('settings.gatewayAddBtn')}</span>
               </Button>
             ) : null}
-          </div>
+          />
 
-          {unifiedGateways.length > 0 ? (
-            <div className="hf-gw-grouped-card hf-gw-list" data-testid="gateway-list">
+          {unifiedGateways.length > 0 && isMobileShell ? (
+            <MobileGatewayListCard
+              gateways={unifiedGateways}
+              optimisticEnabled={optimisticEnabled}
+              canToggleEnabled={Boolean(actions.onToggleGatewayEnabled)}
+              onSelectGateway={(gatewayId) => setSubpage({ kind: 'manage', gatewayId })}
+              onToggleEnabled={(item, checked) => void handleToggleEnabled(item, checked)}
+              gatewayFeedback={gatewayFeedback}
+              renderRecoveryAction={(item, isEnabled) => {
+                if (!isEnabled) return null;
+                const isReconnecting = Boolean(reconnectingIds[item.id]);
+                if (item.status === 'auth_error') {
+                  if (isRelayDeviceIdentityError(item.error) && actions.onRelayReauthorizeDevice) {
+                    return (
+                      <Button
+                        density="mobile"
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        className="hf-press"
+                        disabled={Boolean(relayAccount?.busy)}
+                        onClick={() => void actions.onRelayReauthorizeDevice?.()}
+                        data-testid="relay-reauthorize-device-btn"
+                      >
+                        <KeyRound size={12} aria-hidden="true" />
+                        <span>
+                          {relayAccount?.busy
+                            ? t('settings.cloudDeviceReauthorizingBtn')
+                            : t('settings.cloudDeviceReauthorizeBtn')}
+                        </span>
+                      </Button>
+                    );
+                  }
+                  return (
+                    <Button
+                      density="mobile"
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      className="hf-press"
+                      onClick={() => setReauthTarget(item)}
+                      data-testid={`gateway-reauth-btn-${item.id}`}
+                    >
+                      <KeyRound size={12} aria-hidden="true" />
+                      <span>{t('settings.gatewayEnterCredentials')}</span>
+                    </Button>
+                  );
+                }
+                if (item.status === 'offline') {
+                  return (
+                    <Button
+                      density="mobile"
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      className="hf-press"
+                      disabled={isReconnecting}
+                      aria-busy={isReconnecting || undefined}
+                      onClick={() => void handleReconnect(item.id)}
+                      data-testid={`gateway-connect-btn-${item.id}`}
+                    >
+                      {isReconnecting ? t('settings.gatewayConnecting') : t('settings.gatewayReconnectBtn')}
+                    </Button>
+                  );
+                }
+                return null;
+              }}
+            />
+          ) : unifiedGateways.length > 0 ? (
+            <div className={cn('hf-gw-list flex flex-col', settingRowsGap(density) ?? 'gap-4')} data-testid="gateway-list">
               {unifiedGateways.map((item) => {
-                const isEnabled = item.enabled !== false;
+                const hasOptimistic = Object.prototype.hasOwnProperty.call(optimisticEnabled, item.id);
+                const isToggling = hasOptimistic;
+                const isEnabled = hasOptimistic ? Boolean(optimisticEnabled[item.id]) : item.enabled !== false;
+                const isReconnecting = Boolean(reconnectingIds[item.id]);
                 const activeRoute = resolveActiveRouteDisplay(item);
                 const showDefaultBadge = unifiedGateways.length > 1 && Boolean(item.isDefault);
-                const isToggling = Boolean(togglingIds[item.id]);
-                const switchDisabled = isToggling || item.status === 'connecting';
+                const switchDisabled = !actions.onToggleGatewayEnabled || isToggling || item.status === 'connecting';
                 const statusTextClass = !isEnabled
                   ? 'text-muted-foreground'
                   : item.status === 'connected'
@@ -660,10 +812,10 @@ export function GatewaySettingsPanel({
                     if (isRelayDeviceIdentityError(item.error) && actions.onRelayReauthorizeDevice) {
                       return (
                         <Button
+                          density={density}
                           type="button"
                           variant="outline"
                           size="xs"
-                          density={isMobileShell ? 'mobile' : 'desktop'}
                           className={compact ? 'hf-press' : 'hf-press shrink-0'}
                           disabled={Boolean(relayAccount?.busy)}
                           onClick={() => void actions.onRelayReauthorizeDevice?.()}
@@ -680,6 +832,7 @@ export function GatewaySettingsPanel({
                     }
                     return (
                       <Button
+                        density={density}
                         type="button"
                         variant="outline"
                         size="xs"
@@ -695,14 +848,17 @@ export function GatewaySettingsPanel({
                   if (item.status === 'offline') {
                     return (
                       <Button
+                        density={density}
                         type="button"
                         variant="outline"
                         size="xs"
                         className={compact ? 'hf-press' : 'hf-press shrink-0'}
-                        onClick={() => actions.onConnectGatewayInstance?.(item.id)}
+                        disabled={isReconnecting}
+                        aria-busy={isReconnecting || undefined}
+                        onClick={() => void handleReconnect(item.id)}
                         data-testid={`gateway-connect-btn-${item.id}`}
                       >
-                        {t('settings.gatewayReconnectBtn')}
+                        {isReconnecting ? t('settings.gatewayConnecting') : t('settings.gatewayReconnectBtn')}
                       </Button>
                     );
                   }
@@ -720,10 +876,10 @@ export function GatewaySettingsPanel({
                     data-gateway-id={item.id}
                     data-testid={`gateway-item-${item.id}`}
                   >
-                    <div className="hf-gw-row hover:bg-card-hover/70">
+                    <div className="hf-gw-row">
                       <button
                         type="button"
-                        className="hf-gw-row-body hf-press"
+                        className="hf-gw-row-body hf-press rounded-panel hover:bg-card-hover"
                         data-testid={isMobileShell ? `gateway-manage-btn-${item.id}` : `gateway-row-body-${item.id}`}
                         onClick={() => setSubpage({ kind: 'manage', gatewayId: item.id })}
                       >
@@ -747,7 +903,7 @@ export function GatewaySettingsPanel({
                             ) : null}
                           </div>
 
-                          <div className="flex min-w-0 items-center gap-2 truncate font-ui text-caption text-muted-foreground">
+                          <div className={cn('flex min-w-0 flex-wrap items-center gap-y-1 font-ui text-aux text-muted-foreground', isMobileShell ? 'gap-x-1' : 'gap-x-2')}>
                             <span className={cn('shrink-0', statusTextClass)}>{statusLabel(item)}</span>
                             {item.status === 'connected' && isEnabled ? (
                               <>
@@ -759,12 +915,10 @@ export function GatewaySettingsPanel({
                                   {activeRoute.label}
                                 </span>
                                 {typeof item.latencyMs === 'number' && item.latencyMs > 0 ? (
-                                  <>
+                                  <span className="inline-flex shrink-0 items-center gap-1 font-code tabular-nums">
                                     <span aria-hidden="true">·</span>
-                                    <span className="shrink-0 font-code tabular-nums text-muted-foreground">
-                                      {item.latencyMs}ms
-                                    </span>
-                                  </>
+                                    {item.latencyMs}ms
+                                  </span>
                                 ) : null}
                               </>
                             ) : null}
@@ -777,10 +931,11 @@ export function GatewaySettingsPanel({
                                 item.status === 'auth_error' ? 'text-destructive' : 'text-muted-foreground',
                               )}
                             >
-                              {item.error}
+                              {gatewayFeedback(item.error)}
                             </span>
                           ) : null}
                         </div>
+                        {isMobileShell ? <ChevronRight size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
                       </button>
 
                       <div className="hf-gw-actions hf-gw-actions--desktop">
@@ -788,6 +943,7 @@ export function GatewaySettingsPanel({
                           <>
                             {item.pluginUpdate?.updateAvailable ? (
                               <Button
+                                density={density}
                                 type="button"
                                 variant="secondary"
                                 size="xs"
@@ -807,6 +963,7 @@ export function GatewaySettingsPanel({
                             ) : null}
                             {renderRecoveryAction(false)}
                             <Button
+                              density={density}
                               type="button"
                               variant="ghost"
                               size="xs"
@@ -817,15 +974,15 @@ export function GatewaySettingsPanel({
                               <span>{t('settings.gatewayManageBtn')}</span>
                               <ChevronRight size={14} className="text-muted-foreground" aria-hidden="true" />
                             </Button>
-                            <span aria-hidden="true" className="hf-gw-switch-divider" />
                           </>
                         )}
                         <Switch
+                          density={density}
                           checked={isEnabled}
                           disabled={switchDisabled}
                           aria-busy={isToggling || undefined}
                           onCheckedChange={(checked) => void handleToggleEnabled(item, checked)}
-                          aria-label={t('settings.gatewayEnabledLabel')}
+                          aria-label={`${t('settings.gatewayEnabledLabel')} ${item.name}`}
                           data-testid={`gateway-enable-switch-${item.id}`}
                         />
                       </div>
@@ -837,6 +994,7 @@ export function GatewaySettingsPanel({
                       <div className="flex flex-wrap items-center gap-3 pb-2 pl-16 pr-4">
                         {item.pluginUpdate?.updateAvailable ? (
                           <Button
+                            density={density}
                             type="button"
                             variant="secondary"
                             size="xs"
@@ -863,7 +1021,7 @@ export function GatewaySettingsPanel({
             </div>
           ) : !safeUrl.trim() ? (
             <div
-              className="hf-gw-grouped-card flex flex-col gap-4 p-5"
+              className="flex flex-col gap-4"
               data-testid="gateway-empty-list"
             >
               <div className="flex items-start gap-3" data-testid="gateway-empty-hero">
@@ -881,26 +1039,34 @@ export function GatewaySettingsPanel({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button
+                  density={density}
                   type="button"
                   variant="default"
                   size="sm"
                   className="hf-press"
                   data-testid="gateway-empty-connect-cloud-btn"
-                  onClick={() => setSubpage({ kind: cloudSignedIn ? 'add-relay' : 'cloud-auth' })}
+                  onClick={() => {
+                    openedAddFromChoicesRef.current = false;
+                    setSubpage({ kind: cloudSignedIn ? 'add-relay' : 'cloud-auth' });
+                  }}
                 >
                   <Cloud size={14} aria-hidden="true" />
-                  <span>{t('settings.gatewayAddRelayTitle')}</span>
+                  <span>{t(isMobileShell ? 'settings.gatewayMobileCloud' : 'settings.gatewayAddRelayTitle')}</span>
                 </Button>
                 <Button
+                  density={density}
                   type="button"
                   variant="outline"
                   size="sm"
                   className="hf-press"
                   data-testid="gateway-empty-add-direct-btn"
-                  onClick={() => setSubpage({ kind: 'add-direct' })}
+                  onClick={() => {
+                    openedAddFromChoicesRef.current = false;
+                    setSubpage({ kind: 'add-direct' });
+                  }}
                 >
                   <Plus size={14} aria-hidden="true" />
-                  <span>{t('settings.gatewayAddLocalTitle')}</span>
+                  <span>{t(isMobileShell ? 'settings.gatewayMobileDirect' : 'settings.gatewayAddLocalTitle')}</span>
                 </Button>
               </div>
             </div>
@@ -914,6 +1080,7 @@ export function GatewaySettingsPanel({
                   anchorId="gateway-url"
                 >
                   <Input
+                    density={density}
                     id="settings-gateway-url"
                     value={draft.url}
                     onChange={(e) => onDraftChange({ ...draft, url: e.target.value })}
@@ -929,6 +1096,7 @@ export function GatewaySettingsPanel({
                   >
                     <span>{t('settings.gatewayWsWarning')}</span>
                     <Button
+                      density={density}
                       type="button"
                       variant="outline"
                       size="xs"
@@ -953,6 +1121,7 @@ export function GatewaySettingsPanel({
                     anchorId="gateway-username"
                   >
                     <Input
+                      density={density}
                       id="settings-gateway-username"
                       value={draft.username}
                       onChange={(e) => onDraftChange({ ...draft, username: e.target.value })}
@@ -966,6 +1135,7 @@ export function GatewaySettingsPanel({
                     anchorId="gateway-password"
                   >
                     <Input
+                      density={density}
                       id="settings-gateway-password"
                       type="password"
                       value={draft.password}
@@ -981,6 +1151,7 @@ export function GatewaySettingsPanel({
                 </SettingTwoColumn>
                 <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                   <Button
+                    density={density}
                     type="button"
                     variant="outline"
                     size="sm"
@@ -998,6 +1169,7 @@ export function GatewaySettingsPanel({
                     {t('settings.testConnection')}
                   </Button>
                   <Button
+                    density={density}
                     type="button"
                     variant="default"
                     size="sm"
@@ -1019,7 +1191,7 @@ export function GatewaySettingsPanel({
                       testResult.ok ? 'text-success' : 'text-destructive'
                     }`}
                   >
-                    {testResult.message ||
+                    {gatewayFeedback(testResult.message) ||
                       (testResult.ok ? t('settings.testOk') : t('settings.testFailed'))}
                   </p>
                 ) : null}
@@ -1031,25 +1203,70 @@ export function GatewaySettingsPanel({
     );
   }
 
-  return (
-    <div ref={panelRef} className="hf-gw-pane flex flex-col gap-4" data-testid="gateway-settings-panel">
-      {body}
-
-      {/* Signed-in Add Gateway 2-option picker dialog */}
-      <ModalShell
-        open={Boolean(addChoiceOpen && !subpage)}
-        onOpenChange={setAddChoiceOpen}
-        portal={false}
-        mobileSheet={isMobileShell}
-        size="md"
-        maxHeight="md"
-        scrollableBody={!isMobileShell}
-        showClose={false}
-        data-testid="gateway-add-choice-dialog"
-        title={t('settings.gatewayAddChoiceTitle')}
-        description={t('settings.gatewayAddChoiceDesc')}
+  const credentialActions = reauthTarget ? (
+    <>
+      <Button
+        density={density}
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={reauthSubmitting}
+        onClick={() => setReauthTarget(null)}
       >
-        <div className="grid grid-cols-1 gap-3">
+        {t('settings.cancel')}
+      </Button>
+      <Button
+        density={density}
+        type="submit"
+        variant="default"
+        size="sm"
+        disabled={reauthSubmitting}
+        data-testid={`gateway-reauth-submit-${reauthTarget.id}`}
+      >
+        {t('settings.gatewayReauthSubmit')}
+      </Button>
+    </>
+  ) : null;
+  const credentialFields = reauthTarget ? (
+    <div className="flex flex-col gap-3">
+      <SettingField label={t('settings.gatewayUsername')}>
+        <Input
+          density={density}
+          value={reauthUser}
+          onChange={(e) => setReauthUser(e.target.value)}
+          placeholder={t('gateway.onboardingOptionalPlaceholder')}
+          data-testid={`gateway-reauth-username-${reauthTarget.id}`}
+        />
+      </SettingField>
+      <SettingField label={t('settings.gatewayPassword')}>
+        <div className="hf-onboard-pass-wrap">
+          <Input
+            density={density}
+            type={showReauthPass ? 'text' : 'password'}
+            value={reauthPass}
+            onChange={(e) => setReauthPass(e.target.value)}
+            placeholder={t('gateway.onboardingOptionalPlaceholder')}
+            data-testid={`gateway-reauth-password-${reauthTarget.id}`}
+            className={density === 'mobile' ? 'pr-12 font-code' : 'pr-9 font-code'}
+          />
+          <button
+            type="button"
+            data-density={density}
+            className="hf-onboard-pass-eye"
+            aria-label={showReauthPass ? t('settings.gatewayHidePassword') : t('settings.gatewayShowPassword')}
+            onClick={() => setShowReauthPass((prev) => !prev)}
+          >
+            {showReauthPass ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+          </button>
+        </div>
+      </SettingField>
+      {reauthError ? (
+        <p className="text-aux text-destructive">{gatewayFeedback(reauthError)}</p>
+      ) : null}
+    </div>
+  ) : null;
+  const choices = (
+    <div className="grid grid-cols-1 gap-3">
           <button
             type="button"
             data-card-option="true"
@@ -1065,7 +1282,7 @@ export function GatewaySettingsPanel({
             </div>
             <div className="min-w-0">
               <div className="text-body font-semibold text-foreground">
-                {t('settings.gatewayAddRelayTitle')}
+                {t(isMobileShell ? 'settings.gatewayMobileCloud' : 'settings.gatewayAddRelayTitle')}
               </div>
               <div className="mt-1 text-caption leading-relaxed text-muted-foreground">
                 {t('settings.gatewayAddRelayDesc')}
@@ -1088,7 +1305,7 @@ export function GatewaySettingsPanel({
             </div>
             <div className="min-w-0">
               <div className="text-body font-semibold text-foreground">
-                {t('settings.gatewayAddLocalTitle')}
+                {t(isMobileShell ? 'settings.gatewayMobileDirect' : 'settings.gatewayAddLocalTitle')}
               </div>
               <div className="mt-1 text-caption leading-relaxed text-muted-foreground">
                 {t('settings.gatewayAddLocalDesc')}
@@ -1096,10 +1313,51 @@ export function GatewaySettingsPanel({
             </div>
           </button>
         </div>
+  );
+  return (
+    <div ref={panelRef} data-gateway-settings={density} className="hf-gw-pane flex flex-col gap-4" data-testid="gateway-settings-panel">
+      {isMobileShell && reauthTarget ? (
+        <div className="flex flex-col gap-4" data-testid="gateway-reauth-dialog">
+          <p className="text-aux text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
+          <form className="flex flex-col gap-4" data-testid={`gateway-reauth-form-${reauthTarget.id}`} onSubmit={handleSubmitReauth}>
+            {credentialFields}
+            <div className="flex flex-wrap justify-end gap-2">{credentialActions}</div>
+          </form>
+        </div>
+      ) : isMobileShell && addChoiceOpen ? (
+        <MobileGatewayAddChoiceView
+          onSelectRelay={() => {
+            openedAddFromChoicesRef.current = true;
+            setAddChoiceOpen(false);
+            setSubpage({ kind: cloudSignedIn ? 'add-relay' : 'cloud-auth' });
+          }}
+          onSelectDirect={() => {
+            openedAddFromChoicesRef.current = true;
+            setAddChoiceOpen(false);
+            setSubpage({ kind: 'add-direct' });
+          }}
+        />
+      ) : body}
+
+      {/* Signed-in Add Gateway 2-option picker dialog */}
+      <ModalShell
+        open={Boolean(!isMobileShell && addChoiceOpen && !subpage)}
+        onOpenChange={setAddChoiceOpen}
+        portal={false}
+        mobileSheet={isMobileShell}
+        size="md"
+        maxHeight="md"
+        scrollableBody={!isMobileShell}
+        showClose={false}
+        data-testid="gateway-add-choice-dialog"
+        title={t('settings.gatewayAddChoiceTitle')}
+        description={t('settings.gatewayAddChoiceDesc')}
+      >
+        {choices}
       </ModalShell>
 
       {/* Credentials / Re-auth dialog */}
-      {reauthTarget ? (
+      {!isMobileShell && reauthTarget ? (
         <ModalShell
           open
           onOpenChange={(open) => {
@@ -1118,62 +1376,9 @@ export function GatewaySettingsPanel({
           description={t('settings.gatewayCredentialsSection')}
           onSubmit={handleSubmitReauth}
           formTestId={`gateway-reauth-form-${reauthTarget.id}`}
-          footer={
-            <>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={reauthSubmitting}
-                onClick={() => setReauthTarget(null)}
-              >
-                {t('settings.cancel')}
-              </Button>
-              <Button
-                type="submit"
-                variant="default"
-                size="sm"
-                disabled={reauthSubmitting}
-                data-testid={`gateway-reauth-submit-${reauthTarget.id}`}
-              >
-                {t('settings.gatewayReauthSubmit')}
-              </Button>
-            </>
-          }
+          footer={credentialActions}
         >
-          <div className="flex flex-col gap-3">
-            <SettingField label={t('settings.gatewayUsername')}>
-              <Input
-                value={reauthUser}
-                onChange={(e) => setReauthUser(e.target.value)}
-                placeholder={t('gateway.onboardingOptionalPlaceholder')}
-                data-testid={`gateway-reauth-username-${reauthTarget.id}`}
-              />
-            </SettingField>
-            <SettingField label={t('settings.gatewayPassword')}>
-              <div className="hf-onboard-pass-wrap">
-                <Input
-                  type={showReauthPass ? 'text' : 'password'}
-                  value={reauthPass}
-                  onChange={(e) => setReauthPass(e.target.value)}
-                  placeholder={t('gateway.onboardingOptionalPlaceholder')}
-                  data-testid={`gateway-reauth-password-${reauthTarget.id}`}
-                  className="pr-9 font-code"
-                />
-                <button
-                  type="button"
-                  className="hf-onboard-pass-eye"
-                  aria-label={showReauthPass ? t('settings.gatewayHidePassword') : t('settings.gatewayShowPassword')}
-                  onClick={() => setShowReauthPass((prev) => !prev)}
-                >
-                  {showReauthPass ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
-                </button>
-              </div>
-            </SettingField>
-            {reauthError ? (
-              <p className="text-aux text-destructive">{reauthError}</p>
-            ) : null}
-          </div>
+          {credentialFields}
         </ModalShell>
       ) : null}
 
@@ -1212,6 +1417,7 @@ export function GatewaySettingsPanel({
           footer={
             <>
               <Button
+                density={density}
                 type="button"
                 variant="ghost"
                 size="xs"
@@ -1221,6 +1427,7 @@ export function GatewaySettingsPanel({
                 {t('settings.cancel')}
               </Button>
               <Button
+                density={density}
                 type="button"
                 variant="destructive"
                 size="xs"

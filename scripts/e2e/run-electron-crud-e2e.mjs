@@ -118,6 +118,7 @@ async function main() {
       assert.equal(bridgeShape.hasProxyWsUrl, false, 'Electron preload must not expose browser proxyWebSocketUrl');
 
       // 2. Connect to Direct Gateway through real Electron Onboarding UI
+      await page.getByTestId('onboard-direct').click();
       await page.getByTestId('onboard-direct-host').fill(targetGw.baseUrl);
       await page.getByTestId('onboard-direct-user').fill(targetGw.username);
       await page.getByTestId('onboard-direct-pass').fill(targetGw.password);
@@ -137,6 +138,7 @@ async function main() {
         await page.getByTestId('provider-add-btn').click();
         await expect(page.getByTestId('provider-add-dialog')).toBeVisible();
 
+        await page.getByTestId('provider-tab-subscription').click();
         await guard.allowExpectedHttpErrors(
           { urlPattern: '/api/providers/oauth/fail-start/start', statuses: [500, 502] },
           async () => {
@@ -150,10 +152,12 @@ async function main() {
         await page.getByTestId('provider-sub-login-elec-sub').click();
         await expect(page.getByTestId('provider-login-dismiss')).toBeVisible({ timeout: 15_000 });
         await page.getByTestId('provider-login-dismiss').click();
-        await page.locator('[data-testid="provider-add-dialog"] button[aria-label*="Close"], [data-testid="provider-add-dialog"] button[aria-label*="关闭"]').first().click();
+        await page.getByTestId('provider-step-back').click();
+        await page.getByTestId('provider-step-back').click();
 
         const oauthRow = settingsDlg.locator('[data-provider-key="subscription:elec-sub"]');
         await expect(oauthRow).toBeVisible({ timeout: 10_000 });
+        await page.getByTestId('provider-manage-elec-sub').click();
         await page.getByTestId('provider-row-logout-elec-sub').click();
         await expect(page.locator('#flux-confirm-modal-overlay')).toBeVisible();
         await page.locator('#btn-confirm-modal-ok').click();
@@ -168,6 +172,8 @@ async function main() {
       await page.locator('#provider-endpoint-url').fill(epUrl);
       await page.locator('#provider-endpoint-key').fill('sk-elec-key');
       await page.getByTestId('provider-probe-btn').click();
+      await page.getByTestId('provider-next-model').click();
+      await page.getByTestId('provider-next-bots').click();
       await expect(page.getByTestId('provider-save-btn')).toBeEnabled({ timeout: 10_000 });
       const makeDefault = page.getByTestId('custom-endpoint-make-default-switch');
       if ((await makeDefault.getAttribute('aria-checked')) === 'true') {
@@ -178,8 +184,10 @@ async function main() {
 
       const customRow = settingsDlg.locator('[data-provider-key="custom:electron-endpoint"]');
       await expect(customRow).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId('provider-manage-electron-endpoint').click();
       await page.getByTestId('provider-row-edit-electron-endpoint').click();
       await page.locator('#provider-endpoint-name').fill('Electron Endpoint v2');
+      await page.getByTestId('provider-next-model').click();
       await page.getByTestId('provider-save-btn').click();
       await expect(customRow).toContainText('Electron Endpoint v2', { timeout: 15_000 });
 

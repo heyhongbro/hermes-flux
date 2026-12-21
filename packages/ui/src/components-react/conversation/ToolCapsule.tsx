@@ -215,6 +215,7 @@ export function ToolCapsule({ tool, now, actionEnabled = true, onOpenSubagent }:
 
   return (
     <StreamRow
+      disclosureId={'call:' + tool.id}
       kind={presentation.kind}
       label={presentation.label}
       target={targetNode}
@@ -259,6 +260,7 @@ function ReadGroup({
 }): React.ReactElement {
   return (
     <StreamRow
+      disclosureId={'group:' + tools[0].id}
       kind="read"
       label={t('tool.readGroup', { count: String(tools.length) })}
       target={
@@ -347,7 +349,7 @@ export function ToolBlocks({
     : t('tool.completedAll', { completed: String(completedCount) });
 
   return (
-    <details className="conv-package" open={hasRunning || undefined}>
+    <details className="conv-package" data-tool-id="package" data-status={hasRunning ? 'running' : failedCount ? 'failed' : 'completed'} open={hasRunning || undefined}>
       <summary className="conv-package__summary">
           <span className="conv-package__icon">
             {hasRunning ? (

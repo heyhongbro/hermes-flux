@@ -49,10 +49,10 @@ function assertL1SurfaceTree(tree, context) {
   );
 }
 
-test('TC-L2-DS-01a · 5 套皮肤均满足 --card !== --background，且次级组件（InlineStrip / LoginPanel / LoadBoundary / BotAvatarToggle / SkillMarkdownView / FilterTabs / ModelSearchBar）严格对齐规范', () => {
+test('TC-L2-DS-01a · 两套主题均满足 --card !== --background，且次级组件（InlineStrip / LoginPanel / LoadBoundary / BotAvatarToggle / SkillMarkdownView / FilterTabs / ModelSearchBar）严格对齐规范', () => {
   setLocale('zh-CN');
 
-  for (const skinId of ['obsidian-gold', 'ayu-dark', 'jade-white', 'warm-paper', 'ayu-light']) {
+  for (const skinId of ['obsidian-gold', 'jade-white']) {
     const skin = SKINS[skinId];
     assert.ok(skin, `Skin ${skinId} must exist`);
     assert.notEqual(skin.slots['--card'], skin.slots['--background'], `${skinId}: --card 必须与 --background 拉开层级`);
@@ -284,6 +284,8 @@ test('TC-L2-DS-01b · 全量 7 个移动端 full-page 组件多分支（正常 /
   );
   assert.ok(findAll(addMount.tree, (n) => n.props?.['data-pattern'] === 'empty-state').length >= 1, 'AddProviderDialog 空订阅应使用 EmptyState');
   assertL1SurfaceTree(addMount.tree, 'AddProviderDialog(page subscription empty)');
+  findByTestId(addMount.tree, 'provider-step-back').props.onClick();
+  addMount.rerender();
   findByTestId(addMount.tree, 'provider-tab-custom').props.onClick();
   addMount.rerender();
   assertL1SurfaceTree(addMount.tree, 'AddProviderDialog(page custom)');

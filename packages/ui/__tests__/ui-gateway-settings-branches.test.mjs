@@ -484,8 +484,9 @@ test('GatewayManageSubpage covers directEndpoints fallback, persist error/throw,
       }),
     );
     try {
-      // Save name: empty/unchanged guard (line 237), then fail (line 261), then ok
-      findByTestId(mounted.tree, 'gateway-manage-name-input').props.onBlur();
+      // Open rename sheet on mobile -> save name: fail, then ok
+      findByTestId(mounted.tree, 'gateway-mobile-rename-btn').props.onClick();
+      mounted.rerender();
       findByTestId(mounted.tree, 'gateway-manage-name-input').props.onChange({ target: { value: 'Relay Renamed' } });
       mounted.rerender();
       findByTestId(mounted.tree, 'gateway-manage-name-save-btn').props.onClick();
@@ -493,47 +494,51 @@ test('GatewayManageSubpage covers directEndpoints fallback, persist error/throw,
       mounted.rerender();
       assert.ok(collectText(mounted.tree).join(' ').length > 0);
       renameRes = { ok: true };
+      findByTestId(mounted.tree, 'gateway-mobile-rename-btn').props.onClick();
+      mounted.rerender();
       findByTestId(mounted.tree, 'gateway-manage-name-save-btn').props.onClick();
       await flushMicrotasks();
       mounted.rerender();
 
-      // Remove last direct endpoint on a relay gateway -> nextEndpoints becomes [] -> nextPrimaryUrl uses gateway.url (line 185) & routeRes fails (line 220)
+      findByTestId(mounted.tree, 'gateway-open-addresses').props.onClick();
+      mounted.rerender();
+      // Edit address subpage: remove last direct endpoint on a relay gateway -> nextEndpoints becomes [] -> nextPrimaryUrl uses gateway.url & routeRes fails
+      findByTestId(mounted.tree, 'gateway-manage-edit-addr-ep1').props.onClick();
+      mounted.rerender();
       findByTestId(mounted.tree, 'gateway-manage-del-addr-ep1').props.onClick();
       await flushMicrotasks();
       mounted.rerender();
 
-      // Edit address dialog: test empty url (line 309), invalid scheme (line 311), duplicate url (line 320), wss:// conversion (line 314), auth failure -> show password -> reauth failure (line 212) -> reauth ok + route ok
+      // Re-open edit address subpage: test empty url, invalid scheme, wss:// conversion, auth failure -> show password -> reauth failure -> reauth ok + route ok
       findByTestId(mounted.tree, 'gateway-manage-edit-addr-ep1').props.onClick();
       mounted.rerender();
       assert.ok(modalBack);
-      const addrForm = () => findForm(findByTestId(mounted.tree, 'gateway-add-address-dialog'));
+      const addrForm = () => findByTestId(mounted.tree, 'gateway-address-subpage');
       findByTestId(mounted.tree, 'gateway-add-addr-url-input').props.onChange({ target: { value: '' } });
       mounted.rerender();
-      addrForm().props.onSubmit({ preventDefault: () => {} }); // empty url -> line 309
+      addrForm().props.onSubmit({ preventDefault: () => {} });
 
       findByTestId(mounted.tree, 'gateway-add-addr-url-input').props.onChange({ target: { value: 'ftp://bad' } });
       mounted.rerender();
-      addrForm().props.onSubmit({ preventDefault: () => {} }); // invalid scheme -> line 311
+      addrForm().props.onSubmit({ preventDefault: () => {} });
       mounted.rerender();
 
       findByTestId(mounted.tree, 'gateway-add-addr-url-input').props.onChange({ target: { value: 'wss://10.0.0.1:9119/' } });
       mounted.rerender();
-      addrForm().props.onSubmit({ preventDefault: () => {} }); // auth-fail -> sets authNeeded = true
+      addrForm().props.onSubmit({ preventDefault: () => {} });
       await flushMicrotasks();
       mounted.rerender();
 
       findByTestId(mounted.tree, 'gateway-add-addr-username-input').props.onChange({ target: { value: 'admin' } });
       findByTestId(mounted.tree, 'gateway-add-addr-password-input').props.onChange({ target: { value: 'pw' } });
-      const eyeBtn = findAll(findByTestId(mounted.tree, 'gateway-add-address-dialog'), (n) => n.type === 'button' && typeof n.props?.['aria-label'] === 'string')[0];
+      const eyeBtn = findAll(findByTestId(mounted.tree, 'gateway-address-subpage'), (n) => n.type === 'button' && typeof n.props?.['aria-label'] === 'string' && !n.props?.['data-testid'])[0];
       eyeBtn.props.onClick();
       mounted.rerender();
 
       testMode = 'ok';
-      // Remove label to hit line 359 `{ label: undefined }`
-      const labelInput = findAll(findByTestId(mounted.tree, 'gateway-add-address-dialog'), (n) => n.type === 'input' && !n.props?.['data-testid'])[0];
-      labelInput.props.onChange({ target: { value: '' } });
+      findByTestId(mounted.tree, 'gateway-add-addr-label-input').props.onChange({ target: { value: '' } });
       mounted.rerender();
-      addrForm().props.onSubmit({ preventDefault: () => {} }); // reauthRes = false -> line 212
+      addrForm().props.onSubmit({ preventDefault: () => {} });
       await flushMicrotasks();
       mounted.rerender();
 
@@ -543,40 +548,46 @@ test('GatewayManageSubpage covers directEndpoints fallback, persist error/throw,
       await flushMicrotasks();
       mounted.rerender();
 
-      // Add address dialog: cleartext public http warning (line 492), probe throws (line 390), net-fail -> Save Offline, busy guard (line 307), label non-empty (line 369)
-      findByTestId(mounted.tree, 'gateway-manage-add-address-btn').props.onClick();
+      // Add address subpage: cleartext public http warning, probe throws -> Save Offline, busy guard, label non-empty
+      modalBack.rightAction.props.onClick();
       mounted.rerender();
-      findAll(findByTestId(mounted.tree, 'gateway-add-address-dialog'), (n) => n.props?.['data-segmented-value'] === 'public')[0].props.onClick();
+      findAll(findByTestId(mounted.tree, 'gateway-address-subpage'), (n) => n.props?.['data-segmented-value'] === 'public')[0].props.onClick();
       findByTestId(mounted.tree, 'gateway-add-addr-url-input').props.onChange({ target: { value: 'http://8.8.8.8:9119' } });
-      const addLabelInput = findAll(findByTestId(mounted.tree, 'gateway-add-address-dialog'), (n) => n.type === 'input' && !n.props?.['data-testid'])[0];
-      addLabelInput.props.onChange({ target: { value: 'Public Label' } });
+      findByTestId(mounted.tree, 'gateway-add-addr-label-input').props.onChange({ target: { value: 'Public Label' } });
       mounted.rerender();
       testMode = 'throw';
       addrForm().props.onSubmit({ preventDefault: () => {} });
       await flushMicrotasks();
       mounted.rerender();
       assert.ok(findByTestId(mounted.tree, 'gateway-add-addr-save-offline-btn'));
-      // Duplicate URL check (line 319)
       findByTestId(mounted.tree, 'gateway-add-addr-url-input').props.onChange({ target: { value: 'https://10.0.0.1:9119' } });
       mounted.rerender();
       addrForm().props.onSubmit({ preventDefault: () => {} });
       mounted.rerender();
-      // Valid new URL + label
       findByTestId(mounted.tree, 'gateway-add-addr-url-input').props.onChange({ target: { value: 'http://10.0.0.2:9119' } });
       mounted.rerender();
 
       testMode = 'pending';
       addrForm().props.onSubmit({ preventDefault: () => {} });
       mounted.rerender();
-      addrForm().props.onSubmit({ preventDefault: () => {} }); // line 307 busy guard
+      addrForm().props.onSubmit({ preventDefault: () => {} });
       testDef.resolve({ ok: true });
       await flushMicrotasks();
       mounted.rerender();
 
+      assert.ok(findByTestId(mounted.tree, 'gateway-address-subpage'));
+      modalBack.onBack();
+      mounted.rerender();
+      assert.ok(modalBack.rightAction?.props?.['data-testid'] === 'gateway-manage-add-address-btn');
+      modalBack.onBack();
+      mounted.rerender();
       // Set default when isDefault is already true (line 404) & fail (line 410) & throw (line 412)
       gw = { ...gw, isDefault: true };
       mounted.rerender();
       gw = { ...gw, isDefault: false };
+      mounted.rerender();
+      // Open mobile service sheet for default gateway and reprobe actions
+      findByTestId(mounted.tree, 'gateway-mobile-service-row').props.onClick();
       mounted.rerender();
       findByTestId(mounted.tree, 'gateway-manage-set-default-btn').props.onClick();
       await flushMicrotasks();
@@ -788,8 +799,10 @@ test('GatewaySettingsPanel covers focusRequest, mobileShell nestedNav, reauth/re
     assert.equal(scroller.scrollTop, 0);
     assert.ok(findByTestId(mounted.tree, 'gateway-manage-subpage-gw_ts'));
 
-    // Open add-address dialog inside manage -> triggers subModalBack in mobileShell (line 307), then close it via nav onBack
-    findByTestId(mounted.tree, 'gateway-manage-add-address-btn').props.onClick();
+    findByTestId(mounted.tree, 'gateway-open-addresses').props.onClick();
+    mounted.rerender();
+    // Open add-address full-screen subpage inside manage -> triggers subModalBack in mobileShell, then close it via nav onBack
+    navCalls.at(-1).rightAction.props.onClick();
     mounted.rerender();
     assert.ok(navCalls.some((n) => n && typeof n.onBack === 'function'));
     navCalls[navCalls.length - 1].onBack();
@@ -865,6 +878,9 @@ test('GatewaySettingsPanel covers focusRequest, mobileShell nestedNav, reauth/re
     navCalls[navCalls.length - 1].onBack();
     mounted.rerender();
 
+    assert.ok(findByTestId(mounted.tree, 'gateway-add-choice-page'));
+    navCalls.at(-1).onBack();
+    mounted.rerender();
     // Open devices subpage (lines 327, 528) & test onRevokeDevice when onRelayRevokeDevice undefined vs defined
     findByTestId(mounted.tree, 'gateway-open-devices-btn').props.onClick();
     mounted.rerender();

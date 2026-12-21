@@ -124,13 +124,13 @@ test('Interactive Stage UI Components - 对话区交互操作栏、Token仪表�
     const normalHtml = renderContextGauge({ used: 42000, max: 128000, percent: 33 });
     assert.ok(normalHtml.includes('42k / 128k'), '格式化展示 Token 上下文');
     assert.ok(normalHtml.includes('(33%)'), '显示百分比');
-    assert.ok(normalHtml.includes('var(--text-muted)'), '<70% 使用暗银灰');
+    assert.ok(normalHtml.includes('var(--muted-foreground)'), '<70% 使用暗银灰');
 
     const warningHtml = renderContextGauge({ used: 100000, max: 128000, percent: 78 });
-    assert.ok(warningHtml.includes('var(--accent'), '70%-90% 使用琥珀暖金预警');
+    assert.ok(warningHtml.includes('var(--warning)'), '70%-90% 使用琥珀暖金预警');
 
     const dangerHtml = renderContextGauge({ used: 120000, max: 128000, percent: 94 });
-    assert.ok(dangerHtml.includes('var(--bg-card-active)'), '>90% 使用高亮背景');
+    assert.ok(dangerHtml.includes('var(--card-active)'), '>90% 使用高亮背景');
 
     assert.equal(renderContextGauge(undefined), '');
     assert.equal(renderContextGauge({ used: 0, max: 0, percent: 0 }), '');

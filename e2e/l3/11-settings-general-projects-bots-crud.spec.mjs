@@ -50,11 +50,13 @@ test.describe('L3 11 · Settings Search, General, Appearance, Projects & Bots/MC
       await dialog.getByRole('button', { name: /English/i }).click();
       await expect(dialog.locator('#settings-dialog-title')).toContainText(/Settings/);
 
-      // 3. Appearance: 5 themes, 3 activity indicators, fonts, text size, conversation width
+      // 3. Appearance: exactly 2 themes, 3 activity indicators, fonts, text size, conversation width
       await dialog.locator('[data-settings-section="appearance"]').click();
-      for (const theme of ['ayu-dark', 'jade-white', 'warm-paper', 'ayu-light', 'obsidian-gold']) {
+      await expect(dialog.locator('[data-theme-option]')).toHaveCount(2);
+      for (const theme of ['jade-white', 'obsidian-gold']) {
         const card = dialog.locator(`[data-theme-option="${theme}"]`);
         await card.click();
+        await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
         await expect(card).toHaveAttribute('aria-checked', 'true');
       }
       for (const variant of ['torus-mesh', 'mobius-band', 'surf-ribbon']) {
@@ -67,12 +69,45 @@ test.describe('L3 11 · Settings Search, General, Appearance, Projects & Bots/MC
       await expect(wideBtn).toHaveAttribute('aria-pressed', 'true');
       await dialog.getByRole('button', { name: /^Large$|^大$/i }).first().click();
 
+      await expect(dialog.locator('[data-reading-preview]')).toHaveAttribute('data-reading-preview', 'large');
+
       // 4. Gateway manage & About links
       await dialog.locator('[data-settings-section="gateway"]').click();
       await expect(page.getByTestId('gateway-settings-panel')).toBeVisible();
       await dialog.locator('[data-settings-section="about"]').click();
       await expect(page.getByTestId('settings-about-website')).toBeVisible();
       await expect(page.getByTestId('settings-about-github')).toBeVisible();
+      // A wider dialog must not turn the four desktop details into two columns.
+      for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 600 }]) {
+        await page.setViewportSize(viewport);
+        const rows = [
+          dialog.locator('[data-settings-anchor="about-platform"]'),
+          dialog.locator('[data-settings-anchor="about-protocol"]'),
+          dialog.getByTestId('settings-about-website'),
+          dialog.getByTestId('settings-about-github'),
+        ];
+        const version = dialog.locator('[data-settings-anchor="about-version"]').getByText(/^(Version |版本 )/);
+        await expect(version).toBeVisible();
+        await expect(async () => {
+          const heading = await version.boundingBox();
+          expect(heading).toBeTruthy();
+          let previousBottom = heading.y + heading.height;
+          let left;
+          for (const row of rows) {
+            const box = await row.boundingBox();
+            expect(box).toBeTruthy();
+            expect(box.height).toBeGreaterThan(0);
+            expect(box.y).toBeGreaterThan(previousBottom);
+            left ??= box.x;
+            expect(Math.abs(box.x - left)).toBeLessThan(1);
+            previousBottom = box.y + box.height;
+          }
+          const update = await dialog.getByTestId('settings-update-panel').boundingBox();
+          expect(update?.y).toBeGreaterThan(previousBottom);
+        }).toPass({ timeout: 2500 });
+        await dialog.getByTestId('settings-update-check-btn').click({ trial: true });
+      }
+
 
       guard.assertClean();
     } finally {
@@ -147,7 +182,7 @@ test.describe('L3 11 · Settings Search, General, Appearance, Projects & Bots/MC
       // === Bots Manager CRUD ===
       await dialog.locator('[data-settings-section="agents"]').click();
       await expect(dialog.locator('[data-bot-view="gallery"]')).toBeVisible({ timeout: 10_000 });
-      await dialog.locator('[data-bot-view="gallery"] [data-bot-card]').first().click();
+      await dialog.locator('[data-bot-view="gallery"] [data-bot-card="default"]').click();
       await expect(dialog.locator('#bot-description')).toBeVisible({ timeout: 10_000 });
 
       // Edit description -> dirty save dock floats + dirty-guard exit prompt test

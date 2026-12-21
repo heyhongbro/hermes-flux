@@ -1,0 +1,80 @@
+.flux-onboard {
+  display:flex; flex:1 0 auto; flex-direction:column; min-height:100%; width:100%; padding:64px 32px 40px;
+  background:var(--background); color:var(--foreground); box-sizing:border-box;
+}
+.flux-onboard[data-mobile=true] {padding:12px 4px 16px}
+.flux-arrival,.flux-onboard-step {width:100%;margin:auto;min-width:0;max-width:508px}
+.flux-arrival {overflow:visible}
+.flux-onboard-step {display:flex;flex-direction:column;gap:24px;max-width:468px}
+.flux-onboard[data-screen=plugin-wizard] .flux-onboard-step {max-width:544px}
+.flux-onboard[data-mobile=true] .flux-onboard-step {margin-top:0;gap:16px}
+.flux-arrival-art {height:136px;display:grid;place-items:center;position:relative;margin-bottom:20px;isolation:isolate}
+.flux-arrival-art::before {position:absolute;inset:-60px -8%;content:"";background:radial-gradient(ellipse,color-mix(in srgb,var(--info) 10%,transparent),transparent 70%);z-index:-2}
+.flux-arrival-trails {position:absolute;width:150%;height:100%;z-index:-1;color:var(--info);mask-image:linear-gradient(90deg,transparent,currentColor 20% 80%,transparent)}
+.flux-onboard[data-mobile=true] .flux-arrival-trails {width:110%}
+.flux-onboard[data-mobile=true] .flux-arrival-art {height:116px}
+.flux-onboard h1 {font-size:clamp(24px,3vw,32px);font-weight:600;line-height:1.3;letter-spacing:-.03em;margin:0}
+.flux-onboard .flux-route {font:inherit;color:inherit;display:block;text-align:left;cursor:pointer;width:100%;border-radius:var(--radius-panel);background:var(--panel);border:1px solid var(--border);padding:20px 24px;transition:border-color 160ms}
+.flux-onboard .flux-route+.flux-route {margin-top:12px}
+.flux-onboard .flux-route:first-of-type {background:linear-gradient(115deg,color-mix(in srgb,var(--info) 6%,var(--panel)),var(--panel));border-color:color-mix(in srgb,var(--info) 30%,var(--border-subtle))}
+.flux-onboard .flux-route:hover,.flux-onboard .flux-route:focus-visible {border-color:var(--ring)}
+.flux-route-title {display:flex;gap:14px;align-items:center}
+.flux-route-title strong {font-weight:600;font-size:var(--fs-title)}
+.flux-route-title>svg {margin-left:auto;color:var(--muted-foreground)}
+.flux-route-icon {background:color-mix(in srgb,var(--info) 12%,transparent);color:var(--info);width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:var(--radius-card)}
+.flux-benefits {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 8px;margin-top:16px;border-top:1px solid var(--border-subtle);padding-top:16px}
+.flux-benefits>span {display:flex;gap:10px;align-items:center;color:var(--secondary-foreground);font-size:14px}
+.flux-benefits svg {flex:none;color:var(--info)}
+.flux-onboard[data-mobile=true] .flux-route {padding:16px}
+.flux-onboard[data-mobile=true] .flux-benefits>span {font-size:13px;gap:6px}
+.flux-progress {display:flex;justify-content:center;align-items:center;gap:10px;padding:0;margin:0 0 8px}
+.flux-progress li {font-size:var(--fs-caption);color:var(--muted-foreground);display:flex;align-items:center;gap:6px}
+.flux-progress li+li::before {content:"";width:clamp(12px,4vw,40px);height:1px;background:var(--border);margin-right:4px}
+.flux-progress li>span {width:20px;height:20px;display:grid;place-items:center;border-radius:50%;background:var(--card-hover)}
+.flux-progress [aria-current] {color:var(--foreground)}
+.flux-progress [aria-current]>span {color:var(--primary-foreground);background:var(--primary)}
+@media(max-width:360px){.flux-onboard[data-mobile=true] .flux-route{padding:12px}.flux-progress {gap:4px}.flux-progress li {gap:4px}.flux-onboard h1{font-size:21px}}
+
+.flux-flow-page,.flux-directory {display:flex; flex-direction:column; min-width:0; gap:20px; padding-block:12px 24px}
+.flux-directory {flex:1; min-height:0; gap:16px; padding-bottom:0; container-type:inline-size}
+.flux-directory[data-density=mobile] {padding-top:0; gap:12px}
+.flux-directory[data-density=mobile] button.flux-directory-line {
+  grid-template-columns:minmax(0,1fr) minmax(0,26%) 16px;
+  gap:8px; padding:16px 0; min-height:72px;
+}
+.flux-directory[data-density=mobile] .flux-directory-line > span:first-child {grid-column:auto;gap:8px}
+.flux-directory[data-density=mobile] .flux-directory-line > span:nth-child(2) {padding-left:0;justify-content:flex-end}
+.flux-directory[data-density=mobile] .flux-directory-line > svg {grid-row:auto}
+.flux-directory[data-density=mobile] .flux-directory-badge {font-size:var(--fs-micro);padding:0 4px}
+@container (max-width:320px) {
+  .flux-directory[data-density=mobile] .flux-directory-identity {flex-wrap:wrap;gap:4px}
+}
+.flux-flow-progress {appearance:none; width:100%; height:3px; border:0; border-radius:var(--radius-card); overflow:hidden; background:var(--border); accent-color:var(--primary)}
+.flux-flow-progress::-webkit-progress-bar {background:var(--border)}
+.flux-flow-progress::-webkit-progress-value {background:var(--primary)}
+.flux-flow-actions {position:sticky; bottom:0; display:flex; justify-content:flex-end; gap:12px; padding-block:16px; border-top:1px solid var(--border); background:var(--card); z-index:1}
+.flux-choice-list {display:flex;flex-direction:column; gap:12px}
+.flux-choice-list button,.flux-catalog-row,.flux-directory-line {
+  display:flex; align-items:center; gap:16px; width:100%; text-align:start; font:inherit; color:inherit; padding:16px 12px;
+  border:0; border-bottom:1px solid var(--border); background:transparent; cursor:pointer
+}
+.flux-choice-list button {padding:20px; border:1px solid var(--border); border-radius:var(--radius-panel)}
+.flux-choice-list button > span {display:flex; flex:1; min-width:0; flex-direction:column; gap:4px; overflow-wrap:anywhere}
+.flux-choice-list small {color:var(--muted-foreground); font-size:var(--fs-caption)}
+.flux-choice-list button:is(:hover,:focus-visible,[aria-pressed=true]),.flux-catalog-row:is(:hover,:focus-visible),button.flux-directory-line:is(:hover,:focus-visible) {background:var(--card-hover)}
+.flux-directory-line {display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr) 16px; padding-block:20px}
+.flux-directory-head {cursor:default; padding-block:8px 12px; font-size:var(--fs-caption); color:var(--muted-foreground)}
+.flux-directory-badge {flex:none; padding:2px 6px; border-radius:var(--radius-card); color:var(--secondary-foreground); background:var(--secondary);font-size:var(--fs-caption)}
+@container (max-width:520px) {
+  .flux-directory-head {display:none}
+  button.flux-directory-line {grid-template-columns:minmax(0,1fr) minmax(0,1fr) 16px; gap:4px 8px; padding:16px 4px}
+  .flux-directory-line > span:first-child {grid-column:1/3}
+  .flux-directory-line > span:nth-child(2) {padding-left:52px}
+  .flux-directory-line > svg {grid-row:1/3;grid-column:3}
+}
+@media(max-width:540px) {
+  .flux-flow-page {gap:16px;padding-top:4px}
+  .flux-flow-actions {padding-bottom:calc(12px + var(--m-bottom-inset,0px))}
+  .flux-catalog-row {padding-inline:4px;gap:8px}
+  .flux-choice-list button {gap:12px;padding:16px}
+}

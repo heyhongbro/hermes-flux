@@ -394,8 +394,13 @@ test('renderer index 顶层装配：入口必须真实构造视口管理器与�
         globalThis.window.__fluxRender?.();
         assert.equal(typeof sendBtnStub.onclick, 'function');
         assert.equal(typeof deleteSessionBtnStub.onclick, 'function');
-        assert.equal(typeof submitTaskBtnStub.onclick, 'function');
-        await submitTaskBtnStub.onclick();
+        assert.equal(submitTaskBtnStub.onclick, null, 'retired modal must not bind');
+        globalThis.window.__fluxState.activeSessionId = '';
+        globalThis.window.__fluxState.activeLiveSessionId = '';
+        globalThis.window.__fluxState.activeFocus = { type: 'session', sessionId: '' };
+        promptInputStub.value = 'create a session from the composer';
+        sendBtnStub.onclick();
+        for (let i = 0; i < 64 && globalThis.window.__fluxState.activeSessionId !== 's-created'; i++) await Promise.resolve();
         assert.equal(globalThis.window.__fluxState.activeSessionId, 's-created');
         globalThis.window.__fluxState.sessions = [
           { id: 's-wire', title: 'Wire', botName: 'default' },

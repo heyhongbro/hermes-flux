@@ -92,14 +92,6 @@ export {
   type ArtifactsViewMode,
 } from './lib/inspectorViewHelpers.js';
 export * from './components/StatusBar/StatusBar.js';
-export * from './components/MiddlePod/WorkerDelegationCard.js';
-export * from './components/MiddlePod/BtwCapsule.js';
-export * from './components/InspectionPod/SubagentTerminalView.js';
-export * from './components/Bot/BotProfileCard.js';
-export * from './components/Group/GroupRoomView.js';
-export * from './components/Group/GroupPromotionDialog.js';
-export * from './components/Project/ProjectTreeViewer.js';
-export * from './components/TaskModal/NewTaskModal.js';
 export * from './components/Modal/ConfirmModal.js';
 export * from './components/ContextMenu/ContextMenu.js';
 export * from './lib/globalTooltip.js';
@@ -250,3 +242,7 @@ export { getStatusBarSnapshot, getTitlebarSnapshot } from './components-react/mo
 export * from './components-react/mobile/index.js';
 export * from './motion/index.js';
 
+
+export * from './tokens/flux.js';
+export * from './components-react/conversation/ConversationTrace.js';
+export { replaceToolMarkup } from './components-react/conversation/toolDisclosure.js';

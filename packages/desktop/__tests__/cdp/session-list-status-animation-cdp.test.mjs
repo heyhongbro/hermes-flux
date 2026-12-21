@@ -293,11 +293,13 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
   }
   assert.equal(hooksReady, true, '渲染器调试挂点与左轨必须完成挂载');
 
+  // Both motion modes must be deterministic even on hosts with reduced motion enabled.
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   const now = Date.now();
   await evaluate(`(() => {
     const st = window.__fluxState;
-    st.theme = 'warm-paper';
-    document.documentElement.setAttribute('data-theme', 'warm-paper');
+    st.theme = 'jade-white';
+    document.documentElement.setAttribute('data-theme', 'jade-white');
     document.documentElement.setAttribute('data-appearance', 'light');
     st.gatewayConnected = true;
     st.gatewayLatencyMs = 18;
@@ -422,7 +424,7 @@ test('session-list-status-animation: 流云渐变丝带、轻盈状态词、纯�
   assert.equal(lightMetrics.dotCount, 72, '默认极光绸浪必须精确渲染 72 颗星尘粒子');
   assert.equal(lightMetrics.hasDoneCheck, true, '点云完成态必须渲染完成环与对勾');
   assert.equal(lightMetrics.sessRunHasSvg, false, '普通会话行内严禁出现 <svg> 标签');
-  assert.ok(lightMetrics.firstDotAnim && lightMetrics.firstDotAnim.startsWith('fluxPcJ'), '默认极光绸浪必须运行 3D 关键帧动画');
+  assert.ok(lightMetrics.firstDotAnim && lightMetrics.firstDotAnim.startsWith('fluxPcJ'), '默认极光绸浪必须运行 3D 关键帧动画，实际 ' + lightMetrics.firstDotAnim);
   assert.equal(lightMetrics.histUnreadTransition, 'none', '超过窗口的历史未读必须回落 none');
   assert.equal(lightMetrics.histUnreadDoneRingAnim, 'none', '历史未读不得重播完成环动画');
   assert.equal(lightMetrics.botIndicatorInside, true, 'Bot 行活动指示器必须落在行边界内');

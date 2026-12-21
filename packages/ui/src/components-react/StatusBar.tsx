@@ -8,15 +8,17 @@ export interface StatusBarProps {
   onClickStatus: () => void;
 }
 
-export function StatusBar({ connectionStatus, latencyMs, serverLocation = 'Local', onClickStatus }: StatusBarProps): React.ReactElement {
+export function StatusIndicator({ connectionStatus, latencyMs, serverLocation = t('gateway.localNode'), onClickStatus }: Omit<StatusBarProps, 'onClickStatus'> & { onClickStatus?: () => void }): React.ReactElement {
   const connected = connectionStatus === 'connected';
   const connecting = connectionStatus === 'connecting';
-  return <footer className="flux-status-bar" id="app-status-bar">
-    <button className="status-bar-server-node" id="status-bar-server-node" type="button" onClick={onClickStatus}>
+  return <button className="status-bar-server-node" id="status-bar-server-node" type="button" onClick={onClickStatus}>
       <span id="status-dot" className="status-dot" data-status={connectionStatus} />
       <span>{connected ? t('status.connected') : connecting ? t('status.connecting') : t('status.disconnected')}</span>
       <span className="status-location">{serverLocation}</span>
       {connected && <span id="latency" className="status-latency">{latencyMs}ms</span>}
-    </button>
-  </footer>;
+    </button>;
+}
+
+export function StatusBar(props: StatusBarProps): React.ReactElement {
+  return <footer className="flux-status-bar" id="app-status-bar"><StatusIndicator {...props} /></footer>;
 }

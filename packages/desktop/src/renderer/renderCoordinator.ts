@@ -50,8 +50,8 @@ import {
   type RenderInputDockSnapshot,
   type MessageViewModel,
   type DataPhase,
-  resolveSkinId,
-  SKINS,
+  fluxAppearance,
+  fluxSurface,
   applyConversationWidthMode,
   applyLeftRailLayout,
   attachMotionController,
@@ -64,6 +64,7 @@ import {
 import type { MobileShellCoordinator } from './mobile/mobileShellCoordinator.js';
 
 import {
+  isRelaySyntheticUrl,
   resolveTitlebarTitle,
   doesSessionBelongToProject,
   decideViewportPin,
@@ -108,9 +109,23 @@ export type {
 /**
  * 判断桌面端断连期间是否应保留当前对话舞台与禁用态输入舱（避免切回 Gateway Onboarding 卡片导致内容与上下文丢失）。
  */
-export function shouldPreserveConversationShell(state: AppState): boolean {
+export function shouldPreserveConversationShell(state: AppState, isEnabled?: (gatewayId: string) => boolean): boolean {
   if (state.gatewayConnected || state.activeEntityGatewayOffline) return true;
   if (!state.connectionPhase || state.connectionPhase === 'unconfigured') return false;
+  // A registered Relay is authorized in Settings. Never ask the user to
+  // connect to its virtual origin as though it were a direct Gateway.
+  if (state.connectionPhase === 'offline' && state.gatewayCount > 0 && !state.gatewayConnecting) {
+    const slots = state.gatewayHealthSummary?.slots.filter(slot =>
+      slot.phase !== 'disabled' && isEnabled?.(slot.gatewayId) !== false
+    );
+    const focused = state.activeGatewayId || state.activeFocus?.gatewayId;
+    // Cloud login populates the pool before assigning the active gateway.
+    // Without an owner, only an all-Relay pool is unambiguous.
+    if (slots?.length) {
+      const candidates = focused ? slots.filter(slot => slot.gatewayId === focused) : slots;
+      if (candidates.length && candidates.every(slot => isRelaySyntheticUrl(slot.url))) return true;
+    }
+  }
   return (
     state.messages.length > 0 ||
     Boolean(state.activeSessionId) ||
@@ -162,6 +177,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
   >();
 
   let lastSeenLoadingOlder = false;
+  let lastSeenLocale: string | undefined;
   let lastSeenMessagesPhase: DataPhase = 'ready';
   let lastSeenStreaming = false;
   let lastSeenVerifiedPaths: readonly string[] | undefined = undefined;
@@ -179,6 +195,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
   let pendingScrollToBottom = false;
   let sessionSwitchPending = false;
 
+  let lastSurface = '';
   let lastMessagesSnapshot: RenderMessagesSnapshot | null = null;
   let lastInputDockSnapshot: RenderInputDockSnapshot | null = null;
   let updateReactTitlebar: (() => void) | null = null;
@@ -189,6 +206,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
   let reactRightPodHost: HTMLElement | null = null;
   let reactNewChatHost: HTMLElement | null = null;
   let lastTitlebarSnapshotJson = '';
+  let lastRightPodSnapshotJson = '';
   let lastNewChatSnapshotJson = '';
   let lastPushedLeftRailSnapshot: LeftRailSnapshot | null = null;
   let lastLeftRailGatewayFingerprint = '';
@@ -522,6 +540,8 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     if (typeof document === 'undefined') return;
     const host = document.getElementById('react-message-list-host');
     const state = deps.getState();
+    const localeChanged = lastSeenLocale !== state.lang;
+    lastSeenLocale = state.lang;
     if (!host) {
       reactMessageList?.unmount();
       reactMessageList = null;
@@ -569,6 +589,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     lastSeenSubagentWritten = nextSubagent;
 
     const shouldPush = decideConversationPush({
+      localeChanged,
       prevIds: renderedMessageIds,
       nextIds: currentIds,
       justStoppedStreaming,
@@ -616,7 +637,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
 
   function syncTitlebar(): void {
     if (!updateReactTitlebar) return;
-    const fingerprint = snapshotFingerprint(deps.getTitlebarSnapshot());
+    const fingerprint = deps.getState().lang + snapshotFingerprint(deps.getTitlebarSnapshot());
     if (fingerprint !== lastTitlebarSnapshotJson) {
       lastTitlebarSnapshotJson = fingerprint;
       updateReactTitlebar();
@@ -636,8 +657,12 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     if (reactRightPodHost !== host) {
       updateReactRightPod = mountRightPod(host, deps.getRightPodSnapshot, deps.getRightPodActions());
       reactRightPodHost = host;
+      lastRightPodSnapshotJson = deps.getState().lang + snapshotFingerprint(deps.getRightPodSnapshot());
       return;
     }
+    const rightPodFp = deps.getState().lang + snapshotFingerprint(deps.getRightPodSnapshot());
+    if (rightPodFp === lastRightPodSnapshotJson) return;
+    lastRightPodSnapshotJson = rightPodFp;
     updateReactRightPod?.();
   }
 
@@ -698,7 +723,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       updateReactNewChat();
       return;
     }
-    const json = snapshotFingerprint(buildSnapshot());
+    const json = state.lang + snapshotFingerprint(buildSnapshot());
     if (json === lastNewChatSnapshotJson) return;
     lastNewChatSnapshotJson = json;
     updateReactNewChat();
@@ -748,7 +773,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     syncRightPod();
     if (updateReactLeftRail) {
       const snapshot = deps.getLeftRailSnapshot();
-      const gwKey = buildLeftRailFooterFingerprint(deps.getTitlebarSnapshot(), deps.getState().appUpdate);
+      const gwKey = deps.getState().lang + buildLeftRailFooterFingerprint(deps.getTitlebarSnapshot(), deps.getState().appUpdate);
       if (snapshot !== lastPushedLeftRailSnapshot || gwKey !== lastLeftRailGatewayFingerprint) {
         lastPushedLeftRailSnapshot = snapshot; lastLeftRailGatewayFingerprint = gwKey;
         updateReactLeftRail();
@@ -844,10 +869,24 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     if (rootEl.getAttribute?.('data-fullscreen') !== nextFullscreen) {
       rootEl.setAttribute('data-fullscreen', nextFullscreen);
     }
-    const nextAppearance = SKINS[resolveSkinId(state.theme)]?.variant === 'light' ? 'light' : 'dark';
-    if (rootEl.getAttribute?.('data-theme') !== state.theme) {
+    const nextAppearance = fluxAppearance(state.theme);
+    const density = isMobileShellActive() ? 'mobile' : 'desktop';
+    const surfaceKey = nextAppearance + '/' + density;
+    if (lastSurface !== surfaceKey) {
+      // Root variables also reach menus portalled outside the React islands.
+      const { colorScheme, ...tokens } = fluxSurface(state.theme, density);
+      for (const [name, value] of Object.entries(tokens)) {
+        rootEl.style?.setProperty?.(name, value);
+      }
+      rootEl.style?.setProperty?.('color-scheme', colorScheme);
+      rootEl.setAttribute('data-flux-density', density);
+      lastSurface = surfaceKey;
+    }
+    // Keep persisted preferences intact while selecting just one set of legacy CSS aliases.
+    const themeId = nextAppearance === 'dark' ? 'obsidian-gold' : 'jade-white';
+    if (rootEl.getAttribute?.('data-theme') !== themeId) {
       rootEl.classList?.add('oc-theme-switching');
-      rootEl.setAttribute('data-theme', state.theme);
+      rootEl.setAttribute('data-theme', themeId);
       rootEl.setAttribute('data-appearance', nextAppearance);
       if (typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => {
@@ -864,7 +903,10 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     applyLeftRailLayout('grouped', rootEl);
 
     const currentLastMsg = state.messages.length > 0 ? state.messages[state.messages.length - 1] : null;
+    const preserveShell = shouldPreserveConversationShell(state, deps.isGatewayEnabled);
     const currentMessagesSnapshot: RenderMessagesSnapshot = {
+      lang: state.lang,
+      preserveShell,
       sessionId: resolveActiveViewportKey(state),
       gatewayId: resolveFocusedGatewayId(state) || '',
       count: state.messages.length,
@@ -917,16 +959,18 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       (lastMessagesSnapshot.gatewayId ?? '') === (currentMessagesSnapshot.gatewayId ?? '') &&
       lastMessagesSnapshot.count === currentMessagesSnapshot.count;
 
+    const languageChanged = lastMessagesSnapshot?.lang !== state.lang;
     const structureDirty = canvasStructureDirty;
     const messagesChanged =
-      (structureDirty || !inOngoingStreamingTurn) &&
-      (structureDirty ||
+      (structureDirty || languageChanged || !inOngoingStreamingTurn) &&
+      (structureDirty || languageChanged ||
         !lastMessagesSnapshot ||
         lastMessagesSnapshot.sessionId !== currentMessagesSnapshot.sessionId ||
         (lastMessagesSnapshot.gatewayId ?? '') !== (currentMessagesSnapshot.gatewayId ?? '') ||
         lastMessagesSnapshot.count !== currentMessagesSnapshot.count ||
         lastMessagesSnapshot.lastMsgId !== currentMessagesSnapshot.lastMsgId ||
         lastMessagesSnapshot.isStreaming !== currentMessagesSnapshot.isStreaming ||
+        lastMessagesSnapshot.preserveShell !== preserveShell ||
         lastMessagesSnapshot.gatewayConnected !== currentMessagesSnapshot.gatewayConnected ||
         lastMessagesSnapshot.gatewayConnecting !== currentMessagesSnapshot.gatewayConnecting || lastMessagesSnapshot.connectionPhase !== currentMessagesSnapshot.connectionPhase ||
         lastMessagesSnapshot.hasOlder !== currentMessagesSnapshot.hasOlder ||
@@ -957,7 +1001,6 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     const applyAnchorAfterDom = () => { if (scrollDecision.applyAnchor) deps.applyStreamAnchor(streamAnchor, pinBottom); };
 
     const bodyContainer = root.querySelector('.flux-body-container');
-    const preserveShell = shouldPreserveConversationShell(state);
 
     const activeMobile = isMobileShellActive() && mobileShellCoordinator ? mobileShellCoordinator : null;
     if (activeMobile) {
@@ -1112,7 +1155,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       }
 
       const existingDock = root.querySelector('.input-dock-container');
-      const dockChanged = hasDockSnapshotChanged(lastInputDockSnapshot, currentDockSnapshot);
+      const dockChanged = languageChanged || hasDockSnapshotChanged(lastInputDockSnapshot, currentDockSnapshot);
 
       const applyInputDockUpdate = (): void => {
         if (deps.syncReactInputDock) {
@@ -1367,6 +1410,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     deps.clearDeliverables?.();
     updateReactRightPod = null;
     reactRightPodHost = null;
+    lastRightPodSnapshotJson = '';
     updateReactNewChat = null;
     reactNewChatHost = null;
     lastNewChatSnapshotJson = '';

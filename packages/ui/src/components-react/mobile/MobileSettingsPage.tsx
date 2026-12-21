@@ -40,16 +40,15 @@ import {
   setProjectVisibility,
   type ConversationOrgPrefs,
 } from '../../tokens/conversationOrgPrefs.js';
-import type { ActivityIndicatorVariant } from '../../tokens/activityIndicator.js';
-import type { FontPreferences } from '../../tokens/fontPreferences.js';
 import { BrandSwiftMark } from '../../icons/BrandMark.js';
-import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Switch } from '../primitives/Switch.js';
 import { EmptyState } from '../patterns/EmptyState.js';
-import { SegmentedControl } from '../patterns/SegmentedControl.js';
+import { fluxSurface } from '../../tokens/flux.js';
+import { AppearanceSettingsPanel } from '../settings/AppearanceSettingsPanel.js';
+import { GeneralSettingsPanel } from '../settings/GeneralSettingsPanel.js';
 import { ProvidersAdminPanel } from '../settings/ProvidersAdminPanel.js';
 import { UpdatePanel } from '../settings/UpdatePanel.js';
 import { CreateProjectDialog } from '../settings/CreateProjectDialog.js';
@@ -93,34 +92,6 @@ const MOBILE_SKIN_LABEL_KEY: Record<
   system: 'mobile.settings.skinSystem',
 };
 
-const MOBILE_SKIN_OPTIONS: ReadonlyArray<{
-  id: MobileAppearancePreference;
-  labelKey: 'mobile.settings.skinDark' | 'mobile.settings.skinLight' | 'mobile.settings.skinSystem';
-}> = [
-  { id: 'dark', labelKey: MOBILE_SKIN_LABEL_KEY.dark },
-  { id: 'light', labelKey: MOBILE_SKIN_LABEL_KEY.light },
-  { id: 'system', labelKey: MOBILE_SKIN_LABEL_KEY.system },
-];
-
-const FONT_SIZE_OPTIONS: ReadonlyArray<{
-  id: FontPreferences['sizeScale'];
-  labelKey: 'settings.sizeSmall' | 'settings.sizeMedium' | 'settings.sizeLarge';
-}> = [
-  { id: 'small', labelKey: 'settings.sizeSmall' },
-  { id: 'medium', labelKey: 'settings.sizeMedium' },
-  { id: 'large', labelKey: 'settings.sizeLarge' },
-];
-
-const MOBILE_ACTIVITY_OPTIONS: ReadonlyArray<{
-  id: ActivityIndicatorVariant;
-  labelKey: I18nKey;
-  hintKey: I18nKey;
-}> = [
-  { id: 'surf-ribbon', labelKey: 'settings.activitySurfRibbon', hintKey: 'settings.activitySurfRibbonHint' },
-  { id: 'torus-mesh', labelKey: 'settings.activityTorusMesh', hintKey: 'settings.activityTorusMeshHint' },
-  { id: 'mobius-band', labelKey: 'settings.activityMobiusBand', hintKey: 'settings.activityMobiusBandHint' },
-];
-
 const SUBPAGE_TITLE_KEY: Record<Exclude<MobileSettingsSubpage, null>, I18nKey> = {
   general: 'mobile.settings.sectionGeneral',
   appearance: 'mobile.settings.rowAppearance',
@@ -157,7 +128,9 @@ export function MobileSettingsPage({
     title: string;
     onBack: () => void;
     backDisabled?: boolean;
+    rightAction?: React.ReactNode;
   } | null>(null);
+  const [rootHeaderAction, setRootHeaderAction] = React.useState<React.ReactNode>(null);
   const [resetEpoch, setResetEpoch] = React.useState(0);
   const wasOpenRef = React.useRef(open);
   const createProjectBusyRef = React.useRef(false);
@@ -184,6 +157,7 @@ export function MobileSettingsPage({
   React.useEffect(() => {
     if (!open || !supportsChildNestedNav) {
       setNestedNav(null);
+      setRootHeaderAction(null);
     }
     if (!open || subpage !== 'projects') {
       createProjectBusyRef.current = false;
@@ -191,7 +165,12 @@ export function MobileSettingsPage({
     }
   }, [open, subpage, supportsChildNestedNav]);
 
-  const activeNestedNav: { title: string; onBack: () => void; backDisabled?: boolean } | null = React.useMemo(() => {
+  const activeNestedNav: {
+    title: string;
+    onBack: () => void;
+    backDisabled?: boolean;
+    rightAction?: React.ReactNode;
+  } | null = React.useMemo(() => {
     if (!open) return null;
     if (subpage === 'projects' && createProjectOpen) {
       return {
@@ -224,7 +203,7 @@ export function MobileSettingsPage({
   }, [open, subpage, hasActiveNestedNav]);
 
   const subpageNestedNav = React.useMemo(
-    () => ({ onNestedNavChange: setNestedNav }),
+    () => ({ onNestedNavChange: setNestedNav, onHeaderActionChange: setRootHeaderAction }),
     [],
   );
 
@@ -400,176 +379,6 @@ export function MobileSettingsPage({
     </>
     );
   };
-
-  const renderGeneralSubpage = (): React.ReactElement => (
-    <>
-      <section className="m-settings-group">
-        <h2 className="m-settings-group__title">{t('mobile.settings.language')}</h2>
-        <div className="m-settings-card">
-          <div className="m-settings-kv-row">
-            <span className="m-settings-kv-row__label">{t('mobile.settings.language')}</span>
-            <SegmentedControl
-              density="mobile"
-              className="m-settings-lang-pills"
-              ariaLabel={t('mobile.settings.language')}
-              value={snapshot.locale}
-              onChange={(locale) => settingsActions.onLocaleChange(locale)}
-              options={[
-                { value: 'zh', label: t('mobile.settings.langZh') },
-                { value: 'en', label: t('mobile.settings.langEn') },
-              ]}
-            />
-          </div>
-        </div>
-      </section>
-
-      <section className="m-settings-group">
-        <h2 className="m-settings-group__title">{t('mobile.settings.orgGroup')}</h2>
-        <div className="m-settings-card">
-          <div className="m-settings-kv-row">
-            <span className="m-settings-kv-row__label">{t('mobile.settings.showDoneSection')}</span>
-            <Switch
-              density="mobile"
-              checked={orgPrefs.showDoneSection}
-              aria-label={t('mobile.settings.showDoneSection')}
-              data-testid="mobile-org-show-done-switch"
-              onCheckedChange={(checked) => updateOrgPrefs({ showDoneSection: checked })}
-            />
-          </div>
-          <div className="m-settings-kv-row">
-            <span className="m-settings-kv-row__label">{t('mobile.settings.autoReopenOnSend')}</span>
-            <Switch
-              density="mobile"
-              checked={orgPrefs.autoReopenOnSend}
-              aria-label={t('mobile.settings.autoReopenOnSend')}
-              data-testid="mobile-org-auto-reopen-switch"
-              onCheckedChange={(checked) => updateOrgPrefs({ autoReopenOnSend: checked })}
-            />
-          </div>
-          <div className="m-settings-kv-row">
-            <span className="m-settings-kv-row__label">{t('mobile.settings.showGatewayBadge')}</span>
-            <Switch
-              density="mobile"
-              checked={orgPrefs.showGatewayBadge}
-              aria-label={t('mobile.settings.showGatewayBadge')}
-              data-testid="mobile-org-show-gateway-badge-switch"
-              onCheckedChange={(checked) => updateOrgPrefs({ showGatewayBadge: checked })}
-            />
-          </div>
-          <div className="m-settings-kv-row">
-            <span className="m-settings-kv-row__label">{t('mobile.settings.showRowSubtitle')}</span>
-            <Switch
-              density="mobile"
-              checked={orgPrefs.showRowSubtitle}
-              aria-label={t('mobile.settings.showRowSubtitle')}
-              data-testid="mobile-org-show-row-subtitle-switch"
-              onCheckedChange={(checked) => updateOrgPrefs({ showRowSubtitle: checked })}
-            />
-          </div>
-        </div>
-      </section>
-
-      {snapshot.telemetry || settingsActions.onTelemetryToggle ? (
-        <section className="m-settings-group">
-          <h2 className="m-settings-group__title">{t('settings.privacyTitle')}</h2>
-          <div className="m-settings-card">
-            <div className="m-settings-kv-row">
-              <div className="min-w-0 flex-1">
-                <div className="m-settings-kv-row__label">{t('settings.privacyToggleLabel')}</div>
-                <div className="m-settings-kv-row__sub">
-                  {t('settings.privacyToggleHint')}
-                </div>
-              </div>
-              <Switch
-                density="mobile"
-                checked={Boolean(snapshot.telemetry?.enabled)}
-                aria-label={t('settings.privacyToggleLabel')}
-                data-testid="mobile-telemetry-opt-in-switch"
-                onCheckedChange={(checked) => settingsActions.onTelemetryToggle?.(checked)}
-              />
-            </div>
-          </div>
-        </section>
-      ) : null}
-    </>
-  );
-
-  const renderAppearanceSubpage = (): React.ReactElement => (
-    <>
-      <section className="m-settings-group">
-        <h2 className="m-settings-group__title">{t('mobile.settings.skinGroup')}</h2>
-        <SegmentedControl
-          density="mobile"
-          fullWidth
-          roleMode="radiogroup"
-          ariaLabel={t('mobile.settings.skinGroup')}
-          value={appearancePref}
-          onChange={onSetAppearancePreference}
-          options={MOBILE_SKIN_OPTIONS.map((opt) => ({
-            value: opt.id,
-            label: t(opt.labelKey),
-          }))}
-        />
-      </section>
-
-      <section className="m-settings-group">
-        <h2 className="m-settings-group__title">{t('mobile.settings.fontSizeGroup')}</h2>
-        <SegmentedControl
-          density="mobile"
-          fullWidth
-          roleMode="radiogroup"
-          ariaLabel={t('mobile.settings.fontSizeGroup')}
-          value={snapshot.fontPrefs.sizeScale}
-          onChange={(sizeScale) =>
-            settingsActions.onFontPrefsChange({
-              ...snapshot.fontPrefs,
-              sizeScale,
-            })
-          }
-          options={FONT_SIZE_OPTIONS.map((opt) => ({
-            value: opt.id,
-            label: t(opt.labelKey),
-          }))}
-        />
-      </section>
-
-      <section className="m-settings-group">
-        <h2 className="m-settings-group__title">{t('mobile.settings.activityGroup')}</h2>
-        <div className="m-settings-card m-settings-card--flush">
-          <div className="m-settings-activity-list" role="radiogroup" aria-label={t('mobile.settings.activityGroup')}>
-            {MOBILE_ACTIVITY_OPTIONS.map((opt) => {
-              const active = snapshot.activityVariant === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  className="m-settings-chip-btn"
-                  data-active={active ? 'true' : 'false'}
-                  data-activity-variant={opt.id}
-                  onClick={() => settingsActions.onActivityVariantChange(opt.id)}
-                >
-                  <span
-                    className="activity-variant-preview m-settings-activity-preview"
-                    aria-hidden="true"
-                    data-activity-preview={opt.id}
-                  >
-                    <ActivityIndicator state="running" placement="inline" entityKind="session" variant={opt.id} />
-                  </span>
-                  <span className="m-settings-activity-text">
-                    <span className="m-settings-activity-title">{t(opt.labelKey)}</span>
-                    <span className="m-settings-activity-hint">{t(opt.hintKey)}</span>
-                  </span>
-                  {active ? <Check size={16} className="m-settings-activity-check" aria-hidden="true" /> : null}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-    </>
-  );
 
   const handleRenameProject = async (projectId: string): Promise<void> => {
     if (!settingsActions.onUpdateProject || projectBusy || !isSelectedSettingsGatewayConnected(snapshot)) {
@@ -891,13 +700,13 @@ export function MobileSettingsPage({
     wrapScope(
       <div className="flux-settings m-settings-embedded-panel" data-testid="mobile-settings-providers">
         <ProvidersAdminPanel
-          key={`providers-${resetEpoch}`}
+          key={`providers-${resetEpoch}-${snapshot.selectedGatewayId}`}
           snapshot={snapshot}
           actions={settingsActions}
           mobileShell={subpageNestedNav}
         />
       </div>,
-      { hideSwitcher: Boolean(nestedNav) },
+      { hideSwitcher: Boolean(nestedNav) || Boolean(snapshot.gateways?.some(g => g.id === snapshot.selectedGatewayId && g.status === 'connected')) },
     );
 
   const renderAboutSubpage = (): React.ReactElement => (
@@ -961,9 +770,15 @@ export function MobileSettingsPage({
   const renderContent = (): React.ReactElement => {
     switch (subpage) {
       case 'general':
-        return renderGeneralSubpage();
+        return (
+          <GeneralSettingsPanel density="mobile" snapshot={snapshot} actions={settingsActions}
+            onPreferencesChange={onSetConversationOrgPrefs} />
+        );
       case 'appearance':
-        return renderAppearanceSubpage();
+        return (
+          <AppearanceSettingsPanel snapshot={snapshot} actions={settingsActions}
+            mobile={{preference: appearancePref, onChange: onSetAppearancePreference}} />
+        );
       case 'projects':
         return renderProjectsSubpage();
       case 'gateway':
@@ -987,13 +802,14 @@ export function MobileSettingsPage({
       className="m-settings-page m-no-swipe"
       data-flux-island=""
       data-open={open ? 'true' : 'false'}
+      style={fluxSurface(snapshot.theme, 'mobile')}
       data-subpage={subpage || 'root'}
       aria-hidden={!open}
       role="dialog"
       aria-label={activeTitle}
     >
       <MobileFloatingBackBar
-        title={activeTitle}
+        title={subpage === 'providers' && !activeNestedNav ? t('mobile.settings.title') : activeTitle}
         backDisabled={Boolean(activeNestedNav?.backDisabled)}
         onBack={() => {
           if (activeNestedNav) {
@@ -1006,6 +822,7 @@ export function MobileSettingsPage({
         }}
         backAriaLabel={t('mobile.settings.backAria')}
         backTestId="mobile-settings-back"
+        rightAction={activeNestedNav ? activeNestedNav.rightAction : rootHeaderAction}
       />
 
       <div ref={scrollRef} className="m-settings-page__scroll">{renderContent()}</div>

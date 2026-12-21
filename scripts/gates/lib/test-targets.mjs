@@ -97,6 +97,7 @@ export const SUITES = {
       'packages/core/__tests__/relay/relay-transport-profile-compat.test.mjs',
       'packages/mobile/__tests__/unit/relay-review-risks-mobile-red.test.mjs',
       'packages/desktop/__tests__/unit/relay-account-resilience.test.mjs',
+      'packages/desktop/__tests__/unit/control-plane-fetch.test.mjs',
       'packages/desktop/__tests__/unit/relay-account-service.test.mjs',
       'packages/desktop/__tests__/unit/relay-host-bridge.test.mjs',
       'packages/desktop/__tests__/unit/relay-review-risks-desktop-red.test.mjs',

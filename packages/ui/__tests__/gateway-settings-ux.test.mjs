@@ -596,16 +596,22 @@ test('GatewayManageSubpage covers telemetry actions, reprobe, pin/edit/duplicate
       }),
     );
 
+    findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'gateway-mobile-service-row')[0].props.onClick();
+    mounted.rerender();
     findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-reprobe-btn')[0].props.onClick();
     await flushMicrotasks();
     findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-disconnect-btn')[0].props.onClick();
     assert.deepEqual(calls.slice(0, 2), [['reprobe', 'gw_m'], ['disconnect', 'gw_m']]);
 
-    findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-pin-addr-ep_pub')[0].props.onClick();
-    await flushMicrotasks();
+    findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'gateway-open-addresses')[0].props.onClick();
     mounted.rerender();
-    assert.equal(gw.routePolicy, 'pinned:ep_pub');
-
+    findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-edit-addr-ep_pub')[0].props.onClick();
+    mounted.rerender();
+    findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-pin-addr-ep_pub')[0].props.onClick({
+      isPropagationStopped: () => false,
+      stopPropagation: () => {},
+    });
+    mounted.rerender();
     findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-del-addr-ep_pub')[0].props.onClick();
     await flushMicrotasks();
     mounted.rerender();

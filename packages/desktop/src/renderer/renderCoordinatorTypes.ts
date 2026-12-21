@@ -25,6 +25,7 @@ import type { AppState } from './state/appState.js';
 import type { StreamAnchor } from './viewport/streamViewportManager.js';
 
 export interface RenderMessagesSnapshot {
+  lang: string;
   sessionId: string;
   gatewayId?: string;
   count: number;
@@ -34,6 +35,7 @@ export interface RenderMessagesSnapshot {
   gatewayConnected: boolean;
   gatewayConnecting: boolean;
   connectionPhase?: AppState['connectionPhase'];
+  preserveShell?: boolean;
   hasOlder: boolean;
   isLoadingOlder: boolean;
   profileName: string;
@@ -82,6 +84,7 @@ export interface RenderCoordinatorDeps {
   onMaximizeWindow?: () => Promise<void>;
   onCloseWindow?: () => void;
   onToggleInspector?: () => void;
+  isGatewayEnabled?: (gatewayId: string) => boolean;
   onReconnectGateway?: (gatewayId: string) => void;
   onDisconnectGateway?: (gatewayId: string) => void;
   onManageGateways?: () => void;

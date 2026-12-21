@@ -202,6 +202,17 @@ async function buildAll() {
       external: ['electron'],
       sourcemap: true,
     },
+    // Restore the theme before styles load, without bundling the React app.
+    {
+      entryPoints: [path.join(rootDir, 'src/renderer/initialTheme.ts')],
+      outfile: path.join(rootDir, 'dist/renderer/initialTheme.js'),
+      platform: 'browser',
+      format: 'iife',
+      target: 'es2022',
+      bundle: true,
+      minify: true,
+      sourcemap: true,
+    },
     // 3. Build Renderer Script
     {
       entryPoints: [path.join(rootDir, 'src/renderer/index.ts')],
@@ -279,6 +290,7 @@ async function buildAll() {
     nodeModuleTask('src/main/secretStore.ts', 'dist/main/secretStore.mjs', null),
     nodeModuleTask('src/main/stateBackupStore.ts', 'dist/main/stateBackupStore.mjs', null),
     nodeModuleTask('src/main/appUpdater.ts', 'dist/main/appUpdater.mjs', ['@hermes-flux/core']),
+    nodeModuleTask('src/main/controlPlaneFetch.ts', 'dist/main/controlPlaneFetch.mjs', ['@hermes-flux/core']),
     nodeModuleTask('src/main/relayHostBridge.ts', 'dist/main/relayHostBridge.mjs', ['@hermes-flux/core']),
     nodeModuleTask('src/main/nodeBinaryWsTransport.ts', 'dist/main/nodeBinaryWsTransport.mjs', ['@hermes-flux/core']),
     nodeModuleTask('src/main/relayAccountService.ts', 'dist/main/relayAccountService.mjs', ['@hermes-flux/core']),
@@ -323,6 +335,7 @@ async function buildAll() {
     nodeModuleTask('src/renderer/persistence/botActivityStore.ts', 'dist/renderer/persistence/botActivityStore.mjs'),
     nodeModuleTask('src/renderer/persistence/sessionDrafts.ts', 'dist/renderer/persistence/sessionDrafts.mjs', null),
     nodeModuleTask('src/renderer/services/settingsStorageHelpers.ts', 'dist/renderer/services/settingsStorageHelpers.mjs'),
+    nodeModuleTask('src/renderer/services/settingsSnapshotHelper.ts', 'dist/renderer/services/settingsSnapshotHelper.mjs'),
 
     // 各子领域控制器与管理器
     nodeModuleTask('src/renderer/completion/inputCompletion.ts', 'dist/renderer/completion/inputCompletion.mjs', ['@hermes-flux/ui', '@hermes-flux/core']),
@@ -449,7 +462,6 @@ async function buildAll() {
     nodeModuleTask('src/renderer/titlebarController.ts', 'dist/renderer/titlebarController.mjs'),
     nodeModuleTask('src/renderer/bootstrap/appBootstrap.ts', 'dist/renderer/bootstrap/appBootstrap.mjs'),
     nodeModuleTask('src/renderer/events/conversationStreamController.ts', 'dist/renderer/events/conversationStreamController.mjs'),
-    nodeModuleTask('src/renderer/events/onboardingController.ts', 'dist/renderer/events/onboardingController.mjs'),
     nodeModuleTask('src/renderer/stream/tokenStreamWriter.ts', 'dist/renderer/stream/tokenStreamWriter.mjs'),
     nodeModuleTask('src/renderer/stream/streamDomOwnership.ts', 'dist/renderer/stream/streamDomOwnership.mjs'),
   ];

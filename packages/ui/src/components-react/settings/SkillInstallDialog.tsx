@@ -28,6 +28,7 @@ import type { SettingsActionResult } from './settingsModel.js';
 export interface SkillInstallDialogProps {
   open: boolean;
   presentation?: 'dialog' | 'page';
+  pageDensity?: 'desktop' | 'mobile';
   targetProfile: string;
   installedNames: ReadonlySet<string>;
   onClose: () => void;
@@ -44,6 +45,7 @@ export interface SkillInstallDialogProps {
 export function SkillInstallDialog({
   open,
   presentation = 'dialog',
+  pageDensity = 'mobile',
   targetProfile,
   installedNames,
   onClose,
@@ -53,7 +55,7 @@ export function SkillInstallDialog({
   onNotify,
 }: SkillInstallDialogProps): React.ReactElement | null {
   const isPage = presentation === 'page';
-  const controlDensity = isPage ? 'mobile' : 'desktop';
+  const controlDensity = isPage ? pageDensity : 'desktop';
   const [query, setQuery] = React.useState('');
   const [page, setPage] = React.useState(1);
   const [state, setState] = React.useState<{
@@ -345,7 +347,7 @@ export function SkillInstallDialog({
         <Button
           type="button"
           variant="outline"
-          density="mobile"
+          density={controlDensity}
           disabled={Boolean(installingId)}
           onClick={onClose}
           className="w-full"

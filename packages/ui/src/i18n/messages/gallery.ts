@@ -8,6 +8,21 @@
  *   2. 一行一词条，禁止同行压缩：同行压缩会污染 diff 并掩盖漏译。
  */
 export const zhGallery = {
+  'flux.choose': '请选择网关',
+  'flux.unavailable': '网关不可用',
+  'flux.noResources': '暂无资源',
+  'flux.empty': '暂无输出',
+  'flux.thinking': '思考中',
+  'flux.thought': '已思考',
+  'flux.running': '{count} 个运行中',
+  'flux.failed': '{count} 次失败',
+  'flux.done': '已完成',
+  'flux.calls': '调用了 {count} 个工具',
+  'flux.inputs': '参数',
+  'flux.result': '输出',
+  'flux.risk': '内容已脱敏',
+  'flux.active': '运行中',
+  'flux.error': '失败',
   // Gallery 样例页（设计系统原子的真实形态拼装，仅供人工截图审查，不进入生产挂载点）
   'gallery.title': '模型供应商',
   'gallery.subtitle': '{count} 个提供商在线',
@@ -50,6 +65,21 @@ export const zhGallery = {
 };
 
 export const enGallery = {
+  'flux.choose': 'Choose a gateway',
+  'flux.unavailable': 'Gateway unavailable',
+  'flux.noResources': 'No resources',
+  'flux.empty': 'No output',
+  'flux.thinking': 'Thinking',
+  'flux.thought': 'Thought',
+  'flux.running': '{count} running',
+  'flux.failed': '{count} failed',
+  'flux.done': 'Completed',
+  'flux.calls': '{count} tool calls',
+  'flux.inputs': 'Arguments',
+  'flux.result': 'Output',
+  'flux.risk': 'Content redacted',
+  'flux.active': 'Running',
+  'flux.error': 'Failed',
   // Gallery sample page (design-system atoms assembled; screenshot review only, never mounted in production)
   'gallery.title': 'Model Providers',
   'gallery.subtitle': '{count} providers online',

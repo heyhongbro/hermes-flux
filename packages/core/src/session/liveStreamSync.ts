@@ -453,14 +453,42 @@ export function decideWatchdogProbeAction(input: WatchdogProbeDecisionInput): Wa
   return 'settle-completed';
 }
 
+function isSameTurnIntermediateAssistant(
+  candidate: { content: string; toolCalls?: readonly unknown[]; rawTimestamp?: number },
+  normalizedTurnStartMs: number | undefined,
+): boolean {
+  if (Array.isArray(candidate.toolCalls) && candidate.toolCalls.length > 0) return true;
+  if (!candidate.content.trim()) return true;
+  if (normalizedTurnStartMs !== undefined) {
+    const candidateMs = normalizeEpochMs(candidate.rawTimestamp);
+    if (candidateMs !== undefined && candidateMs >= normalizedTurnStartMs - 1_000) return true;
+  }
+  return false;
+}
+
 /**
  * 计算远端发起流式回合时用户消息的非破坏性插入计划，保障在活跃流式助手气泡前插入且幂等不重复。
+ * 支持多步运行中回合：穿透同回合内的工具/纯思考/时间戳匹配的中间助手行回溯到本轮提问。
  */
 export function planRemoteUserPromptInsert<
-  T extends { id: string; role: string; content: string; rowId?: number; displayKind?: string },
+  T extends {
+    id: string;
+    role: string;
+    content: string;
+    rowId?: number;
+    displayKind?: string;
+    thought?: string;
+    toolCalls?: readonly unknown[];
+    rawTimestamp?: number;
+  },
 >(
   messages: readonly T[],
-  params: { assistantMessageId: string; userText: string; userRowId?: number | null },
+  params: {
+    assistantMessageId: string;
+    userText: string;
+    userRowId?: number | null;
+    turnStartedAtMs?: number;
+  },
 ): RemoteUserInsertPlan | null {
   const trimmedUser = params.userText.trim();
   if (!trimmedUser) return null;
@@ -472,10 +500,16 @@ export function planRemoteUserPromptInsert<
     typeof params.userRowId === 'number' && Number.isInteger(params.userRowId) && params.userRowId > 0
       ? params.userRowId
       : undefined;
+  const normalizedTurnStartMs = normalizeEpochMs(params.turnStartedAtMs);
 
+  let insertBeforeIdx = assistantIdx;
   for (let i = assistantIdx - 1; i >= 0; i -= 1) {
     const candidate = messages[i];
     if (candidate.displayKind === 'hidden') continue;
+    if (candidate.role === 'assistant' && isSameTurnIntermediateAssistant(candidate, normalizedTurnStartMs)) {
+      insertBeforeIdx = i;
+      continue;
+    }
     if (candidate.role !== 'user') break;
     const rowMatched = validRowId !== undefined && candidate.rowId === validRowId;
     const contentMatched = candidate.content.trim() === trimmedUser;
@@ -491,6 +525,6 @@ export function planRemoteUserPromptInsert<
 
   return {
     kind: 'insert-before',
-    insertIndex: assistantIdx,
+    insertIndex: insertBeforeIdx,
   };
 }

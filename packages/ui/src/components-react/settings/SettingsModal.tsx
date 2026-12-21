@@ -1,27 +1,22 @@
 import * as React from 'react';
 import { Bot, Check, Cloud, ExternalLink, Folder, Info, KeyRound, Palette, Pencil, Plug, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { t } from '../../i18n/index.js';
-import type { I18nKey } from '../../i18n/index.js';
-import { SKINS, SKIN_ALIASES, type SkinId } from '../../tokens/skins.js';
-import { getUiFontSelectOptions, MONO_FONT_OPTIONS } from '../../tokens/fonts.js';
+import { cn } from '../../lib/utils.js';
+import { fluxSurface } from '../../tokens/flux.js';
 import {
   DEFAULT_CONVERSATION_ORG_PREFS,
   isProjectHidden,
   setProjectVisibility,
 } from '../../tokens/conversationOrgPrefs.js';
-import { ACTIVITY_INDICATOR_VARIANTS, type ActivityIndicatorVariant } from '../../tokens/activityIndicator.js';
 import { Button } from '../primitives/Button.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
 import { Input } from '../primitives/Input.js';
-import { Select } from '../primitives/Select.js';
 import { Surface } from '../primitives/Surface.js';
 import { Badge } from '../primitives/Badge.js';
 import { Switch } from '../primitives/Switch.js';
-import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
 import { Tooltip } from '../primitives/Tooltip.js';
 import { BrandSwiftMark } from '../../icons/BrandMark.js';
-import { SegmentedControl } from '../patterns/SegmentedControl.js';
-import { SettingField, SettingInset, SettingRow, SettingSection, SettingTwoColumn } from './SettingRow.js';
+import { SettingInset, SettingSection, settingsStack, settingRowsGap, settingSectionGap } from './SettingRow.js';
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import { LoadBoundary } from './LoadBoundary.js';
 import { ProvidersAdminPanel } from './ProvidersAdminPanel.js';
@@ -45,6 +40,7 @@ import {
   type SettingsSnapshot,
 } from './settingsModel.js';
 import { GatewayScopeGuard, GatewaySwitcher } from '../patterns/GatewaySwitcher.js';
+import { AppearanceSettingsPanel } from './AppearanceSettingsPanel.js';
 import { GeneralSettingsPanel } from './GeneralSettingsPanel.js';
 import { GatewaySettingsPanel, type GatewayFormBinding } from './GatewaySettingsPanel.js';
 import { createJumpScheduler, type JumpScheduler } from './jumpScheduler.js';
@@ -60,9 +56,6 @@ const ICONS: Record<SettingsIconName, React.ComponentType<{ size?: number; class
   info: Info,
 };
 
-/** 主题卡片顺序：与 SKINS 真值表一致，别名皮肤不单独成卡。 */
-const THEME_ORDER = ['obsidian-gold', 'ayu-dark', 'jade-white', 'warm-paper', 'ayu-light'] as const;
-
 /*
  * 右侧面板宽度策略：自适应填满可用宽度。
  *
@@ -77,157 +70,6 @@ const THEME_ORDER = ['obsidian-gold', 'ayu-dark', 'jade-white', 'warm-paper', 'a
  *   3. 表单可读性由 SettingRow 的 `gap-6` 与分组容器控制，不再靠整列限宽。
  */
 
-const THEME_LABEL_KEY: Record<(typeof THEME_ORDER)[number], I18nKey> = {
-  'obsidian-gold': 'common.theme.obsidianLabel',
-  'ayu-dark': 'common.theme.ayuDarkLabel',
-  'jade-white': 'common.theme.jadeWhiteLabel',
-  'warm-paper': 'common.theme.warmPaperLabel',
-  'ayu-light': 'common.theme.ayuLightLabel',
-};
-
-/**
- * 活动指示器变体的文案真值（顺序由 tokens/activityIndicator 的 ACTIVITY_INDICATOR_VARIANTS 决定）。
- * 【规则】一张表同时覆盖名称与描述，缺任何一项都会渲染出键字面量；
- *   两张并列的表一旦少改一张，画面上就会出现「名称正确、描述是 key」的不对称缺陷。
- */
-const ACTIVITY_VARIANT_TEXT: Record<ActivityIndicatorVariant, { label: I18nKey; hint: I18nKey }> = {
-  'surf-ribbon': { label: 'settings.activitySurfRibbon', hint: 'settings.activitySurfRibbonHint' },
-  'torus-mesh': { label: 'settings.activityTorusMesh', hint: 'settings.activityTorusMeshHint' },
-  'mobius-band': { label: 'settings.activityMobiusBand', hint: 'settings.activityMobiusBandHint' },
-};
-
-function AppearancePanel({
-  snapshot,
-  actions,
-}: {
-  snapshot: SettingsSnapshot;
-  actions: SettingsActions;
-}): React.ReactElement {
-  const activeTheme = SKIN_ALIASES[snapshot.theme] ?? snapshot.theme;
-  return (
-    <div className="flex flex-col gap-6">
-      <SettingSection anchorId="theme">
-        <SettingsSectionHeading title={t('settings.themeTitle')} hint={t('settings.themeHint')} />
-        <div className="grid grid-cols-2 gap-2 xl:grid-cols-3" role="radiogroup" aria-label={t('settings.themeTitle')}>
-          {THEME_ORDER.map((id) => {
-            const skin = SKINS[id];
-            if (!skin) return null;
-            const active = activeTheme === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                data-theme-option={id}
-                onClick={() => actions.onThemeChange(id)}
-                className={`flex items-center gap-3 rounded-card px-3 py-3 text-left transition-colors ${
-                  active ? 'bg-card-active text-foreground' : 'hover:bg-card-hover'
-                }`}
-              >
-                <span className="flex shrink-0 items-center gap-1" aria-hidden="true">
-                  <span className="size-4 rounded-inner border border-border" style={{ background: skin.slots['--background'] }} />
-                  <span className="size-4 rounded-inner border border-border" style={{ background: skin.slots['--foreground'] }} />
-                  <span className="size-4 rounded-inner border border-border" style={{ background: skin.slots['--primary'] }} />
-                </span>
-                <span className="flex min-w-0 flex-col">
-                  <span className="truncate text-body text-foreground">{t(THEME_LABEL_KEY[id])}</span>
-                  <span className="text-caption text-muted-foreground">
-                    {skin.variant === 'dark' ? t('settings.themeDark') : t('settings.themeLight')}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </SettingSection>
-
-      <SettingSection anchorId="activity">
-        <SettingsSectionHeading title={t('settings.activityTitle')} hint={t('settings.activityHint')} />
-        <div className="grid grid-cols-2 gap-2 xl:grid-cols-3" role="radiogroup" aria-label={t('settings.activityTitle')}>
-          {ACTIVITY_INDICATOR_VARIANTS.map((variant) => {
-            const active = snapshot.activityVariant === variant;
-            return (
-              <button
-                key={variant}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                data-activity-variant={variant}
-                onClick={() => actions.onActivityVariantChange(variant)}
-                className={`flex items-center gap-3 rounded-card px-3 py-3 text-left transition-colors ${
-                  active ? 'bg-card-active text-foreground' : 'hover:bg-card-hover'
-                }`}
-              >
-                {/* 预览即真实组件：卡片里的动效就是左轨运行态，用户不必先选中再回左轨确认。 */}
-                <span className="activity-variant-preview" aria-hidden="true" data-activity-preview={variant}>
-                  <ActivityIndicator state="running" placement="inline" entityKind="session" variant={variant} />
-                </span>
-                <span className="flex min-w-0 flex-col">
-                  <span className="truncate text-body text-foreground">{t(ACTIVITY_VARIANT_TEXT[variant].label)}</span>
-                  <span className="truncate text-caption text-muted-foreground">{t(ACTIVITY_VARIANT_TEXT[variant].hint)}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </SettingSection>
-
-      <SettingSection>
-        <SettingsSectionHeading title={t('settings.typographyTitle')} hint={t('settings.typographyHint')} />
-        <SettingInset>
-          <SettingRow label={t('settings.uiFont')} anchorId="ui-font">
-            <Select
-              id="settings-ui-font"
-              size="sm"
-              className="min-w-44"
-              ariaLabel={t('settings.uiFont')}
-              value={snapshot.fontPrefs.uiFont}
-              groups={[{ label: '', options: getUiFontSelectOptions().map((option) => ({ value: option.id, label: option.label })) }]}
-              onChange={(uiFont) => actions.onFontPrefsChange({ ...snapshot.fontPrefs, uiFont: uiFont as typeof snapshot.fontPrefs.uiFont })}
-            />
-          </SettingRow>
-          <SettingRow label={t('settings.codeFont')} anchorId="code-font">
-            <Select
-              id="settings-mono-font"
-              size="sm"
-              className="min-w-44"
-              ariaLabel={t('settings.codeFont')}
-              value={snapshot.fontPrefs.monoFont}
-              groups={[{ label: '', options: MONO_FONT_OPTIONS.map((option) => ({ value: option.id, label: option.label })) }]}
-              onChange={(monoFont) => actions.onFontPrefsChange({ ...snapshot.fontPrefs, monoFont: monoFont as typeof snapshot.fontPrefs.monoFont })}
-            />
-          </SettingRow>
-          <SettingRow label={t('settings.textSize')} anchorId="font-size">
-            <SegmentedControl
-              ariaLabel={t('settings.textSize')}
-              value={snapshot.fontPrefs.sizeScale}
-              onChange={(sizeScale) => actions.onFontPrefsChange({ ...snapshot.fontPrefs, sizeScale })}
-              options={[
-                { value: 'small', label: t('settings.sizeSmall') },
-                { value: 'medium', label: t('settings.sizeMedium') },
-                { value: 'large', label: t('settings.sizeLarge') },
-              ]}
-            />
-          </SettingRow>
-          <SettingRow label={t('settings.conversationWidth')} anchorId="conversation-width">
-            <SegmentedControl
-              ariaLabel={t('settings.conversationWidth')}
-              value={snapshot.conversationWidth}
-              onChange={actions.onConversationWidthChange}
-              options={[
-                { value: 'narrow', label: t('settings.conversationWidthNarrow') },
-                { value: 'wide', label: t('settings.conversationWidthWide') },
-                { value: 'full', label: t('settings.conversationWidthFull') },
-              ]}
-            />
-          </SettingRow>
-        </SettingInset>
-      </SettingSection>
-    </div>
-  );
-}
-
 export function ProjectsPanel({
   snapshot,
   actions,
@@ -241,10 +83,22 @@ export function ProjectsPanel({
   const [savingProjectId, setSavingProjectId] = React.useState<string | null>(null);
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = React.useState<string | null>(null);
+  const [refreshing, setRefreshing] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
 
   const isConnected = isSelectedSettingsGatewayConnected(snapshot);
   const projectsState = snapshot.projects ?? { status: 'ready' as const, data: [] };
+  const isRefreshing = refreshing || projectsState.status === 'loading';
+
+  const handleRefresh = async (): Promise<void> => {
+    if (!actions.onRefreshProjects || isRefreshing || !isConnected) return;
+    setRefreshing(true);
+    try {
+      await actions.onRefreshProjects();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const handleRename = async (projectId: string): Promise<void> => {
     if (!actions.onUpdateProject || savingProjectId || !isConnected) return;
@@ -289,8 +143,8 @@ export function ProjectsPanel({
   };
 
   return (
-    <div className="flex flex-col gap-6">
-      <SettingSection anchorId="projects-list">
+    <div className={settingsStack('desktop')}>
+      <SettingSection anchorId="projects-list" className={settingSectionGap('desktop')}>
         <SettingsSectionHeading
           title={t('settings.sectionProjects')}
           hint={t('settings.projectsEmptyDesc')}
@@ -302,10 +156,11 @@ export function ProjectsPanel({
                     variant="outline"
                     size="xs"
                     type="button"
-                    disabled={snapshot.busy || !isConnected}
-                    onClick={actions.onRefreshProjects}
+                    disabled={snapshot.busy || isRefreshing || !isConnected}
+                    aria-busy={isRefreshing || undefined}
+                    onClick={() => void handleRefresh()}
                   >
-                    <RefreshCw aria-hidden="true" size={12} />
+                    <RefreshCw aria-hidden="true" size={12} className={isRefreshing ? 'animate-spin motion-reduce:animate-none' : undefined} />
                     {t('settings.refresh')}
                   </Button>
                 ) : null}
@@ -349,7 +204,7 @@ export function ProjectsPanel({
             }
             return (
               // 扁平列表：无托盘底色/边框，行靠留白分开，高亮只出现在悬停时。
-              <Surface level="flat" padding="none" bordered={false} specular={false} className="flex flex-col">
+              <Surface level="flat" padding="none" bordered={false} specular={false} className="flex flex-col gap-2 tall:gap-3">
                 {activeRows.map((proj) => (
                   <div
                     key={proj.id}
@@ -357,6 +212,7 @@ export function ProjectsPanel({
                     className="-mx-3 flex flex-col gap-2 rounded-card px-3 py-2 transition-colors hover:bg-card-hover"
                   >
                     <div className="flex items-center justify-between gap-4">
+                      <span className="flux-resource-icon"><Folder size={18} aria-hidden="true" /></span>
                       <div className="flex min-w-0 flex-1 flex-col gap-1">
                         {editingProjectId === proj.id ? (
                           <Input
@@ -556,7 +412,7 @@ function ProvidersPanel({
 }): React.ReactElement {
   return (
     <div data-settings-anchor="providers-list" className="flex flex-col">
-      <ProvidersAdminPanel snapshot={snapshot} actions={actions} />
+      <ProvidersAdminPanel key={snapshot.selectedGatewayId} snapshot={snapshot} actions={actions} />
     </div>
   );
 }
@@ -578,8 +434,8 @@ function AboutPanel({
 }): React.ReactElement {
   const displayPlatform = ABOUT_PLATFORM_LABELS[snapshot.platform] ?? snapshot.platform;
   return (
-    <div className="flex flex-col gap-3">
-      <Surface level="flat" padding="loose" bordered={false} specular={false} className="flex flex-col gap-3" data-settings-anchor="about-version">
+    <div className={settingsStack('desktop')}>
+      <Surface level="flat" padding="none" bordered={false} specular={false} className="flex flex-col gap-6" data-settings-anchor="about-version">
         <div className="flex items-center gap-3">
           <BrandSwiftMark variant="icon" motion="static" size={48} className="shrink-0" decorative />
           <div className="flex flex-col gap-1">
@@ -589,7 +445,7 @@ function AboutPanel({
             </span>
           </div>
         </div>
-        <div className="flex flex-col gap-2 text-body text-secondary-foreground">
+        <SettingInset className={cn('text-body text-secondary-foreground', settingRowsGap('desktop'))}>
           <span data-settings-anchor="about-platform">{t('settings.aboutPlatform', { platform: displayPlatform })}</span>
           <span data-settings-anchor="about-protocol">{t('settings.aboutProtocol')}</span>
           <a
@@ -624,7 +480,7 @@ function AboutPanel({
             <span>{t('settings.aboutGithub')}: heyhongbro/hermes-flux</span>
             <ExternalLink size={13} strokeWidth={1.85} aria-hidden="true" />
           </a>
-        </div>
+        </SettingInset>
       </Surface>
 
       <UpdatePanel update={snapshot.appUpdate} actions={actions} />
@@ -676,7 +532,7 @@ function renderPanel(
     case 'general':
       return <GeneralSettingsPanel snapshot={snapshot} actions={actions} />;
     case 'appearance':
-      return <AppearancePanel snapshot={snapshot} actions={actions} />;
+      return <AppearanceSettingsPanel snapshot={snapshot} actions={actions} />;
     case 'gateway':
     case 'cloud':
       return (
@@ -840,8 +696,10 @@ export function SettingsModal({
 
   if (!snapshot.isOpen) return null;
 
+  const wideGutter = 'xl:px-8 2xl:px-10';
   const visible = filterSettingsSections(SETTINGS_SECTIONS, query, (key) => t(key));
-  const entryHits = filterSettingsEntries(SETTINGS_SEARCH_ENTRIES, query, (key) => t(key));
+  const entryHits = filterSettingsEntries(SETTINGS_SEARCH_ENTRIES, query, (key) => t(key))
+    .filter(entry => entry.id !== 'telemetry-opt-in' || snapshot.telemetry || actions.onTelemetryToggle);
   const active = SETTINGS_SECTIONS.find((section) => section.id === snapshot.section) ?? SETTINGS_SECTIONS[0];
 
   /**
@@ -877,7 +735,7 @@ export function SettingsModal({
     scheduler.dispose();
     const schedule = scheduler.schedule;
     const scrollToAnchor = (attempts: number): void => {
-      const node = document.querySelector<HTMLElement>(`[data-settings-anchor="${entry.id}"]`);
+      const node = dialogRef.current?.querySelector<HTMLElement>(`[data-settings-anchor="${entry.id}"]`);
       if (!node) {
         if (attempts > 0) schedule(() => scrollToAnchor(attempts - 1), 60);
         return;
@@ -908,7 +766,9 @@ export function SettingsModal({
       <DialogContent
         portal={false}
         ref={dialogRef}
+        surface="card"
         data-testid="settings-dialog"
+        data-workspace-settings={snapshot.section}
         overlayClassName="backdrop-blur-sm"
         onOpenAutoFocus={(event) => event.preventDefault()}
         onEscapeKeyDown={(event) => {
@@ -945,15 +805,16 @@ export function SettingsModal({
             event.preventDefault();
           }
         }}
-        className="flux-settings flex max-w-none gap-0 overflow-hidden rounded-window border-border-subtle bg-popover p-0"
+        className="flux-settings flex max-w-none gap-0 overflow-hidden rounded-window border-border-subtle p-0"
         style={{
+          ...fluxSurface(snapshot.theme, 'desktop'),
           width: 'clamp(820px, 74vw, 1180px)',
           maxWidth: 'calc(100vw - 48px)',
           height: 'clamp(620px, 86vh, 960px)',
           maxHeight: 'calc(100vh - 48px)',
         }}
       >
-        {/* 扁平双栏：左栏与右内容区共用弹窗底色（bg-popover），不画 border-r 造第二层色块；
+        {/* 扁平双栏：左栏与右内容区共用弹窗底色，不画 border-r 造第二层色块；
             导航的可读性完全由 hover(--card-hover) 与选中(--card-active) 高亮承担。 */}
         <aside className="flex w-56 shrink-0 flex-col">
           <div className="px-4 pb-3 pt-4">
@@ -995,11 +856,11 @@ export function SettingsModal({
                   data-settings-section={section.id}
                   aria-current={selected ? 'page' : undefined}
                   onClick={() => actions.onSelectSection(section.id)}
-                  className={`flex h-9 items-center gap-2 rounded-card px-3 text-left text-body transition-colors ${
+                  className={`flex h-9 items-center gap-2 rounded-card px-3 text-left text-body transition-colors motion-reduce:transition-none active:bg-card-active ${
                     selected ? 'bg-card-active text-foreground' : 'text-secondary-foreground hover:bg-card-hover hover:text-foreground'
                   }`}
                 >
-                  <Icon size={14} className="shrink-0" />
+                  <Icon size={14} className={selected ? 'shrink-0 text-info' : 'shrink-0'} />
                   <span className="truncate">{t(section.titleKey)}</span>
                   {showGatewayPluginDot ? (
                     <span
@@ -1029,7 +890,7 @@ export function SettingsModal({
                         type="button"
                         data-settings-entry={entry.id}
                         onClick={() => jumpToEntry(entry)}
-                        className="flex h-8 items-center justify-between gap-2 rounded-card px-2 text-left text-body text-secondary-foreground transition-colors hover:bg-card-hover hover:text-foreground"
+                        className="flex h-8 items-center justify-between gap-2 rounded-card px-2 text-left text-body text-secondary-foreground transition-colors motion-reduce:transition-none hover:bg-card-hover hover:text-foreground active:bg-card-active"
                       >
                         <span className="truncate">{t(entry.labelKey)}</span>
                         {section ? (
@@ -1045,8 +906,8 @@ export function SettingsModal({
         </aside>
 
         <section className="flex min-w-0 flex-1 flex-col">
-          <header className="flex shrink-0 items-center justify-between px-6 pb-2 pt-4">
-            <h2 className="text-section font-semibold text-foreground">{t(active.titleKey)}</h2>
+          <header className={cn('flex shrink-0 items-center justify-between px-6 pb-2 pt-4', wideGutter)}>
+            <h2 className="text-title font-semibold text-foreground">{t(active.titleKey)}</h2>
             <DialogDescription className="sr-only">{t(active.descKey)}</DialogDescription>
             <Tooltip content={t('settings.close')} placement="bottom">
               <Button
@@ -1061,7 +922,7 @@ export function SettingsModal({
               </Button>
             </Tooltip>
           </header>
-          <div className={snapshot.section === 'agents' ? 'flex-1 min-h-0' : 'flex-1 overflow-y-auto px-6 py-4 scrollbar-thin'}>
+          <div className={snapshot.section === 'agents' ? cn('flex-1 min-h-0 px-6', wideGutter) : cn('flex-1 overflow-y-auto px-6 py-4 scrollbar-thin', wideGutter)}>
             {renderPanel(snapshot.section, snapshot, actions, gatewayForm, botFocusAnchor, gatewayFocusRequest)}
           </div>
         </section>

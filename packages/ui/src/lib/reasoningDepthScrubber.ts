@@ -1,11 +1,12 @@
+import { fluxAppearance } from '../tokens/flux.js';
 /**
  * 极简克制 48px 思考深度推拉引擎（方案 A · 极细游标光针 + 38px 腕表级缩微星核）
  *
  * 【设计意图 (Why)】
- *   桌面端输入舱（纯 HTML 模板）与移动端抽屉（React 组件）共用同一套物理弹簧、磁吸阻尼与
+ *   桌面端输入舱与移动端抽屉共用同一套物理弹簧、磁吸阻尼与
  *   Canvas 38px 纯几何 1→5 环缩微星核算法，彻底杜绝两套实现视觉与手感漂移。
- *   左侧 38px 缩微星核用 1→5 层 3D 陀螺细环表达从「关闭」到「最高」的能量层级，
- *   右侧 1.5px 极细游标丝线 + 1px 微刻痕 + 3×12px 垂直光针 + 极克制微米级浮尘提供直观推拉手感。
+ *   右侧 38px 缩微星核用 1→5 层 3D 陀螺细环表达从「关闭」到「最高」的能量层级，
+ *   左侧 1.5px 极细游标丝线 + 1px 微刻痕 + 3×12px 垂直光针 + 极克制微米级浮尘提供直观推拉手感。
  *
  * 【防范的历史坑 (Pitfall)】
  *   1. 纯 Node 单测无 `window`/`requestAnimationFrame`/`CanvasRenderingContext2D`，所有物理数学与档位归一化
@@ -14,12 +15,38 @@
  *   3. `prefers-reduced-motion: reduce` 下只绘静态单帧，不做连续旋转。
  *
  * 【约束与规则 (Rules)】
- *   - 档位顺序按思考强度严格递增：`none` → `default` → `low` → `high` → `max`；
- *   - 历史别名 `off` 归一到 `none`、`medium` 归一到 `high`、未知/空值回退 `default`；
+ *   - 网关目录决定可选档位，动画使用独立的五个色谱锚点。
+ *   - off 归一到 none，未知值回退 default。
  *   - 全程严格 TypeScript 类型，禁止类型逃逸与空错误吞没。
  */
 
-export type ReasoningScrubLevel = 'none' | 'default' | 'low' | 'high' | 'max';
+import { t, type I18nKey } from '../i18n/index.js';
+
+const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type ReasoningScrubLevel = 'none' | 'default' | typeof EFFORTS[number];
+const FALLBACK_LEVELS: readonly ReasoningScrubLevel[] = ['none', 'default', 'low', 'medium', 'high', 'max'];
+
+/** 默认用于清除覆盖，关闭由 can_disable_reasoning 单独约束。 */
+export function reasoningLevelsForModel(efforts?: readonly string[]): readonly ReasoningScrubLevel[] {
+  if (!efforts) return FALLBACK_LEVELS;
+  const available = new Set(efforts.map(normalizeReasoningScrubLevel));
+  return ['none', 'default', ...EFFORTS.filter(level => available.has(level))];
+}
+
+const LEVEL_LABEL_KEY: Readonly<Record<ReasoningScrubLevel, I18nKey>> = {
+  none: 'dock.reasoningNone',
+  default: 'dock.reasoningDefault',
+  minimal: 'dock.reasoningMinimal',
+  low: 'dock.reasoningLow',
+  medium: 'dock.reasoningMedium',
+  xhigh: 'dock.reasoningXHigh',
+  high: 'dock.reasoningHigh',
+  max: 'dock.reasoningMax',
+};
+
+export function reasoningScrubLabel(level: ReasoningScrubLevel): string {
+  return t(LEVEL_LABEL_KEY[level]);
+}
 
 export type RgbTriple = readonly [number, number, number];
 
@@ -207,6 +234,7 @@ export function sampleAuroraHaloSpectrum(levelIndex: number, isDark: boolean): A
 export interface ModelReasoningCapability {
   readonly supported: boolean;
   readonly canDisable: boolean;
+  readonly efforts?: readonly string[];
 }
 
 /** 生成按 (provider, modelId) 独立记忆思考深度的存储键。 */
@@ -219,12 +247,13 @@ export function buildModelReasoningKey(provider?: string | null, modelId?: strin
 
 /** 根据模型目录能力位解析思考深度调节权限（缺省视为可调、可关闭）。 */
 export function resolveModelReasoningCapability(entry?: {
-  capabilities?: { reasoning?: boolean; can_disable_reasoning?: boolean | null } | null;
+  capabilities?: { reasoning?: boolean; can_disable_reasoning?: boolean | null; reasoning_efforts?: readonly string[] | null } | null;
 } | null): ModelReasoningCapability {
   const caps = entry?.capabilities;
   return {
     supported: caps?.reasoning !== false,
     canDisable: caps?.can_disable_reasoning !== false,
+    ...(Array.isArray(caps?.reasoning_efforts) ? { efforts: caps.reasoning_efforts } : {}),
   };
 }
 
@@ -236,7 +265,7 @@ export function resolveEffectiveReasoningLevel(
   if (!capability.supported) return 'none';
   const normalized = normalizeReasoningScrubLevel(rawLevel);
   if (!capability.canDisable && normalized === 'none') return 'default';
-  return normalized;
+  return reasoningLevelsForModel(capability.efforts).includes(normalized) ? normalized : 'default';
 }
 
 export const REASONING_SCRUB_MAX_INDEX = REASONING_SCRUB_STOPS.length - 1;
@@ -245,28 +274,20 @@ const MAGNETIC_DETENT_PULL = 0.35;
 const SPRING_STIFFNESS = 380;
 const SPRING_DAMPING = 27;
 
-/** 将任意思考等级字符串归一到五档合法值（兼容历史别名 off / medium）。 */
 export function normalizeReasoningScrubLevel(raw?: string | null): ReasoningScrubLevel {
-  const key = (raw ?? '').trim().toLowerCase();
+  const key = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
   if (key === 'none' || key === 'off') return 'none';
-  if (key === 'low') return 'low';
-  if (key === 'high' || key === 'medium') return 'high';
-  if (key === 'max') return 'max';
-  return 'default';
+  return EFFORTS.find(level => level === key) ?? 'default';
 }
 
-/** 档位 → 轨道下标 `[0..4]`。 */
-export function reasoningLevelToIndex(raw?: string | null): number {
-  const normalized = normalizeReasoningScrubLevel(raw);
-  const found = REASONING_SCRUB_STOPS.find((stop) => stop.level === normalized);
-  return found ? found.index : 1;
+export function reasoningLevelToIndex(raw?: string | null, levels = FALLBACK_LEVELS): number {
+  const index = levels.indexOf(normalizeReasoningScrubLevel(raw));
+  return index < 0 ? 1 : index;
 }
 
-/** 轨道下标 → 档位（自动夹取到 `[0..4]` 并四舍五入）。 */
-export function indexToReasoningLevel(index: number): ReasoningScrubLevel {
+export function indexToReasoningLevel(index: number, levels = FALLBACK_LEVELS): ReasoningScrubLevel {
   if (!Number.isFinite(index)) return 'default';
-  const clamped = Math.max(0, Math.min(REASONING_SCRUB_MAX_INDEX, Math.round(index)));
-  return REASONING_SCRUB_STOPS[clamped].level;
+  return levels[Math.max(0, Math.min(levels.length - 1, Math.round(index)))];
 }
 
 /** 计算轨道指针横坐标对应的连续位置与磁吸吸附位置。 */
@@ -274,11 +295,12 @@ export function computeScrubPosition(
   clientX: number,
   rectLeft: number,
   rectWidth: number,
+  maxIndex = REASONING_SCRUB_MAX_INDEX,
 ): { continuous: number; magnetic: number; nearestIndex: number } {
   const safeWidth = rectWidth > 0 ? rectWidth : 1;
   const ratio = Math.max(0, Math.min(1, (clientX - rectLeft) / safeWidth));
-  const continuous = ratio * REASONING_SCRUB_MAX_INDEX;
-  const nearestIndex = Math.max(0, Math.min(REASONING_SCRUB_MAX_INDEX, Math.round(continuous)));
+  const continuous = ratio * maxIndex;
+  const nearestIndex = Math.max(0, Math.min(maxIndex, Math.round(continuous)));
   const dist = continuous - nearestIndex;
   const magnetic = Math.abs(dist) < MAGNETIC_DETENT_RADIUS ? nearestIndex + dist * MAGNETIC_DETENT_PULL : continuous;
   return { continuous, magnetic, nearestIndex };
@@ -323,7 +345,7 @@ export function computeNeuralRingPoint(
   };
 }
 
-/** 判定当前宿主页面是否处于暗色皮肤（自动适配全部 5 套皮肤与移动端外观）。 */
+/** 判定当前宿主页面是否处于暗色皮肤（自动适配深浅两套主题与移动端外观）。 */
 export function detectDarkThemeSurface(doc: Document | undefined = typeof document !== 'undefined' ? document : undefined): boolean {
   if (!doc || !doc.documentElement) return true;
   const root = doc.documentElement;
@@ -331,10 +353,7 @@ export function detectDarkThemeSurface(doc: Document | undefined = typeof docume
   if (variant === 'light') return false;
   if (variant === 'dark') return true;
   const theme = root.getAttribute('data-theme') || '';
-  if (theme === 'jade-white' || theme === 'suet-jade' || theme === 'warm-paper' || theme === 'ayu-light') {
-    return false;
-  }
-  return true;
+  return fluxAppearance(theme) === 'dark';
 }
 
 function formatRgba(r: number, g: number, b: number, alpha: number): string {
@@ -408,8 +427,8 @@ export function getMountedReasoningDepthScrubber(
  *   - `.reasoning-scrub__hairline`（1.5px 丝线基轨）
  *   - `.reasoning-scrub__fill`（激活段流光丝线）
  *   - `.reasoning-scrub__needle`（3×12 精密垂直光针）
- *   - `.reasoning-scrub__tick[data-tick]`（5 道 1px 刻痕）
- *   - `.reasoning-scrub__stop[data-level]`（5 档可点击档位字）
+ *   - `.reasoning-scrub__tick[data-tick]`（1px 刻痕）
+ *   - `.reasoning-scrub__stop[data-level]`（可点击档位字）
  */
 export function mountReasoningDepthScrubber(
   root: HTMLElement,
@@ -418,13 +437,17 @@ export function mountReasoningDepthScrubber(
   activeScrubbersByRoot.get(root)?.dispose();
   let supported = options.supported !== false;
   let canDisable = options.canDisable !== false;
+  const stopEls = [...root.querySelectorAll<HTMLElement>('.reasoning-scrub__stop')];
+  const levels = stopEls.length ? stopEls.map(btn => normalizeReasoningScrubLevel(btn.getAttribute('data-level'))) : FALLBACK_LEVELS;
+  const maxIndex = Math.max(1, levels.length - 1);
+  const paletteAt = (index: number) => REASONING_SCRUB_STOPS[Math.round(index / maxIndex * REASONING_SCRUB_MAX_INDEX)];
   const minStopIndex = (): number => (canDisable ? 0 : 1);
   const clampForCapability = (idx: number): number => {
     if (!supported) return 0;
-    return Math.max(minStopIndex(), Math.min(REASONING_SCRUB_MAX_INDEX, Math.round(idx)));
+    return Math.max(minStopIndex(), Math.min(maxIndex, Math.round(idx)));
   };
 
-  let targetIndex = clampForCapability(reasoningLevelToIndex(options.initialLevel));
+  let targetIndex = clampForCapability(reasoningLevelToIndex(options.initialLevel, levels));
   let pos = targetIndex;
   let vel = 0;
   let burst = 0;
@@ -435,7 +458,7 @@ export function mountReasoningDepthScrubber(
   let rafId: number | null = null;
 
   const initialDark = options.isDark ? options.isDark() : detectDarkThemeSurface(root.ownerDocument);
-  const initStop = REASONING_SCRUB_STOPS[targetIndex];
+  const initStop = paletteAt(targetIndex);
   const initRgb = initialDark ? initStop.rgbDark : initStop.rgbLight;
   const initRgb2 = initialDark ? initStop.rgbDarkSecondary : initStop.rgbLightSecondary;
 
@@ -458,10 +481,11 @@ export function mountReasoningDepthScrubber(
   const coreSlot = root.querySelector<HTMLElement>('.reasoning-scrub__core');
   const trackZone = root.querySelector<HTMLElement>('.reasoning-scrub__track');
   const hairline = root.querySelector<HTMLElement>('.reasoning-scrub__hairline');
+  const solidTrack = root.getAttribute('data-track-style') === 'solid';
   const fillEl = root.querySelector<HTMLElement>('.reasoning-scrub__fill');
   const needleEl = root.querySelector<HTMLElement>('.reasoning-scrub__needle');
   const tickEls = [...root.querySelectorAll<HTMLElement>('.reasoning-scrub__tick')];
-  const stopEls = [...root.querySelectorAll<HTMLElement>('.reasoning-scrub__stop')];
+  const valueEl = root.querySelector<HTMLElement>('.reasoning-scrub__value');
 
   const reducedMotion =
     typeof window !== 'undefined' &&
@@ -469,9 +493,11 @@ export function mountReasoningDepthScrubber(
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const syncAriaAndStops = (idx: number): void => {
-    const level = indexToReasoningLevel(idx);
+    const level = indexToReasoningLevel(idx, levels);
     root.classList?.toggle('is-unsupported', !supported);
     if (trackZone) {
+      trackZone.setAttribute('aria-valuemin', String(supported ? minStopIndex() : 0));
+      trackZone.setAttribute('aria-valuemax', String(maxIndex));
       trackZone.setAttribute('aria-valuenow', String(idx));
       trackZone.setAttribute('aria-valuetext', level);
       trackZone.setAttribute('aria-disabled', supported ? 'false' : 'true');
@@ -480,9 +506,10 @@ export function mountReasoningDepthScrubber(
     const minIdx = minStopIndex();
     stopEls.forEach((btn) => {
       const btnLevel = btn.getAttribute('data-level');
-      const btnIdx = btnLevel ? reasoningLevelToIndex(btnLevel) : -1;
+      const btnIdx = btnLevel ? reasoningLevelToIndex(btnLevel, levels) : -1;
       const locked = !supported || btnIdx < minIdx;
       const active = supported && btnLevel === level;
+      if (active && valueEl) valueEl.textContent = btn.textContent;
       btn.classList.toggle('is-active', active);
       btn.classList.toggle('is-locked', locked);
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
@@ -512,7 +539,7 @@ export function mountReasoningDepthScrubber(
     }
     syncAriaAndStops(clamped);
     if (emit && changed) {
-      options.onSelectLevel(indexToReasoningLevel(clamped));
+      options.onSelectLevel(indexToReasoningLevel(clamped, levels));
     }
     if (reducedMotion) {
       pos = clamped;
@@ -537,7 +564,7 @@ export function mountReasoningDepthScrubber(
     }
 
     const effectiveIdx = supported ? targetIndex : 0;
-    const stop = REASONING_SCRUB_STOPS[effectiveIdx];
+    const stop = paletteAt(effectiveIdx);
     const targetRgb = dark ? stop.rgbDark : stop.rgbLight;
     const targetRgb2 = dark ? stop.rgbDarkSecondary : stop.rgbLightSecondary;
     const ease = reducedMotion ? 1 : 0.09;
@@ -558,13 +585,16 @@ export function mountReasoningDepthScrubber(
     }
 
     const continuousPos = supported ? pos : 0;
-    const ratio = Math.max(0, Math.min(1, continuousPos / REASONING_SCRUB_MAX_INDEX));
-    const levelL = Math.max(0, Math.min(REASONING_SCRUB_MAX_INDEX, continuousPos));
+    const ratio = Math.max(0, Math.min(1, continuousPos / maxIndex));
+    const levelL = ratio * REASONING_SCRUB_MAX_INDEX;
     const energy = levelL / REASONING_SCRUB_MAX_INDEX;
-    const spec = sampleAuroraHaloSpectrum(levelL, true);
+    const spec = sampleAuroraHaloSpectrum(levelL, dark);
 
     if (fillEl && needleEl) {
       fillEl.style.width = `${(ratio * 100).toFixed(2)}%`;
+      needleEl.style.left = fillEl.style.width;
+    }
+    if (fillEl && needleEl && !solidTrack) {
       if (effectiveIdx === 0 || ratio <= 0.005) {
         fillEl.style.background = 'transparent';
         fillEl.style.boxShadow = 'none';
@@ -574,7 +604,6 @@ export function mountReasoningDepthScrubber(
         fillEl.style.animationDuration = `${(4.4 - energy * 2.6).toFixed(2)}s`;
         fillEl.style.boxShadow = `0 0 ${(6 + anim.mist * 10).toFixed(1)}px ${formatRgba(spec[1][0], spec[1][1], spec[1][2], dark ? 0.42 : 0.24)}`;
       }
-      needleEl.style.left = `${(ratio * 100).toFixed(2)}%`;
       needleEl.style.background =
         effectiveIdx === 0
           ? dark
@@ -736,7 +765,7 @@ export function mountReasoningDepthScrubber(
     const btn = ev.currentTarget as HTMLElement;
     const rawLevel = btn.getAttribute('data-level');
     if (!rawLevel) return;
-    const idx = reasoningLevelToIndex(rawLevel);
+    const idx = reasoningLevelToIndex(rawLevel, levels);
     if (idx < minStopIndex()) return;
     applySelection(idx, false, true);
   };
@@ -759,7 +788,7 @@ export function mountReasoningDepthScrubber(
     const ref = hairline ?? trackZone;
     if (!ref) return;
     const rect = ref.getBoundingClientRect();
-    const next = computeScrubPosition(ev.clientX, rect.left, rect.width);
+    const next = computeScrubPosition(ev.clientX, rect.left, rect.width, maxIndex);
     const clampedCont = Math.max(minStopIndex(), next.continuous);
     pos = clampedCont;
     applySelection(next.nearestIndex, true, true);
@@ -774,7 +803,7 @@ export function mountReasoningDepthScrubber(
     const ref = hairline ?? trackZone;
     if (!ref) return;
     const rect = ref.getBoundingClientRect();
-    const next = computeScrubPosition(ev.clientX, rect.left, rect.width);
+    const next = computeScrubPosition(ev.clientX, rect.left, rect.width, maxIndex);
     // 拖拽期严格 1:1 连续跟随鼠标横坐标，禁用磁吸减速区，松手后交由物理弹簧柔顺落位
     const clampedCont = Math.max(minStopIndex(), next.continuous);
     pos = clampedCont;
@@ -822,7 +851,7 @@ export function mountReasoningDepthScrubber(
     if (ev.key === 'End') {
       ev.preventDefault();
       ev.stopPropagation();
-      applySelection(REASONING_SCRUB_MAX_INDEX, false, true);
+      applySelection(maxIndex, false, true);
     }
   };
 
@@ -854,7 +883,7 @@ export function mountReasoningDepthScrubber(
   const handle: ReasoningDepthScrubberHandle = {
     setLevel(level: string): void {
       if (dragging) return;
-      applySelection(reasoningLevelToIndex(level), false, false);
+      applySelection(reasoningLevelToIndex(level, levels), false, false);
     },
     setCapability(cap: Partial<ModelReasoningCapability>): void {
       const nextSupported = typeof cap.supported === 'boolean' ? cap.supported : supported;

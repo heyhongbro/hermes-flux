@@ -23,7 +23,6 @@
 import {
   type ContextMenuProps,
   type I18nKey,
-  renderNewTaskModal,
   renderConfirmModal,
   renderContextMenu,
 } from '@hermes-flux/ui';
@@ -209,31 +208,11 @@ export class ModalInteractionController {
     }
     const mode = input?.mode ?? this.activeModalTab;
 
-    let titleInput = input?.title?.trim();
-    let projSelect = input?.projectId;
+    const titleInput = input?.title?.trim();
+    const projSelect = input?.projectId;
     const hasExplicitProjectField = input !== undefined && 'projectId' in input;
     const hasExplicitContainerField = input !== undefined && 'containerId' in input;
-    const explicitMembers = input?.members;
     const firstMessage = input?.firstMessage?.trim() || '';
-
-    // 无头测试或纯调用模式下如果未传参且处于 DOM 环境，优先读新版弹窗控件再回退旧选择器
-    if (titleInput === undefined && typeof document !== 'undefined') {
-      const titleEl =
-        document.getElementById('new-chat-title-input') ||
-        document.getElementById('modal-task-title-input');
-      if (titleEl && 'value' in titleEl && typeof titleEl.value === 'string') {
-        titleInput = titleEl.value.trim();
-      }
-    }
-
-    if (!hasExplicitProjectField && projSelect === undefined && typeof document !== 'undefined') {
-      const projEl =
-        document.getElementById('new-chat-project-select') ||
-        document.getElementById('modal-project-select');
-      if (projEl && 'value' in projEl && typeof projEl.value === 'string') {
-        projSelect = projEl.value;
-      }
-    }
 
     if (mode === 'solo') {
       const selectedAgent = input?.agent || this.selectedModalAgent || state.profileName || 'default';
@@ -272,18 +251,7 @@ export class ModalInteractionController {
         return { ok: false, error: errorMessage };
       }
     } else {
-      let members: string[] = [];
-      if (explicitMembers && explicitMembers.length > 0) {
-        members = [...explicitMembers];
-      } else if (typeof document !== 'undefined') {
-        const checkedElements = document.querySelectorAll('.modal-group-member-checkbox:checked');
-        checkedElements.forEach((cb) => {
-          if ('value' in cb && typeof cb.value === 'string' && cb.value) {
-            members.push(cb.value);
-          }
-        });
-      }
-
+      const members = input?.members ?? [];
       const finalMembers =
         members.length >= 2
           ? members
@@ -483,21 +451,6 @@ export class ModalInteractionController {
   }
 
   /**
-   * 生成新建任务/群聊弹窗的完整 HTML 模板
-   */
-  public renderTaskModalHtml(): string {
-    const state = this.deps.getState();
-    return renderNewTaskModal({
-      isOpen: state.isNewTaskModalOpen,
-      profiles: state.profiles,
-      projects: state.projects,
-      selectedProfile: state.profileName || 'default',
-      selectedProjectId: state.selectedNewTaskProjectId,
-      initialType: state.newTaskModalTab,
-    });
-  }
-
-  /**
    * 生成二次确认弹窗的完整 HTML 模板
    */
   public renderConfirmModalHtml(): string {
@@ -562,12 +515,6 @@ export class ModalInteractionController {
    */
   public bindDomEvents(doc: Document = document): void {
     this.boundDoc = doc;
-    // 1. 关闭任务弹窗按钮
-    const closeTaskModalBtn = doc.getElementById('btn-close-task-modal');
-    const cancelTaskModalBtn = doc.getElementById('btn-cancel-task-modal');
-    if (closeTaskModalBtn) closeTaskModalBtn.onclick = () => this.closeTaskModal();
-    if (cancelTaskModalBtn) cancelTaskModalBtn.onclick = () => this.closeTaskModal();
-
     // 2. 确认模态窗按钮、输入区与焦点陷阱
     const confirmModalOkBtn = doc.getElementById('btn-confirm-modal-ok');
     const confirmModalCancelBtn = doc.getElementById('btn-confirm-modal-cancel');
@@ -642,64 +589,6 @@ export class ModalInteractionController {
           e.preventDefault();
           first.focus({ preventScroll: true });
         }
-      };
-    }
-
-    // 3. 新建任务弹窗 Tab 切换与 Agent 选项
-    const modalTabSolo = doc.getElementById('modal-tab-solo');
-    const modalTabGroup = doc.getElementById('modal-tab-group');
-    const secSolo = doc.getElementById('modal-section-solo-agent');
-    const secGroup = doc.getElementById('modal-section-group-members');
-
-    if (modalTabSolo && modalTabGroup) {
-      modalTabSolo.onclick = () => {
-        this.setModalTab('solo');
-        modalTabSolo.classList.add('active');
-        modalTabSolo.style.background = 'var(--bg-card)';
-        modalTabSolo.style.borderColor = 'var(--border-medium)';
-        modalTabSolo.style.color = 'var(--text-main)';
-        modalTabGroup.classList.remove('active');
-        modalTabGroup.style.background = 'transparent';
-        modalTabGroup.style.borderColor = 'transparent';
-        modalTabGroup.style.color = 'var(--text-muted)';
-        if (secSolo) secSolo.style.display = 'flex';
-        if (secGroup) secGroup.style.display = 'none';
-      };
-      modalTabGroup.onclick = () => {
-        this.setModalTab('group');
-        modalTabGroup.classList.add('active');
-        modalTabGroup.style.background = 'var(--bg-card)';
-        modalTabGroup.style.borderColor = 'var(--border-medium)';
-        modalTabGroup.style.color = 'var(--text-main)';
-        modalTabSolo.classList.remove('active');
-        modalTabSolo.style.background = 'transparent';
-        modalTabSolo.style.borderColor = 'transparent';
-        modalTabSolo.style.color = 'var(--text-muted)';
-        if (secSolo) secSolo.style.display = 'none';
-        if (secGroup) secGroup.style.display = 'flex';
-      };
-    }
-
-    doc.querySelectorAll('.modal-agent-option').forEach((opt) => {
-      const el = opt as HTMLElement;
-      el.onclick = () => {
-        doc.querySelectorAll('.modal-agent-option').forEach((o) => {
-          const item = o as HTMLElement;
-          item.classList.remove('selected');
-          item.style.borderColor = 'var(--border-subtle)';
-          item.style.background = 'var(--bg-panel)';
-        });
-        el.classList.add('selected');
-        el.style.borderColor = 'var(--accent)';
-        el.style.background = 'var(--accent-subtle)';
-        this.setSelectedAgent(el.dataset.profile || 'default');
-      };
-    });
-
-    const submitTaskModalBtn = doc.getElementById('btn-submit-task-modal');
-    if (submitTaskModalBtn) {
-      submitTaskModalBtn.onclick = async () => {
-        await this.submitTaskModal();
       };
     }
 

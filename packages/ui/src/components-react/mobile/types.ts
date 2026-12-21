@@ -52,6 +52,7 @@ export interface MobileModelOption {
   contextLength?: number;
   reasoningSupported?: boolean;
   reasoningCanDisable?: boolean;
+  reasoningEfforts?: readonly string[];
 }
 
 export interface MobileInspectorReaderItem {
@@ -320,7 +321,7 @@ export interface MobileWorkspaceActions {
   onSetAppearancePreference: (pref: MobileAppearancePreference) => void;
   onSetConversationOrgPrefs?: (patch: Partial<ConversationOrgPrefs>) => void;
   onRetryConnect?: () => void;
-  onOpenBotAutomation?: (botName: string) => void;
+  onOpenBotAutomation?: (botName: string, gatewayId?: string) => void;
   automationActions?: AutomationDashboardActions;
   settingsActions: SettingsActions;
 }

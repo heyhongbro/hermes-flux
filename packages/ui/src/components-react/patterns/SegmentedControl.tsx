@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { Check } from 'lucide-react';
 import { cn } from '../../lib/utils.js';
 
 /**
@@ -6,7 +7,7 @@ import { cn } from '../../lib/utils.js';
  *
  * 【约束与规则 (Rules)】
  *   1. 只用语义 Token 与 4px 网格，不写色值、不用旧刻度；
- *   2. `compact`（默认）：无外框半透轨道（`bg-foreground/5`）+ min-h-9 轨道 + h-7 GPU 浮起滑块（`bg-popover`）；
+ *   2. `compact`（默认）：内嵌轨道 + min-h-9 轨道 + h-7 强调色滑块和选中标记；
  *   3. `tabs`：满宽双栏无框哑光页签。
  */
 export function SegmentedControl<T extends string>({
@@ -33,6 +34,9 @@ export function SegmentedControl<T extends string>({
   className?: string;
 }): React.ReactElement {
   const isMobile = density === 'mobile';
+  // Extend the 36px visual segment into the track's 4px top/bottom padding.
+  const mobileSegment = "relative h-9 text-aux after:absolute after:-inset-y-1 after:inset-x-0 after:content-['']";
+  const selectedSurface = 'border border-info/75 bg-info/15 shadow-card';
   const trackRef = React.useRef<HTMLDivElement>(null);
   const btnRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());
   const [glider, setGlider] = React.useState<{ left: number; width: number } | null>(null);
@@ -86,11 +90,11 @@ export function SegmentedControl<T extends string>({
                 if (!disabled) onChange(option.value);
               }}
               className={cn(
-                'flex flex-1 items-center justify-center gap-2 rounded-card px-2 transition-colors disabled:pointer-events-none disabled:opacity-60',
-                isMobile ? 'h-9 text-aux' : 'h-9 text-caption',
+                'flex flex-1 items-center justify-center gap-2 rounded-card px-2 transition-colors motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-60',
+                isMobile ? mobileSegment : 'h-9 text-caption',
                 active
                   ? 'border border-border bg-popover font-semibold text-foreground shadow-card'
-                  : 'border border-transparent font-medium text-secondary-foreground hover:bg-foreground/5 hover:text-foreground',
+                  : 'border border-transparent font-medium text-secondary-foreground hover:bg-foreground/5 hover:text-foreground active:bg-card-active',
               )}
             >
               {option.icon ? <span aria-hidden="true" className="shrink-0">{option.icon}</span> : null}
@@ -108,7 +112,7 @@ export function SegmentedControl<T extends string>({
       role={roleMode}
       aria-label={ariaLabel}
       className={cn(
-        'relative items-center gap-1 rounded-panel bg-foreground/5 p-1',
+        'relative items-center gap-1 rounded-panel bg-input p-1 ring-1 ring-inset ring-border-subtle',
         fullWidth ? 'flex w-full' : 'inline-flex shrink-0',
         isMobile ? 'm-no-swipe min-h-11' : 'min-h-9',
         className,
@@ -118,7 +122,8 @@ export function SegmentedControl<T extends string>({
         <span
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute left-0 top-1 rounded-card bg-popover shadow-card transition-transform duration-200 ease-out',
+            'pointer-events-none absolute left-0 top-1 rounded-card transition-transform duration-200 ease-out motion-reduce:transition-none',
+            selectedSurface,
             isMobile ? 'h-9' : 'h-7',
           )}
           style={{
@@ -147,16 +152,20 @@ export function SegmentedControl<T extends string>({
               if (!disabled) onChange(option.value);
             }}
             className={cn(
-              'relative z-10 inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-card border-0 bg-transparent px-3 transition-colors disabled:pointer-events-none disabled:opacity-60',
-              isMobile ? 'h-9 text-aux' : 'h-7 text-caption',
+              'relative z-10 inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-card border border-transparent bg-transparent transition-colors motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-60',
+              isMobile ? mobileSegment : 'h-7 text-caption',
               fullWidth && 'flex-1',
+              !isMobile && !option.icon && !fullWidth ? 'px-5' : 'px-3',
               active
-                ? `${glider ? '' : 'bg-popover shadow-card '}font-medium text-foreground`
-                : 'text-secondary-foreground hover:bg-foreground/5 hover:text-foreground',
+                ? [!glider && selectedSurface, 'font-semibold text-info']
+                : 'text-secondary-foreground hover:bg-foreground/5 hover:text-foreground active:bg-card-active',
             )}
           >
             {option.icon ? <span aria-hidden="true" className="shrink-0">{option.icon}</span> : null}
             {fullWidth ? <span className="truncate">{option.label}</span> : option.label}
+            {active && !isMobile && !fullWidth && !option.icon ? (
+              <Check aria-hidden="true" className="absolute left-1 size-3" strokeWidth={2.5} />
+            ) : null}
           </button>
         );
       })}

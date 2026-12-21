@@ -373,6 +373,9 @@ async function connectDirectInUi(page, liveUrl, harness, { mobile = false } = {}
   if (mobile) {
     await smoothClick(page, page.getByTestId('onboard-mobile-tab-direct'));
     await page.getByTestId('onboard-mobile-direct-screen').waitFor({ state: 'visible', timeout: 10_000 });
+  } else {
+    await smoothClick(page, page.getByTestId('onboard-direct'));
+    await page.getByTestId('onboard-direct-screen').waitFor({ state: 'visible', timeout: 10_000 });
   }
   await smoothFill(page, page.getByTestId('onboard-direct-host'), harness.gatewayUrl);
   await smoothFill(page, page.getByTestId('onboard-direct-user'), harness.username);

@@ -30,7 +30,7 @@ function contrast(foreground, background) {
 test('每套皮肤的主按钮文字对比度必须达到 WCAG AA（>= 4.5:1）', async () => {
   const { SKINS } = await import('../dist/tokens/skins.js');
   const ids = Object.keys(SKINS);
-  assert.ok(ids.length >= 5, `皮肤数量异常：${ids.length}，循环断言会退化为恒真`);
+  assert.ok(ids.length === 2, `皮肤数量异常：${ids.length}，循环断言会退化为恒真`);
   for (const [id, skin] of Object.entries(SKINS)) {
     const foreground = skin.slots['--primary-foreground'];
     const background = skin.slots['--primary'];

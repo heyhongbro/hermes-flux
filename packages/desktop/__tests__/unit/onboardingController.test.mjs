@@ -1,53 +1,24 @@
-/**
- * 入职向导与快速设置控制器纯单测 (Onboarding Controller Unit Test)
- * (packages/desktop/__tests__/unit/onboardingController.test.mjs)
- */
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createOnboardingController } from '../../dist/renderer/events/onboardingController.mjs';
+import { createSettingsGatewayController } from '../../dist/renderer/services/settingsGatewayActions.mjs';
 
-function createMockDeps(overrides = {}) {
-  let renderCount = 0;
-  let connectCount = 0;
-  const approvals = [];
-
-  const state = {
-    gatewayUrl: '',
-    username: '',
-    password: '',
-    profileName: '',
-    testStatus: null,
-    ...(overrides.state || {}),
-  };
-
-  const deps = {
-    getState: () => state,
-    render: () => {
-      renderCount += 1;
+test('a failed direct onboarding probe leaves the registry and credential vault unchanged', async () => {
+  const calls = [];
+  const controller = createSettingsGatewayController({
+    getState: () => ({ gatewayUrl: '' }),
+    getGatewayConfigs: () => [],
+    saveGatewayConfigs: () => calls.push('save'),
+    getDesktopApi: () => ({ setGatewaySecret: () => calls.push('write') }),
+    testConnection: async url => {
+      calls.push(url);
+      return { ok: false, message: 'offline' };
     },
-    connect: () => {
-      connectCount += 1;
-    },
-    testConnection: async (url, user, pass) => ({ ok: true, latency: 15 }),
-    switchApproval: async (mode) => {
-      approvals.push(mode);
-    },
-    getDesktopApi: () => undefined,
-    t: (key) => key,
-  };
-
-  return {
-    deps,
-    state,
-    getRenderCount: () => renderCount,
-    getConnectCount: () => connectCount,
-    approvals,
-  };
-}
-
-test('OnboardingController: 工厂函数实例化', () => {
-  const { deps } = createMockDeps();
-  const controller = createOnboardingController(deps);
-  assert.ok(typeof controller.bindDomEvents === 'function');
+    syncConfiguredGateways: () => calls.push('sync'),
+    t: key => key,
+  });
+  const result = await controller.actions.onAddGateway({
+    name: 'Office', url: 'https://gateway.example', username: 'user', password: 'test-only',
+  });
+  assert.deepEqual(result, { ok: false, message: 'offline' });
+  assert.deepEqual(calls, ['https://gateway.example']);
 });

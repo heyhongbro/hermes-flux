@@ -219,10 +219,10 @@ test('Delete Session Focus & InputDock Snapshot Invariants', async (t) => {
     assert.ok(normalHtml.includes('id="btn-confirm-modal-ok"'), '必须包含确认按钮');
     assert.ok(normalHtml.includes('id="btn-confirm-modal-cancel"'), '必须包含取消按钮');
     assert.ok(normalHtml.includes('id="btn-confirm-modal-close"'), '必须包含顶部关闭按钮');
-    assert.ok(normalHtml.includes('min-height: 44px'), '所有交互按钮热区必须严格保持 >= 44px/44pt');
+    assert.equal((normalHtml.match(/<button[^>]*min-h-11[^>]*>/g) ?? []).length, 3, '所有交互按钮热区必须严格保持 >= 44px/44pt');
     assert.ok(normalHtml.includes('aria-labelledby="flux-confirm-modal-title"'), 'ConfirmModal 必须绑定 aria-labelledby');
     assert.ok(normalHtml.includes('aria-describedby="flux-confirm-modal-desc"'), 'ConfirmModal 必须绑定 aria-describedby');
-    assert.ok(normalHtml.includes('flux-confirm-ok--danger'), '危险确认按钮必须应用 flux-confirm-ok--danger 语义类');
+    assert.ok(normalHtml.includes('btn-tint-destructive'), '危险确认按钮必须应用 btn-tint-destructive 语义类');
     assert.ok(normalHtml.includes('var(--destructive)'), '危险操作必须渲染 var(--destructive) 警示色');
     assert.ok(normalHtml.includes('background: var(--popover)'), 'ConfirmModal 必须统一单层 var(--popover) 纯哑光表面');
     assert.ok(normalHtml.includes('background: var(--backdrop)'), 'ConfirmModal 遮罩必须消费语义变量 var(--backdrop)');

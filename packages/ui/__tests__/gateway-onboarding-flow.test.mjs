@@ -329,14 +329,14 @@ function createBaseSnapshot(overrides = {}) {
   };
 }
 
-test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders Desktop split + Mobile layouts', () => {
+test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders both entry routes', () => {
   setLocale('zh-CN');
   const html = renderMiddlePod({
     gatewayConnected: false,
     gatewayConnecting: false,
     gatewayUrl: '',
     username: '',
-    password: '',
+    password: 'cutover-hidden-password',
     profileName: 'default',
     messages: [],
     messagesPhase: 'ready',
@@ -344,8 +344,7 @@ test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders De
     dockHtml: '',
   });
   assert.ok(html.includes('id="react-onboarding-host"'));
-  assert.ok(html.includes('class="gateway-onboarding-legacy-fallback"'));
-  assert.ok(html.includes('id="btn-open-cloud-settings"'));
+  assert.doesNotMatch(html, /gateway-onboarding-legacy-fallback|btn-open-cloud-settings|cutover-hidden-password|<input\b/);
 
   const actions = {
     onNotify: () => {},
@@ -360,7 +359,7 @@ test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders De
       variant: 'desktop',
     }),
   );
-  assert.ok(desktopHtml.includes('hf-onboard-split-card'));
+  assert.ok(desktopHtml.includes('onboard-direct'));
   assert.ok(desktopHtml.includes('onboard-cloud-entry-btn'));
   assert.ok(!desktopHtml.includes('onboard-direct-proto'), '不应再渲染 http/https 协议下拉按钮');
   assert.ok(!desktopHtml.includes('data-atom="select"'), '直连表单不应渲染任何 Select 原语');
@@ -375,11 +374,8 @@ test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders De
     }),
   );
   assert.ok(!mobileHtml.includes('hf-onboard-split-card'));
-  assert.ok(mobileHtml.includes('onboard-mobile-mode-tabs'));
-  assert.ok(mobileHtml.includes('onboard-mobile-tab-cloud'));
+  assert.ok(!mobileHtml.includes('onboard-direct-host'));
   assert.ok(mobileHtml.includes('onboard-mobile-tab-direct'));
-  assert.ok(mobileHtml.includes('aria-controls="hf-onboard-panel-cloud"'));
-  assert.ok(mobileHtml.includes('aria-controls="hf-onboard-panel-direct"'));
   assert.ok(mobileHtml.includes('onboard-cloud-entry-btn'));
 
   // Standalone MobileOnboardingScreen renders full-page onboarding without home tabs/sections
@@ -392,6 +388,7 @@ test('MiddlePod emits react-onboarding-host and GatewayOnboardingFlow renders De
   );
   assert.ok(standaloneHtml.includes('mobile-onboarding-page'));
   assert.ok(standaloneHtml.includes('mobile-onboarding-settings-btn'));
+  assert.ok(standaloneHtml.includes('mobile-onboarding-language'));
   assert.ok(standaloneHtml.includes('Hermes Flux'));
   assert.ok(!standaloneHtml.includes('m-home__offline-banner'));
 
@@ -541,7 +538,7 @@ test('DesktopOnboardingScreen renders fullscreen shell, top-right Settings butto
   }
 });
 
-test('Mobile GatewayOnboardingFlow switches cleanly between Cloud and Direct 2-Tab switcher', () => {
+test('Mobile GatewayOnboardingFlow switches cleanly between Cloud and Direct via back navigation', () => {
   setLocale('zh-CN');
   const actions = {
     onNotify: () => {},
@@ -558,14 +555,10 @@ test('Mobile GatewayOnboardingFlow switches cleanly between Cloud and Direct 2-T
     }),
   );
   try {
-    assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-tab-cloud').props['aria-selected'], true);
-    assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-tab-direct').props['aria-selected'], false);
     assert.ok(findByTestId(ctrl.getTree(), 'onboard-cloud-entry-btn'));
     assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-direct-screen'), null);
     findByTestId(ctrl.getTree(), 'onboard-mobile-tab-direct').props.onClick();
     ctrl.rerender();
-    assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-tab-direct').props['aria-selected'], true);
-    assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-tab-cloud').props['aria-selected'], false);
     assert.ok(findByTestId(ctrl.getTree(), 'onboard-mobile-direct-screen'));
     assert.ok(findByTestId(ctrl.getTree(), 'onboard-direct-host'));
     assert.equal(findByTestId(ctrl.getTree(), 'onboard-cloud-entry-btn'), null);
@@ -575,9 +568,8 @@ test('Mobile GatewayOnboardingFlow switches cleanly between Cloud and Direct 2-T
       assert.ok(node, `Mobile direct form missing ${id}`);
       assert.match(String(node.props.className || ''), /\bmin-h-11\b/, `Mobile ${id} must enforce >= 44px min-h-11`);
     }
-    findByTestId(ctrl.getTree(), 'onboard-mobile-tab-cloud').props.onClick();
+    findByTestId(ctrl.getTree(), 'onboard-back-direct-btn').props.onClick();
     ctrl.rerender();
-    assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-tab-cloud').props['aria-selected'], true);
     assert.equal(findByTestId(ctrl.getTree(), 'onboard-mobile-direct-screen'), null);
     assert.ok(findByTestId(ctrl.getTree(), 'onboard-cloud-entry-btn'));
   } finally {
@@ -625,6 +617,8 @@ test('GatewayOnboardingDirectForm enforces full http/https URL, rejects missing/
     React.createElement(GatewayOnboardingFlow, { snapshot, actions, variant: 'desktop' }),
   );
   try {
+    findByTestId(ctrl.getTree(), 'onboard-direct').props.onClick();
+    ctrl.rerender();
     assert.equal(findByTestId(ctrl.getTree(), 'onboard-test-btn'), null, '引导页直连表单不应展示连通性测试按钮');
     assert.equal(findByTestId(ctrl.getTree(), 'onboard-direct-proto'), null, '引导页直连表单不应有 http/https 下拉');
     assert.equal(
@@ -830,7 +824,7 @@ test('GatewayOnboardingFlow navigates Cloud OTP -> Plugin Wizard -> Gateway Logi
       ctrl.rerender();
       assert.ok(findByTestId(ctrl.getTree(), 'onboard-cloud-auth'));
       const cloudAuthHtml = renderToStaticMarkup(ctrl.getTree());
-      assert.ok(cloudAuthHtml.includes('hf-onboard-center-stage'), 'Desktop Screen 2 必须由 .hf-onboard-center-stage 居中包装');
+      assert.ok(cloudAuthHtml.includes('flux-onboard-step'), 'Desktop Screen 2 必须由 .flux-onboard-step 居中包装');
       assert.ok(!cloudAuthHtml.includes('高级：自定义控制面地址'), '不应再渲染自定义控制面地址折叠项');
       assert.ok(cloudAuthHtml.includes('端到端加密'), '应使用端到端加密中文徽标');
 
@@ -872,7 +866,7 @@ test('GatewayOnboardingFlow navigates Cloud OTP -> Plugin Wizard -> Gateway Logi
       assert.ok(findByTestId(ctrl.getTree(), 'cloud-bind-agent-code-card'));
       assert.ok(findByTestId(ctrl.getTree(), 'cloud-copy-agent-prompt-btn'));
       const wizardHtml = renderToStaticMarkup(ctrl.getTree());
-      assert.ok(wizardHtml.includes('hf-onboard-center-stage'), 'Desktop Screen 3 必须由 .hf-onboard-center-stage 居中包装');
+      assert.ok(wizardHtml.includes('flux-onboard-step'), 'Desktop Screen 3 必须由 .flux-onboard-step 居中包装');
       assert.ok(!wizardHtml.includes('上方列表'), 'Screen 3 不应再出现指向不存在列表的文案');
       assert.ok(wizardHtml.includes('下方自动弹出登录入口'));
       assert.equal(calls.codeCreate, 1);
@@ -1026,12 +1020,7 @@ test('Cloud onboarding CTA buttons follow native btn-tint-primary without gradie
     false,
     '方案 A 必须移除 .hf-onboard-cloud-cta[data-variant] 的蓝紫渐变与外发光覆写规则',
   );
-  assert.match(
-    conversationCss,
-    /\.hf-onboard-cloud-cta:hover:not\(:disabled\)\s+\.hf-onboard-cta-arrow\s*\{[^}]*transform:\s*translateX\(3px\)/,
-    '须保留 Cloud 主 CTA 右侧箭头 hover 微移 3px 交互',
-  );
-
+  assert.doesNotMatch(conversationCss, /\.hf-onboard-direct-submit|\.hf-onboard-cloud-cta/);
   const cloudStepsSrc = fs.readFileSync(
     new URL('../src/components-react/onboarding/GatewayOnboardingCloudSteps.tsx', import.meta.url),
     'utf8',
@@ -1054,10 +1043,23 @@ test('Cloud onboarding CTA buttons follow native btn-tint-primary without gradie
     const btnMatch = html.match(/<button\b[^>]*data-testid="onboard-cloud-entry-btn"[^>]*>/);
     assert.ok(btnMatch, `${variant} 引导页必须渲染 onboard-cloud-entry-btn`);
     assert.ok(
-      btnMatch[0].includes('btn-tint-primary') && btnMatch[0].includes('data-variant="default"'),
-      `${variant} onboard-cloud-entry-btn 必须携带 btn-tint-primary 与 data-variant="default"`,
+      btnMatch[0].includes('flux-route') && btnMatch[0].includes('type="button"'),
+      'Cloud entry is a navigable route',
     );
   }
 });
 
 
+
+test('mobile onboarding switches to the other interface language', () => {
+  const changes = [];
+  for (const locale of ['zh', 'en']) {
+    const tree = MobileOnboardingScreen({
+      settingsSnapshot: { locale },
+      settingsActions: { onLocaleChange: next => changes.push(next) },
+      onOpenSettings() {},
+    });
+    findByTestId(tree, 'mobile-onboarding-language').props.onClick();
+  }
+  assert.deepEqual(changes, ['en', 'zh']);
+});

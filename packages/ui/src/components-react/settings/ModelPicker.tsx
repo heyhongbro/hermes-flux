@@ -12,13 +12,13 @@ import { ModalShell } from '../patterns/ModalShell.js';
 
 import {
   handleModelSearchKeyDown,
-  HorizontalSourceRail,
+  ModelProviderFilter,
   ModelOptionRow,
+  modelOptionState,
   ModelSearchBar,
   ModelTriggerButton,
   ModelVendorIcon,
   ProviderVendorIcon,
-  type HorizontalSourceRailItem,
   type ModelSearchKeyEvent,
 } from '../patterns/ModelSelector.js';
 
@@ -140,7 +140,7 @@ export function ModelPickerField({
         />
       </MenuTrigger>
       {/* 下拉经 Radix Portal 挂到 body，用 w-menu-trigger 严格对齐触发框宽度，z-menu 高于设置弹窗宿主 */}
-      <MenuContent className="z-menu w-menu-trigger rounded-window border border-border surface-glass specular-top p-3" align="start">
+      <MenuContent className="z-menu w-menu-trigger rounded-window border border-border-strong surface-glass specular-top p-3" align="start">
         {showSearch ? (
           <div className="pb-2">
             <ModelSearchBar
@@ -165,9 +165,9 @@ export function ModelPickerField({
                 <MenuItem
                   key={model}
                   className={cn(
-                    'flex items-center gap-2 rounded-panel px-3 transition-colors',
+                    'flex items-center gap-2 rounded-card px-3 transition-colors',
                     density === 'mobile' ? 'min-h-11' : 'min-h-10',
-                    isSelected ? 'bg-card-active font-medium' : 'hover:bg-card-hover',
+                    modelOptionState(isSelected),
                   )}
                   onSelect={() => onChange(model)}
                 >
@@ -242,6 +242,7 @@ export function ModelPickerDialog({
   currentModel,
   busy = false,
   presentation = 'dialog',
+  pageDensity = 'mobile',
   onPick,
 }: {
   open: boolean;
@@ -253,6 +254,7 @@ export function ModelPickerDialog({
   currentModel?: string;
   busy?: boolean;
   presentation?: 'dialog' | 'page';
+  pageDensity?: 'desktop' | 'mobile';
   /** 传入后列表项可点击选择；省略时退化为只读模型列表展示。 */
   onPick?: (model: string, confirmExpensive: boolean) => Promise<{
     ok: boolean;
@@ -401,7 +403,7 @@ export function ModelPickerDialog({
 
         {showSearch ? (
           <ModelSearchBar
-            density="mobile"
+            density={pageDensity}
             value={query}
             onChange={setQuery}
             placeholder={t('settings.providerModelSearchPlaceholder')}
@@ -430,7 +432,7 @@ export function ModelPickerDialog({
         {confirmPending ? (
           <Button
             size="default"
-            density="mobile"
+            density={pageDensity}
             type="button"
             className="w-full justify-center"
             disabled={busy || pending}
@@ -619,7 +621,7 @@ export function GroupedModelSelect({
           (hostStyle.perspective && hostStyle.perspective !== 'none') ||
           (hostStyle.contain && /paint|layout|strict|content/.test(hostStyle.contain))),
     );
-    const width = Math.min(Math.max(rect.width, 340), Math.max(240, boundRight - boundLeft));
+    const width = Math.min(390, Math.max(240, boundRight - boundLeft));
     const vpLeft = Math.min(Math.max(boundLeft, rect.left), Math.max(boundLeft, boundRight - width));
     // `.flux-settings` 已移除居中的 translate(-50%,-50%)；仅在宿主自身确实形成 fixed 包含块时才扣减 hostRect 偏移，
     // 否则直接按视口坐标贴齐触发器正下方，防止整块下拉偏移到弹窗中间。
@@ -642,12 +644,13 @@ export function GroupedModelSelect({
     const handlePointerDown = (event: MouseEvent): void => {
       const target = event.target as Node | null;
       if (!target) return;
-      if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target) ||
+          (target as Element).closest?.('.model-provider-menu')) return;
       closeMenu(false);
     };
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.isComposing || event.keyCode === 229) return;
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || (event.target as Element | null)?.closest?.('.model-provider-menu')) return;
       event.preventDefault();
       event.stopPropagation();
       closeMenu(true);
@@ -704,30 +707,6 @@ export function GroupedModelSelect({
     setCollapsed((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
   };
 
-  const totalModelsCount = React.useMemo(
-    () => groups.reduce((sum, g) => sum + g.models.length, 0),
-    [groups],
-  );
-  const railItems = React.useMemo<HorizontalSourceRailItem[]>(
-    () => [
-      {
-        id: 'all',
-        label: t('settings.providerAll'),
-        count: totalModelsCount,
-        dataFilter: 'all',
-      },
-      ...groups.map((group) => ({
-        id: group.id,
-        label: group.name,
-        count: group.models.length,
-        providerSlug: group.id,
-        providerName: group.name,
-        dataFilter: group.id,
-      })),
-    ],
-    [groups, totalModelsCount],
-  );
-
   const portalHost =
     typeof document !== 'undefined'
       ? (triggerRef.current?.closest('.flux-settings') as HTMLElement | null) ?? document.body
@@ -773,25 +752,8 @@ export function GroupedModelSelect({
                 ...(coords.top !== undefined ? { top: coords.top } : {}),
                 ...(coords.bottom !== undefined ? { bottom: coords.bottom } : {}),
               }}
-              className="z-menu flex flex-col gap-2 overflow-hidden rounded-window border border-border surface-glass specular-top p-3"
+              className="z-menu flex flex-col gap-2 overflow-hidden rounded-window border border-border-strong surface-glass specular-top p-3"
             >
-              {groups.length > 1 && !hasQuery ? (
-                <HorizontalSourceRail
-                  items={railItems}
-                  activeId={effectiveProviderFilter ?? 'all'}
-                  onSelect={(nextId) => {
-                    if (nextId === 'all') {
-                      setActiveProviderFilter(null);
-                      return;
-                    }
-                    setActiveProviderFilter(effectiveProviderFilter === nextId ? null : nextId);
-                  }}
-                  density="desktop"
-                  dataFilterStrip="true"
-                  ariaLabel={ariaLabel}
-                />
-              ) : null}
-
               <ModelSearchBar
                 inputRef={searchRef}
                 value={query}
@@ -799,6 +761,16 @@ export function GroupedModelSelect({
                 placeholder={labels.searchPlaceholder}
                 dataSearchAttr="data-grouped-model-search"
               />
+              {groups.length > 1 && !hasQuery ? (
+                <div className="flex items-center justify-between border-b border-border">
+                  <span className="text-aux font-medium">{t('dock.allModels')}</span>
+                  <ModelProviderFilter
+                    providers={groups.map(group => ({ id: group.id, label: group.name }))}
+                    value={effectiveProviderFilter}
+                    onChange={setActiveProviderFilter}
+                  />
+                </div>
+              ) : null}
 
               <div
                 role="listbox"
@@ -822,7 +794,7 @@ export function GroupedModelSelect({
                     return (
                       <div
                         key={group.id}
-                        className={groupIndex > 0 ? 'mt-2 pt-1' : ''}
+                        className={groupIndex > 0 ? 'mt-1' : ''}
                       >
                         <button
                           type="button"
@@ -856,7 +828,7 @@ export function GroupedModelSelect({
                         </button>
 
                         {!isCollapsed ? (
-                          <div className="mt-1 flex flex-col gap-1">
+                          <div className="flex flex-col">
                             {group.models.map((model) => {
                               const view = presentModel(model.id, group.name);
                               const isSelected =
@@ -875,16 +847,15 @@ export function GroupedModelSelect({
                                     closeMenu(true);
                                   }}
                                   className={cn(
-                                    'flex min-h-10 w-full items-center gap-2 rounded-panel px-3 text-left transition-colors',
-                                    isSelected
-                                      ? 'bg-card-active font-medium text-foreground'
-                                      : 'text-foreground hover:bg-card-hover',
+                                    'model-group-option flex w-full items-center gap-2 rounded-card pr-3 pl-8 text-left text-foreground transition-colors',
+                                    modelOptionState(isSelected),
                                   )}
                                 >
                                   <ModelOptionRow
                                     modelId={model.id}
                                     providerName={group.name}
                                     selected={isSelected}
+                                    grouped
                                     meta={metaText}
                                   />
                                 </button>

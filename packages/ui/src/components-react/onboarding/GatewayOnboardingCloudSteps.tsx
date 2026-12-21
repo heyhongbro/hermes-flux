@@ -7,6 +7,7 @@ import {
   EyeOff,
   Lock,
   Plus,
+  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import { t } from '../../i18n/index.js';
@@ -16,6 +17,7 @@ import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Surface } from '../primitives/Surface.js';
 import { CloudBindGatewaySection } from '../settings/CloudBindGatewaySection.js';
+import { MobileCloudBindPage } from '../settings/GatewayMobileSubpages.js';
 import type {
   RelayBindingCodeView,
   SettingsActions,
@@ -55,6 +57,7 @@ export function OnboardingCloudAuthStep({
   onBack,
   onAuthenticated,
 }: OnboardingCloudAuthStepProps): React.ReactElement {
+  const density = isMobile ? 'mobile' : 'desktop';
   const relay = snapshot.relayAccount;
   const [authMode, setAuthMode] = React.useState<'otp' | 'password'>('otp');
   const [otpStep, setOtpStep] = React.useState<'email' | 'verify'>('email');
@@ -190,6 +193,7 @@ export function OnboardingCloudAuthStep({
         <div className={hideBackButton ? 'flex items-center justify-center' : 'flex items-center justify-between gap-2'}>
           {hideBackButton ? null : (
             <Button
+              density={density}
               type="button"
               variant="ghost"
               size={isMobile ? 'default' : 'sm'}
@@ -218,6 +222,7 @@ export function OnboardingCloudAuthStep({
         <div className="hf-onboard-otp-row">
           {otpDigits.map((digit, idx) => (
             <Input
+              density={density}
               key={idx}
               ref={(el) => {
                 otpRefs.current[idx] = el;
@@ -267,6 +272,7 @@ export function OnboardingCloudAuthStep({
         {displayError ? <p className="text-center text-caption text-destructive">{displayError}</p> : null}
 
         <Button
+          density={density}
           type="button"
           variant="default"
           size="lg"
@@ -280,6 +286,7 @@ export function OnboardingCloudAuthStep({
 
         <div className="flex items-center justify-between text-caption">
           <Button
+            density={density}
             type="button"
             variant="ghost"
             size={isMobile ? 'sm' : 'xs'}
@@ -293,6 +300,7 @@ export function OnboardingCloudAuthStep({
               : t('settings.cloudResendOtpBtn')}
           </Button>
           <Button
+            density={density}
             type="button"
             variant="ghost"
             size={isMobile ? 'sm' : 'xs'}
@@ -314,6 +322,7 @@ export function OnboardingCloudAuthStep({
       <div className={hideBackButton ? 'flex items-center justify-center' : 'flex items-center justify-between gap-2'}>
         {hideBackButton ? null : (
           <Button
+            density={density}
             type="button"
             variant="ghost"
             size={isMobile ? 'default' : 'sm'}
@@ -348,6 +357,7 @@ export function OnboardingCloudAuthStep({
               {t('settings.onboardAuthEmailLabel')}
             </label>
             <Input
+              density={density}
               id="hf-onboard-cloud-email"
               type="email"
               className={isMobile ? 'h-11 w-full' : 'h-10 w-full'}
@@ -367,6 +377,7 @@ export function OnboardingCloudAuthStep({
           {displayError ? <p className="text-caption text-destructive">{displayError}</p> : null}
           <div className="flex flex-col gap-3 pt-2">
             <Button
+              density={density}
               type="submit"
               variant="default"
               size="lg"
@@ -377,6 +388,7 @@ export function OnboardingCloudAuthStep({
               {busy ? t('settings.cloudSendingOtpBtn') : t('settings.cloudSendOtpBtn')}
             </Button>
             <Button
+              density={density}
               type="button"
               variant="outline"
               size="lg"
@@ -398,6 +410,7 @@ export function OnboardingCloudAuthStep({
               {t('settings.onboardAuthEmailLabel')}
             </label>
             <Input
+              density={density}
               id="hf-onboard-cloud-email"
               type="email"
               className={isMobile ? 'h-11 w-full' : 'h-10 w-full'}
@@ -413,9 +426,10 @@ export function OnboardingCloudAuthStep({
             </label>
             <div className="hf-onboard-pass-wrap">
               <Input
+                density={density}
                 id="hf-onboard-cloud-password"
                 type={showPassword ? 'text' : 'password'}
-                className={isMobile ? 'h-11 w-full pr-10' : 'h-10 w-full pr-10'}
+                className={isMobile ? 'h-11 w-full pr-12' : 'h-10 w-full pr-10'}
                 value={password}
                 placeholder={t('settings.onboardAuthPassInputPlaceholder')}
                 data-testid="onboard-cloud-password-input"
@@ -423,6 +437,7 @@ export function OnboardingCloudAuthStep({
               />
               <button
                 type="button"
+                data-density={density}
                 className="hf-onboard-pass-eye"
                 aria-label={showPassword ? t('settings.cloudHidePassword') : t('settings.cloudShowPassword')}
                 onClick={() => setShowPassword((prev) => !prev)}
@@ -434,6 +449,7 @@ export function OnboardingCloudAuthStep({
           {displayError ? <p className="text-caption text-destructive">{displayError}</p> : null}
           <div className="flex flex-col gap-3 pt-2">
             <Button
+              density={density}
               type="submit"
               variant="default"
               size="lg"
@@ -444,6 +460,7 @@ export function OnboardingCloudAuthStep({
               {t('settings.onboardAuthLoginBtn')}
             </Button>
             <Button
+              density={density}
               type="button"
               variant="outline"
               size="lg"
@@ -467,8 +484,10 @@ export interface OnboardingPluginWizardStepProps {
   snapshot: SettingsSnapshot;
   actions: SettingsActions;
   hideSkipButton?: boolean;
+  isMobile?: boolean;
   onSkip: () => void;
   onSelectGatewayForLogin: (gatewayId: string) => void;
+  onHeaderActionChange?: (action: React.ReactNode) => void;
 }
 
 /** Screen 3: Reuses Settings' CloudBindGatewaySection + online Gateway auto-discovery. */
@@ -476,8 +495,10 @@ export function OnboardingPluginWizardStep({
   snapshot,
   actions,
   hideSkipButton = false,
+  isMobile = false,
   onSkip,
   onSelectGatewayForLogin,
+  onHeaderActionChange,
 }: OnboardingPluginWizardStepProps): React.ReactElement {
   const relay = snapshot.relayAccount;
   const [bindTab, setBindTab] = React.useState<'agent' | 'manual'>('agent');
@@ -560,14 +581,66 @@ export function OnboardingPluginWizardStep({
     }
   };
 
+  const canGenCode = Boolean(actions.onRelayCreateBindingCode);
+  const handleGenRef = React.useRef(handleGenerateCode);
+  handleGenRef.current = handleGenerateCode;
+
+  React.useEffect(() => {
+    if (!onHeaderActionChange) return;
+    if (isMobile && hideSkipButton) {
+      onHeaderActionChange(
+        <Button
+          density="mobile"
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="hf-press"
+          disabled={codeBusy || !canGenCode}
+          aria-label={t('settings.cloudRegenerateCodeBtn')}
+          data-testid="gateway-mobile-regenerate-code-btn"
+          onClick={() => void handleGenRef.current()}
+        >
+          <RefreshCw size={17} className={codeBusy ? 'animate-spin' : undefined} aria-hidden="true" />
+        </Button>,
+      );
+    } else {
+      onHeaderActionChange(null);
+    }
+    return () => onHeaderActionChange(null);
+  }, [onHeaderActionChange, isMobile, hideSkipButton, codeBusy, canGenCode]);
+
+  if (isMobile && hideSkipButton) {
+    return (
+      <div data-testid="onboard-plugin-wizard">
+        <MobileCloudBindPage
+          activeBindingCode={activeBindingCode}
+          bindingRemainingSec={bindingRemainingSec}
+          codeBusy={codeBusy}
+          codeError={codeError}
+          canGenerateCode={canGenCode}
+          onGenerateBindingCode={() => void handleGenerateCode()}
+          bindTab={bindTab}
+          onBindTabChange={setBindTab}
+          copiedId={copiedId}
+          onCopy={(id, text) => void handleCopy(id, text)}
+          discovered={discovered ?? null}
+          onSelectGatewayForLogin={onSelectGatewayForLogin}
+          hasHeaderHost={Boolean(onHeaderActionChange)}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-4" data-testid="onboard-plugin-wizard">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
+          {isMobile && hideSkipButton ? <p className="text-body">{t('settings.gatewayMobileBindHint')}</p> : <>
           <h3 className="text-title font-semibold text-foreground">{t('settings.cloudBindHeading')}</h3>
           <p className="text-caption text-muted-foreground">
             {t('settings.onboardWizardSubtitle', { email: relay?.email || '' })}
           </p>
+          </>}
         </div>
         {hideSkipButton ? null : (
           <Button
@@ -575,6 +648,7 @@ export function OnboardingPluginWizardStep({
             variant="ghost"
             size="sm"
             className="shrink-0 whitespace-nowrap"
+            density={isMobile ? "mobile" : "desktop"}
             data-testid="onboard-wizard-skip-btn"
             onClick={onSkip}
           >
@@ -584,6 +658,8 @@ export function OnboardingPluginWizardStep({
       </div>
 
       <CloudBindGatewaySection
+        showBothMethods={Boolean(isMobile && hideSkipButton)}
+        density={isMobile ? "mobile" : "desktop"}
         activeBindingCode={activeBindingCode}
         bindingRemainingSec={bindingRemainingSec}
         codeBusy={codeBusy}
@@ -627,6 +703,7 @@ export function OnboardingPluginWizardStep({
             variant="default"
             size="sm"
             className="shrink-0 whitespace-nowrap"
+            density={isMobile ? 'mobile' : 'desktop'}
             data-testid="onboard-discovered-login-btn"
             onClick={() => onSelectGatewayForLogin(`relay_${discovered.instanceId}`)}
           >
@@ -654,6 +731,7 @@ export function OnboardingGatewayLoginStep({
   initialTargetGatewayId,
   onBindNew,
 }: OnboardingGatewayLoginStepProps): React.ReactElement {
+  const density = isMobile ? 'mobile' : 'desktop';
   const relay = snapshot.relayAccount;
   const cloudGateways: SettingsGatewayItem[] = React.useMemo(() => {
     const items = (snapshot.gateways ?? []).filter((g) => g.routeKind === 'relay' || g.id.startsWith('relay_'));
@@ -690,7 +768,7 @@ export function OnboardingGatewayLoginStep({
     return (
       <div className="flex flex-col items-center gap-4 py-4 text-center" data-testid="onboard-gateway-login-empty">
         <span className="text-body font-semibold text-foreground">{t('settings.cloudGatewaysEmpty')}</span>
-        <Button type="button" variant="default" onClick={onBindNew}>
+        <Button density={density} type="button" variant="default" onClick={onBindNew}>
           {t('settings.onboardGwLoginBindNew')}
         </Button>
       </div>
@@ -745,7 +823,7 @@ export function OnboardingGatewayLoginStep({
   return (
     <div className="flex flex-col gap-4" data-testid="onboard-gateway-login">
       <div className="flex items-center justify-between gap-2">
-        <Button type="button" variant="ghost" size="sm" data-testid="onboard-gw-bind-new-btn" onClick={onBindNew}>
+        <Button density={density} type="button" variant="ghost" size="sm" data-testid="onboard-gw-bind-new-btn" onClick={onBindNew}>
           <Plus size={14} aria-hidden="true" />
           <span>{t('settings.onboardGwLoginBindNew')}</span>
         </Button>
@@ -769,7 +847,7 @@ export function OnboardingGatewayLoginStep({
                   key={gw.id}
                   type="button"
                   data-testid={`onboard-gw-select-${gw.id}`}
-                  className={`flex w-full items-center justify-between gap-2 px-3 py-3 text-left transition-colors ${
+                  className={`flex min-h-11 w-full items-center justify-between gap-2 px-3 py-3 text-left transition-colors ${
                     selected ? 'bg-card-active' : 'hover:bg-card-hover'
                   }`}
                   onClick={() => {
@@ -832,6 +910,7 @@ export function OnboardingGatewayLoginStep({
               {t('settings.onboardGwLoginUserLabel')}
             </label>
             <Input
+              density={density}
               id="hf-onboard-gw-user"
               value={username}
               placeholder="admin"
@@ -844,6 +923,7 @@ export function OnboardingGatewayLoginStep({
               {t('settings.onboardGwLoginPassLabel')}
             </label>
             <Input
+              density={density}
               id="hf-onboard-gw-pass"
               type="password"
               value={password}
@@ -854,6 +934,7 @@ export function OnboardingGatewayLoginStep({
           </div>
           {errorMsg ? <p className="text-caption text-destructive">{errorMsg}</p> : null}
           <Button
+            density={density}
             type="button"
             variant="default"
             disabled={busy}
@@ -863,6 +944,7 @@ export function OnboardingGatewayLoginStep({
             {t('settings.onboardGwLoginSubmitBtn')}
           </Button>
           <Button
+            density={density}
             type="button"
             variant="ghost"
             size="sm"

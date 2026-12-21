@@ -19,6 +19,7 @@
 import * as React from 'react';
 import { t } from '../../i18n/index.js';
 import { MarkdownBlock } from './MarkdownBlock.js';
+import { TurnTrace } from './ConversationTrace.js';
 import { StreamRow } from './StreamRow.js';
 import { ToolSection } from './ToolCapsule.js';
 import { CompactTraceCapsule, type CompactTraceStep } from './CompactTraceCapsule.js';
@@ -289,7 +290,7 @@ export const MessageRow = React.memo(function MessageRow({
           onOpenSubagentDetail={onOpenSubagentDetail}
         />
       ) : (
-        <>
+        <TurnTrace>
           {message.thought ? (
             <StreamRow
               kind="thought"
@@ -316,7 +317,7 @@ export const MessageRow = React.memo(function MessageRow({
             actionEnabled={!readOnly}
             onOpenSubagent={onOpenSubagent}
           />
-        </>
+        </TurnTrace>
       )}
 
       <MarkdownBlock

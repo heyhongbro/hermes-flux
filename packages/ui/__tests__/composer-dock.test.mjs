@@ -14,6 +14,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../..');
 const css = fs
   .readFileSync(path.join(repoRoot, 'packages/ui/src/styles/conversation.css'), 'utf8')
+  .replaceAll('\r\n', '\n')
   .replace(/\/\*[\s\S]*?\*\//g, '');
 
 const baseProps = {
@@ -93,8 +94,7 @@ test('Composer dock - 输入舱语义与几何', async (t) => {
     assert.ok(shell.includes('border: 1px solid var(--border)'), '输入舱用 --border');
 
     for (const selector of [
-      '.composer-popper',
-      '.model-dropdown-menu',
+      '.model-dropdown-menu,\n.composer-popper',
       '.model-cascade',
       '.composer-approval-menu',
     ]) {
@@ -134,23 +134,13 @@ test('Composer dock - 输入舱语义与几何', async (t) => {
     assert.ok(!sep.includes('var(--faint)'), '分隔符禁止用 faint（ayu-light 仅 2.01:1）');
   });
 
-  await t.test('8. 选中态不得只靠单一底色：warm-paper 的 card-active 曾与 popover 同为白', () => {
-    // 【规则】warm-paper 皮肤已把 --card-active 从 #FFFFFF 修正为 #E3E1DA（对白 1.31:1）。
-    //   这里守住「选中底色必须与浮层底色可区分」这个不变量，防止皮肤再次塌成同色。
-    const skinsSrc = fs.readFileSync(path.join(repoRoot, 'packages/ui/src/tokens/skins.ts'), 'utf8');
-    const warm = /"warm-paper":\s*\{[\s\S]*?\n  \}/.exec(skinsSrc);
-    assert.ok(warm, '必须存在 warm-paper 皮肤定义');
-    const cardActive = /"--card-active":\s*"([^"]+)"/.exec(warm[0]);
-    const popover = /"--popover":\s*"([^"]+)"/.exec(warm[0]);
-    assert.ok(cardActive && popover, 'warm-paper 必须定义 --card-active 与 --popover');
-    assert.notEqual(
-      cardActive[1].toUpperCase(),
-      popover[1].toUpperCase(),
-      'warm-paper 的选中底色不得与浮层底色相同，否则选中行在视觉上完全消失',
-    );
+  await t.test('8. 两套主题的选中行都必须与浮层底色可区分', async () => {
+    const { SKINS } = await import('../dist/tokens/skins.js');
+    for (const { slots } of Object.values(SKINS)) assert.notEqual(slots['--card-active'].toUpperCase(), slots['--popover'].toUpperCase());
   });
 
   await t.test('9. / 与 @ 弹框及输入区滚动条采用设计系统 6px 胶囊样式，禁止裸写 scrollbar-width: thin 压死 WebKit 滚动条', () => {
+    assert.match(css, /@container composer-menu \(max-width: 300px\)[\s\S]*?\.composer-popper__foot\s*\{[^}]*flex-wrap: wrap/);
     const popperList = blockOf('.composer-popper__list');
     assert.ok(
       !popperList.includes('scrollbar-width: thin'),
@@ -185,17 +175,19 @@ test('Composer dock - 输入舱语义与几何', async (t) => {
     const dropdown = blockOf('.model-dropdown-menu');
     assert.match(
       dropdown,
-      /width:\s*min\(460px,\s*calc\(100vw - 64px\)\)/,
-      '模型选择器必须拓宽至 460px（窄屏自适应防左溢），避免模型名与能力标签被挤断',
+      /width:\s*min\(390px,\s*calc\(100vw - 64px\)\)/,
+      '模型选择器按视觉稿使用 390px（窄屏自适应防左溢），避免模型名与能力标签被挤断',
     );
-    assert.ok(dropdown.includes('backdrop-filter: blur(16px)'), '模型浮层需与斜杠/@ 浮层统一毛玻璃质感');
+    const surface = blockOf('.model-dropdown-menu,\n.composer-popper');
+    assert.ok(surface.includes('background: var(--popover)'), '模型与命令浮层共用不透明底色');
+    assert.ok(surface.includes('var(--shadow-window)'), '模型与命令浮层共用窗口投影');
 
     const list = blockOf('.model-dropdown__list');
     assert.ok(list.includes('padding: 6px'), '列表需保留 6px 内边距，让行高亮以胶囊圆角悬浮而非通栏贴边');
     assert.ok(list.includes('overscroll-behavior: contain'), '模型列表滚动不得穿透到对话区');
 
     const optionMatches = [...css.matchAll(/\.model-option\s*\{([\s\S]*?)\}/g)].map((m) => m[1]).join('\n');
-    assert.ok(optionMatches.includes('min-height: 40px'), '模型行高需保持舒展 40px，与全站统一模型选择器对齐');
+    assert.ok(optionMatches.includes('min-height: 34px'), '模型行高需保持紧凑 34px，与全站统一模型选择器对齐');
     assert.ok(optionMatches.includes('border-radius: var(--radius-card, 6px)'), '模型行需使用 6px 卡片圆角');
 
     const html = renderInputDock({
@@ -205,7 +197,8 @@ test('Composer dock - 输入舱语义与几何', async (t) => {
       recentModels: ['gpt-5'],
     });
     assert.ok(!html.includes('🕒'), '最近分区禁止使用平台不一致的时钟 emoji，须用矢量 SVG');
-    assert.ok(html.includes('circle cx="12" cy="12" r="9"'), '最近分区必须正向渲染矢量时钟 SVG');
+    assert.match(html, /data-model-tab="recent"/);
+    assert.doesNotMatch(html, /model-picker-section__head/);
   });
 });
 
@@ -293,10 +286,10 @@ test('Composer dock - 纯函数状态机', async (t) => {
     assert.equal(normalizeApprovalMode('nonsense'), 'smart');
   });
 
-  await t.test('思考等级五档文案唯一', () => {
+  await t.test('思考等级文案唯一', () => {
     assert.equal(reasoningLevelLabel('default'), '默认');
     assert.equal(reasoningLevelLabel('off'), '关闭');
-    assert.equal(reasoningLevelLabel('medium'), '高');
+    assert.equal(reasoningLevelLabel('medium'), '中');
     assert.equal(reasoningLevelLabel('max'), '最高');
   });
 });

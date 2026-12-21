@@ -687,9 +687,7 @@
   color: var(--secondary-foreground);
 }
 
-[data-theme="ayu-light"] .constellation-node[data-kind="skill"] .constellation-node__glyph,
 [data-theme="jade-white"] .constellation-node[data-kind="skill"] .constellation-node__glyph,
-[data-theme="warm-paper"] .constellation-node[data-kind="skill"] .constellation-node__glyph,
 [data-appearance="light"] .constellation-node[data-kind="skill"] .constellation-node__glyph {
   fill: var(--foreground);
 }

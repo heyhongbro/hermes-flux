@@ -36,7 +36,7 @@ export interface UniversalAppState {
   dockNotice: string;
   sessionListError: string;
   pendingSessionIds: string[];
-  reasoningLevel: 'default' | 'none' | 'low' | 'high' | 'max' | 'off' | 'medium';
+  reasoningLevel: 'default' | 'none' | 'minimal' | 'low' | 'high' | 'xhigh' | 'max' | 'off' | 'medium';
   approvalMode: 'auto' | 'ask' | 'sandbox';
   isStreaming: boolean;
   gatewayConnected: boolean;

@@ -80,7 +80,7 @@ import { isStringArray, safeParseJson } from '../persistence/persistedJson.js';
 import { loadGatewayConfigs } from '../gateway/gatewayRegistryStore.js';
 import type { QueuedPromptEntry } from '../queueControl.js';
 
-const VALID_REASONING_LEVELS: ReadonlySet<string> = new Set(['default', 'none', 'low', 'high', 'max', 'off', 'medium']);
+const VALID_REASONING_LEVELS: ReadonlySet<string> = new Set(['default', 'none', 'low', 'high', 'max', 'off', 'medium', 'minimal', 'xhigh']);
 
 function isReasoningLevelRecord(raw: unknown): raw is Record<string, AppState['reasoningLevel']> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
@@ -89,7 +89,7 @@ function isReasoningLevelRecord(raw: unknown): raw is Record<string, AppState['r
 
 export interface AppState {
   platform: 'windows' | 'macos' | 'linux' | 'ios' | 'android' | 'web';
-  theme: 'obsidian-gold' | 'suet-jade' | 'jade-white' | 'warm-paper' | 'ayu-light' | 'ayu-dark';
+  theme: ReturnType<typeof resolveSkinId>;
   lang: 'zh' | 'en';
   isMaximized: boolean;
   isFullScreen?: boolean;
@@ -152,7 +152,7 @@ export interface AppState {
   sessionsPhase: DataPhase;
   messagesPhase: DataPhase;
   pendingSessionIds: string[];
-  reasoningLevel: 'default' | 'none' | 'low' | 'high' | 'max' | 'off' | 'medium';
+  reasoningLevel: 'default' | 'none' | 'minimal' | 'low' | 'high' | 'xhigh' | 'max' | 'off' | 'medium';
   modelReasoningMap?: Record<string, AppState['reasoningLevel']>;
   approvalMode: 'manual' | 'smart' | 'off';
   isStreaming: boolean;

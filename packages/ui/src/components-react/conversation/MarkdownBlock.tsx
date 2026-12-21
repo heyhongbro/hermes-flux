@@ -1,3 +1,4 @@
+import { getLocale } from '../../i18n/index.js';
 /**
  * React Markdown 容器
  *
@@ -63,6 +64,7 @@ export function MarkdownBlock({
   onOpenFile,
   onOpenMediaLightbox,
 }: MarkdownBlockProps): React.ReactElement | null {
+  const locale = getLocale();
   const html = React.useMemo(
     () =>
       renderMarkdown(content, {
@@ -72,7 +74,7 @@ export function MarkdownBlock({
         workspaceRoot,
         resolvedAssetUrls,
       }),
-    [content, knownFiles, deliverableFiles, documentBasePath, workspaceRoot, resolvedAssetUrls],
+    [locale, content, knownFiles, deliverableFiles, documentBasePath, workspaceRoot, resolvedAssetUrls],
   );
   const rootRef = React.useRef<HTMLDivElement | null>(null);
 

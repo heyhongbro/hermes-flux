@@ -24,7 +24,7 @@ import {
   splitSrcsetCandidates,
   stripMediaTags,
 } from '@hermes-flux/core';
-import { t } from '../i18n/index.js';
+import { getLocale, t } from '../i18n/index.js';
 import { escapeHtml, isLikelyFilePath, isLikelyHttpUrl } from './text.js';
 import { renderFileTypeIcon } from './fileTypeIcons.js';
 import { isTouchedFileRef, normalizeFileRef } from './fileRefs.js';
@@ -203,17 +203,17 @@ export function highlightCodeSyntax(code: string): string {
     const [fullMatch, comment, stringLit, jsxTag, jsxAttr, keyword, numberLit] = match;
 
     if (comment) {
-      output += `<span style="color: var(--hl-comment, var(--text-muted)); font-style: italic;">${escapeHtml(comment)}</span>`;
+      output += `<span style="color: var(--hl-comment, var(--muted-foreground)); font-style: italic;">${escapeHtml(comment)}</span>`;
     } else if (stringLit) {
-      output += `<span style="color: var(--hl-string, var(--accent));">${escapeHtml(stringLit)}</span>`;
+      output += `<span style="color: var(--hl-string, var(--primary));">${escapeHtml(stringLit)}</span>`;
     } else if (jsxTag) {
-      output += `<span style="color: var(--hl-keyword, var(--accent)); font-weight: 600;">${escapeHtml(jsxTag)}</span>`;
+      output += `<span style="color: var(--hl-keyword, var(--primary)); font-weight: 600;">${escapeHtml(jsxTag)}</span>`;
     } else if (jsxAttr) {
-      output += `<span style="color: var(--hl-type, var(--hl-number, var(--text-secondary)));">${escapeHtml(jsxAttr)}</span>`;
+      output += `<span style="color: var(--hl-type, var(--hl-number, var(--secondary-foreground)));">${escapeHtml(jsxAttr)}</span>`;
     } else if (keyword) {
-      output += `<span style="color: var(--hl-keyword, var(--accent-dim)); font-weight: 600;">${escapeHtml(keyword)}</span>`;
+      output += `<span style="color: var(--hl-keyword, var(--primary-dim)); font-weight: 600;">${escapeHtml(keyword)}</span>`;
     } else if (numberLit) {
-      output += `<span style="color: var(--hl-number, var(--text-secondary));">${escapeHtml(numberLit)}</span>`;
+      output += `<span style="color: var(--hl-number, var(--secondary-foreground));">${escapeHtml(numberLit)}</span>`;
     }
 
     lastIndex = tokenRegex.lastIndex;
@@ -840,10 +840,11 @@ export function renderMarkdownCore(md: string, options?: RenderMarkdownOptions):
   const assetKey = assetEntries.length
     ? assetEntries.map(([k, v]) => `${k}=${v}`).join('\u0001')
     : '';
-  const cacheKey =
+  const contentKey =
     knownKey || delivKey || docBasePath || workspaceRoot || assetKey
       ? `${md}\u0000${knownKey}\u0002${delivKey}\u0003${docBasePath}\u0004${workspaceRoot}\u0005${assetKey}`
       : md;
+  const cacheKey = getLocale() + '\u0000' + contentKey;
   const cached = markdownRenderCache.get(cacheKey);
   if (cached !== undefined) return cached;
 

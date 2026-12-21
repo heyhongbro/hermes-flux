@@ -1133,6 +1133,7 @@ test('InputDockController 领域行为测试', async (t) => {
         removeEventListener() {},
       };
       const root = {
+        getAttribute: (key) => key === 'data-track-style' ? 'solid' : null,
         querySelector: (sel) => (sel === '.reasoning-scrub__track' ? track : null),
         querySelectorAll: (sel) => (sel === '.reasoning-scrub__stop' ? stops : []),
       };
@@ -1257,7 +1258,8 @@ test('InputDockController 领域行为测试', async (t) => {
       levelEl.textContent = '';
       ctrl.pickReasoningLevel({ getAttribute: () => 'bad' });
       ctrl.pickReasoningLevel({ getAttribute: () => 'high' });
-      assert.deepEqual(switched, ['max', 'high']);
+      ctrl.pickReasoningLevel({ getAttribute: () => 'medium' });
+      assert.deepEqual(switched, ['max', 'high', 'medium']);
       assert.ok(levelEl.textContent.length > 0);
 
       // 模型行键盘导航、Space / Enter 与无关键校验

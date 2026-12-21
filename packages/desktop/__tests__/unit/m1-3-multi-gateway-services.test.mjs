@@ -817,6 +817,23 @@ test('M1.3 TurnExecutionService group poller callbacks, unfocused group send & o
   }
 });
 
+test('createModelCatalogFetcher: 档位刷新后清理当前模型失效的思考等级', async () => {
+  const state = { selectedModel: 'm', currentProvider: 'p', reasoningLevel: 'max', activeFocus: { type: 'session' }, profileName: 'default' };
+  const fetcher = createModelCatalogFetcher({
+    getState: () => state,
+    resolveActiveClient: () => ({ getModelCatalog: async () => ({
+      ok: true, currentModel: 'm', currentProvider: 'p', models: ['m'], details: [],
+      entries: [{ id: 'm', providerSlug: 'p', capabilities: { reasoning: true, reasoning_efforts: ['medium'] } }],
+    }) }),
+    render: () => {}, t: k => k,
+  });
+  await fetcher();
+  assert.equal(state.reasoningLevel, 'default');
+  state.reasoningLevel = 'medium';
+  await fetcher();
+  assert.equal(state.reasoningLevel, 'medium');
+});
+
 test('createModelCatalogFetcher: 群聊焦点或跨网关不存在的 profileName 自动退回 default，防止请求他网关 Profile 404', async () => {
   const catalogCalls = [];
   const state = {

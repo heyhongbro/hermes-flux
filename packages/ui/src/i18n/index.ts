@@ -6,8 +6,7 @@
  * 约束与规则 (Rules)：
  *   1. messages/* 片段禁止任何类型注解，否则该域 key 会从 I18nKey 中消失（TS2345/TS2344）；
  *   2. enDict 保留 Record<I18nKey, string> 注解，缺 key 会在编译期报 TS2741；
- *   3. 下方 Locale / DICTIONARIES / setLocale / getLocale / t 必须逐字节保持原样（含空行位置）：
- *      增量覆盖率门禁已锁定它们的未覆盖分支，任何格式化改写都会把未覆盖行拖进 diff。
+ *   3. 中英文占位符保持一致，参数仅替换一次，保留用户输入中的美元符和花括号。
  */
 
 import { zhChrome, enChrome } from './messages/chrome.js';
@@ -74,11 +73,8 @@ export function getLocale(): Locale {
 }
 export function t(key: I18nKey, params?: Record<string, string | number>): string {
   const dict = DICTIONARIES[currentLocale] || zhDict;
-  let text: string = dict[key] ?? zhDict[key] ?? key;
-  if (params) {
-    for (const [k, v] of Object.entries(params)) {
-      text = text.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
-    }
-  }
-  return text;
+  const text: string = dict[key] ?? zhDict[key] ?? key;
+  if (!params) return text;
+  return text.replace(/\{([\w.-]+)\}/g, (token, name: string) =>
+    Object.hasOwn(params, name) ? String(params[name]) : token);
 }

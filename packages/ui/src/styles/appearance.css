@@ -1,0 +1,97 @@
+/* Theme previews are decorative children, never a second set of controls. */
+.flux-workspace-sample {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.flux-workspace-sample + .flux-workspace-sample {
+  clip-path: polygon(62% 0, 100% 0, 100% 100%, 38% 100%);
+}
+
+.flux-sample-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 25%;
+  padding: 12px 4%;
+  background: var(--sidebar);
+  border-right: 1px solid var(--border);
+}
+
+.flux-workspace-sample i {
+  display: block;
+  height: 4px;
+  border-radius: var(--radius-inner);
+  background: currentColor;
+  opacity: .24;
+}
+
+.flux-sample-rail i:first-child {
+  background: var(--info);
+  opacity: 1;
+  margin-bottom: 4px;
+  height: 8px;
+}
+
+.flux-sample-rail i:last-child { width: 64%; }
+
+.flux-sample-thread {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 6% 8px;
+}
+
+.flux-sample-thread i:first-child {
+  width: 42%;
+  align-self: flex-end;
+  height: 12px;
+  background: var(--info);
+  opacity: .9;
+  margin-bottom: 4px;
+}
+
+.flux-sample-thread i:nth-child(2) { width: 50%; opacity: .6; }
+.flux-sample-thread i:nth-child(3) { width: 84%; }
+.flux-sample-thread i:nth-child(4) { width: 65%; }
+.flux-sample-thread i:last-child {
+  position: relative;
+  margin-top: auto;
+  height: 16px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  opacity: 1;
+}
+
+.flux-sample-thread i:last-child::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--info);
+}
+
+[data-appearance-settings="mobile"] .flux-sample-rail {
+  gap: 4px;
+  padding-block: 8px;
+}
+[data-appearance-settings="mobile"] .flux-sample-thread { padding-block: 8px; }
+[data-appearance-settings="mobile"] .flux-sample-thread i:nth-child(4) { display: none; }
+
+.flux-reading-sample {
+  font-size: var(--chat-text-markdown);
+  line-height: var(--chat-text-markdown-lh);
+  font-family: var(--font-sans);
+  color: var(--muted-foreground);
+}
+
+.flux-code-sample { font-size: var(--chat-text-code); }

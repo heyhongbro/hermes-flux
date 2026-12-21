@@ -21,6 +21,7 @@ import {
   getMountedReasoningDepthScrubber,
   mountHorizontalSourceRailDom,
   mountReasoningDepthScrubber,
+  normalizeReasoningScrubLevel,
   reasoningLevelLabel,
   renderModelPickerTree,
   renderModelSourceRail,
@@ -78,7 +79,6 @@ export interface DropdownKeybindController {
   dispose(): void;
 }
 
-const LEVELS: ReadonlySet<string> = new Set(['default', 'none', 'low', 'high', 'max']);
 
 export function createDropdownKeybindController(
   deps: DropdownKeybindControllerDeps,
@@ -191,7 +191,6 @@ export function createDropdownKeybindController(
         e.stopPropagation();
         if (tab === 'all' || tab === 'fav' || tab === 'recent') {
           modelFilterTab = tab;
-          modelProviderFilter = null;
           updateModelDropdownSubtree();
         }
       };
@@ -295,8 +294,8 @@ export function createDropdownKeybindController(
 
   function pickReasoningLevel(item: HTMLElement): void {
     const raw = item.getAttribute('data-level');
-    if (!raw || !LEVELS.has(raw)) return;
-    const level = raw as AppState['reasoningLevel'];
+    const level = normalizeReasoningScrubLevel(raw);
+    if (level !== raw) return;
     reasoningScrubberHandle?.setLevel(level);
     if (typeof document !== 'undefined') {
       const levelEl = document.querySelector('#dock-model-selector-btn .composer-ctrl__level');
@@ -478,7 +477,8 @@ export function createDropdownKeybindController(
         if (!target) return;
         const dropdown = document.getElementById('dock-model-dropdown');
         const trigger = document.getElementById('dock-model-selector-btn');
-        if (dropdown?.contains(target) || trigger?.contains(target)) return;
+        if (dropdown?.contains(target) || trigger?.contains(target) ||
+        (target as Element).closest?.('.model-provider-menu')) return;
         closeModelMenu();
       },
       true,

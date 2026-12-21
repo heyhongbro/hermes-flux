@@ -93,36 +93,10 @@ export interface RelayRpcEventPayload {
 export interface MobileRelayAccountService {
   getCachedStatus(): Promise<RelayAccountStatusView>;
   getStatus(): Promise<RelayAccountStatusView>;
-  login(input: {
-    controlPlaneUrl?: string;
-    email: string;
-    password: string;
-  }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
-  requestOtp(input: {
-    controlPlaneUrl?: string;
-    email: string;
-    locale?: string;
-  }): Promise<{
-    ok: boolean;
-    expiresInSec?: number;
-    retryAfterSec?: number;
-    requestTag?: string;
-    error?: string;
-  }>;
-  verifyOtp(input: {
-    controlPlaneUrl?: string;
-    email: string;
-    code: string;
-  }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
-  createPreAuthKey(input?: {
-    ttlSec?: number;
-  }): Promise<{
-    ok: boolean;
-    preAuthKey?: string;
-    expiresAtMs?: number;
-    ttlSec?: number;
-    error?: string;
-  }>;
+  login(input: { controlPlaneUrl?: string; email: string; password: string }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  requestOtp(input: { controlPlaneUrl?: string; email: string; locale?: string }): Promise<{ ok: boolean; expiresInSec?: number; retryAfterSec?: number; requestTag?: string; error?: string }>;
+  verifyOtp(input: { controlPlaneUrl?: string; email: string; code: string }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  createPreAuthKey(input?: { ttlSec?: number }): Promise<{ ok: boolean; preAuthKey?: string; expiresAtMs?: number; ttlSec?: number; error?: string }>;
   renameInstance(input: {
     instanceId: string;
     displayName: string | null;
@@ -670,8 +644,11 @@ export function createMobileRelayAccountService(deps: {
     }
   }
 
+  const INTERACTIVE_AUTH_ME_TIMEOUT_MS = 5_000;
+
   async function buildStatusFromSession(
     session: StoredAccountSession | null,
+    interactiveAuth = false,
   ): Promise<RelayAccountStatusView> {
     if (!session) {
       return buildCachedRelayAccountStatus({
@@ -685,6 +662,7 @@ export function createMobileRelayAccountService(deps: {
       const me = await accountClient.getMe({
         controlPlaneUrl: session.controlPlaneUrl,
         sessionToken: session.sessionToken,
+        ...(interactiveAuth ? { timeoutMs: INTERACTIVE_AUTH_ME_TIMEOUT_MS, maxRetries: 1 } : {}),
       });
       const identity = await ensureClientIdentityForUser(session.userId, me);
       const view = buildRelayAccountStatusFromOverview({
@@ -707,14 +685,9 @@ export function createMobileRelayAccountService(deps: {
       const msg = formatRelayFetchError(err);
       const [cache, identity] = await Promise.all([
         readStoredAccountCache(),
-        readIdentityIfPresentForUser(session.userId),
+        ensureClientIdentityForUser(session.userId),
       ]);
-      return buildOfflineRelayAccountStatus({
-        session,
-        identity,
-        cache,
-        error: msg,
-      });
+      return buildOfflineRelayAccountStatus({ session, identity, cache, error: msg });
     }
   }
 
@@ -743,7 +716,7 @@ export function createMobileRelayAccountService(deps: {
       const controlPlaneUrl = normalizeControlPlaneUrl(rawControlPlaneUrl);
       const loginRes = await authenticate(controlPlaneUrl);
       const session = await saveAccountSession(controlPlaneUrl, loginRes);
-      const status = await buildStatusFromSession(session);
+      const status = await buildStatusFromSession(session, true);
       return { ok: true, status };
     } catch (err) {
       return {

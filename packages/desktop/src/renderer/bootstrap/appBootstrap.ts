@@ -47,7 +47,7 @@ import {
 
 export const LEFT_RAIL_WIDTH = { min: 264, max: 480, defaultValue: 264 } as const;
 export const RIGHT_RAIL_WIDTH = { min: 380, defaultValue: 640 } as const;
-export const STATUS_RAIL_WIDTH = { min: 264, max: 400, defaultValue: 288 } as const;
+export const STATUS_RAIL_WIDTH = { min: 264, max: 400, defaultValue: 352 } as const;
 export const SUBAGENT_RAIL_WIDTH = { min: 360, max: 560, defaultValue: 420 } as const;
 export const INSPECTOR_TREE_WIDTH = { min: 200, max: 520, defaultValue: 280 } as const;
 export const INSPECTOR_TREE_STORAGE_KEY = 'hermes_flux_inspector_tree_w';
@@ -497,6 +497,15 @@ export function installLayoutShiftDiagnostics(logCallback?: (info: Record<string
   } catch {}
 }
 
+interface NetworkInformationLike {
+  readonly type?: string;
+  readonly effectiveType?: string;
+  readonly rtt?: number;
+  readonly downlink?: number;
+  addEventListener?: (t: string, fn: () => void) => void;
+  removeEventListener?: (t: string, fn: () => void) => void;
+}
+
 export interface AppBootstrapDeps {
   getState: () => AppState;
   render: () => void;
@@ -634,15 +643,50 @@ export function createAppBootstrap(deps: AppBootstrapDeps): AppBootstrap {
       lastMobileResumeWakeAt = -Infinity;
       onAppPause?.();
     };
+    let lastMobileNetConnected: boolean | null = null;
+    let lastMobileNetType: string | null = null;
+
     const onMobileNetworkChange = (event: Event): void => {
-      const detail = (event as CustomEvent<{ connected?: boolean }>).detail;
-      if (detail?.connected) {
-        triggerForegroundCheck('mobile-network-change', { immediate: true });
-      } else {
+      const detail = (
+        event as CustomEvent<{ connected?: boolean; connectionType?: string; previousType?: string }>
+      ).detail;
+      const connected = Boolean(detail?.connected);
+      const nextType = detail?.connectionType || null;
+      const prevType = detail?.previousType || null;
+      if (!connected) {
+        if (lastMobileNetConnected === false) return;
+        lastMobileNetConnected = false;
+        lastMobileNetType = nextType;
         onNetworkOffline?.();
+        return;
       }
+      const unchangedOnlineInterface =
+        lastMobileNetConnected !== false &&
+        nextType !== null &&
+        (nextType === lastMobileNetType || nextType === prevType);
+      lastMobileNetConnected = true;
+      if (nextType !== null) lastMobileNetType = nextType;
+      if (unchangedOnlineInterface) return;
+      triggerForegroundCheck('mobile-network-change', { immediate: true });
     };
+
+    const netConn =
+      typeof navigator !== 'undefined'
+        ? (navigator as { connection?: NetworkInformationLike }).connection
+        : undefined;
+    const hasNetInfoTelemetry = Boolean(
+      netConn && ('type' in netConn || 'effectiveType' in netConn || 'rtt' in netConn || 'downlink' in netConn),
+    );
+    let lastNetConnType = netConn?.type;
+
     const onNetInfoChange = (): void => {
+      if ((window as { hermesMobile?: unknown }).hermesMobile) return;
+      if (hasNetInfoTelemetry) {
+        const currentType = netConn?.type;
+        if (currentType === lastNetConnType) return;
+        lastNetConnType = currentType;
+        if (currentType === 'none') return;
+      }
       triggerForegroundCheck('netinfo-change', { immediate: true });
     };
 
@@ -655,9 +699,6 @@ export function createAppBootstrap(deps: AppBootstrapDeps): AppBootstrap {
     window.addEventListener('hermes-mobile-pause', onMobilePause);
     window.addEventListener('hermes-mobile-network-change', onMobileNetworkChange);
 
-    const netConn = (typeof navigator !== 'undefined'
-      ? (navigator as { connection?: { addEventListener?: (t: string, fn: () => void) => void; removeEventListener?: (t: string, fn: () => void) => void } }).connection
-      : undefined);
     netConn?.addEventListener?.('change', onNetInfoChange);
 
     const offPower = getDesktopApi()?.onPowerEvent?.((kind) => {

@@ -94,6 +94,11 @@ export interface PingPongWire {
   timestampMs: number;
 }
 
+export interface ClientDisconnectWire {
+  closeCode: number;
+  reason: string;
+}
+
 export type TunnelFrameBody =
   | { kind: 'authHello'; value: AuthHelloWire }
   | { kind: 'authAck'; value: AuthAckWire }
@@ -103,7 +108,8 @@ export type TunnelFrameBody =
   | { kind: 'sessionCredit'; value: SessionCreditWire }
   | { kind: 'quotaState'; value: QuotaStateWire }
   | { kind: 'cmdEnvelope'; value: SignedEnvelopeWire }
-  | { kind: 'pingPong'; value: PingPongWire };
+  | { kind: 'pingPong'; value: PingPongWire }
+  | { kind: 'clientDisconnect'; value: ClientDisconnectWire };
 
 export interface TunnelFrameWire {
   version: number;
@@ -428,6 +434,14 @@ export function encodeTunnelFrame(frame: TunnelFrameWire): Uint8Array {
         });
         break;
       }
+      case 'clientDisconnect': {
+        const v = frame.body.value;
+        w.writeSubmessage(19, (s) => {
+          s.writeUint(1, v.closeCode);
+          s.writeString(2, v.reason);
+        });
+        break;
+      }
     }
   }
   return w.finish();
@@ -587,6 +601,19 @@ export function decodeTunnelFrame(bytes: Uint8Array): TunnelFrameWire {
         else sr.skipField(swt);
       }
       body = { kind: 'pingPong', value: { isPong, nonce, timestampMs } };
+    } else if (fn === 19 && wt === 2) {
+      const sr = new ProtoReader(r.readBytes());
+      let closeCode = 0;
+      let reason = '';
+      while (!sr.eof()) {
+        const st = sr.readVarintNum();
+        const sfn = st >>> 3;
+        const swt = st & 7;
+        if (sfn === 1 && swt === 0) closeCode = sr.readVarintNum();
+        else if (sfn === 2 && swt === 2) reason = sr.readString();
+        else sr.skipField(swt);
+      }
+      body = { kind: 'clientDisconnect', value: { closeCode, reason } };
     } else {
       r.skipField(wt);
     }

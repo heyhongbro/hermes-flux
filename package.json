@@ -36,6 +36,7 @@
     "test:mac:remote": "node scripts/remote/run-mac-test.mjs",
     "test:mobile:emulator": "node packages/mobile/__tests__/adb-mobile-runner.mjs",
     "test:isolated": "node scripts/gates/run-isolated-tests.mjs",
+    "verify:flux-gallery": "node scripts/verify/flux-gallery.mjs",
     "verify:gallery": "node scripts/verify/gallery.mjs",
     "verify:bot-panel": "node scripts/verify/bot-panel-visual.mjs",
     "verify:bot-panel:live": "node scripts/verify/bot-panel-live.mjs",

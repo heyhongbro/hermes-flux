@@ -258,6 +258,7 @@ export async function assertLayoutIntegrity(page, rootSelector, options = {}) {
 export async function connectFirstDirectGateway(page, baseUrl, gw) {
   await page.goto(`${baseUrl}/?reset=1`);
   await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible();
+  await page.getByTestId('onboard-direct').click();
   const hostInput = page.getByTestId('onboard-direct-host');
   await hostInput.fill(gw.baseUrl);
   await page.getByTestId('onboard-direct-user').fill(gw.username);
@@ -282,7 +283,7 @@ export async function closeSettingsDialog(page) {
 
 export async function addLocalGatewayInSettings(page, gw, displayName) {
   await page.getByTestId('gateway-add-btn').click();
-  const choice = page.getByTestId('gateway-add-choice-dialog');
+  const choice = page.getByTestId('gateway-add-choice-dialog').or(page.getByTestId('gateway-add-choice-page'));
   const direct = page.getByTestId('gateway-direct-subpage');
   await expect(choice.or(direct)).toBeVisible();
   if (await choice.isVisible()) {

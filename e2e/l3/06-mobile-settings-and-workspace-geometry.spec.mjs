@@ -116,23 +116,36 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
         noOverlapGroupSelectors: ['[data-testid="gateway-list"]'],
       });
 
-      // 3. Open Add Gateway choice modal -> both multi-line card buttons must expand cleanly (>= 60px tall, zero overlap, inside dialog)
+      // 3. Open Add Gateway choice page -> both multi-line card buttons must expand cleanly (>= 60px tall, zero overlap, inside page)
       await page.getByTestId('gateway-add-btn').click();
-      const choiceDlg = page.getByTestId('gateway-add-choice-dialog');
+      const choiceDlg = page.getByTestId('gateway-add-choice-page');
       await expect(choiceDlg).toBeVisible();
-      await assertLayoutIntegrity(page, '[data-testid="gateway-add-choice-dialog"]', {
-        noOverlapGroupSelectors: ['[data-testid="gateway-add-choice-dialog"] .grid'],
+      await assertLayoutIntegrity(page, '[data-testid="gateway-add-choice-page"]', {
+        noOverlapGroupSelectors: ['[data-testid="gateway-add-choice-page"] .grid'],
       });
       const choiceBoxes = await page.evaluate(() => {
         const relay = document.querySelector('[data-testid="gateway-choice-relay-btn"]')?.getBoundingClientRect();
         const local = document.querySelector('[data-testid="gateway-choice-local-btn"]')?.getBoundingClientRect();
-        const dlg = document.querySelector('[data-testid="gateway-add-choice-dialog"]')?.getBoundingClientRect();
+        const dlg = document.querySelector('[data-testid="gateway-add-choice-page"]')?.getBoundingClientRect();
         return { relay, local, dlg };
       });
       expect(choiceBoxes.relay.height).toBeGreaterThanOrEqual(60);
       expect(choiceBoxes.local.height).toBeGreaterThanOrEqual(60);
       expect(choiceBoxes.relay.bottom).toBeLessThanOrEqual(choiceBoxes.local.top + 1);
       expect(choiceBoxes.local.bottom).toBeLessThanOrEqual(choiceBoxes.dlg.bottom + 1);
+
+      await page.getByTestId('gateway-choice-relay-btn').click();
+      const relayPage = page.getByTestId('gateway-relay-subpage');
+      await expect(relayPage).toBeVisible();
+      await expect(page.getByTestId('gateway-binding-guide')).toHaveCount(0);
+      await expect(relayPage.getByTestId('cloud-copy-agent-prompt-btn')).toBeVisible();
+      await expect(relayPage.getByTestId('cloud-bind-tab-manual')).toHaveCount(0);
+      await relayPage.locator('[data-segmented-value="manual"]').click();
+      await expect(relayPage.getByTestId('cloud-copy-unix-btn').or(relayPage.getByTestId('cloud-copy-win-btn'))).toBeVisible();
+      await assertNoHorizontalOverflow(page);
+      await page.getByTestId('mobile-settings-back').click();
+      await expect(relayPage).toHaveCount(0);
+      await expect(choiceDlg).toBeVisible();
 
       // 4. Enter Direct Gateway Add subpage -> single top-left back bar (no duplicate subpage back btn) + full-width submit + 2nd endpoint row
       await page.getByTestId('gateway-choice-local-btn').click();
@@ -158,10 +171,22 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await mobBRow.locator('[data-testid^="gateway-manage-btn-"]').click();
       await expect(page.locator('[data-testid^="gateway-manage-subpage-"]')).toBeVisible();
       await expect(page.getByTestId('gateway-subpage-back-btn')).toHaveCount(0);
-      await expect(page.locator('.m-float-back-bar__title')).toHaveText('MobB');
+      await expect(page.locator('.m-float-back-bar__title')).toHaveText(/网关详情|Gateway details/i);
       await expect(page.getByTestId('gateway-manage-enable-row')).toBeVisible();
       await expect(page.getByTestId('gateway-manage-enable-switch')).toBeVisible();
       await assertLayoutIntegrity(page, '.m-settings-page__scroll');
+
+      await page.getByTestId('gateway-open-addresses').click();
+      await expect(page.getByTestId('gateway-manage-add-address-btn')).toBeVisible();
+      await expect(page.getByTestId('gateway-manage-enable-switch')).toHaveCount(0);
+      await page.getByTestId('gateway-manage-add-address-btn').click();
+      await expect(page.getByTestId('gateway-address-subpage')).toBeVisible();
+      await expect(page.getByTestId('gateway-add-address-dialog')).toHaveCount(0);
+      await page.getByTestId('mobile-settings-back').click();
+      await expect(page.getByTestId('gateway-address-subpage')).toHaveCount(0);
+      await page.getByTestId('mobile-settings-back').click();
+      await expect(page.getByTestId('gateway-manage-enable-switch')).toBeVisible();
+      await expect(page.locator('.m-float-back-bar__title')).toHaveText(/网关详情|Gateway details/i);
 
       // Tapping unified top-left back button pops subpage back to Gateway list (not Settings root!)
       await page.getByTestId('mobile-settings-back').click();
@@ -195,6 +220,7 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
         noOverlapGroupSelectors: ['[data-testid="mobile-settings-providers"] .flex.flex-col.gap-2'],
       });
 
+      await page.getByTestId('provider-manage-fn').click();
       // Verify provider card edges align symmetrically inside panel (fixing `-mx-3` 24px right-edge shift)
       const alignment = await page.evaluate(() => {
         const panel = document.querySelector('[data-testid="mobile-settings-providers"]')?.getBoundingClientRect();
@@ -209,57 +235,35 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       expect(Math.abs(alignment.cardLeft - alignment.panelLeft)).toBeLessThanOrEqual(2);
       expect(Math.abs(alignment.cardRight - alignment.panelRight)).toBeLessThanOrEqual(2);
 
-      // Verify adaptive agent-grid (7 bots) fills full width without right-side empty strip across mobile viewports
-      const measureGrid = () =>
-        page.evaluate(() => {
-          const grid = document.querySelector('[data-provider-key="custom:fn"] .agent-grid');
-          if (!grid) return null;
-          const gr = grid.getBoundingClientRect();
-          const cells = Array.from(grid.children).map((el) => el.getBoundingClientRect());
-          const firstRowY = cells[0]?.top ?? 0;
-          const firstRowCols = cells.filter((r) => Math.abs(r.top - firstRowY) < 4);
-          const rightmostEdge = Math.max(...firstRowCols.map((r) => r.right));
-          const face = grid.querySelector('[data-avatar-face="true"]')?.getBoundingClientRect();
-          return {
-            totalCells: cells.length,
-            cols: firstRowCols.length,
-            gridRight: gr.right,
-            rightGap: Math.round((gr.right - rightmostEdge) * 10) / 10,
-            avatarWidth: face ? Math.round(face.width * 10) / 10 : 0,
-            avatarHeight: face ? Math.round(face.height * 10) / 10 : 0,
-          };
-        });
-
-      const grid390 = await measureGrid();
-      expect(grid390.totalCells).toBe(7);
-      expect(grid390.cols).toBe(4);
-      expect(grid390.rightGap).toBeLessThanOrEqual(4);
-      expect(grid390.avatarWidth).toBeGreaterThanOrEqual(40);
-
-      // Wider mobile viewport (430px): full-width fill + strictly larger adaptive avatar diameter
-      await page.setViewportSize({ width: 430, height: 932 });
-      const grid430 = await measureGrid();
-      expect(grid430.cols).toBe(4);
-      expect(grid430.rightGap).toBeLessThanOrEqual(4);
-      expect(grid430.avatarWidth).toBeGreaterThan(grid390.avatarWidth);
-      await assertLayoutIntegrity(page, '.m-settings-page__scroll');
-
-      // Compact mobile viewport (320px): drops gracefully to 3 equal full-width columns without overflow
-      await page.setViewportSize({ width: 320, height: 740 });
-      const grid320 = await measureGrid();
-      expect(grid320.cols).toBe(3);
-      expect(grid320.rightGap).toBeLessThanOrEqual(4);
-      await assertLayoutIntegrity(page, '.m-settings-page__scroll');
-
+      // Every binding is a separate full-width hit target, including narrow phones.
+      for (const width of [390,430,320]) {
+        await page.setViewportSize({ width, height: 844 });
+        const rows = page.getByTestId('provider-access').locator('[data-agent-profile]');
+        await expect(rows).toHaveCount(7);
+        const bounds = await rows.evaluateAll(elements => elements.map(el => {
+          const box=el.getBoundingClientRect();
+          return { top:box.top, bottom:box.bottom, height:box.height, width:box.width,
+            parent:el.parentElement.clientWidth, avatar:el.querySelector('[data-avatar-face]').getBoundingClientRect().width };
+        }));
+        for (const [i,row] of bounds.entries()) {
+          expect(row.height).toBeGreaterThanOrEqual(44);
+          expect(Math.abs(row.width-row.parent)).toBeLessThanOrEqual(2);
+          expect(row.avatar).toBeGreaterThanOrEqual(35);
+          if(i) expect(row.top).toBeGreaterThanOrEqual(bounds[i-1].bottom);
+        }
+        await assertLayoutIntegrity(page,'.m-settings-page__scroll');
+      }
       await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByTestId('mobile-settings-back').click();
 
       // Verify Add Provider Subscription/Custom, Edit Provider, View Models, and Create Project render as full-screen subpages
       await page
         .getByTestId('mobile-settings-providers')
-        .getByRole('button', { name: /添加提供商|Add provider/i })
+        .getByTestId('provider-add-btn')
         .click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveAttribute('data-presentation', 'page', { timeout: 10_000 });
       await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);
+      await page.getByTestId('provider-tab-subscription').click();
       await expect(page.locator('[data-subscription-id="qwen-cli"]')).toBeVisible({ timeout: 10_000 });
       await assertLayoutIntegrity(page, '[data-testid="provider-add-dialog"]', {
         minTextWidthSelectors: [
@@ -269,11 +273,14 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
         ],
       });
 
+      await page.getByTestId('mobile-settings-back').click();
       await page.getByTestId('provider-tab-custom').click();
       await expect(page.locator('#provider-endpoint-name')).toBeVisible({ timeout: 10_000 });
       await assertLayoutIntegrity(page, '[data-testid="provider-add-dialog"]');
       await page.getByTestId('mobile-settings-back').click();
 
+      await page.getByTestId('mobile-settings-back').click();
+      await page.getByTestId('provider-manage-fn').click();
       await page.getByTestId('provider-row-edit-fn').click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveAttribute('data-presentation', 'page', { timeout: 10_000 });
       await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);
@@ -299,10 +306,15 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await page.getByTestId('mobile-settings-back').click();
 
       await page.getByTestId('mobile-settings-back').click();
+      await page.getByTestId('mobile-settings-back').click();
       await page.getByTestId('mobile-settings-row-projects').click();
       await page.getByTestId('mobile-projects-open-create-btn').click();
       await expect(page.getByTestId('create-project-dialog')).toHaveAttribute('data-presentation', 'page', { timeout: 10_000 });
       await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);
+      // hfNavPush starts 18px to the right. Measure the page after it reaches its final position.
+      await page.getByTestId('create-project-dialog').evaluate(async el => {
+        await Promise.all(el.getAnimations().map(animation => animation.finished));
+      });
       await expect
         .poll(async () => {
           const box = await page.getByTestId('create-project-dialog').boundingBox();

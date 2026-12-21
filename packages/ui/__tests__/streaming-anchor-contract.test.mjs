@@ -137,3 +137,33 @@ test('ToolSection 流式→收口原子 key 交接：流式态空壳让权给 to
   //   真实 DOM 级唯一性（旧实现实测 2 个子节点）由
   //   packages/desktop/__tests__/cdp/stream-settle-cdp.test.mjs 在真实 Blink 中守护。
 });
+
+test('tool detail disclosure is keyed by call across live patches, regrouping and settlement', async () => {
+  const tools = ['A','B'].map(id => ({ id, name: 'read_file', status: 'completed', args: '{}', output: 'ok' }));
+  const html = renderToStaticMarkup(React.createElement(ToolSection, {messageId: 'turn', tools}));
+  assert.match(html, /data-tool-id="call:A"/);
+  assert.match(html, /data-tool-id="call:B"/);
+  const { snapshot, replaceToolMarkup } = await import('../dist/components-react/conversation/toolDisclosure.js');
+  const detail = (toolId, open = false, status) => ({dataset: {toolId, status}, open, querySelector: () => next.find(d => d.open && d.dataset.toolId === 'call:B')});
+  const slot = items => ({
+    querySelectorAll: () => items,
+    set innerHTML(value) { assert.equal(value, 'patch'); items = next; },
+  });
+  const live = slot([detail('call:B', true), detail('call:A')]);
+  const next = [detail('package'), detail('group:A'), detail('call:A'), detail('call:B'), detail('call:C')];
+  replaceToolMarkup(live, 'patch');
+  assert.deepEqual(next.map(d => d.open), [true,true,false,true,false]);
+  next[0].dataset.status = 'running';
+  next[0].open = false;
+  const restore = snapshot(live);
+  const settled = [detail('package', true), detail('call:B'), detail('call:A')];
+  restore(slot(settled));
+  assert.deepEqual(settled.map(d => d.open), [false,true,false]);
+  const pending = snapshot(slot([detail('package', true, 'running'), detail('call:A')]));
+  const done = {...detail('package'), querySelector: () => null};
+  pending(slot([done]));
+  assert.equal(done.open, false);
+  const running = detail('package', true, 'running');
+  snapshot(slot([done]))(slot([running]));
+  assert.equal(running.open, true);
+});

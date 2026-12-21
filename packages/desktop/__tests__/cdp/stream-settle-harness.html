@@ -68,13 +68,14 @@
     const messages = buildMessages(TURN_COUNT);
     const root = createRoot(document.getElementById('host'));
 
-    function renderAll(msgs, isStreaming) {
+    function renderAll(msgs, isStreaming, compactTrace = false) {
       root.render(
         React.createElement(ConversationMessageList, {
           snapshot: {
             mode: 'scratchpad',
             connection: 'connected',
             messages: msgs,
+            compactTrace,
             isStreaming,
           },
         })
@@ -110,6 +111,28 @@
      * 场景 A：流式态直写工具补丁 → 收口提交。
      * 返回收口后 #msg-tools-* 的直接子元素数（旧实现为 2，修复后必须为 1）。
      */
+    window.__runDisclosure = async (compact) => {
+      const first = { id: 'previous', name: 'read_file', status: 'completed', args: '{}', output: 'first result' };
+      const last = { ...first, id: 'latest', name: 'terminal', output: 'second result' };
+      const rows = [
+        { id: 'prompt', role: 'user', content: 'inspect' },
+        { id: 'first', role: 'assistant', content: '', toolCalls: [first] },
+        { id: 'last', role: 'assistant', content: 'answer', toolCalls: [last] },
+      ];
+      renderAll(rows, true, compact);
+      await nextFrame();
+      const tool = document.createElement('details');
+      tool.dataset.toolId = 'call:latest';
+      tool.open = true;
+      document.getElementById('msg-tools-last').appendChild(tool);
+      renderAll(rows, false, compact);
+      await nextFrame();
+      const match = document.querySelectorAll('[data-tool-id="call:latest"]');
+      return { count: match.length, open: match[0]?.open, first: document.querySelector('[data-tool-id="call:previous"]')?.open };
+    };
+    window.__desktopDetails = () => window.__runDisclosure(false);
+    window.__mobileDetails = () => window.__runDisclosure(true);
+
     window.__runToolSwap = async () => {
       renderAll(messages, true);
       await nextFrame();

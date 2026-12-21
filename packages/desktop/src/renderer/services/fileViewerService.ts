@@ -1144,7 +1144,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
         if (typeof document !== 'undefined') {
           const btnOpenExternal = document.getElementById('btn-file-open-external');
           if (btnOpenExternal) {
-            btnOpenExternal.style.color = 'var(--accent)';
+            btnOpenExternal.style.color = 'var(--primary)';
             setTimeout(() => {
               btnOpenExternal.style.color = '';
             }, 1000);
@@ -1164,7 +1164,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
       if (typeof document !== 'undefined') {
         const btnCopyContent = document.getElementById('btn-file-copy-content');
         if (btnCopyContent) {
-          btnCopyContent.style.color = 'var(--accent)';
+          btnCopyContent.style.color = 'var(--primary)';
           setTimeout(() => {
             btnCopyContent.style.color = '';
           }, 1200);
@@ -1181,7 +1181,7 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
       if (typeof document !== 'undefined') {
         const btnCopyPath = document.getElementById('btn-file-copy-path');
         if (btnCopyPath) {
-          btnCopyPath.style.color = 'var(--accent)';
+          btnCopyPath.style.color = 'var(--primary)';
           setTimeout(() => {
             btnCopyPath.style.color = '';
           }, 1200);

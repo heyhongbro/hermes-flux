@@ -362,6 +362,14 @@ test('Desktop & Mobile About pages render clickable Official Website and GitHub 
     (n) => n?.props?.['data-testid'] === 'settings-about-website' || n?.props?.['data-testid'] === 'settings-about-github',
   );
   assert.equal(aboutLinks.length, 2);
+  const [details] = findElements(modalTree, n =>
+    Array.isArray(n.props?.children) && n.props.children[0]?.props?.['data-settings-anchor'] === 'about-platform',
+  );
+  assert.ok(details);
+  assert.match(details.props.className, /\bflex-col\b/);
+  assert.deepEqual(details.props.children.map(({ props }) => props['data-settings-anchor'] ?? props['data-testid']),
+    ['about-platform', 'about-protocol', 'settings-about-website', 'settings-about-github']);
+
   let prevented = 0;
   for (const link of aboutLinks) {
     link.props.onClick({ preventDefault: () => { prevented += 1; } });
@@ -383,8 +391,11 @@ test('Desktop & Mobile About pages render clickable Official Website and GitHub 
     fallbackTree,
     (n) => n?.props?.['data-testid'] === 'settings-about-website' || n?.props?.['data-testid'] === 'settings-about-github',
   );
+  assert.deepEqual(fallbackLinks.map(link => link.props.href), opened);
   let fallbackPrevented = 0;
   for (const link of fallbackLinks) {
+    assert.equal(link.props.target, '_blank');
+    assert.equal(link.props.rel, 'noopener noreferrer');
     link.props.onClick({ preventDefault: () => { fallbackPrevented += 1; } });
   }
   assert.equal(fallbackPrevented, 0);

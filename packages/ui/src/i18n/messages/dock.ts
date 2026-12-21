@@ -8,6 +8,10 @@
  *   2. 一行一词条，禁止同行压缩：同行压缩会污染 diff 并掩盖漏译。
  */
 export const zhDock = {
+  'dock.imageSizeError': '图片文件超出 10MB 限制（当前大小：{size}MB）',
+  'dock.imageReadError': '读取图片文件失败',
+  'dock.imageDecodeError': '解码图片数据失败',
+  'dock.canvasError': '获取 Canvas 渲染上下文失败',
   // Input Dock
   'dock.placeholder': '规划、构建或提问。 @ 提及，/ 命令',
   'dock.placeholderDisabled': '正在连接网关...',
@@ -16,7 +20,10 @@ export const zhDock = {
   'dock.selectModel': '选择模型',
   'dock.modelLockedBadge': '不可用',
   'dock.modelUnavailable': '当前订阅档位不可用此模型',
-  'dock.searchModel': '搜索模型',
+  'dock.searchModel': '搜索模型或提供方',
+  'dock.allProviders': '全部提供方',
+  'dock.matchCount': '{count} 项',
+  'dock.skillLabel': '技能',
   'dock.addProvider': '添加新提供商',
   'dock.refresh': '刷新 ↻',
   'dock.favorites': '收藏',
@@ -26,7 +33,10 @@ export const zhDock = {
   'dock.reasoningDepth': '思考深度',
   'dock.reasoningDefault': '默认',
   'dock.reasoningNone': '关闭',
+  'dock.reasoningMinimal': '极低',
   'dock.reasoningLow': '低',
+  'dock.reasoningMedium': '中',
+  'dock.reasoningXHigh': '极高',
   'dock.reasoningHigh': '高',
   'dock.reasoningMax': '最高',
   'dock.reasoningUnsupported': '该模型不支持调节思考深度',
@@ -41,8 +51,8 @@ export const zhDock = {
   'dock.send': '发送 (Enter)',
   'dock.stop': '中断本轮生成',
   'dock.stopTurn': '停止当前回合',
-  'dock.popperNavigate': '导航',
-  'dock.popperSelect': '选择',
+  'dock.popperNavigate': '选择',
+  'dock.popperSelect': '确认',
   'dock.popperInsert': '插入',
   'dock.popperClose': '关闭',
   'dock.removeToken': '移除',
@@ -63,10 +73,10 @@ export const zhDock = {
   'dock.noticeClose': '关闭提示',
 
   // Tool Packages
-  'tool.executingSummary': 'Running ({running}/{total}) · {completed} completed',
-  'tool.completedWithFailed': '{completed} executed · {failed} failed',
-  'tool.completedAll': '{completed} executed',
-  'tool.packageTitle': 'Tool Executions ({count})',
+  'tool.executingSummary': '执行中 {running}/{total} · 已完成 {completed}',
+  'tool.completedWithFailed': '已完成 {completed} · 失败 {failed}',
+  'tool.completedAll': '已完成 {completed}',
+  'tool.packageTitle': '工具调用 · {count}',
   'tool.collapse': '收起 ▴',
   'tool.expand': '展开 ▾',
   // 工具名保持英文技术术语：它们是命令标识而不是自然语言，翻译后反而丢失可检索性
@@ -103,6 +113,10 @@ export const zhDock = {
 };
 
 export const enDock = {
+  'dock.imageSizeError': 'Image exceeds the 10 MB limit ({size} MB)',
+  'dock.imageReadError': 'Could not read the image file',
+  'dock.imageDecodeError': 'Could not decode the image',
+  'dock.canvasError': 'Could not initialize the canvas',
   'dock.placeholder': 'Plan, build, or ask. @ to mention, / for commands',
   'dock.placeholderDisabled': 'Connecting to gateway...',
   'dock.enterBotChatFailed': 'Failed to enter Bot [{name}] workspace: {error}',
@@ -110,7 +124,10 @@ export const enDock = {
   'dock.selectModel': 'Select Model',
   'dock.modelLockedBadge': 'Locked',
   'dock.modelUnavailable': 'This model is not available on your current plan',
-  'dock.searchModel': 'Search models...',
+  'dock.searchModel': 'Search models or providers',
+  'dock.allProviders': 'All providers',
+  'dock.matchCount': '{count} results',
+  'dock.skillLabel': 'Skill',
   'dock.addProvider': 'Add New Provider',
   'dock.refresh': 'Refresh ↻',
   'dock.favorites': 'Favorites',
@@ -120,7 +137,10 @@ export const enDock = {
   'dock.reasoningDepth': 'Thinking depth',
   'dock.reasoningDefault': 'Default',
   'dock.reasoningNone': 'Off',
+  'dock.reasoningMinimal': 'Minimal',
   'dock.reasoningLow': 'Low',
+  'dock.reasoningMedium': 'Medium',
+  'dock.reasoningXHigh': 'XHigh',
   'dock.reasoningHigh': 'High',
   'dock.reasoningMax': 'Max',
   'dock.reasoningUnsupported': 'Thinking depth unavailable for this model',

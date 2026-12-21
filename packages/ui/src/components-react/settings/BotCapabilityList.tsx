@@ -92,7 +92,7 @@ function CapabilityRow({
   return (
     <div
       data-bot-capability-row={id}
-      className="group flex items-center justify-between gap-2 rounded-card px-3 py-2 transition-colors hover:bg-card-hover"
+      className="group flex items-center justify-between gap-4 rounded-card px-3 py-4 transition-colors hover:bg-card-hover"
     >
       {onInspect ? (
         <button
@@ -190,7 +190,7 @@ export function CapabilitySection({
       {rowsToRender.length === 0 ? (
         <p className="py-8 text-center text-caption text-muted-foreground">{t('bot.capEmptyFiltered')}</p>
       ) : (
-        <div className="grid grid-cols-1 gap-x-4 gap-y-1 lg:grid-cols-2">
+        <div className="flex flex-col divide-y divide-border-subtle">
           {rowsToRender.map((row) => (
             <CapabilityRow
               key={row.id}

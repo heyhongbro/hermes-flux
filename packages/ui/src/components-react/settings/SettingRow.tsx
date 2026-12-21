@@ -1,4 +1,6 @@
+import type { FluxDensity } from '../../tokens/flux.js';
 import * as React from 'react';
+import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import { cn } from '../../lib/utils.js';
 
 /**
@@ -21,8 +23,8 @@ import { cn } from '../../lib/utils.js';
  *      纵向字段靠 `text-muted-foreground` 与控件值保持主次，避免标签与按钮同档导致信息阶梯塌平；
  *   3. 控件区永远 `shrink-0`（横向）或 `w-full`（纵向），不参与文字换行竞争；
  *   4. 扁平排版（用户裁决 2026-12-01）：分区与行都不画底色/边框/分隔线，
- *      层次只由 `SettingsSectionHeading` 的字阶与 24px 分区留白承担；
- *      行与行之间靠 `py-3` 的上下留白分开，禁止再加底部切割线。
+ *      层次由 `SettingsSectionHeading` 的字阶与分区留白承担；
+ *      默认行使用 `py-3`，2.0 桌面行由 SettingGroup 统一分配间距，避免首尾重复留白。
  */
 
 /** 横向行：左标签右控件。用于开关、选择器、行内动作。 */
@@ -32,11 +34,12 @@ export function SettingRow({
   htmlFor,
   onLabelActivate,
   disabled = false,
+  density,
   anchorId,
   children,
 }: {
   label: string;
-  hint?: string;
+  hint?: React.ReactNode;
   htmlFor?: string;
   /**
    * 控件不是原生表单元素（如 Radix Switch 渲染为 button）时的整行激活回调。
@@ -46,22 +49,24 @@ export function SettingRow({
   onLabelActivate?: () => void;
   /** 禁用状态：同步禁用可点击标签按钮，避免锁定态下仍可聚焦/误触发。 */
   disabled?: boolean;
+  density?: FluxDensity;
   /** 检索跳转锚点；设置中心按此定位并做一次性高亮。 */
   anchorId?: string;
   children: React.ReactNode;
 }): React.ReactElement {
-  return (
-    <div
-      data-settings-anchor={anchorId}
-      className="flex items-start justify-between gap-6 py-3"
-    >
+  const mobile = density === 'mobile';
+  const body = (
+    <>
       <div className="min-w-0">
         {onLabelActivate ? (
           <button
             type="button"
             disabled={disabled}
             onClick={onLabelActivate}
-            className="inline-flex min-h-7 items-center text-left text-body text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+            className={cn(
+              'inline-flex items-center text-left text-body text-foreground disabled:cursor-not-allowed disabled:opacity-60',
+              mobile ? 'min-h-11 w-full' : 'min-h-7',
+            )}
           >
             {label}
           </button>
@@ -70,10 +75,20 @@ export function SettingRow({
             {label}
           </label>
         )}
-        {hint ? <p className="mt-1 text-caption text-muted-foreground">{hint}</p> : null}
+        {hint ? <p className={cn('mt-1 text-muted-foreground', density ? 'text-aux' : 'text-caption')}>{hint}</p> : null}
       </div>
-      <div className="flex shrink-0 items-center gap-2">{children}</div>
-    </div>
+      <div className={cn('flex shrink-0 items-center gap-2', mobile && hint && 'pt-3')}>{children}</div>
+    </>
+  );
+  if (!density) {
+    return <div data-settings-anchor={anchorId} className="flex items-start justify-between gap-6 py-3">{body}</div>;
+  }
+  return (
+    <div data-settings-anchor={anchorId} className={cn(
+      'flex justify-between gap-6',
+      mobile && 'min-h-14 py-1 pr-4',
+      mobile && hint ? 'items-start' : 'items-center',
+    )}>{body}</div>
   );
 }
 
@@ -138,7 +153,7 @@ export function SettingSection({
  *
  * 【设计意图】分组语义仍然存在（一组相关设置项），但不再用托盘/卡片表达：
  *   零底色、零边框、零内距，行与分区标题左缘严格对齐；
- *   分区层次由 `SettingsSectionHeading` 的 16px 标题与 24px 分区留白承担。
+ *   标题层级由 `SettingsSectionHeading` 控制，分区间距由外层布局统一分配。
  * 【防范的历史坑】历史实现给托盘加 `px-4`，行文字比分区标题内缩 16px，
  *   扁平化后这种缩进会被读成"没对齐"，所以内距一并收掉。
  */
@@ -153,6 +168,34 @@ export function SettingInset({
     <div className={cn('flex flex-col', className)}>
       {children}
     </div>
+  );
+}
+
+export function settingsStack(density: FluxDensity): string {
+  return density === 'mobile' ? 'flex flex-col gap-6 px-2 pt-2' : 'flex flex-col gap-6 tall:gap-8 taller:gap-10';
+}
+
+export function settingSectionGap(density: FluxDensity): string {
+  return density === 'desktop' ? 'gap-3 tall:gap-4' : 'gap-2';
+}
+
+export function settingRowsGap(density: FluxDensity): string | undefined {
+  return density === 'desktop' ? 'gap-4 tall:gap-5 taller:gap-6' : undefined;
+}
+
+/** 2.0 偏好分组。桌面让行与行之间产生留白，移动端沿用行内触控高度。 */
+export function SettingGroup({ title, density, children }: {
+  title: string;
+  density: FluxDensity;
+  children: React.ReactNode;
+}): React.ReactElement {
+  return (
+    <SettingSection className={settingSectionGap(density)}>
+      <SettingsSectionHeading density={density} title={title} />
+      <SettingInset className={settingRowsGap(density)}>
+        {children}
+      </SettingInset>
+    </SettingSection>
   );
 }
 

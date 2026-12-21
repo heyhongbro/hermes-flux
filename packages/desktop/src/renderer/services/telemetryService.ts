@@ -235,6 +235,7 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
   let unbindMobileLifecycle: (() => void) | null = null;
   let disposed = false;
   let bootElapsedMs = 0;
+  let optimisticEnabled: boolean | null = null;
 
   const syncPromptVisibility = (): void => {
     if (!initialized || !client || disposed) return;
@@ -419,15 +420,21 @@ export function createTelemetryService(deps: TelemetryServiceDeps): TelemetrySer
     getSnapshot: (): TelemetrySettingsSnapshot => {
       const st = client?.getState();
       return {
-        enabled: Boolean(client?.isConsented()),
+        enabled: optimisticEnabled ?? Boolean(client?.isConsented()),
         anonIdShort: st?.anonInstallId ? st.anonInstallId.slice(0, 8) : '',
         recentSummaries: client ? [...client.getRecentSentSummaries()] : [],
       };
     },
     setEnabled: async (enabled: boolean) => {
       if (!client) return;
-      await client.setConsent(enabled ? 'accepted' : 'declined');
+      optimisticEnabled = enabled;
       deps.render();
+      try {
+        await client.setConsent(enabled ? 'accepted' : 'declined');
+      } finally {
+        optimisticEnabled = null;
+        deps.render();
+      }
     },
     resetAnonId: async () => {
       if (!client) return;

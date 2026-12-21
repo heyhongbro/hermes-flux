@@ -50,7 +50,7 @@ test('双栏同底色：左栏去掉 border-r 与 bg-sidebar，导航只保留 h
 });
 
 test('主题卡 / 活动卡 / 静态列表：零边框零阴影零底色，仅 hover 与选中出高亮', () => {
-  const src = readSettings('SettingsModal.tsx');
+  const src = readSettings('SettingsModal.tsx') + readSettings('AppearanceSettingsPanel.tsx');
   assert.equal(src.includes('specular-top'), false, '主题卡不得再带受光线');
   assert.equal(src.includes('shadow-card'), false, '主题卡不得再带投影');
   assert.equal(src.includes('border-border-subtle surface-raised'), false, '主题卡不得再是「边框 + 派生底色」的卡片');

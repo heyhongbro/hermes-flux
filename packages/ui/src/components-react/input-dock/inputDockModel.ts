@@ -8,6 +8,8 @@ import { t } from '../../i18n/index.js';
 import type { FollowUpMode } from '../../tokens/followUpMode.js';
 import {
   resolveModelReasoningCapability,
+  normalizeReasoningScrubLevel,
+  reasoningScrubLabel,
   type ModelReasoningCapability,
   type ReasoningScrubLevel,
 } from '../../lib/reasoningDepthScrubber.js';
@@ -87,8 +89,9 @@ export interface InputDockProps {
   modelSearchQuery?: string;
   modelFilterTab?: 'all' | 'fav' | 'recent';
   modelProviderFilter?: string | null;
+  onProviderFilterChange?: (provider: string | null) => void;
   collapsedProviders?: string[];
-  reasoningLevel: 'default' | 'none' | 'low' | 'high' | 'max' | 'off' | 'medium';
+  reasoningLevel: ReasoningScrubLevel | 'off';
   reasoningSupported?: boolean;
   reasoningCanDisable?: boolean;
   approvalMode: ApprovalMode | 'auto' | 'ask' | 'sandbox';
@@ -154,21 +157,8 @@ export interface RenderInputDockSnapshot {
 
 export function normalizeReasoningLevel(
   level: InputDockProps['reasoningLevel'] | '' | undefined,
-): 'default' | 'none' | 'low' | 'high' | 'max' {
-  switch (level) {
-    case 'none':
-    case 'off':
-      return 'none';
-    case 'low':
-      return 'low';
-    case 'medium':
-    case 'high':
-      return 'high';
-    case 'max':
-      return 'max';
-    default:
-      return 'default';
-  }
+): ReasoningScrubLevel {
+  return normalizeReasoningScrubLevel(level);
 }
 
 export function normalizeApprovalMode(mode?: string): ApprovalMode {
@@ -183,18 +173,7 @@ export function resolveComposerPrimaryAction(phase: ComposerPhase): ComposerPrim
 }
 
 export function reasoningLevelLabel(level: InputDockProps['reasoningLevel'] | '' | undefined): string {
-  switch (normalizeReasoningLevel(level)) {
-    case 'none':
-      return t('dock.reasoningNone');
-    case 'low':
-      return t('dock.reasoningLow');
-    case 'high':
-      return t('dock.reasoningHigh');
-    case 'max':
-      return t('dock.reasoningMax');
-    default:
-      return t('dock.reasoningDefault');
-  }
+  return reasoningScrubLabel(normalizeReasoningLevel(level));
 }
 
 export function formatContextLength(tokens?: number): string {
@@ -220,10 +199,11 @@ export function resolveDockModelCapability(
   const matched = cleanModel
     ? (props.currentProvider
         ? catalog.find((e) => e.id === cleanModel && e.providerSlug === props.currentProvider)
-        : undefined) ?? catalog.find((e) => e.id === cleanModel)
+        : catalog.find((e) => e.id === cleanModel))
     : undefined;
   const inferred = resolveModelReasoningCapability(matched);
   return {
+    ...inferred,
     supported: props.reasoningSupported ?? inferred.supported,
     canDisable: props.reasoningCanDisable ?? inferred.canDisable,
   };

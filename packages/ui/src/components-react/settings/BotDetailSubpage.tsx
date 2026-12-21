@@ -115,7 +115,7 @@ export function BotDetailSubpage({
   if (target.type === 'skill') {
     return (
       <div data-bot-subpage="skill" className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border-subtle px-6">
+        <div className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border-subtle py-3">
           <Button
             type="button"
             variant="ghost"
@@ -152,11 +152,11 @@ export function BotDetailSubpage({
           </div>
         </div>
 
-        <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-6 py-6 pb-16">
-          <div className="mx-auto flex w-full max-w-2xl flex-col gap-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-4">
-              <div className="flex items-center gap-2">
-                <h2 className="font-code text-title font-semibold text-foreground">{target.name}</h2>
+        <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto pt-4 pb-16">
+          <div className="flex w-full min-w-0 flex-col gap-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <h2 className="break-all font-code text-title font-semibold text-foreground">{target.name}</h2>
                 {skillState.source ? (
                   <span className="rounded-inner border border-border-subtle bg-panel px-2 text-caption text-muted-foreground">
                     {skillState.source}
@@ -187,7 +187,7 @@ export function BotDetailSubpage({
               <SkillMarkdownView
                 markdown={skillState.content}
                 viewMode={skillViewMode}
-                surface="card"
+                surface="document"
               />
             )}
           </div>

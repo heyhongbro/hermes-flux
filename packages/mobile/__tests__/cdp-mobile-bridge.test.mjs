@@ -566,7 +566,7 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   assert.ok(floatTopCheck.result.value.hubW >= 44 && floatTopCheck.result.value.hubH >= 44, 'Floating hub trigger must meet >=44x44 touch target');
   assert.ok(floatTopCheck.result.value.setW >= 44 && floatTopCheck.result.value.setH >= 44, 'Floating settings button must be >=44x44');
 
-  // 点开设置一级分级菜单 -> 进入 appearance 切换纯净浅白 -> 验证 jade-white (#F8F9FA = rgb(248, 249, 250)) -> 进入 providers 验证无溢出 -> 退出设置
+  // 点开设置一级分级菜单 -> 进入 appearance 切换纯净浅白 -> 验证 jade-white (#F2F3F5 = rgb(242, 243, 245)) -> 进入 providers 验证无溢出 -> 退出设置
   await send('Runtime.evaluate', {
     expression: `document.querySelector('[data-testid="mobile-settings-trigger"]')?.click()`,
   });
@@ -596,11 +596,27 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   await send('Runtime.evaluate', {
     expression: `document.querySelector('[data-testid="mobile-settings-row-appearance"]')?.click()`,
   });
-  await new Promise((r) => setTimeout(r, 120));
-  await send('Runtime.evaluate', {
-    expression: `document.querySelector('[data-segmented-value="light"], [data-appearance-opt="light"]')?.click()`,
-  });
-  await new Promise((r) => setTimeout(r, 150));
+  for (const [mode, theme] of [['dark','obsidian-gold'],['light','jade-white']]) {
+    const selected = await send('Runtime.evaluate', {
+      expression: `(async () => {
+        const selector = '[data-appearance-opt="${mode}"]';
+        const deadline = performance.now() + 3500;
+        let clicked = false;
+        while (performance.now() < deadline) {
+          const target = document.querySelector(selector);
+          if (target && !clicked) { target.click(); clicked = true; }
+          if (clicked && target?.getAttribute('aria-checked') === 'true'
+              && document.documentElement.dataset.theme === '${theme}'
+              && localStorage.getItem('hermes_flux_mobile_appearance') === '${mode}') return true;
+          await new Promise(requestAnimationFrame);
+        }
+        return false;
+      })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    assert.equal(selected.result.value, true, 'Mobile theme must select and persist ' + mode);
+  }
 
   const crispWhiteCheck = await send('Runtime.evaluate', {
     expression: `(() => {
@@ -612,7 +628,7 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
     returnByValue: true,
   });
   assert.equal(crispWhiteCheck.result.value.themeAttr, 'jade-white', 'Mobile light preference must resolve to neutral crisp jade-white instead of yellowish ayu-light');
-  assert.equal(crispWhiteCheck.result.value.shellBg, 'rgb(248, 249, 250)', 'Mobile shell background must compute to crisp #F8F9FA white');
+  assert.equal(crispWhiteCheck.result.value.shellBg, 'rgb(242, 243, 245)', 'Mobile shell background must compute to crisp #F2F3F5 white');
 
   // 返回根目录 -> 进入 providers -> 退回关闭设置
   await send('Runtime.evaluate', {
@@ -675,15 +691,17 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
       const hub = document.querySelector('[data-testid="mobile-bot-hub"]');
       const createBtn = document.querySelector('[data-testid="mobile-bot-create-trigger"]');
       const rCreate = createBtn?.getBoundingClientRect();
-      const emptyBox = hub?.querySelector('.m-bot-hub__empty');
-      const offlineBanner = hub?.querySelector('.m-home__offline-banner');
+      const zh = document.documentElement.lang === 'zh-CN';
+      const emptyText = zh ? '暂无智能体配置' : 'No bots available';
+      const offlineText = zh ? '连接网关后可编辑并同步智能体配置' : 'Connect gateway to edit and sync agent settings';
+      const offlineBanner = [...(hub?.querySelectorAll('button') ?? [])].find(b => b.innerText.trim() === offlineText);
       return {
         hasHub: Boolean(hub),
         hasCreateBtn: Boolean(createBtn),
         createW: rCreate?.width ?? 0,
         createH: rCreate?.height ?? 0,
-        hasEmpty: Boolean(emptyBox),
-        hasOfflineBanner: Boolean(offlineBanner),
+        hasEmpty: hub?.innerText.split('\\n').some(line => line.trim() === emptyText) && !hub.querySelector('[data-bot-card]'),
+        hasOfflineBanner: (offlineBanner?.getBoundingClientRect().height ?? 0) >= 44,
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
       };
@@ -741,9 +759,9 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   assert.equal(wizardCheck.role, 'region', 'MobileBotWizardSheet root must have role="region" instead of role="dialog"');
   assert.equal(wizardCheck.hasBackButton, true, 'MobileBotWizardSheet must render mobile-bot-wizard-back header button');
   assert.equal(wizardCheck.leakedDialogs, 0, 'MobileBotWizardSheet must render zero nested/portal dialogs or .m-bottom-sheet');
-  assert.equal(wizardCheck.pageBg, 'rgb(248, 249, 250)', 'jade-white fullpage background must use --background (#F8F9FA)');
+  assert.equal(wizardCheck.pageBg, 'rgb(242, 243, 245)', 'jade-white fullpage background must use --background (#F2F3F5)');
   assert.equal(wizardCheck.cardBg, 'rgb(255, 255, 255)', 'jade-white form card must use --card (#FFFFFF)');
-  assert.equal(wizardCheck.inputBg, 'rgb(248, 249, 250)', 'jade-white input must use --input (#F8F9FA)');
+  assert.equal(wizardCheck.inputBg, 'rgb(250, 250, 252)', 'jade-white input must use --input (#FAFAFC)');
   assert.ok(
     wizardCheck.pageBg !== wizardCheck.cardBg && wizardCheck.cardBg !== wizardCheck.inputBg,
     `3-layer jade-white contrast failed: page=${wizardCheck.pageBg}, card=${wizardCheck.cardBg}, input=${wizardCheck.inputBg}`,
@@ -1132,103 +1150,61 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
     `Home bot row must have 0px horizontal drift when toggling sessions section: ${JSON.stringify(driftCheck)}`,
   );
 
-  // 16e. Bot Hub 头像轮播左右水平滑动切换实测
+  // 16e. 三条真实网关记录，逐行核对触控热区、打开详情与分层返回。
   await send('Runtime.evaluate', {
-    expression: `document.querySelector('[data-testid="mobile-hub-menu-trigger"]')?.click()`,
+    expression: `document.querySelector('[data-testid="mobile-hub-menu-trigger"]').click()`,
   });
-  await new Promise((r) => setTimeout(r, 120));
+  await pollCdpValue(`Boolean(document.querySelector('[data-testid="mobile-hub-menu-bots"]'))`, Boolean, 'Bots menu missing');
   await send('Runtime.evaluate', {
-    expression: `document.querySelector('[data-testid="mobile-hub-menu-bots"]')?.click()`,
+    expression: `document.querySelector('[data-testid="mobile-hub-menu-bots"]').click()`,
   });
-  await new Promise((r) => setTimeout(r, 260));
-
-  const carouselRect = await send('Runtime.evaluate', {
-    expression: `(() => {
-      const hero = document.querySelector('.m-bot-hero');
-      const el = document.querySelector('[data-testid="mobile-bot-carousel"]');
-      const rHero = hero?.getBoundingClientRect();
-      const r = el?.getBoundingClientRect();
-      const name = document.querySelector('.m-bot-hub__name')?.textContent?.trim() || '';
-      return {
-        x: r ? Math.round(r.left + r.width / 2) : 0,
-        y: r ? Math.round(r.top + r.height / 2) : 0,
-        heroHeight: rHero?.height ?? 0,
-        carouselHeight: r?.height ?? 0,
-        name,
-      };
-    })()`,
-    returnByValue: true,
-  });
-  const cX = carouselRect.result.value.x;
-  const cY = carouselRect.result.value.y;
-  const initialBotTitle = carouselRect.result.value.name;
-  assert.ok(cX > 0 && cY > 0 && initialBotTitle.length > 0, 'Bot carousel must mount with initial bot title');
-  assert.ok(
-    carouselRect.result.value.heroHeight >= carouselRect.result.value.carouselHeight,
-    `Bot hero container must not flex-shrink below carousel height: ${JSON.stringify(carouselRect.result.value)}`,
-  );
-
-  // 使用真实鼠标滚轮横向滚动驱动 Bot 轮播（触发原生 overflow-x: auto + handleViewportScroll），再向右滑回
-  for (let step = 0; step < 3; step += 1) {
-    await send('Input.dispatchMouseEvent', {
-      type: 'mouseWheel',
-      x: cX,
-      y: cY,
-      deltaX: 80,
-      deltaY: 0,
-    });
-    await new Promise((r) => setTimeout(r, 40));
+  const expectBotList = async () => {
+    const rows = await pollCdpValue(
+      `(() => {
+        const hub = document.querySelector('[data-testid="mobile-bot-hub"]');
+        if (!hub || hub.querySelector('[data-testid="mobile-bot-current"]')) return null;
+        return [...hub.querySelectorAll('[data-bot-card]')].map(row => {
+          const rect = row.getBoundingClientRect();
+          return { id: row.dataset.botCard, title: row.getAttribute('aria-label'),
+            fits: rect.height >= 44 && rect.width >= 44 && rect.left >= 0 && rect.right <= innerWidth };
+        });
+      })()`,
+      value => value?.length === 3,
+      'Returning to the bot list must show all three profiles',
+    );
+    assert.deepEqual(rows.map(row => row.id).sort(), ['arch', 'default', 'ops']);
+    assert.deepEqual(Object.fromEntries(rows.map(row => [row.id, row.title])),
+      { default: 'Default Hub', arch: 'Architect', ops: 'Ops Guard' });
+    assert.ok(rows.every(row => row.fits), JSON.stringify(rows));
+  };
+  const tapHubControl = async selector => {
+    const point = await pollCdpValue(
+      `(() => {
+        const button = document.querySelector(${JSON.stringify(selector)});
+        if (!button || button.disabled) return null;
+        button.scrollIntoView({block: 'nearest'});
+        const rect = button.getBoundingClientRect();
+        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+        return button.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+      })()`, Boolean, 'Unreachable control: ' + selector,
+    );
+    await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
+  await expectBotList();
+  for (const [id, name] of [['arch', 'Architect'], ['default', 'Default Hub']]) {
+    await tapHubControl(`[data-testid="mobile-bot-hub"] [data-bot-card="${id}"]`);
+    await pollCdpValue(
+      `(() => {
+        const hub = document.querySelector('[data-testid="mobile-bot-hub"]');
+        return hub?.querySelector('[data-testid="mobile-bot-open-chat"]')?.getBoundingClientRect().height >= 44
+          && hub.querySelector('h2')?.innerText.trim();
+      })()`,
+      value => value === name, 'Expected bot detail for ' + name,
+    );
+    await tapHubControl('[data-testid="mobile-bots-back-btn"]');
+    await expectBotList();
   }
-  let afterSwipeLeftBotVal = initialBotTitle;
-  for (let i = 0; i < 20; i += 1) {
-    await new Promise((r) => setTimeout(r, 60));
-    const res = await send('Runtime.evaluate', {
-      expression: `document.querySelector('.m-bot-hub__name')?.textContent?.trim() || ''`,
-      returnByValue: true,
-    });
-    afterSwipeLeftBotVal = res.result.value;
-    if (afterSwipeLeftBotVal !== initialBotTitle) break;
-  }
-  const swipeDiag = await send('Runtime.evaluate', {
-    expression: `(() => {
-      const vp = document.querySelector('[data-testid="mobile-bot-carousel"]');
-      const hit = document.elementFromPoint(${cX}, ${cY});
-      return {
-        scrollLeft: vp?.scrollLeft ?? -1,
-        scrollWidth: vp?.scrollWidth ?? -1,
-        clientWidth: vp?.clientWidth ?? -1,
-        slotCount: document.querySelectorAll('.m-bot-carousel__slot').length,
-        name: document.querySelector('.m-bot-hub__name')?.textContent?.trim() || '',
-        hitTag: hit?.tagName || '',
-        hitCls: typeof hit?.className === 'string' ? hit.className : '',
-        hasTelemetry: Boolean(document.querySelector('[data-testid="telemetry-consent-modal"]')),
-      };
-    })()`,
-    returnByValue: true,
-  });
-  assert.notEqual(afterSwipeLeftBotVal, initialBotTitle, `Swiping left on Bot carousel must switch to next bot: ${JSON.stringify(swipeDiag.result.value)}`);
-
-  for (let step = 0; step < 3; step += 1) {
-    await send('Input.dispatchMouseEvent', {
-      type: 'mouseWheel',
-      x: cX,
-      y: cY,
-      deltaX: -80,
-      deltaY: 0,
-    });
-    await new Promise((r) => setTimeout(r, 40));
-  }
-  let afterSwipeRightBotVal = afterSwipeLeftBotVal;
-  for (let i = 0; i < 20; i += 1) {
-    await new Promise((r) => setTimeout(r, 60));
-    const res = await send('Runtime.evaluate', {
-      expression: `document.querySelector('.m-bot-hub__name')?.textContent?.trim() || ''`,
-      returnByValue: true,
-    });
-    afterSwipeRightBotVal = res.result.value;
-    if (afterSwipeRightBotVal === initialBotTitle) break;
-  }
-  assert.equal(afterSwipeRightBotVal, initialBotTitle, 'Swiping right on Bot carousel must return to previous bot');
 
   // 切回 Chats 并点首个普通会话进入舞台 -> 实测模型选择器位于视口内、可选、标签更新且向网关真实发送 config.set
   await send('Runtime.evaluate', {

@@ -748,7 +748,7 @@ test('status-bar-subagent-monitor: 全链路状态栏与子 Agent 监控物理�
   })()`);
 
   assert.equal(statusGeom.podMode, 'status');
-  assert.ok(Math.abs(statusGeom.podRect.width - 288) <= 4, `状态栏默认宽度应为 ~288px，实测 ${statusGeom.podRect.width}`);
+  assert.ok(Math.abs(statusGeom.podRect.width - 352) <= 4, `状态栏默认宽度应为 ~352px，实测 ${statusGeom.podRect.width}`);
   assert.ok(
     statusGeom.winRect.height < statusGeom.podRect.height - 40,
     `状态卡片必须按内容自适应高度不得占满全屏留黑洞：window=${statusGeom.winRect.height}, pod=${statusGeom.podRect.height}`,
@@ -1048,8 +1048,8 @@ test('status-bar-subagent-monitor: 全链路状态栏与子 Agent 监控物理�
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(await evaluate(`document.getElementById('flux-inspector-pod')?.dataset?.podMode`), 'status');
 
-  // 4. 浅色皮肤 ayu-light 验证
-  await evaluate(`(() => { window.__fluxState.theme = 'ayu-light'; window.__fluxRender(); return true; })()`);
+  // 4. 浅色皮肤 jade-white 验证
+  await evaluate(`(() => { window.__fluxState.theme = 'jade-white'; window.__fluxRender(); return true; })()`);
   await new Promise((r) => setTimeout(r, 200));
   await captureShot('07-desktop-light-status.png');
   await evaluate(`(() => { document.querySelector('.status-row[data-variant="active"] .status-row__main')?.click(); return true; })()`);

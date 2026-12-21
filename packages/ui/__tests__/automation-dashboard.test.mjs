@@ -1,3 +1,4 @@
+import { MobileBotOverview } from '../dist/components-react/mobile/MobileBotHubScreen.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
@@ -204,6 +205,12 @@ test('AutomationDashboard renders jobs, blueprints, empty/error/offline states, 
   assert.match(dockedMarkup, /data-layout-mode="docked"/);
   assert.match(dockedMarkup, /data-testid="automation-fullscreen-btn"/);
   assert.match(dockedMarkup, /data-testid="automation-profile-filter"/);
+  const header = dockedMarkup.match(/<header[^>]*>[\s\S]*?<\/header>/)?.[0];
+  assert.ok(header?.includes('role="tablist"'), 'docked tabs share the 40px title bar');
+  assert.ok(header.includes('automation-schedule-summary'), 'running count and next fire remain available');
+  const utility = dockedMarkup.split('</header>')[1].split('scrollbar-thin')[0];
+  assert.ok(utility.includes('automation-search-input') && utility.includes('automation-profile-filter'));
+  assert.equal(dockedMarkup.split('automation-search-input').length, 2);
   assert.match(dockedMarkup, /data-testid="cron-job-card-job-1"/);
   assert.match(dockedMarkup, /data-testid="cron-job-profile-pill"/);
   assert.match(dockedMarkup, /Morning Brief/);
@@ -826,7 +833,7 @@ test('Desktop InspectionPod right-rail, MobileHomeScreen ❖ hub menu, MobileBot
   assert.match(mobileFallbackHtml, /data-testid="mobile-automation-screen"/);
 
   const botHubHtml = renderToStaticMarkup(
-    React.createElement(MobileBotHubScreen, {
+    React.createElement(MobileBotOverview, { current: {displayName:'default',model:'',id:'default'},
       allProfiles: [{ name: 'default', displayName: 'Default' }],
       activeBotName: 'default',
       gatewayConnected: true,

@@ -848,10 +848,8 @@ test('GatewayHealthPopover, MobileSettingsPage cloud subpage, SettingsModal clou
     gatewayUrl: 'wss://gw.example.com:9119',
     messages: [],
   });
-  assert.ok(onboardHtml.includes('id="onboarding-ws-warning"'));
-  assert.ok(onboardHtml.includes('id="btn-convert-ws-url"'));
-  assert.ok(onboardHtml.includes('id="btn-open-cloud-settings"'));
-  assert.ok(onboardHtml.includes('9119'));
+  assert.match(onboardHtml, /id="react-onboarding-host"/);
+  assert.doesNotMatch(onboardHtml, /btn-open-cloud-settings|onboarding-ws-warning|btn-convert-ws-url|9119/);
   assert.equal(onboardHtml.includes('onboarding-profile'), false);
 
   // 5. Verify zero occurrences of "Hermes" + " Cloud" (without Flux) in packages/ui/src & __tests__
@@ -1226,7 +1224,7 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
     }),
   );
   assert.match(mobileGatewayHtml, /data-testid="gateway-active-route-gw_direct_1"/);
-  assert.match(mobileGatewayHtml, /Relay/);
+  assert.match(mobileGatewayHtml, /云端中继|Relay/);
   assert.doesNotMatch(mobileGatewayHtml, /gateway-remove-btn-gw_direct_1/, 'Mobile list hides trash icon in favor of Manage subpage');
 
   // 5b. GatewayManageSubpage renders 云服务 icon badge, 直连 ×2, and Set Default action when >=2 gateways
@@ -1276,10 +1274,11 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
       onBindRelay: () => {},
       onOpenCredentials: () => {},
       onOpenRemoveConfirm: () => {},
-      actions: makeActions({}),
+      actions: makeActions({ onToggleGatewayEnabled: assert.fail }),
     }),
   );
-  assert.match(mobileManageHtml, /rounded-window border border-border-subtle bg-card/, 'Mobile Manage uses iOS Inset Grouped cards');
+  assert.doesNotMatch(mobileManageHtml, /rounded-window border border-border-subtle bg-card/, 'Manage uses the flat settings layout');
+  assert.match(mobileManageHtml, /<button[^>]*data-density="mobile"[^>]*role="switch"|<button[^>]*role="switch"[^>]*data-density="mobile"/);
 
   const setDefaultCalls = [];
   const renameCalls = [];

@@ -6,7 +6,8 @@ import {
   modelCatalogFingerprint,
   type HermesGatewayClient,
 } from '@hermes-flux/core';
-import type { I18nKey } from '@hermes-flux/ui';
+import { resolveEffectiveReasoningLevel, resolveModelReasoningCapability, type I18nKey } from '@hermes-flux/ui';
+import { findModelCatalogEntry } from '../services/modelReasoningHelper.js';
 import { resolveColdStartFocus } from '../coldStartFocus.js';
 import type { AppState } from '../state/appState.js';
 
@@ -91,7 +92,7 @@ export function createActiveFocusChangeHandler(deps: {
 export function createModelCatalogFetcher(deps: {
   readonly getState: () => Pick<
     AppState,
-    'profileName' | 'availableModels' | 'modelDetails' | 'modelCatalog' | 'modelCatalogHash' | 'currentProvider' | 'selectedModel' | 'dockNotice'
+    'profileName' | 'availableModels' | 'modelDetails' | 'modelCatalog' | 'modelCatalogHash' | 'currentProvider' | 'selectedModel' | 'dockNotice' | 'reasoningLevel'
   > &
     Partial<Pick<AppState, 'activeFocus' | 'activeGatewayId' | 'profiles' | 'gatewayCount'>>;
   readonly resolveActiveClient: () => HermesGatewayClient | null;
@@ -163,6 +164,10 @@ export function createModelCatalogFetcher(deps: {
       latestState.selectedModel = '';
     } else if (!latestState.selectedModel || !catalog.models.includes(latestState.selectedModel)) {
       latestState.selectedModel = catalog.models[0];
+    }
+    if (latestState.selectedModel) {
+      const entry = findModelCatalogEntry(catalog.entries, latestState.selectedModel, latestState.currentProvider);
+      latestState.reasoningLevel = resolveEffectiveReasoningLevel(latestState.reasoningLevel, resolveModelReasoningCapability(entry));
     }
     if (options.clearNotice !== false) latestState.dockNotice = '';
     deps.render();
