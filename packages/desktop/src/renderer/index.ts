@@ -1238,6 +1238,7 @@ const settingsDataService = createSettingsDataService({
   getDesktopApi: () => desktopApi, getCurrentTicket: () => resolveTicket(),
   getEffectiveUrl: (url) => getEffectiveUrl(url || multiGateway.coordinator.getActiveGatewayUrl(state.gatewayUrl)),
   syncConfiguredGateways: (opts) => multiGateway.syncConfiguredGateways(opts),
+  reprobeGateway: (gw) => multiGateway.runtime.reprobeGateway(gw),
   connectGatewayInstance: (gw) => multiGateway.coordinator.reconnectGateway(gw),
   disconnectGatewayInstance: (gw) => multiGateway.coordinator.disconnectGateway(gw),
   refreshGatewaySlot: (gw) => multiGateway.coordinator.refreshSlotSlices(gw),

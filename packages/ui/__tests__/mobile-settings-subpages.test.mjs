@@ -878,7 +878,7 @@ test('MobileFloatingBackBar restores pointer-events: auto inside pointer-events:
   view.unmount();
 });
 
-test('mobile project refresh and create are matching full-sized outline actions', () => {
+test('mobile project refresh and create are matching compact outline actions with extended hit targets', () => {
   for (const locale of ['zh-CN', 'en-US']) {
     setLocale(locale);
     const html = renderToStaticMarkup(React.createElement(MobileSettingsPage, {
@@ -891,9 +891,10 @@ test('mobile project refresh and create are matching full-sized outline actions'
       const button = buttons.find(item => item.includes('>' + label + '<'));
       assert.ok(button, label);
       assert.match(button, /data-variant="outline"/);
-      assert.match(button, /data-action-size="true"/);
+      assert.match(button, /\bh-8\b/);
+      assert.match(button, /text-aux/);
       assert.match(button, /data-density="mobile"/);
-      assert.doesNotMatch(button, /after:-inset/);
+      assert.match(button, /after:-inset-y-2/);
     }
   }
   setLocale('zh-CN');

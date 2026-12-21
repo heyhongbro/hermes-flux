@@ -57,6 +57,7 @@ export function GatewaySettingsDialogs({
   onRemoveClose: () => void;
   onConfirmRemove: () => void;
 }): React.ReactElement {
+  const removeActionSize = isMobileShell ? 'xs' : 'action';
   const credentialActions = reauthTarget ? (
     <>
       <Button
@@ -245,7 +246,7 @@ export function GatewaySettingsDialogs({
                 density={density}
                 type="button"
                 variant="ghost"
-                size="xs"
+                size={removeActionSize}
                 disabled={removing}
                 onClick={onRemoveClose}
               >
@@ -255,7 +256,7 @@ export function GatewaySettingsDialogs({
                 density={density}
                 type="button"
                 variant="destructive"
-                size="xs"
+                size={removeActionSize}
                 disabled={removing}
                 onClick={onConfirmRemove}
                 data-testid="gateway-remove-confirm-btn"

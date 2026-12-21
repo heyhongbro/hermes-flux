@@ -5,7 +5,7 @@ import { fluxSurface } from '../../tokens/flux.js';
 import { cn } from '../../lib/utils.js';
 import { selectTriggerVariants } from '../patterns/selectTrigger.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './Dialog.js';
-import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from './Menu.js';
+import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuSelectionIndicator, MenuTrigger } from './Menu.js';
 
 export { selectTriggerVariants };
 
@@ -61,6 +61,8 @@ export interface SelectProps extends VariantProps<typeof selectTriggerVariants> 
   indicator?: 'chevron' | 'chevrons';
   /** 浮层形态：auto 在 density="mobile" 下使用底部 Sheet，desktop 下使用 Menu。 */
   presentation?: 'auto' | 'menu' | 'sheet';
+  /** Keep settings sheets inside the local theme and font scope. */
+  sheetPortal?: boolean;
   /** 可选测试标识，透传至触发器按钮。 */
   'data-testid'?: string;
 }
@@ -86,8 +88,10 @@ export function Select({
   align = 'start',
   indicator = 'chevron',
   presentation = 'auto',
+  sheetPortal = true,
   'data-testid': dataTestId,
 }: SelectProps): React.ReactElement {
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const options = React.useMemo(() => groups.flatMap((group) => group.options), [groups]);
   const current = options.find((option) => option.value === value) ?? null;
@@ -128,6 +132,8 @@ export function Select({
           data-variant={triggerVariant}
           data-testid={dataTestId}
           aria-label={ariaLabel}
+          ref={triggerRef}
+          aria-haspopup="dialog"
           aria-expanded={sheetOpen}
           disabled={disabled}
           onClick={() => setSheetOpen(true)}
@@ -136,10 +142,18 @@ export function Select({
           {triggerBody}
         </button>
         <Dialog open={sheetOpen} onOpenChange={setSheetOpen}>
-          <DialogContent mobileSheet className="gap-3 p-4">
-            <DialogTitle className="text-section font-semibold text-foreground">{ariaLabel}</DialogTitle>
+          <DialogContent
+            mobileSheet
+            portal={sheetPortal}
+            className="gap-3 p-0"
+            onCloseAutoFocus={event => {
+              event.preventDefault();
+              triggerRef.current?.focus({ preventScroll: true });
+            }}
+          >
+            <DialogTitle className="px-4 text-section font-semibold text-foreground">{ariaLabel}</DialogTitle>
             <DialogDescription className="sr-only">{ariaLabel}</DialogDescription>
-            <div className="flex max-h-72 flex-col gap-1 overflow-y-auto">
+            <div className="mx-4 mb-4 flex max-h-72 min-w-0 flex-col gap-1 overflow-y-auto overscroll-contain">
               {groups.map((group, groupIndex) => (
                 <React.Fragment key={`${group.label}:${groupIndex}`}>
                   {group.label && group.label !== ariaLabel ? (
@@ -153,13 +167,15 @@ export function Select({
                       <button
                         key={`${group.label}:${groupIndex}:${option.value}`}
                         type="button"
+                        data-card-option="true"
+                        aria-pressed={selected}
                         disabled={option.disabled}
                         onClick={() => {
                           if (option.value !== value) onChange(option.value);
                           setSheetOpen(false);
                         }}
                         className={cn(
-                          'flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-card border px-3 py-2 text-left text-body transition-colors disabled:opacity-50',
+                          'flex min-h-11 w-full shrink-0 cursor-pointer items-center gap-2 rounded-card border px-3 py-2 text-left text-body transition-colors disabled:opacity-50',
                           selected
                             ? 'border-border-strong bg-card-active font-medium text-foreground'
                             : 'border-transparent bg-transparent text-foreground hover:bg-card-hover',
@@ -168,9 +184,7 @@ export function Select({
                         <span className="flex min-w-0 flex-1 items-center gap-2">
                           {renderOption ? renderOption(option) : <span className="min-w-0 flex-1 truncate">{option.label}</span>}
                         </span>
-                        {selected ? (
-                          <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-primary" />
-                        ) : null}
+                        {selected ? <MenuSelectionIndicator mobile /> : null}
                       </button>
                     );
                   })}

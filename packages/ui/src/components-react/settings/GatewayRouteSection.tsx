@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Info, Lock, Plus } from 'lucide-react';
 import { isDirectRelayInstallEligible } from '@hermes-flux/core';
-import { t, type I18nKey } from '../../i18n/index.js';
+import { getLocale, t, type I18nKey } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import {
@@ -148,6 +148,8 @@ export function GatewayRouteSection({
           <SegmentedControl
             density={density}
             variant="compact"
+            fullWidth={density === 'desktop'}
+            className={density === 'desktop' ? (getLocale() === 'en-US' ? 'w-76 max-w-full shrink-0' : 'w-64 max-w-full shrink-0') : undefined}
             disabled={busy}
             ariaLabel={t('settings.cloudRoutesBtn')}
             value={normalizedPolicy}

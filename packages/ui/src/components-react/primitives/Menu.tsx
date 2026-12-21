@@ -42,6 +42,11 @@ export const MenuItem = React.forwardRef<React.ElementRef<typeof MenuPrimitive.I
 );
 MenuItem.displayName = MenuPrimitive.Item.displayName;
 
+/** Shared by the desktop radio menu and the mobile selection sheet. */
+export function MenuSelectionIndicator({ mobile = false }: { mobile?: boolean }): React.ReactElement {
+  return <Check aria-hidden="true" className={mobile ? 'size-4 shrink-0 text-info' : 'size-3 text-primary'} strokeWidth={2.5} />;
+}
+
 /**
  * 单选菜单项：必须与 MenuRadioGroup 配合使用。
  *
@@ -63,7 +68,7 @@ export const MenuRadioItem = React.forwardRef<React.ElementRef<typeof MenuPrimit
       {children}
       <span className="absolute right-3 flex size-4 items-center justify-center">
         <MenuPrimitive.ItemIndicator>
-          <Check aria-hidden="true" className="size-3 text-primary" strokeWidth={2.5} />
+          <MenuSelectionIndicator />
         </MenuPrimitive.ItemIndicator>
       </span>
     </MenuPrimitive.RadioItem>

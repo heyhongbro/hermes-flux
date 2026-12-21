@@ -784,7 +784,7 @@ export function GatewaySettingsPanel({
                 density={density}
                 type="button"
                 variant="outline"
-                size="xs"
+                size={isMobileShell ? 'sm' : 'xs'}
                 className="hf-press"
                 onClick={handleOpenAdd}
                 data-testid="gateway-add-btn"
@@ -842,7 +842,7 @@ export function GatewaySettingsPanel({
                       onClick={() => setReauthTarget(item)}
                       data-testid={`gateway-reauth-btn-${item.id}`}
                     >
-                      <KeyRound size={12} aria-hidden="true" />
+                      <KeyRound size={14} aria-hidden="true" />
                       <span>{t('settings.gatewayEnterCredentials')}</span>
                     </Button>
                   );

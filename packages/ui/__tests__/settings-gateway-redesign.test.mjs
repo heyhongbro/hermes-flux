@@ -663,6 +663,8 @@ test('GatewaySettingsPanel single-gateway and multi-gateway CRUD, test, connect,
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-btn-gw-a')[0].props.onClick();
   view.rerender();
   assert.equal(findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-subpage-gw-a').length, 1);
+  findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-name-edit-btn')[0].props.onClick();
+  view.rerender();
   findAll(view.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-name-input')[0].props.onChange({ target: { value: 'Alpha2' } });
   view.rerender();
   updateOutcome = { ok: true };

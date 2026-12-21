@@ -176,6 +176,8 @@ test('Screen 01 (zh-CN & en-US): mobile gateway root renders 2-row Cloud card, t
     assert.ok(addBtnMatch, 'must render gateway-add-btn');
     assert.match(addBtnMatch[0], /data-variant="outline"/);
     assert.match(addBtnMatch[0], /data-density="mobile"/);
+    assert.match(addBtnMatch[0], /\bh-8\b/);
+    assert.match(addBtnMatch[0], /after:-inset-y-2/);
 
     // Grouped gateway list + inline route/latency + footer caption
     assert.match(html, /data-testid="gateway-list-count"[^>]*>3<\/span>/);

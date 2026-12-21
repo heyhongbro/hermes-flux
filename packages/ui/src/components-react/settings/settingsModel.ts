@@ -982,7 +982,8 @@ export interface SettingsActions {
   onRelayRevokeDevice?: (deviceId: string) => Promise<SettingsActionResult>;
   onRelayReauthorizeDevice?: () => Promise<SettingsActionResult>;
   onReauthGateway?: (gatewayId: string, credentials: { username: string; password: string }) => Promise<SettingsActionResult>;
-  onReprobeGatewayRoutes?: (gatewayId: string) => Promise<void> | void;
+  /** false means the current route was retained, including skipped probes. */
+  onReprobeGatewayRoutes?: (gatewayId: string) => Promise<boolean | void> | void;
 
   /** 切换操作作用的 Agent（删除 / 设为默认 / 登录都作用于它）。 */
   onScopeProfileChange: (profile: string) => void;
