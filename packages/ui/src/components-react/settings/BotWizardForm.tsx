@@ -58,7 +58,7 @@ export function BotWizardForm({ settingsSnapshot, settingsActions, density }: {
         ]}
       />
 
-      <div data-testid="mobile-bot-wizard-form-card" className={density === 'mobile' ? 'flex flex-col gap-5 rounded-panel border border-border-subtle bg-card p-4' : 'flex flex-col gap-5'}>
+      <div data-testid={density === 'mobile' ? 'mobile-bot-wizard-form-card' : undefined} className={density === 'mobile' ? 'flex flex-col gap-5 rounded-panel border border-border-subtle bg-card p-4' : 'flex flex-col gap-5'}>
         {draft.mode === 'clone' && roster.length > 0 ? (
           <>
             <div className="flex flex-col gap-2 text-aux">

@@ -2,7 +2,7 @@
  * BOT 配置面板纯逻辑四象限单元测试与变异杀伤力守卫。
  *
  * 【设计意图 (Why)】
- *   静态 SSR 测试只走首帧渲染，`BotHeroCarousel` 与 `BotManagerView` 的事件、边界与
+ *   静态 SSR 测试只走首帧渲染，`BotManagerView` 的事件、边界与
  *   墓碑分支必须由纯函数层承载并逐一验证，确保每一处分支改动都能被精确杀死。
  */
 import test from 'node:test';

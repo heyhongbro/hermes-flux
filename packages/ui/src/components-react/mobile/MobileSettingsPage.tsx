@@ -736,7 +736,7 @@ export function MobileSettingsPage({
         ) : null}
         <button
           type="button"
-          className="hf-press flex min-h-11 w-full items-center justify-between gap-3 border-0 bg-transparent px-4 py-3 text-left text-body text-foreground transition-colors hover:bg-card-hover active:bg-card-active"
+          className="hf-press flex min-h-11 w-full items-center justify-between gap-3 bg-transparent px-4 py-3 text-left text-body text-foreground transition-colors hover:bg-card-hover active:bg-card-active"
           data-testid="mobile-about-website"
           onClick={() => settingsActions.onOpenExternalUrl?.('https://www.hermesflux.com')}
         >
@@ -748,7 +748,7 @@ export function MobileSettingsPage({
         </button>
         <button
           type="button"
-          className="hf-press flex min-h-11 w-full items-center justify-between gap-3 border-0 bg-transparent px-4 py-3 text-left text-body text-foreground transition-colors hover:bg-card-hover active:bg-card-active"
+          className="hf-press flex min-h-11 w-full items-center justify-between gap-3 bg-transparent px-4 py-3 text-left text-body text-foreground transition-colors hover:bg-card-hover active:bg-card-active"
           data-testid="mobile-about-github"
           onClick={() => settingsActions.onOpenExternalUrl?.('https://github.com/heyhongbro/hermes-flux')}
         >

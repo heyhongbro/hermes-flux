@@ -4,7 +4,6 @@
  *   - SessionStatusService 右舱关闭态 decoupled groups.state 轮询与 refreshGroupStateNow
  *   - InteractiveWiring 自动 connectors.operation.wake 监听退避 + Capacitor browserFinished 事件转发
  *   - McpOAuthService 严格 RPC 参数契约 (reload.mcp 无 profile, oauth.start 无 client_redirect_uri 且禁调 callback)
- *   - McpOAuthInlinePanel 无弹窗内联渲染与安全外链守卫
  *   - tool.output_risk 与 notification.show/clear 状态归约、去重桥及 ToolCapsule/ToolOutput 渲染
  *
  * (packages/desktop/__tests__/unit/group-and-connection-interactive.test.mjs)
