@@ -469,7 +469,7 @@ test('Multi-surface reminders (GatewaySettingsPanel, RailBrandFooter, GatewayHea
     }),
   );
   assert.match(mobileFallbackHtml, /fedcba9/);
-  assert.match(mobileFallbackHtml, /data-testid="gateway-plugin-list-update-btn-gw_direct_2"/);
+  assert.match(mobileFallbackHtml, /<button[^>]*data-action-size="true"[^>]*data-testid="gateway-plugin-list-update-btn-gw_direct_2"/);
   assert.match(mobileFallbackHtml, /gateway-plugin-list-update-btn-gw_direct_2[^>]*>[^<]*(插件更新|Relay Plugin Update)/);
 
   // Toast box-sizing, ModalShell gap-3, and Titlebar bg-warning dot invariants

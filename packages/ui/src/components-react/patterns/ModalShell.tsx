@@ -224,7 +224,7 @@ export function ModalShell({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-xs"
+                    size={mobileSheet ? 'icon' : 'icon-xs'}
                     density={mobileSheet ? 'mobile' : 'desktop'}
                     disabled={closeDisabled}
                     aria-label={closeLabel}

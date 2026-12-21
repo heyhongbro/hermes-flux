@@ -236,8 +236,13 @@ test.describe('L3 19b · Mobile Inspector Option A2, Radix Menu Filter & Reusabl
       await pane.locator('[role="tab"]').first().focus();
       await page.keyboard.press('ArrowRight');
       await expect(pane.locator('[role="tab"]').nth(1)).toHaveAttribute('aria-selected', 'true');
-      const afterArrowGlider = await pane.locator('[data-tabs-glider="true"]').boundingBox();
-      expect(afterArrowGlider.x).toBeGreaterThan(beforeGlider.x + 20);
+      // Selection updates before the underline's CSS transition has finished.
+      await expect(async () => {
+        const glider = await pane.locator('[data-tabs-glider="true"]').boundingBox();
+        const label = await pane.locator('[role="tab"]').nth(1).locator('[data-tab-label="true"]').boundingBox();
+        expect(glider.x).toBeGreaterThan(beforeGlider.x + 20);
+        expect(Math.abs(glider.x + glider.width / 2 - label.x - label.width / 2)).toBeLessThanOrEqual(2);
+      }).toPass({ timeout: 5_000 });
       const diffsBodyTop = await pane.locator('.m-inspector__list-scroll > *:first-child').evaluate((el) => el.getBoundingClientRect().top);
       expect(diffsBodyTop).toBeGreaterThanOrEqual(topBottom - 1);
 

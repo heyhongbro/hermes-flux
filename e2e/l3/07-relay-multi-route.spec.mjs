@@ -100,13 +100,17 @@ test.describe('L3 07 · Multi-Route Gateway Card, Active Route Badge & Mobile Pa
       // Direct active route must not leak cloud region text onto the active badge
       await expect(activeBadge).not.toContainText(/us-west|cn-east/);
 
-      // 3. Add a second endpoint sharing the same installId -> merges into 1 card, and Manage shows `直连 ×2` / `Direct ×2`
+      // 3. One gateway card must retain both distinct, editable endpoints.
       await addLocalGatewayInSettings(page, gwBackup, 'RouteGW');
       await expect(cards).toHaveCount(1);
       await expect(activeBadge).toBeVisible();
       await expect(activeBadge).toContainText(/直连|局域网|Direct|LAN/i);
       await cards.first().locator('[data-testid^="gateway-manage-btn-"]').click();
-      await expect(page.locator('[data-testid^="gateway-manage-subpage-"]')).toContainText(/(?:直连|Direct)\s*×2/i);
+      const addresses = page.getByTestId('gateway-desktop-addresses-section');
+      await expect(addresses.locator('[data-testid^="gateway-manage-edit-addr-"]')).toHaveCount(2);
+      for (const endpoint of [gw, gwBackup]) {
+        await expect(addresses.getByText(endpoint.baseUrl, { exact: true })).toBeVisible();
+      }
       await page.getByTestId('gateway-subpage-back-btn').click();
       await expect(page.getByTestId('gateway-subpage-back-btn')).toHaveCount(0);
       await page.evaluate(async () => {

@@ -392,7 +392,7 @@ export function MobileBotOverview({
             type="button"
             density="mobile"
             variant="default"
-            size="sm"
+            size="action"
             className="w-full"
             disabled={Boolean(settingsSnapshot.gateways?.length && gateway?.status !== 'connected')}
             data-testid="mobile-bot-open-chat"

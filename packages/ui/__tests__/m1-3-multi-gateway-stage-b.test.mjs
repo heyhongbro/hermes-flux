@@ -914,6 +914,8 @@ test('M1.3 Review Fixes UI: 单网关 __default__ 不渲染死按钮, 群聊行�
     }));
     const openChat = findElements(hubTree, (el) => el.props?.['data-testid'] === 'mobile-bot-open-chat')[0];
     assert.equal(openChat.props.density ?? openChat.props['data-density'], 'mobile');
+    assert.equal(openChat.props.size === 'action' || openChat.props['data-action-size'] === 'true', true,
+      'The primary chat action must retain the full mobile button height');
     openChat.props.onClick();
   } finally {
     hubDriver.cleanupAll();

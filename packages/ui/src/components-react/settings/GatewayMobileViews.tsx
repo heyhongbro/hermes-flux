@@ -219,8 +219,8 @@ export function MobileGatewayListCard({
                     <Button
                       density="mobile"
                       type="button"
-                      variant="secondary"
-                      size="xs"
+                      variant="outline"
+                      size="action"
                       className="hf-press"
                       onClick={() => onSelectGateway(item.id)}
                       data-testid={`gateway-plugin-list-update-btn-${item.id}`}

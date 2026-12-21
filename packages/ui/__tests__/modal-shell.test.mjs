@@ -55,6 +55,15 @@ test('ModalShell: closed returns empty markup and open renders header/subHeader/
   assert.ok(html.includes('size-7'), 'default close button renders icon-xs');
 });
 
+test('ModalShell: mobile close button has a full 44px target in the layout', () => {
+  const html = renderToStaticMarkup(React.createElement(ModalShell, {
+    open: true, onOpenChange() {}, portal: false, mobileSheet: true, title: 'Sheet', closeAriaLabel: 'Close sheet',
+  }));
+  const close = html.match(/<button[^>]*aria-label="Close sheet"[^>]*>/)?.[0];
+  assert.match(close, /\bmin-h-11\b/);
+  assert.match(close, /\bmin-w-11\b/);
+});
+
 test('ModalShell: showClose=false, mobileSheet, scrollableBody=false, srDescription, and form onSubmit', () => {
   setLocale('zh-CN');
   const html = renderToStaticMarkup(

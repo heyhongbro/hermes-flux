@@ -883,7 +883,7 @@ test('GatewayOnboardingDirectForm covers initial url preservation, wss conversio
     // Enter wss:// host and submit directly -> auto converts and refills input with https://
     findByTestId(mounted.tree, 'onboard-direct-host').props.onChange({ target: { value: 'WSS://gw.example.com:9119' } });
     mounted.rerender();
-    assert.match(findByTestId(mounted.tree, 'onboard-convert-ws-btn').props.className, /\bmin-h-11\b|after:-inset-y-2/);
+    assert.match(findByTestId(mounted.tree, 'onboard-convert-ws-btn').props.className, /\bmin-h-11\b/);
     await findForm(mounted.tree).props.onSubmit({ preventDefault: () => {} });
     mounted.rerender();
     assert.equal(findByTestId(mounted.tree, 'onboard-direct-host').props.value, 'https://gw.example.com:9119');
