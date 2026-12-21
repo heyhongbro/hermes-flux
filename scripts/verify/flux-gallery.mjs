@@ -1,3 +1,4 @@
+import { verifySettings } from './flux-settings.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -114,6 +115,14 @@ try {
       }
       await hit(id('kit-tab'));
       await p.getByRole('switch').first().waitFor();
+      const variants = id('button-variants').getByRole('button');
+      assert.deepEqual(await variants.evaluateAll(nodes => nodes.map(el => el.dataset.variant)),
+        ['default', 'outline', 'secondary', 'ghost', 'link', 'destructive', 'ghost-destructive', 'outline']);
+      assert.ok(await variants.last().isDisabled());
+      for (const button of await variants.all()) {
+        const box = await button.boundingBox();
+        assert.ok(touch ? box.height >= 44 && box.width >= 44 : box.height === 32);
+      }
       await capture('kit');
       const filter = p.getByRole('textbox',{name:'搜索智能体'});
       await filter.fill('missing-bot');
@@ -139,4 +148,5 @@ try {
       throw error;
     } finally { await p.context().close(); }
   }
+  await verifySettings(browser, dir, css);
 } finally {await browser.close();}
