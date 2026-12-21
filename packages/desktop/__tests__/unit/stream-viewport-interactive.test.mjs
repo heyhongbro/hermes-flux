@@ -63,6 +63,9 @@ test('StreamViewportManager: syncStreamBottomInset ResizeObserver 绑定/去重/
     const podQuery = (sel) => (sel === '#react-interactive-prompt-host' ? promptHost : null);
     pod.querySelector = podQuery;
 
+    // 阅读历史时不触发贴底动画，单独验证尺寸观察器的帧调度。
+    stream.scrollTop = 0;
+    const rafQueue = [];
     const settledCalls = [];
     const host = {
       getActiveSessionId: () => 'sess-iv',
@@ -77,10 +80,7 @@ test('StreamViewportManager: syncStreamBottomInset ResizeObserver 绑定/去重/
       getVirtualWindowElement: () => null,
       markProgrammaticScroll: () => {},
       onViewportSettled: () => settledCalls.push('settled'),
-      requestAnimationFrame: (cb) => {
-        cb();
-        return 1;
-      },
+      requestAnimationFrame: (cb) => rafQueue.push(cb),
     };
 
     const manager = new StreamViewportManager(host);
@@ -99,9 +99,15 @@ test('StreamViewportManager: syncStreamBottomInset ResizeObserver 绑定/去重/
     assert.equal(ro.disconnects, 1);
     assert.equal(ro.observed.length, 2);
 
-    // 3. promptHost 尺寸变化并通过 ResizeObserver 回调触发重算
+    // 3. 同帧连续变高时，观察器回调不写布局，下一帧只应用最终尺寸。
+    promptHost.setHeight(100, 640);
+    ro.trigger();
     promptHost.setHeight(120, 620);
     ro.trigger();
+    assert.equal(stream.style.getPropertyValue('--conv-gutter-bottom'), '180px');
+    assert.equal(settledCalls.length, 1);
+    assert.equal(rafQueue.length, 1);
+    rafQueue.shift()();
     assert.equal(stream.style.getPropertyValue('--conv-gutter-bottom'), '220px');
     assert.equal(settledCalls.length, 2);
 

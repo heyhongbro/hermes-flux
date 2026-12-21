@@ -126,6 +126,7 @@ async function main() {
       await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 25_000 });
       await expect(page.locator('#rail-gateway-health-btn')).toBeVisible({ timeout: 20_000 });
       await expect(page.locator('#dock-prompt-input')).toBeEnabled({ timeout: 20_000 });
+      guard.assertClean();
 
       // 3. Settings -> Model Providers CRUD (OAuth error/dismiss + poll + logout; Custom Endpoint Add/Edit/Delete)
       await page.locator('#rail-open-settings-btn').click();
@@ -196,6 +197,7 @@ async function main() {
       await page.locator('#btn-confirm-modal-ok').click();
       await expect(customRow).toHaveCount(0, { timeout: 15_000 });
       await closeSettingsDialog(page);
+      guard.assertClean();
 
       // 4. Scheduled Tasks (Cron): Open -> Create -> Pause/Resume -> Edit -> Delete
       await page.getByTestId('desktop-automation-rail-btn').click();
@@ -236,6 +238,7 @@ async function main() {
         timeout: 15_000,
       });
       await page.getByTestId('desktop-automation-rail-btn').click();
+      guard.assertClean();
 
       // 5. Left Rail New Chat -> Send Prompt & Reply -> Mark Done -> Restore -> Delete
       await page.getByTestId('rail-new-chat-btn').click();

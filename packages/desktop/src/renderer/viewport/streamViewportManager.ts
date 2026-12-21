@@ -522,7 +522,8 @@ export class StreamViewportManager {
 
     if (typeof ResizeObserver === 'undefined') return;
     if (!this.dockInsetObserver) {
-      this.dockInsetObserver = new ResizeObserver(() => this.syncStreamBottomInset());
+      // 回调中同步修改留白会再次改变被观察的布局。与其他重算合并到下一帧。
+      this.dockInsetObserver = new ResizeObserver(() => this.scheduleStreamBottomInset());
     }
     const nextPromptTarget = promptHost ?? null;
     if (this.dockInsetTarget !== dock || this.promptInsetTarget !== nextPromptTarget) {
