@@ -1,7 +1,9 @@
 import {
+  fetchLatestPluginManifest,
   summarizeGatewayPluginUpdates,
   type GatewayPluginUpdateState,
   type GatewayPluginUpdateSummary,
+  type PluginLatestManifestInfo,
 } from '@hermes-flux/core';
 import type { SettingsActions, SettingsGatewayItem, TitlebarGatewayHealthItem } from '@hermes-flux/ui';
 import type { GatewayPluginUpdateService } from './gatewayPluginUpdateService.js';
@@ -114,6 +116,26 @@ export function createGatewayPluginUpdateSettingsActions(
   };
 }
 
+async function fetchLatestPluginManifestWithBridge(): Promise<PluginLatestManifestInfo | null> {
+  const bridge = (
+    globalThis as {
+      hermesDesktop?: {
+        fetchRelayPluginLatestManifest?: () => Promise<PluginLatestManifestInfo | null>;
+      };
+    }
+  ).hermesDesktop;
+  if (typeof bridge?.fetchRelayPluginLatestManifest === 'function') {
+    try {
+      const viaBridge = await bridge.fetchRelayPluginLatestManifest();
+      if (viaBridge) return viaBridge;
+    // gate-degrade: local live proxy unavailable; fall back to direct fetchLatestPluginManifest
+    } catch {
+      // fall through
+    }
+  }
+  return fetchLatestPluginManifest();
+}
+
 export function createRendererPluginServices(opts: {
   getConfigs: () => readonly {
     id: string;
@@ -151,6 +173,7 @@ export function createRendererPluginServices(opts: {
     getClient: opts.getClient,
     restProxy,
     waitForGatewayReady: (gw, ms) => waitForGatewaySlotReady(opts.getSlot, gw, ms),
+    fetchLatestManifest: fetchLatestPluginManifestWithBridge,
     onStateChange: opts.onStateChange,
     showToast: opts.showToast,
     t: opts.t,
@@ -178,6 +201,7 @@ export function createRendererPluginServices(opts: {
     getClient: opts.getClient,
     restProxy,
     pluginUpdateService,
+    fetchLatestManifest: fetchLatestPluginManifestWithBridge,
     onStateChange: opts.onStateChange,
     t: opts.t,
   });

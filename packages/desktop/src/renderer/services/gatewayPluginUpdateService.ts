@@ -177,12 +177,16 @@ export function createGatewayPluginUpdateService(
     }
   };
 
-  const maybeNotifyAvailable = (gw: PluginUpdateGatewayDescriptor, next: GatewayPluginUpdateState): void => {
+  const maybeNotifyAvailable = (
+    gw: PluginUpdateGatewayDescriptor,
+    next: GatewayPluginUpdateState,
+    forceNotify = false,
+  ): void => {
     if (!next.updateAvailable || !deps.showToast) return;
     const targetRef = next.updateTarget || next.latestVersion || next.latestSha;
     if (!targetRef) return;
     const dedupeKey = `${gw.id}::${targetRef}`;
-    if (toastedUpdateKeys.has(dedupeKey)) return;
+    if (!forceNotify && toastedUpdateKeys.has(dedupeKey)) return;
     toastedUpdateKeys.add(dedupeKey);
     const formatted = formatPluginVersionOrRef(targetRef);
     deps.showToast(
@@ -221,6 +225,9 @@ export function createGatewayPluginUpdateService(
 
     let task: Promise<GatewayPluginUpdateState | undefined> | null = null;
     task = (async (): Promise<GatewayPluginUpdateState | undefined> => {
+      if (existing && existing.installed) {
+        setStateAndNotify(gatewayId, { ...existing, phase: 'checking', errorMessage: null });
+      }
       try {
         const { row, legacyDetected } = await fetchPluginRow(client);
         if (disposed || inFlightUpdates.has(gatewayId)) return states.get(gatewayId);
@@ -249,10 +256,13 @@ export function createGatewayPluginUpdateService(
         }
 
         const needsManifestFallback =
+          Boolean(opts?.force) ||
           legacyDetected ||
-          checkRow?.class === 'manual' ||
+          !checkRow ||
+          checkRow.class === 'manual' ||
+          checkRow.class === 'self_cloned' ||
           row.source === 'user' ||
-          Boolean(checkRow?.needs_fixing);
+          Boolean(checkRow.needs_fixing);
         const latestManifest = needsManifestFallback ? await fetchManifestFn() : null;
         if (disposed || inFlightUpdates.has(gatewayId)) return states.get(gatewayId);
 
@@ -265,10 +275,28 @@ export function createGatewayPluginUpdateService(
           nowMs: nowFn(),
         });
         setStateAndNotify(gatewayId, evaluated);
-        maybeNotifyAvailable(gw, evaluated);
+        maybeNotifyAvailable(gw, evaluated, Boolean(opts?.force));
+        if (opts?.force && !evaluated.updateAvailable && evaluated.installed && deps.showToast) {
+          const version = formatPluginVersionOrRef(evaluated.currentVersion ?? evaluated.currentSha);
+          deps.showToast(
+            deps.t('settings.pluginUpdateToastUpToDate', { name: gw.name, version }),
+            3000,
+            'info',
+          );
+        }
         return evaluated;
       // gate-degrade: 检查失败保留现有或 idle 状态，不阻塞主对话
       } catch {
+        if (existing && existing.installed && states.get(gatewayId)?.phase === 'checking') {
+          setStateAndNotify(gatewayId, existing);
+        }
+        if (opts?.force && deps.showToast) {
+          deps.showToast(
+            deps.t('settings.pluginUpdateToastCheckFailed', { name: gw.name }),
+            3600,
+            'error',
+          );
+        }
         return states.get(gatewayId);
       } finally {
         if (task && inFlightChecks.get(gatewayId) === task) {

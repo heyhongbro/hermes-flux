@@ -335,4 +335,50 @@ test('branch matrix: provenance, version formatting, scan findings, evaluation, 
   }
 });
 
+test('evaluatePluginUpdateFromGatewayData lets newer latestManifest override stale git check and passes cache no-store', async () => {
+  const mod = await import('../../dist/gateway/pluginUpdate.js');
+
+  const staleGitUpToDate = mod.evaluatePluginUpdateFromGatewayData({
+    gatewayId: 'gw_h2_git',
+    row: { name: 'hermes-flux-relay', source: 'git', version: '0.1.11' },
+    checkRow: {
+      name: 'hermes-flux-relay',
+      class: 'git',
+      current: '0.1.11',
+      latest: '0.1.11',
+      update_available: false,
+    },
+    latestManifest: { version: '0.1.12', tag: 'v0.1.12' },
+    nowMs: 1234,
+  });
+  assert.equal(staleGitUpToDate.updateAvailable, true);
+  assert.equal(staleGitUpToDate.latestVersion, '0.1.12');
+  assert.equal(staleGitUpToDate.updateTarget, '0.1.12');
+  assert.equal(staleGitUpToDate.phase, 'available');
+
+  const staleGitLaggingLatest = mod.evaluatePluginUpdateFromGatewayData({
+    gatewayId: 'gw_h2_lag',
+    row: { name: 'hermes-flux-relay', source: 'git', version: '0.1.10', catalog_version: '0.1.11' },
+    checkRow: {
+      name: 'hermes-flux-relay',
+      class: 'git',
+      current: '0.1.10',
+      latest: '0.1.11',
+      update_available: true,
+    },
+    latestManifest: { version: '0.1.12', tag: 'v0.1.12' },
+    nowMs: 1235,
+  });
+  assert.equal(staleGitLaggingLatest.updateAvailable, true);
+  assert.equal(staleGitLaggingLatest.latestVersion, '0.1.12');
+  assert.equal(staleGitLaggingLatest.updateTarget, '0.1.12');
+
+  let capturedInit = null;
+  await mod.fetchLatestPluginManifest(async (_url, init) => {
+    capturedInit = init;
+    return { ok: true, json: async () => ({ version: '0.1.12', tag: 'v0.1.12' }) };
+  });
+  assert.equal(capturedInit?.cache, 'no-store');
+});
+
 

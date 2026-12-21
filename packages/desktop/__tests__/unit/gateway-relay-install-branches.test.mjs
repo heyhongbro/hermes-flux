@@ -859,3 +859,175 @@ test('branch coverage D: update timeout, scan_caution force resume, install non-
     ctx.mock.timers.reset();
   }
 });
+
+test('already-exists fallback removes and reinstalls after inspect, handles remove failure when /status alive, clears pendingStep1Action on fail, and matches list key', async (ctx) => {
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let nowClock = 10_000;
+    const gw = makeGateway({ id: 'gw_h2', name: 'h2', url: 'https://fn.hermesflux.com:1520' });
+
+    // 1. Existing plugin (matched via key while name is display title):
+    //    update fails -> inspect -> install(force:true) returns already exists -> remove -> install succeeds -> restart -> enroll done
+    const actions1 = [];
+    let removed1 = false;
+    let restarted1 = false;
+    const svcRemoveReinstall = createGatewayRelayInstallService({
+      getGateways: () => [gw],
+      getClient: () => ({
+        request: async (_m, p) => {
+          actions1.push(p.action);
+          if (p.action === 'list') {
+            return { plugins: [{ name: 'Hermes Flux Relay', key: 'hermes-flux-relay', version: '0.1.11', source: 'user', enabled: true }] };
+          }
+          if (p.action === 'check') {
+            return { check_results: [{ name: 'hermes-flux-relay', class: 'manual', current: '0.1.11', latest: null, update_available: false }] };
+          }
+          if (p.action === 'update') {
+            return { ok: false, error: 'manual install cannot update' };
+          }
+          if (p.action === 'inspect') {
+            return { ok: true, sha: 'sha_0112' };
+          }
+          if (p.action === 'install') {
+            if (!removed1) {
+              return { ok: false, error: "Plugin 'hermes-flux-relay' already exists. Use force reinstall or run `hermes plugins update hermes-flux-relay`." };
+            }
+            return { ok: true, restart_required: true };
+          }
+          if (p.action === 'remove') {
+            assert.equal(p.name, 'hermes-flux-relay');
+            removed1 = true;
+            return { ok: true };
+          }
+          return { ok: true };
+        },
+      }),
+      restProxy: async (_id, req) => {
+        if (req.path === '/api/plugins/hermes-flux-relay/status') {
+          if (!restarted1) throw new Error('HTTP 404');
+          return { enrolled: false, pluginVersion: '0.1.12' };
+        }
+        if (req.path === '/api/gateway/restart') { restarted1 = true; return { ok: true }; }
+        if (req.path === '/api/actions/gateway-restart/status') return { running: false, exit_code: 0 };
+        return { ok: true, instanceId: 'inst_reinstalled', installId: 'install_h2_001' };
+      },
+      fetchLatestManifest: async () => ({ version: '0.1.12', tag: 'v0.1.12' }),
+      onStateChange: () => {},
+      t,
+      now: () => nowClock,
+      pollIntervalMs: 1,
+      restartPollBudgetMs: 200,
+    });
+    svcRemoveReinstall.bindCloudContext({
+      createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'k', ttlSec: 60 }),
+      refreshCloudInstances: async () => {},
+      getCloudInstanceIds: () => new Set(['inst_reinstalled']),
+    });
+    let done1 = false;
+    const p1 = svcRemoveReinstall.startInstall(gw.id).finally(() => { done1 = true; });
+    for (let i = 0; i < 25 && !done1; i += 1) {
+      await new Promise((r) => setImmediate(r));
+      nowClock += 5;
+      if (!done1) ctx.mock.timers.tick(5);
+    }
+    const r1 = await p1;
+    assert.equal(r1?.phase, 'done');
+    assert.equal(actions1.includes('remove'), true);
+    assert.ok(actions1.indexOf('inspect') < actions1.indexOf('remove'), 'inspect must succeed before remove');
+    assert.ok(actions1.indexOf('remove') < actions1.lastIndexOf('install'), 'reinstall must follow remove');
+    assert.ok(r1?.technicalLog?.some((l) => l.includes('manual install cannot update')), 'technicalLog must record update error');
+    svcRemoveReinstall.dispose();
+
+    // 2. When remove also fails while /status is alive -> proceeds cleanly to Step 3 enroll
+    const svcRemoveFailMounted = createGatewayRelayInstallService({
+      getGateways: () => [gw],
+      getClient: () => ({
+        request: async (_m, p) => {
+          if (p.action === 'list') return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.11', source: 'user', enabled: true }] };
+          if (p.action === 'check') return { check_results: [{ name: 'hermes-flux-relay', class: 'manual', current: '0.1.11', update_available: false }] };
+          if (p.action === 'update') return { ok: false, error: 'cannot update' };
+          if (p.action === 'inspect') return { ok: true, sha: 'sha_0112' };
+          if (p.action === 'install') return { ok: false, error: "Plugin 'hermes-flux-relay' already exists." };
+          if (p.action === 'remove') return { ok: false, error: 'cannot remove' };
+          return { ok: true };
+        },
+      }),
+      restProxy: async (_id, req) => {
+        if (req.path === '/api/plugins/hermes-flux-relay/status') return { enrolled: false, pluginVersion: '0.1.11' };
+        if (req.path === '/api/gateway/restart') return { ok: true };
+        if (req.path === '/api/actions/gateway-restart/status') return { running: false, exit_code: 0 };
+        return { ok: true, instanceId: 'inst_mounted_fallback', installId: 'install_h2_002' };
+      },
+      fetchLatestManifest: async () => ({ version: '0.1.12', tag: 'v0.1.12' }),
+      onStateChange: () => {},
+      t,
+      now: () => nowClock,
+      pollIntervalMs: 1,
+      restartPollBudgetMs: 200,
+    });
+    svcRemoveFailMounted.bindCloudContext({
+      createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'k', ttlSec: 60 }),
+      refreshCloudInstances: async () => {},
+      getCloudInstanceIds: () => new Set(['inst_mounted_fallback']),
+    });
+    let done2 = false;
+    const p2 = svcRemoveFailMounted.startInstall(gw.id).finally(() => { done2 = true; });
+    for (let i = 0; i < 25 && !done2; i += 1) {
+      await new Promise((r) => setImmediate(r));
+      nowClock += 5;
+      if (!done2) ctx.mock.timers.tick(5);
+    }
+    const r2 = await p2;
+    assert.equal(r2?.phase, 'done');
+    assert.ok(r2?.technicalLog?.some((l) => l.includes('remove failed but /status is mounted')));
+    svcRemoveFailMounted.dispose();
+
+    // 3. Failure clears pendingStep1Action so retry() re-runs live list detection instead of repeating stale install
+    let attempt = 0;
+    const retryActions = [];
+    const svcRetryResets = createGatewayRelayInstallService({
+      getGateways: () => [gw],
+      getClient: () => ({
+        request: async (_m, p) => {
+          retryActions.push(p.action);
+          if (p.action === 'list') {
+            return attempt === 0
+              ? { plugins: [] }
+              : { plugins: [{ name: 'hermes-flux-relay', version: '0.1.12', source: 'git', enabled: true }] };
+          }
+          if (p.action === 'inspect') return { ok: true, sha: 'sha_0112' };
+          if (p.action === 'install') return { ok: false, error: 'transient failure' };
+          if (p.action === 'check') return { check_results: [{ name: 'hermes-flux-relay', class: 'git', current: '0.1.12', latest: '0.1.12', update_available: false }] };
+          return { ok: true };
+        },
+      }),
+      restProxy: async (_id, req) => {
+        if (req.path === '/api/plugins/hermes-flux-relay/status') {
+          if (attempt === 0) throw new Error('HTTP 404');
+          return { enrolled: false, pluginVersion: '0.1.12' };
+        }
+        return { ok: true, instanceId: 'inst_retried', installId: 'install_h2_003' };
+      },
+      fetchLatestManifest: async () => ({ version: '0.1.12', tag: 'v0.1.12' }),
+      onStateChange: () => {},
+      t,
+    });
+    svcRetryResets.bindCloudContext({
+      createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'k', ttlSec: 60 }),
+      refreshCloudInstances: async () => {},
+      getCloudInstanceIds: () => new Set(['inst_retried']),
+    });
+    const firstTry = await svcRetryResets.startInstall(gw.id);
+    assert.equal(firstTry?.phase, 'failed');
+    assert.equal(firstTry?.pendingStep1Action, null);
+
+    attempt = 1;
+    retryActions.length = 0;
+    const secondTry = await svcRetryResets.retry(gw.id);
+    assert.equal(secondTry?.phase, 'done');
+    assert.equal(retryActions[0], 'list', 'retry must re-run live list detection');
+    svcRetryResets.dispose();
+  } finally {
+    ctx.mock.timers.reset();
+  }
+});

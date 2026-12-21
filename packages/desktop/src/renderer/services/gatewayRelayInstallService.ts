@@ -211,8 +211,10 @@ async function probeInstalledPluginViaList(
     }
     const hit = list.find((item: ListedPluginEntry) => {
       if (!item || typeof item !== 'object') return false;
-      const key = String(item.name ?? item.key ?? item.id ?? item.slug ?? '').trim().toLowerCase();
-      return key === RELAY_PLUGIN_NAME;
+      const candidates = [item.name, item.key, item.id, item.slug, item.catalog_name];
+      return candidates.some(
+        (raw) => typeof raw === 'string' && raw.trim().toLowerCase() === RELAY_PLUGIN_NAME,
+      );
     });
     if (!hit) return { installed: false, disabled: false };
     const statusLower = String(hit.status ?? '').toLowerCase();
@@ -378,20 +380,12 @@ export function createGatewayRelayInstallService(
       checkOk = false;
     }
 
-    const needsManifestFallback =
-      !checkOk ||
-      !checkRow ||
-      checkRow.class === 'manual' ||
-      row?.source === 'user' ||
-      Boolean(checkRow.needs_fixing);
     let latestManifest: PluginLatestManifestInfo | null = null;
-    if (needsManifestFallback) {
-      try {
-        latestManifest = await fetchManifestFn();
-      // gate-degrade: air-gapped gateways cannot reach latest.json; proceed using local check/row metadata
-      } catch {
-        latestManifest = null;
-      }
+    try {
+      latestManifest = await fetchManifestFn();
+    // gate-degrade: air-gapped gateways cannot reach latest.json; proceed using local check/row metadata
+    } catch {
+      latestManifest = null;
     }
 
     const evaluated = evaluatePluginUpdateFromGatewayData({
@@ -561,6 +555,7 @@ export function createGatewayRelayInstallService(
       setState(key, {
         ...current,
         phase: 'failed',
+        pendingStep1Action: null,
         steps: { ...current.steps, [step]: 'error' },
         errorCode: code,
         errorMessage: message,
@@ -634,6 +629,7 @@ export function createGatewayRelayInstallService(
       });
 
       let updateFailed = false;
+      let updateErrMsg = '';
       let updateRes: PluginsManageInstallPayload | null = null;
       try {
         updateRes = await client.request<PluginsManageInstallPayload>(
@@ -663,6 +659,7 @@ export function createGatewayRelayInstallService(
           return true;
         }
         updateFailed = true;
+        updateErrMsg = updateErr instanceof Error ? updateErr.message : String(updateErr ?? '');
       }
 
       if (!updateFailed) {
@@ -674,6 +671,7 @@ export function createGatewayRelayInstallService(
           installRes = updateRes ?? { ok: true, restart_required: true };
           return true;
         }
+        updateErrMsg = updateRes.error ?? '';
       }
 
       current = setState(key, {
@@ -681,7 +679,7 @@ export function createGatewayRelayInstallService(
         pendingStep1Action: 'install',
         technicalLog: appendLog(
           current.technicalLog,
-          'update failed on existing plugin; inspecting and retrying install with force=true',
+          `update failed on existing plugin${updateErrMsg ? ` (${updateErrMsg})` : ''}; inspecting and retrying install with force=true`,
         ),
         updatedAtMs: nowFn(),
       });
@@ -690,18 +688,94 @@ export function createGatewayRelayInstallService(
         if (!inspectedOk) return false;
       }
       const capabilityConsent = buildCapabilityConsent();
-      installRes = await client.request<PluginsManageInstallPayload>(
-        'plugins.manage',
-        {
-          action: 'install',
-          repo: RELAY_PLUGIN_REPO_URL,
-          enable: true,
-          force: true,
-          ...(inspectedSha ? { inspected_sha: inspectedSha } : {}),
-          ...(capabilityConsent ? { capability_consent: capabilityConsent } : {}),
-        },
-        PLUGIN_MANAGE_TIMEOUT_MS,
-      );
+      let forceInstallErrMsg = '';
+      try {
+        installRes = await client.request<PluginsManageInstallPayload>(
+          'plugins.manage',
+          {
+            action: 'install',
+            repo: RELAY_PLUGIN_REPO_URL,
+            enable: true,
+            force: true,
+            ...(inspectedSha ? { inspected_sha: inspectedSha } : {}),
+            ...(capabilityConsent ? { capability_consent: capabilityConsent } : {}),
+          },
+          PLUGIN_MANAGE_TIMEOUT_MS,
+        );
+      } catch (forceInstallErr) {
+        forceInstallErrMsg = forceInstallErr instanceof Error ? forceInstallErr.message : String(forceInstallErr ?? '');
+        if (!isPluginAlreadyExistsError(forceInstallErrMsg)) throw forceInstallErr;
+        installRes = { ok: false, error: forceInstallErrMsg };
+      }
+
+      if (installRes?.ok === false && isPluginAlreadyExistsError(installRes.error ?? forceInstallErrMsg)) {
+        current = setState(key, {
+          ...current,
+          technicalLog: appendLog(
+            current.technicalLog,
+            'install force=true still reported already exists; removing old plugin directory and reinstalling',
+          ),
+          updatedAtMs: nowFn(),
+        });
+        let removeRes: PluginsManageInstallPayload | null = null;
+        let removeErrMsg = '';
+        try {
+          removeRes = await client.request<PluginsManageInstallPayload>(
+            'plugins.manage',
+            { action: 'remove', name: RELAY_PLUGIN_NAME },
+            PLUGIN_MANAGE_TIMEOUT_MS,
+          );
+        } catch (removeErr) {
+          removeErrMsg = removeErr instanceof Error ? removeErr.message : String(removeErr ?? '');
+          removeRes = { ok: false, error: removeErrMsg };
+        }
+        if (removeRes?.ok !== false) {
+          installRes = await client.request<PluginsManageInstallPayload>(
+            'plugins.manage',
+            {
+              action: 'install',
+              repo: RELAY_PLUGIN_REPO_URL,
+              enable: true,
+              ...(inspectedSha ? { inspected_sha: inspectedSha } : {}),
+              ...(capabilityConsent ? { capability_consent: capabilityConsent } : {}),
+              ...(opts?.force ? { force: true } : {}),
+            },
+            PLUGIN_MANAGE_TIMEOUT_MS,
+          );
+          return true;
+        }
+        let mounted = preRestartStatusOk;
+        if (!mounted) {
+          try {
+            const st = await probeDashboardStatus(initialGw.id);
+            mounted = st !== null;
+            if (mounted) {
+              preRestartStatus = st;
+              preRestartStatusOk = true;
+              preRestartPluginVersion = st?.pluginVersion ?? null;
+            }
+          // gate-degrade: 404/error means existing plugin cannot be reused for enroll
+          } catch {
+            mounted = false;
+          }
+        }
+        if (mounted) {
+          current = setState(key, {
+            ...current,
+            technicalLog: appendLog(
+              current.technicalLog,
+              'remove failed but /status is mounted; proceeding to enroll with existing plugin',
+            ),
+            updatedAtMs: nowFn(),
+          });
+          installRes = { ok: true, restart_required: toggleRestartRequired };
+          return true;
+        }
+        installRes = {
+          ok: false,
+          error: removeRes?.error || removeErrMsg || installRes.error || deps.t('settings.directInstallErrorGeneric'),
+        };
+      }
       return true;
     };
 
