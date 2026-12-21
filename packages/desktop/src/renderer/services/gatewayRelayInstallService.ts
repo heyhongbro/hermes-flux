@@ -7,6 +7,7 @@ import {
   evaluatePluginUpdateFromGatewayData,
   fetchLatestPluginManifest,
   isDirectRelayInstallEligible,
+  isPluginStatusDisabled,
   isRelaySyntheticUrl,
   normalizeGatewayOriginUrl,
   normalizeScanFindings,
@@ -218,7 +219,7 @@ async function probeInstalledPluginViaList(
     });
     if (!hit) return { installed: false, disabled: false };
     const statusLower = String(hit.status ?? '').toLowerCase();
-    const disabled = hit.enabled === false || hit.disabled === true || statusLower === 'disabled';
+    const disabled = hit.enabled === false || hit.disabled === true || isPluginStatusDisabled(statusLower);
     return { installed: true, disabled, row: hit };
   // gate-degrade: older gateways may not support plugins.manage list action during pre-check or timeout recovery
   } catch {
@@ -229,12 +230,13 @@ async function probeInstalledPluginViaList(
 async function ensurePluginEnabledForInstall(
   client: PluginUpdateRpcClient,
   alreadyEnabledKnown: boolean,
+  pluginKey?: string,
 ): Promise<boolean> {
   if (alreadyEnabledKnown) return false;
   try {
     const res = await client.request<PluginsManageInstallPayload>(
       'plugins.manage',
-      { action: 'toggle', name: RELAY_PLUGIN_NAME, enable: true },
+      { action: 'toggle', name: RELAY_PLUGIN_NAME, key: pluginKey || RELAY_PLUGIN_NAME, enable: true },
       PLUGIN_MANAGE_TIMEOUT_MS,
     );
     return Boolean(res?.restart_required);
@@ -615,11 +617,12 @@ export function createGatewayRelayInstallService(
       return true;
     };
 
-    const runUpdateWithFallback = async (alreadyEnabledKnown: boolean): Promise<boolean> => {
+    const runUpdateWithFallback = async (alreadyEnabledKnown: boolean, pluginKey?: string): Promise<boolean> => {
       promoteToInstallAndBind();
       didRunUpdate = true;
       if (!alreadyEnabledKnown) {
-        toggleRestartRequired = (await ensurePluginEnabledForInstall(client, false)) || toggleRestartRequired;
+        toggleRestartRequired =
+          (await ensurePluginEnabledForInstall(client, false, pluginKey)) || toggleRestartRequired;
       }
       current = setState(key, {
         ...current,
@@ -904,6 +907,26 @@ export function createGatewayRelayInstallService(
           if (!ok) return states.get(key);
         } else {
           const isDisabled = Boolean(preListed?.disabled);
+          const pluginKey = (preListed?.row?.key ?? '').trim() || RELAY_PLUGIN_NAME;
+          const tryHotMountStatus = async (logLine: string): Promise<void> => {
+            try {
+              const st = await probeDashboardStatus(initialGw.id);
+              if (st !== null) {
+                preRestartStatus = st;
+                preRestartStatusOk = true;
+                preRestartPluginVersion = st.pluginVersion ?? null;
+                current = setState(key, {
+                  ...current,
+                  technicalLog: appendLog(current.technicalLog, logLine),
+                  updatedAtMs: nowFn(),
+                });
+              }
+            // gate-degrade: hot-mount probe failure keeps preRestartStatusOk=false so flow falls back to update/restart
+            } catch {
+              // ignore and keep preRestartStatusOk false
+            }
+          };
+
           if (isDisabled) {
             promoteToInstallAndBind();
             current = setState(key, {
@@ -913,13 +936,20 @@ export function createGatewayRelayInstallService(
             });
             const toggleRes = await client.request<PluginsManageInstallPayload>(
               'plugins.manage',
-              { action: 'toggle', name: RELAY_PLUGIN_NAME, enable: true },
+              { action: 'toggle', name: RELAY_PLUGIN_NAME, key: pluginKey, enable: true },
               PLUGIN_MANAGE_TIMEOUT_MS,
             );
             if (toggleRes?.ok === false) {
               return fail('install', 'TOGGLE_FAILED', toggleRes.error || deps.t('settings.directInstallErrorGeneric'));
             }
             toggleRestartRequired = Boolean(toggleRes?.restart_required);
+            if (!preRestartStatusOk) {
+              await tryHotMountStatus('post-toggle /status 200 (hot-mounted)');
+            }
+          } else if (!preRestartStatusOk) {
+            toggleRestartRequired =
+              (await ensurePluginEnabledForInstall(client, false, pluginKey)) || toggleRestartRequired;
+            await tryHotMountStatus('defense-in-depth toggle enable=true -> /status 200');
           }
 
           const updateProbe = await probeLivePluginUpdateNeed(client, initialGw.id, preListed?.row);
@@ -927,20 +957,20 @@ export function createGatewayRelayInstallService(
             ...current,
             technicalLog: appendLog(
               current.technicalLog,
-              `live check: installed=true disabled=${isDisabled} status200=${preRestartStatusOk} updateAvailable=${updateProbe.updateAvailable} checked=${updateProbe.checked}`,
+              `live check: installed=true status=${preListed?.row?.status ?? 'none'} disabled=${isDisabled} status200=${preRestartStatusOk} updateAvailable=${updateProbe.updateAvailable} checked=${updateProbe.checked}`,
             ),
             updatedAtMs: nowFn(),
           });
 
-          const needsUpdate = updateProbe.updateAvailable || (!isDisabled && !preRestartStatusOk);
-          if (!needsUpdate && !isDisabled && preRestartStatusOk) {
+          const needsUpdate = updateProbe.updateAvailable || !preRestartStatusOk;
+          if (!needsUpdate && preRestartStatusOk && !toggleRestartRequired) {
             skippedStep1And2 = true;
             current = setState(key, {
               ...current,
               pendingStep1Action: null,
               steps: {
                 ...current.steps,
-                install: current.mode === 'bind_only' ? 'skipped' : 'done',
+                install: isDisabled ? 'done' : (current.mode === 'bind_only' ? 'skipped' : 'done'),
                 restart: 'skipped',
               },
               technicalLog: appendLog(
@@ -950,7 +980,7 @@ export function createGatewayRelayInstallService(
               updatedAtMs: nowFn(),
             });
           } else if (needsUpdate) {
-            const ok = await runUpdateWithFallback(true);
+            const ok = await runUpdateWithFallback(true, pluginKey);
             if (!ok) return states.get(key);
           } else {
             installRes = { ok: true, restart_required: toggleRestartRequired || !preRestartStatusOk };
@@ -1106,6 +1136,14 @@ export function createGatewayRelayInstallService(
         }
         if (disposed) return undefined;
         if (!ready) {
+          current = setState(key, {
+            ...current,
+            technicalLog: appendLog(
+              current.technicalLog,
+              `restart poll timed out (restartActionCompleted=${restartActionCompleted} sawDowntime=${sawDowntime} preStatus200=${preRestartStatusOk})`,
+            ),
+            updatedAtMs: nowFn(),
+          });
           return fail('restart', 'RESTART_TIMEOUT', deps.t('settings.pluginUpdateRestartManualHint'));
         }
         current = setState(key, {

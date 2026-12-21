@@ -1,4 +1,4 @@
-import type { GatewayPluginUpdateState, PluginScanFindingView } from './pluginUpdate.js';
+import { isPluginStatusDisabled, type GatewayPluginUpdateState, type PluginScanFindingView } from './pluginUpdate.js';
 import { isRelaySyntheticUrl } from '../relay/origin.js';
 import { normalizeGatewayOriginUrl } from './types.js';
 
@@ -137,7 +137,7 @@ export function isDirectRelayInstallEligible(input: {
   }
   const mode: GatewayRelayInstallMode =
     input.pluginUpdate?.installed === true &&
-    input.pluginUpdate.pluginStatus !== 'disabled' &&
+    !isPluginStatusDisabled(input.pluginUpdate.pluginStatus) &&
     input.pluginUpdate.updateAvailable !== true
       ? 'bind_only'
       : 'install_and_bind';
