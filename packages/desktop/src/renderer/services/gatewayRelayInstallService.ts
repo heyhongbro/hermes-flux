@@ -75,8 +75,11 @@ export interface GatewayRelayInstallServiceDeps {
   readonly now?: () => number;
   readonly pollIntervalMs?: number;
   readonly restartPollBudgetMs?: number;
+  readonly toggleTimeoutMs?: number;
   readonly bindingCodeTtlSec?: number;
 }
+
+const PLUGIN_TOGGLE_TIMEOUT_MS = 12_000;
 
 export interface GatewayRelayInstallService {
   bindCloudContext(ctx: RelayInstallCloudBindingContext): void;
@@ -231,13 +234,14 @@ async function ensurePluginEnabledForInstall(
   client: PluginUpdateRpcClient,
   alreadyEnabledKnown: boolean,
   pluginKey?: string,
+  timeoutMs = PLUGIN_TOGGLE_TIMEOUT_MS,
 ): Promise<boolean> {
   if (alreadyEnabledKnown) return false;
   try {
     const res = await client.request<PluginsManageInstallPayload>(
       'plugins.manage',
       { action: 'toggle', name: RELAY_PLUGIN_NAME, key: pluginKey || RELAY_PLUGIN_NAME, enable: true },
-      PLUGIN_MANAGE_TIMEOUT_MS,
+      timeoutMs,
     );
     return Boolean(res?.restart_required);
   // gate-degrade: toggle enable is best-effort after already-installed detection; /status probe below verifies activation
@@ -284,6 +288,7 @@ export function createGatewayRelayInstallService(
   const nowFn = deps.now ?? (() => Date.now());
   const pollIntervalMs = deps.pollIntervalMs ?? 800;
   const restartPollBudgetMs = deps.restartPollBudgetMs ?? 25_000;
+  const toggleTimeoutMs = deps.toggleTimeoutMs ?? PLUGIN_TOGGLE_TIMEOUT_MS;
   const bindingCodeTtlSec = deps.bindingCodeTtlSec ?? 60;
   const fetchManifestFn = deps.fetchLatestManifest ?? (() => fetchLatestPluginManifest());
 
@@ -622,7 +627,7 @@ export function createGatewayRelayInstallService(
       didRunUpdate = true;
       if (!alreadyEnabledKnown) {
         toggleRestartRequired =
-          (await ensurePluginEnabledForInstall(client, false, pluginKey)) || toggleRestartRequired;
+          (await ensurePluginEnabledForInstall(client, false, pluginKey, toggleTimeoutMs)) || toggleRestartRequired;
       }
       current = setState(key, {
         ...current,
@@ -934,11 +939,31 @@ export function createGatewayRelayInstallService(
               technicalLog: appendLog(current.technicalLog, 'plugins.manage toggle enable=true'),
               updatedAtMs: nowFn(),
             });
-            const toggleRes = await client.request<PluginsManageInstallPayload>(
-              'plugins.manage',
-              { action: 'toggle', name: RELAY_PLUGIN_NAME, key: pluginKey, enable: true },
-              PLUGIN_MANAGE_TIMEOUT_MS,
-            );
+            let toggleRes: PluginsManageInstallPayload | null = null;
+            try {
+              toggleRes = await client.request<PluginsManageInstallPayload>(
+                'plugins.manage',
+                { action: 'toggle', name: RELAY_PLUGIN_NAME, key: pluginKey, enable: true },
+                toggleTimeoutMs,
+              );
+            } catch (toggleErr) {
+              if (!isInstallTimeoutError(toggleErr)) throw toggleErr;
+              await tryHotMountStatus('toggle timed out; post-timeout /status 200 (hot-mounted)');
+              const postListed = preRestartStatusOk ? null : await probeInstalledPluginViaList(client);
+              if (preRestartStatusOk || (postListed?.installed && !postListed.disabled)) {
+                current = setState(key, {
+                  ...current,
+                  technicalLog: appendLog(
+                    current.technicalLog,
+                    'toggle timed out waiting for gateway reload, but plugin is enabled; continuing automatically',
+                  ),
+                  updatedAtMs: nowFn(),
+                });
+                toggleRes = { ok: true, restart_required: !preRestartStatusOk };
+              } else {
+                throw toggleErr;
+              }
+            }
             if (toggleRes?.ok === false) {
               return fail('install', 'TOGGLE_FAILED', toggleRes.error || deps.t('settings.directInstallErrorGeneric'));
             }
@@ -948,7 +973,7 @@ export function createGatewayRelayInstallService(
             }
           } else if (!preRestartStatusOk) {
             toggleRestartRequired =
-              (await ensurePluginEnabledForInstall(client, false, pluginKey)) || toggleRestartRequired;
+              (await ensurePluginEnabledForInstall(client, false, pluginKey, toggleTimeoutMs)) || toggleRestartRequired;
             await tryHotMountStatus('defense-in-depth toggle enable=true -> /status 200');
           }
 

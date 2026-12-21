@@ -1168,3 +1168,116 @@ test('Hermes v0.23.2 not enabled status toggles with key and hot-mounts /status 
   assert.ok(res2?.technicalLog?.some((l) => l.includes('defense-in-depth toggle enable=true -> /status 200')));
   svcUnknown.dispose();
 });
+
+test('toggle uses 12s timeout budget and auto-recovers without manual retry when plugin enabled before timeout', async () => {
+  const gw = makeGateway({ id: 'gw_h2_toggle_to', name: 'h2', url: 'https://fn.hermesflux.com:1520' });
+
+  // 1. Exact h2 case: toggle times out after 12s, but config.yaml was written and /status hot-mounts 200
+  let enabled1 = false;
+  let capturedToggleTimeout = null;
+  const svcRecover = createGatewayRelayInstallService({
+    getGateways: () => [gw],
+    getClient: () => ({
+      request: async (_m, p, timeoutMs) => {
+        if (p.action === 'list') {
+          return {
+            plugins: [{
+              name: 'hermes-flux-relay',
+              key: 'hermes-flux-relay',
+              version: '0.1.12',
+              status: enabled1 ? 'enabled' : 'not enabled',
+              source: 'git',
+            }],
+          };
+        }
+        if (p.action === 'toggle') {
+          capturedToggleTimeout = timeoutMs;
+          enabled1 = true;
+          throw new Error("RPC request 'plugins.manage' with id 47 timed out after 12000ms");
+        }
+        if (p.action === 'check') {
+          return {
+            check_results: [{
+              name: 'hermes-flux-relay',
+              class: 'git',
+              current: '0.1.12',
+              latest: '0.1.12',
+              update_available: false,
+            }],
+          };
+        }
+        throw new Error(`Unexpected RPC action: ${p.action}`);
+      },
+    }),
+    restProxy: async (_id, req) => {
+      if (req.path === '/api/plugins/hermes-flux-relay/status') {
+        if (!enabled1) throw new Error('HTTP 404: Plugin not found');
+        return { enrolled: false, pluginVersion: '0.1.12' };
+      }
+      if (req.path === '/api/gateway/restart') {
+        assert.fail('must NOT restart gateway when post-timeout /status hot-mounted 200');
+      }
+      return { ok: true, instanceId: 'inst_toggle_ok', installId: 'install_toggle_ok' };
+    },
+    fetchLatestManifest: async () => ({ version: '0.1.12', tag: 'v0.1.12' }),
+    onStateChange: () => {},
+    t,
+  });
+  svcRecover.bindCloudContext({
+    createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'k', ttlSec: 60 }),
+    refreshCloudInstances: async () => {},
+    getCloudInstanceIds: () => new Set(['inst_toggle_ok']),
+  });
+  const r1 = await svcRecover.startInstall(gw.id);
+  assert.equal(capturedToggleTimeout, 12_000, 'toggle must use 12s budget instead of 120s');
+  assert.equal(r1?.phase, 'done');
+  assert.ok(r1?.technicalLog?.some((l) => l.includes('toggle timed out waiting for gateway reload, but plugin is enabled; continuing automatically')));
+  svcRecover.dispose();
+
+  // 2. Toggle timeout when plugin is NOT enabled and /status still 404 -> fails cleanly
+  const svcStillOff = createGatewayRelayInstallService({
+    getGateways: () => [gw],
+    getClient: () => ({
+      request: async (_m, p) => {
+        if (p.action === 'list') {
+          return { plugins: [{ name: 'hermes-flux-relay', key: 'hermes-flux-relay', version: '0.1.12', status: 'not enabled', source: 'git' }] };
+        }
+        if (p.action === 'toggle') {
+          throw new Error("RPC request 'plugins.manage' timed out after 12000ms");
+        }
+        return {};
+      },
+    }),
+    restProxy: async () => { throw new Error('HTTP 404: Plugin not found'); },
+    fetchLatestManifest: async () => ({ version: '0.1.12', tag: 'v0.1.12' }),
+    onStateChange: () => {},
+    t,
+  });
+  const r2 = await svcStillOff.startInstall(gw.id);
+  assert.equal(r2?.phase, 'failed');
+  svcStillOff.dispose();
+
+  // 3. Toggle non-timeout error -> fails cleanly without swallowing error
+  const svcToggleErr = createGatewayRelayInstallService({
+    getGateways: () => [gw],
+    getClient: () => ({
+      request: async (_m, p) => {
+        if (p.action === 'list') {
+          return { plugins: [{ name: 'hermes-flux-relay', key: 'hermes-flux-relay', version: '0.1.12', status: 'not enabled', source: 'git' }] };
+        }
+        if (p.action === 'toggle') {
+          throw new Error('Permission denied');
+        }
+        return {};
+      },
+    }),
+    restProxy: async () => { throw new Error('HTTP 404: Plugin not found'); },
+    fetchLatestManifest: async () => ({ version: '0.1.12', tag: 'v0.1.12' }),
+    onStateChange: () => {},
+    t,
+  });
+  const r3 = await svcToggleErr.startInstall(gw.id);
+  assert.equal(r3?.phase, 'failed');
+  assert.ok(r3?.errorMessage?.includes('Permission denied'));
+  svcToggleErr.dispose();
+});
