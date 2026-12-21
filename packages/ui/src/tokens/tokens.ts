@@ -1,7 +1,7 @@
 /**
  * Hermes Flux Design Tokens
- * Conforming strictly to desktop-design-system-spec.md (v3.0-Director Masterpiece)
- * DIMENSIONS 常量保留待波③几何单源时收编
+ * Aligned with Flux Design System 2.0 (docs/design-system/README.md)
+ * DIMENSIONS constants retained until desktop static pods migrate to React
  */
 
 export const DIMENSIONS = {

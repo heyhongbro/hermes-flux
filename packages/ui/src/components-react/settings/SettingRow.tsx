@@ -86,7 +86,7 @@ export function SettingRow({
   return (
     <div data-settings-anchor={anchorId} className={cn(
       'flex justify-between gap-6',
-      mobile && 'min-h-14 py-1 pr-4',
+      mobile && 'min-h-14 px-4 py-2',
       mobile && hint ? 'items-start' : 'items-center',
     )}>{body}</div>
   );
@@ -192,7 +192,13 @@ export function SettingGroup({ title, density, children }: {
   return (
     <SettingSection className={settingSectionGap(density)}>
       <SettingsSectionHeading density={density} title={title} />
-      <SettingInset className={settingRowsGap(density)}>
+      <SettingInset
+        className={
+          density === 'mobile'
+            ? 'divide-y divide-border-subtle overflow-hidden rounded-panel border border-border-subtle bg-card'
+            : settingRowsGap(density)
+        }
+      >
         {children}
       </SettingInset>
     </SettingSection>

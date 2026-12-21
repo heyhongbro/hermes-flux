@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import {
   hasDockSnapshotChanged,
   renderInputDock,
-  renderConfirmModal,
+  ConfirmModal,
 } from '../../../../packages/ui/dist/index.js';
 
 /**
@@ -205,16 +207,14 @@ test('Delete Session Focus & InputDock Snapshot Invariants', async (t) => {
       isDanger: true,
     };
 
-    // 2. Act: 调用真实生产渲染函数
-    const normalHtml = renderConfirmModal(normalProps);
-    const closedHtml = renderConfirmModal({ ...normalProps, isOpen: false });
-    const emptyHtml = renderConfirmModal(undefined);
+    // 2. Act: 调用真实 React ConfirmModal 组件
+    const normalHtml = renderToStaticMarkup(React.createElement(ConfirmModal, normalProps));
+    const closedHtml = renderToStaticMarkup(React.createElement(ConfirmModal, { ...normalProps, isOpen: false }));
 
     // 3. Assert: 结构自洽与零脱敏保障
     assert.equal(closedHtml, '', '未打开时必须返回空串');
-    assert.equal(emptyHtml, '', '未传参数时必须返回空串');
     assert.ok(normalHtml.includes('id="flux-confirm-modal-overlay"'), '必须包含纯 DOM 遮罩层，杜绝原生 confirm 阻塞');
-    assert.ok(normalHtml.includes('pointer-events: auto'), 'ConfirmModal 叠在 Radix Dialog 上方时必须自带 pointer-events: auto 防点击拦截');
+    assert.ok(normalHtml.includes('pointer-events-auto'), 'ConfirmModal 叠在 Radix Dialog 上方时必须自带 pointer-events-auto 防点击拦截');
     assert.ok(normalHtml.includes('id="flux-confirm-modal-card"'), '必须包含电影级暗黑卡片容器');
     assert.ok(normalHtml.includes('id="btn-confirm-modal-ok"'), '必须包含确认按钮');
     assert.ok(normalHtml.includes('id="btn-confirm-modal-cancel"'), '必须包含取消按钮');
@@ -223,10 +223,10 @@ test('Delete Session Focus & InputDock Snapshot Invariants', async (t) => {
     assert.ok(normalHtml.includes('aria-labelledby="flux-confirm-modal-title"'), 'ConfirmModal 必须绑定 aria-labelledby');
     assert.ok(normalHtml.includes('aria-describedby="flux-confirm-modal-desc"'), 'ConfirmModal 必须绑定 aria-describedby');
     assert.ok(normalHtml.includes('btn-tint-destructive'), '危险确认按钮必须应用 btn-tint-destructive 语义类');
-    assert.ok(normalHtml.includes('var(--destructive)'), '危险操作必须渲染 var(--destructive) 警示色');
-    assert.ok(normalHtml.includes('background: var(--popover)'), 'ConfirmModal 必须统一单层 var(--popover) 纯哑光表面');
-    assert.ok(normalHtml.includes('background: var(--backdrop)'), 'ConfirmModal 遮罩必须消费语义变量 var(--backdrop)');
-    assert.ok(normalHtml.includes('font-size: var(--fs-section)'), 'ConfirmModal 标题必须消费语义字阶 var(--fs-section)');
+    assert.ok(normalHtml.includes('text-destructive'), '危险操作必须渲染 text-destructive 警示色');
+    assert.ok(normalHtml.includes('bg-popover'), 'ConfirmModal 必须统一单层 bg-popover 纯哑光表面');
+    assert.ok(normalHtml.includes('bg-backdrop'), 'ConfirmModal 遮罩必须消费语义变量 bg-backdrop');
+    assert.ok(normalHtml.includes('text-section'), 'ConfirmModal 标题必须消费语义字阶 text-section');
     assert.equal(/rgba\(0,\s*0,\s*0/.test(normalHtml), false, 'ConfirmModal 不得残存硬编码 rgba(0,0,0) 遮罩或阴影');
     assert.equal(/font-size:\s*1\d(?:\.\d+)?px/.test(normalHtml), false, 'ConfirmModal 不得残存字面量 px 字号');
     assert.equal(/border-(?:bottom|top):\s*1px/.test(normalHtml), false, 'ConfirmModal 不得保留三段切割边框线');

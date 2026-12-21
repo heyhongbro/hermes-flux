@@ -16,7 +16,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import { PromptNavigatorRail, createCarouselStepper, stepCarouselHighlight } from '../dist/components-react/conversation/PromptNavigatorRail.js';
-import { renderMiddlePod } from '../dist/components/MiddlePod/MiddlePod.js';
+import { renderMiddlePodHtml as renderMiddlePod } from '../dist/components-react/middle-pod/middlePodStaticRender.js';
 import {
   PANEL_OVERSCAN_ROWS,
   PANEL_ROW_PX,

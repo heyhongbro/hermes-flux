@@ -13,9 +13,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Titlebar } from '../../dist/components-react/Titlebar.js';
 import { renderLeftRailHtml } from '../../dist/components-react/leftRailStaticRender.js';
-import { renderMiddlePod } from '../../dist/components/MiddlePod/MiddlePod.js';
+import { MiddlePod } from '../../dist/components-react/middle-pod/MiddlePod.js';
 import { renderInputDock } from '../../dist/components-react/input-dock/index.js';
-import { renderContextMenu } from '../../dist/components/ContextMenu/ContextMenu.js';
+import { ContextMenu } from '../../dist/components-react/ContextMenu.js';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { ConversationMessageList } from '../../dist/components-react/conversation/index.js';
@@ -63,6 +63,15 @@ function mountMessages(host, messages, options = {}) {
     })
   );
   return root;
+}
+
+function renderMiddlePod(props) {
+  return renderToStaticMarkup(React.createElement(MiddlePod, props));
+}
+
+function renderContextMenu(ctx) {
+  if (!ctx) return '';
+  return renderToStaticMarkup(React.createElement(ContextMenu, { menu: ctx }));
 }
 
 window.__e2e = {

@@ -44,7 +44,7 @@ export interface CloudBindGatewaySectionProps {
 
 /**
  * Shared Relay Gateway plugin binding section reused identically by
- * Settings -> Cloud (`CloudSettingsPanel`) and Onboarding Screen 3 (`OnboardingPluginWizardStep`).
+ * Settings -> Gateway (`GatewaySettingsPanel`) and Onboarding Screen 3 (`OnboardingPluginWizardStep`).
  */
 export function CloudBindGatewaySection({
   activeBindingCode,

@@ -396,6 +396,7 @@ async function buildAll() {
     nodeModuleTask('src/renderer/services/foregroundSyncCoordinator.ts', 'dist/renderer/services/foregroundSyncCoordinator.mjs'),
     nodeModuleTask('src/renderer/renderCoordinator.ts', 'dist/renderer/renderCoordinator.mjs'),
     nodeModuleTask('src/renderer/inspectorDomHelper.ts', 'dist/renderer/inspectorDomHelper.mjs'),
+    nodeModuleTask('src/renderer/middlePodDomHelper.ts', 'dist/renderer/middlePodDomHelper.mjs'),
 
     // 移动端表现壳薄协调适配器与 Capacitor 原生桥独立产物
     nodeModuleTask('src/renderer/mobile/mobileShellCoordinator.ts', 'dist/renderer/mobile/mobileShellCoordinator.mjs'),
@@ -431,6 +432,7 @@ async function buildAll() {
       'settingsDataService',
       'settingsGatewayActions',
       'gatewayPluginUpdateService',
+      'gatewayRelayInstallService',
       'pluginUpdateSummaryHelper',
       'settingsExtensionsActions',
       'sessionCreatePayload',

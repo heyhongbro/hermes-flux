@@ -19,6 +19,7 @@ export const zhChrome = {
   'gateway.feedback.success': '认证成功 · 延迟 {latency}ms · Gateway v{version}',
   'gateway.feedback.network': '网络连接失败: {detail}',
   'gateway.feedback.unreachable': '无法访问目标网关',
+  'gateway.feedback.noRoute': '当前接入路由下无可用地址，请切换接入路由或添加直连地址',
   // Titlebar & Window
   'titlebar.defaultTitle': 'Hermes Flux — 请选择或新建会话',
   'titlebar.notConnected': '未连接网关',
@@ -193,6 +194,7 @@ export const enChrome = {
   'gateway.feedback.success': 'Signed in · {latency} ms · Gateway v{version}',
   'gateway.feedback.network': 'Connection failed. {detail}',
   'gateway.feedback.unreachable': 'Gateway unreachable',
+  'gateway.feedback.noRoute': 'No available address for the current access route. Switch route mode or add a direct address.',
   'titlebar.defaultTitle': 'Hermes Flux — Select or create a session',
   'titlebar.notConnected': 'Gateway Disconnected',
   'titlebar.toggleLeftRail': 'Toggle Left Rail (Ctrl+B)',

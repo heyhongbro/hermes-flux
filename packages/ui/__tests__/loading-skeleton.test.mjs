@@ -14,7 +14,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { LeftRail } from '../dist/components-react/LeftRail.js';
 import { buildGroupedLeftRailModel } from '../dist/components-react/groupedLeftRailModel.js';
 import { ConversationMessageList, ConversationStage } from '../dist/components-react/conversation/index.js';
-import { renderConversationCanvas } from '../dist/components/MiddlePod/MiddlePod.js';
+import { renderConversationCanvasHtml as renderConversationCanvas } from '../dist/components-react/middle-pod/middlePodStaticRender.js';
 
 const NOW = new Date(2026, 10, 3, 15, 30).getTime();
 

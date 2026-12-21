@@ -47,6 +47,16 @@ const RELAY_DEVICE_IDENTITY_ERROR_PATTERN =
 const CONFIG_ERROR_PATTERN =
   /invalid url|请先填写网关地址|未配置网关地址|网关地址无效|地址格式|url 格式/i;
 
+const ROUTE_CONFIG_ERROR_PATTERN = /no eligible route candidates/i;
+
+/**
+ * 判定是否为接入路由策略与可用地址不匹配导致的本地配置错误（不应误报为认证失败或弹出账号密码框）。
+ */
+export function isRouteConfigError(message?: string): boolean {
+  const text = typeof message === 'string' ? message.trim() : '';
+  return Boolean(text && ROUTE_CONFIG_ERROR_PATTERN.test(text));
+}
+
 /**
  * 判定是否为中继设备身份/密钥/授权类不可自动恢复错误（应停止退避重试循环并引导“重新授权本设备”）。
  */
@@ -95,7 +105,7 @@ export function classifyConnectionError(
   if (AUTH_ERROR_PATTERN.test(text)) {
     return 'auth';
   }
-  if (CONFIG_ERROR_PATTERN.test(text)) {
+  if (isRouteConfigError(text) || CONFIG_ERROR_PATTERN.test(text)) {
     return 'config';
   }
   return 'transient';

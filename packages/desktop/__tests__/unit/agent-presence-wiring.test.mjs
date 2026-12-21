@@ -30,7 +30,7 @@ const RENDERER = 'packages/desktop/src/renderer/index.ts';
 const PRESENCE_DOMAIN = 'packages/desktop/src/renderer/presence/agentPresenceManager.ts';
 const STATE_DOMAIN = 'packages/desktop/src/renderer/state/appState.ts';
 const TURN_EXEC_DOMAIN = 'packages/desktop/src/renderer/services/turnExecutionService.ts';
-const MIDDLE_POD = 'packages/ui/src/components/MiddlePod/MiddlePod.ts';
+const MIDDLE_POD = 'packages/ui/src/components-react/middle-pod/MiddlePod.tsx';
 
 const presenceSrc = () => (fs.existsSync(path.join(repoRoot, PRESENCE_DOMAIN)) ? read(PRESENCE_DOMAIN) : read(RENDERER));
 const stateSrc = () => (fs.existsSync(path.join(repoRoot, STATE_DOMAIN)) ? read(STATE_DOMAIN) : read(RENDERER));

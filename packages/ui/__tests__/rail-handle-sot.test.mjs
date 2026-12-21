@@ -18,7 +18,7 @@ const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 const styles = read('packages/desktop/src/renderer/styles.css');
 const leftRail = read('packages/ui/src/components-react/GroupedLeftRail.tsx');
-const pod = read('packages/ui/src/components/InspectionPod/InspectionPod.ts');
+const pod = read('packages/ui/src/components-react/inspector/InspectionPod.tsx');
 
 test('把手真值源：styles.css 定义 --geo-resize-handle 且 .rail-resize-handle 消费它', () => {
   assert.ok(/--geo-resize-handle:\s*6px;/.test(styles), 'styles.css 必须定义 --geo-resize-handle: 6px');
@@ -59,10 +59,10 @@ test('滚动容器必须让出把手带（命中竞态守卫：全局滚动条 6
 
 test('模板右把手禁止内联宽度/负偏移/背景，必须 left-0 避开 overflow 裁剪', () => {
   const start = pod.indexOf('data-rail-handle="right"');
-  const block = pod.slice(start, pod.indexOf('"></div>`', start));
+  const block = pod.slice(start, pod.indexOf('/>', start));
   assert.ok(block, '右把手必须存在');
   assert.ok(!/left:\s*-/.test(block), '右把手禁止负 left 偏移（会被 pod overflow:hidden 裁半，历史坑 6px→3px）');
   assert.ok(!/width:/.test(block), '右把手禁止内联宽度，宽度归 --geo-resize-handle 真值源');
   assert.ok(!/background:/.test(block), '右把手禁止内联背景，高亮归皮肤 Token');
-  assert.ok(/left:\s*0;/.test(block), '右把手必须 left:0，完整落在 pod 内');
+  assert.ok(/left:\s*0[,;]/.test(block), '右把手必须 left:0，完整落在 pod 内');
 });

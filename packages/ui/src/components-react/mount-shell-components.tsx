@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { StatusBar, type StatusBarProps } from './StatusBar.js';
 import { Titlebar, type TitlebarProps } from './Titlebar.js';
@@ -9,6 +10,11 @@ import { RightPodRoot } from './status/RightPodRoot.js';
 import type { RightPodActions, RightPodSnapshot } from './status/types.js';
 import { InteractivePromptHost, type InteractivePromptHostProps } from './interactive/InteractivePromptHost.js';
 import { BackgroundPromptTopPill, type BackgroundPromptTopPillProps } from './interactive/BackgroundPromptTopPill.js';
+import { ConfirmModal, type ConfirmModalProps } from './ConfirmModal.js';
+import { ContextMenu, type ContextMenuViewProps } from './ContextMenu.js';
+import { InspectorFilesPane, type InspectionPodProps } from './inspector/InspectionPod.js';
+import { ConversationCanvas } from './middle-pod/ConversationCanvas.js';
+import type { MiddlePodProps } from '../lib/middlePodHelpers.js';
 
 export type { RightPodActions, RightPodSnapshot };
 export type InteractivePromptHostSnapshot = InteractivePromptHostProps;
@@ -113,4 +119,72 @@ export function mountInteractiveTopPill(
   const render = (): React.ReactElement => <BackgroundPromptTopPill {...getSnapshot()} />;
   const update = createUpdater(host, render(), createRootForHost);
   return () => update(render());
+}
+
+/** 全局二次确认 / 输入弹窗持久挂载桥（仅挂载 #react-confirm-modal-host）。 */
+export function mountConfirmModal(
+  host: HTMLElement,
+  getProps: () => ConfirmModalProps,
+  createRootForHost: (element: HTMLElement) => { render(value: React.ReactElement): void } = createRoot,
+): () => void {
+  const render = (): React.ReactElement => <ConfirmModal {...getProps()} />;
+  const update = createUpdater(host, render(), createRootForHost);
+  return () => update(render());
+}
+
+/** 全局右键上下文菜单持久挂载桥（仅挂载 #react-context-menu-host）。 */
+export function mountContextMenu(
+  host: HTMLElement,
+  getProps: () => ContextMenuViewProps,
+  createRootForHost: (element: HTMLElement) => { render(value: React.ReactElement): void } = createRoot,
+): () => void {
+  const render = (): React.ReactElement => <ContextMenu {...getProps()} />;
+  const update = createUpdater(host, render(), createRootForHost);
+  return () => update(render());
+}
+
+/**
+ * 右侧检查舱文件面板持久挂载桥（仅挂载 `#flux-inspector-files-host`）。
+ * 更新时使用 `flushSync` 同步提交，确保随后的 `fileViewerService.bindEvents()` 立即可查到控件节点。
+ */
+export function mountInspectorFilesPane(
+  host: HTMLElement,
+  getProps: () => InspectionPodProps,
+  createRootForHost: (element: HTMLElement) => { render(value: React.ReactElement): void } = createRoot,
+): () => void {
+  const render = (): React.ReactElement => <InspectorFilesPane {...getProps()} />;
+  const useSync = createRootForHost === createRoot && typeof document !== 'undefined';
+  const update = useSync
+    ? flushSync(() => createUpdater(host, render(), createRootForHost))
+    : createUpdater(host, render(), createRootForHost);
+  return () => {
+    if (useSync) {
+      flushSync(() => update(render()));
+    } else {
+      update(render());
+    }
+  };
+}
+
+/**
+ * 中间对话画布骨架持久挂载桥（仅挂载 `#conversation-stream`）。
+ * 使用 `flushSync` 同步提交，确保随后的 `syncReactMessageList` / `syncReactOnboarding` 立即可查到宿主锚点。
+ */
+export function mountConversationCanvas(
+  host: HTMLElement,
+  getProps: () => MiddlePodProps,
+  createRootForHost: (element: HTMLElement) => { render(value: React.ReactElement): void } = createRoot,
+): () => void {
+  const render = (): React.ReactElement => <ConversationCanvas {...getProps()} />;
+  const useSync = createRootForHost === createRoot && typeof document !== 'undefined';
+  const update = useSync
+    ? flushSync(() => createUpdater(host, render(), createRootForHost))
+    : createUpdater(host, render(), createRootForHost);
+  return () => {
+    if (useSync) {
+      flushSync(() => update(render()));
+    } else {
+      update(render());
+    }
+  };
 }

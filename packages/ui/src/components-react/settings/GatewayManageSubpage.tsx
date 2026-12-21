@@ -35,8 +35,11 @@ import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { InlineStrip } from './InlineStrip.js';
 import { GatewayPluginUpdateDialogs, MobileGatewayManageView } from './GatewayMobileViews.js';
 import { MobileDirectAddressesPage, MobileDirectAddressFormPage } from './GatewayMobileSubpages.js';
-import { settingsStack, SettingField, SettingRow, SettingSection, SettingTwoColumn } from './SettingRow.js';
-import { SettingsSectionHeading } from './SettingsSectionHeading.js';
+import { isDirectRelayInstallEligible } from '@hermes-flux/core';
+import { GatewayRouteSection } from './GatewayRouteSection.js';
+import { GatewayPluginSection } from './GatewayPluginSection.js';
+import { GatewayDirectInstallModal } from './GatewayDirectInstallModal.js';
+import { settingsStack, SettingField, SettingTwoColumn } from './SettingRow.js';
 import {
   endpointKindLabelKey,
   resolveActiveRouteInfo,
@@ -60,8 +63,11 @@ export interface GatewayManageSubpageProps {
   onRenameActionChange?: (action: React.ReactNode) => void;
   onBack: () => void;
   onBindRelay: () => void;
+  onOpenCloudLogin?: () => void;
   onOpenCredentials: () => void;
   onOpenRemoveConfirm: () => void;
+  autoOpenDirectInstall?: boolean;
+  onDirectInstallAutoOpened?: () => void;
   actions: SettingsActions;
 }
 
@@ -101,8 +107,11 @@ export function GatewayManageSubpage({
   onRenameActionChange,
   onBack,
   onBindRelay,
+  onOpenCloudLogin,
   onOpenCredentials,
   onOpenRemoveConfirm,
+  autoOpenDirectInstall,
+  onDirectInstallAutoOpened,
   actions,
 }: GatewayManageSubpageProps): React.ReactElement {
   const density = mobileSheet || hideBackHeader ? 'mobile' : 'desktop';
@@ -139,6 +148,39 @@ export function GatewayManageSubpage({
   const undoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyCmdTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pluginCmdCopied, setPluginCmdCopied] = React.useState(false);
+  const [directInstallOpen, setDirectInstallOpen] = React.useState(false);
+
+  const directInstallEligibility = isDirectRelayInstallEligible({
+    status: gateway.status,
+    activeRouteKind: gateway.activeRouteKind,
+    routeKind: gateway.routeKind,
+    hasRelay: Boolean(gateway.hasRelay),
+    url: gateway.url,
+    activeEndpointUrl: gateway.activeEndpointUrl,
+    pluginUpdate: gateway.pluginUpdate,
+  });
+  const canOpenDirectInstall = Boolean(
+    cloudSignedIn && directInstallEligibility.eligible && actions.onStartDirectRelayInstall,
+  );
+
+  React.useEffect(() => {
+    if (autoOpenDirectInstall && !mobileSheet) {
+      if (canOpenDirectInstall) {
+        setDirectInstallOpen(true);
+      } else {
+        onBindRelay();
+      }
+      onDirectInstallAutoOpened?.();
+    }
+  }, [autoOpenDirectInstall, mobileSheet, canOpenDirectInstall, onBindRelay, onDirectInstallAutoOpened]);
+
+  const handleTriggerBindRelay = React.useCallback((): void => {
+    if (!mobileSheet && canOpenDirectInstall) {
+      setDirectInstallOpen(true);
+      return;
+    }
+    onBindRelay();
+  }, [mobileSheet, canOpenDirectInstall, onBindRelay]);
 
   React.useEffect(() => {
     savedNameRef.current = gateway.name;
@@ -264,7 +306,10 @@ export function GatewayManageSubpage({
     return [];
   }, [gateway.endpoints, gateway.routeKind, gateway.url]);
 
-  const hasRelay = Boolean(gateway.hasRelay || gateway.routeKind === 'relay' || gateway.relayInstanceId);
+  const hasRelay = Boolean(
+    gateway.hasRelay === true ||
+      (gateway.hasRelay !== false && (gateway.routeKind === 'relay' || gateway.relayInstanceId)),
+  );
   const cloudInstanceId = gateway.relayInstanceId || (gateway.id.startsWith('relay_') ? gateway.id.slice('relay_'.length) : undefined);
 
   const persistEndpointsAndPolicy = async (
@@ -781,10 +826,9 @@ export function GatewayManageSubpage({
           hasRelay={hasRelay} isConnected={gateway.status === 'connected'} isEnabled={isEnabled}
           activeEndpointUrl={gateway.activeEndpointUrl || gateway.url} activeRouteKind={gateway.activeRouteKind}
           directEndpoints={directEndpoints} routePolicy={gateway.routePolicy ?? 'auto'}
-          normalizedPolicy={normalizedPolicy} policyDescKey={policyDescKey} busy={busy}
+          busy={busy}
           hasHeaderHost={Boolean(onSubModalBackChange)} undoDelete={undoDelete}
           normalizeUrl={normalizeEndpointUrl}
-          onChangePolicy={(policy) => void persistEndpointsAndPolicy(directEndpoints, policy)}
           onUndoDelete={() => void handleUndoRemoveAddress()}
           onAddAddress={openAddAddressDialog}
           onEditAddress={openEditAddressDialog}
@@ -798,6 +842,9 @@ export function GatewayManageSubpage({
           relayBusy={relayBusy}
           hasRelay={hasRelay}
           directEndpointCount={directEndpoints.length}
+          routePolicy={gateway.routePolicy ?? 'auto'}
+          normalizedPolicy={normalizedPolicy}
+          policyDescKey={policyDescKey}
           formattedVersion={formattedVersion}
           isEnabled={isEnabled}
           probing={probing}
@@ -815,10 +862,14 @@ export function GatewayManageSubpage({
           onRenameOpenChange={setRenameOpen}
           onNameDraftChange={handleNameChange}
           onSaveName={() => handleSaveName()}
+          onChangePolicy={(policy) => void persistEndpointsAndPolicy(directEndpoints, policy)}
           onOpenAddresses={() => setAddressesOpen(true)}
           onOpenCredentials={onOpenCredentials}
           onOpenRemoveConfirm={onOpenRemoveConfirm}
           onBindRelay={onBindRelay}
+          onOpenCloudLogin={onOpenCloudLogin}
+          autoOpenDirectInstall={autoOpenDirectInstall}
+          onDirectInstallAutoOpened={onDirectInstallAutoOpened}
           onReprobe={handleReprobe}
           onSetDefault={handleSetDefault}
           onError={setErrorMsg}
@@ -1071,205 +1122,35 @@ export function GatewayManageSubpage({
         ) : null}
       </section>
       </>}
-      {!mobileSheet && <>
-      {/* Multi-Address Direct Routes + Route Policy */}
-      <section className="flex flex-col gap-3">
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-aux font-semibold text-foreground">
-                {t('settings.gatewayAddressesHeading')}
-              </span>
-              {hasRelay ? (
-                <span className="inline-flex items-center gap-1 rounded-full badge-tint-cloud px-2 py-0 text-caption font-medium">
-                  <Cloud size={12} aria-hidden="true" />
-                  <span>{t('settings.gatewayCloudBadge')}</span>
-                </span>
-              ) : null}
-              {directEndpoints.length > 0 ? (
-                <span className="inline-flex items-center rounded-full bg-secondary px-2 py-0 text-caption font-medium text-secondary-foreground">
-                  {directEndpoints.length > 1
-                    ? t('settings.gatewayDirectCountBadge', { count: String(directEndpoints.length) })
-                    : t('settings.gatewayDirectBadge')}
-                </span>
-              ) : null}
-            </div>
-            <Button
-              density={density}
-              type="button"
-              variant="ghost"
-              size="xs"
-              className="hf-press"
-              disabled={busy}
-              data-testid="gateway-manage-add-address-btn"
-              onClick={openAddAddressDialog}
-            >
-              <Plus size={12} aria-hidden="true" />
-              <span>{t('settings.gatewayAddressAddBtn')}</span>
-            </Button>
-          </div>
-          <p className="text-caption text-muted-foreground">{t('settings.gatewayAddressesHint')}</p>
-        </div>
-
-        {undoDelete ? (
-          <div
-            data-testid="gateway-manage-undo-banner"
-            className="flex items-center justify-between gap-3 rounded-card border border-border bg-secondary/70 px-3 py-2 text-caption"
-          >
-            <span className="min-w-0 truncate text-foreground">
-              {t('settings.gatewayAddressDeletedUndo', { addr: undoDelete.endpoint.url })}
-            </span>
-            <Button
-              density={density}
-              type="button"
-              variant="outline"
-              size="xs"
-              className="hf-press shrink-0"
-              disabled={busy}
-              data-testid="gateway-manage-undo-btn"
-              onClick={() => void handleUndoRemoveAddress()}
-            >
-              {t('settings.gatewayUndoBtn')}
-            </Button>
-          </div>
-        ) : null}
-
-        {hasRelay || directEndpoints.length > 0 ? (
-          <div className="flex flex-col gap-4">
-            {hasRelay && directEndpoints.length > 0 ? (
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <span className="text-body font-medium text-foreground">{t('settings.cloudRoutesBtn')}</span>
-                  <SegmentedControl
-                    density={density}
-                    variant="compact"
-                    ariaLabel={t('settings.cloudRoutesBtn')}
-                    value={normalizedPolicy}
-                    options={[
-                      { value: 'auto', label: t('settings.cloudRoutePolicyAuto') },
-                      { value: 'direct-only', label: t('settings.cloudRoutePolicyDirectOnly') },
-                      { value: 'relay-only', label: t('settings.cloudRoutePolicyRelayOnly') },
-                    ]}
-                    onChange={(policy) => void persistEndpointsAndPolicy(directEndpoints, policy as RelayRoutePolicyView)}
-                  />
-                </div>
-                <p className="text-micro text-muted-foreground">{t(policyDescKey)}</p>
-              </div>
-            ) : null}
-
-            {directEndpoints.map((ep) => {
-              const disableDel = busy || (directEndpoints.length <= 1 && !hasRelay);
-              const isEndpointActive =
-                gateway.status === 'connected' &&
-                isEnabled &&
-                gateway.activeRouteKind !== 'relay' &&
-                normalizeEndpointUrl(gateway.activeEndpointUrl || gateway.url) === normalizeEndpointUrl(ep.url);
-              const isPinned = gateway.routePolicy === `pinned:${ep.id}`;
-              return (
-                <div
-                  key={ep.id}
-                  className={density === 'mobile' ? 'flex flex-col gap-1 text-aux' : 'flex items-center justify-between gap-2 text-caption'}
-                >
-                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                    {isEndpointActive ? (
-                      <span
-                        className="size-2 shrink-0 rounded-full bg-success"
-                        data-testid={`gateway-manage-active-addr-${ep.id}`}
-                        aria-label={t('settings.gatewayConnected')}
-                      />
-                    ) : null}
-                    <span className="max-w-full break-all rounded-full bg-secondary px-2 text-caption font-medium text-secondary-foreground">
-                      {ep.label || t(endpointKindLabelKey(ep.kind))}
-                    </span>
-                    {isPinned ? (
-                      <span className="shrink-0 text-micro font-medium text-primary">
-                        {t('settings.gatewayRoutePinnedBadge')}
-                      </span>
-                    ) : null}
-                    <span className="min-w-0 break-all font-code text-foreground">{ep.url}</span>
-                  </div>
-                  <div className="flex shrink-0 items-center justify-end gap-1">
-                    {directEndpoints.length > 1 || hasRelay ? (
-                      <Button
-                        density={density}
-                        type="button"
-                        variant="ghost"
-                        size="xs"
-                        disabled={busy}
-                        data-testid={`gateway-manage-pin-addr-${ep.id}`}
-                        onClick={() =>
-                          void persistEndpointsAndPolicy(
-                            directEndpoints,
-                            isPinned ? 'auto' : (`pinned:${ep.id}` as RelayRoutePolicyView),
-                          )
-                        }
-                      >
-                        {isPinned ? t('settings.gatewayRouteUnpinAction') : t('settings.gatewayRoutePinAction')}
-                      </Button>
-                    ) : null}
-                    <Button
-                      density={density}
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      disabled={busy}
-                      aria-label={t('settings.gatewayEditBtn')}
-                      data-testid={`gateway-manage-edit-addr-${ep.id}`}
-                      onClick={() => openEditAddressDialog(ep)}
-                    >
-                      <Pencil size={12} aria-hidden="true" />
-                    </Button>
-                    <Button
-                      density={density}
-                      type="button"
-                      variant="ghost"
-                      size="icon-xs"
-                      disabled={disableDel}
-                      aria-label={t('settings.gatewayRemoveBtn')}
-                      data-testid={`gateway-manage-del-addr-${ep.id}`}
-                      onClick={() => void handleRemoveAddress(ep)}
-                    >
-                      <X size={12} aria-hidden="true" />
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : null}
-      </section>
-
-      </>}
+      {!mobileSheet ? (
+        <GatewayRouteSection
+          gateway={gateway}
+          density={density}
+          cloudSignedIn={cloudSignedIn}
+          hasRelay={hasRelay}
+          isEnabled={isEnabled}
+          busy={busy}
+          directEndpoints={directEndpoints}
+          normalizedPolicy={normalizedPolicy}
+          policyDescKey={policyDescKey}
+          undoDelete={undoDelete}
+          normalizeUrl={normalizeEndpointUrl}
+          onChangePolicy={(policy) => void persistEndpointsAndPolicy(directEndpoints, policy)}
+          onAddAddress={openAddAddressDialog}
+          onEditAddress={openEditAddressDialog}
+          onRemoveAddress={(ep) => void handleRemoveAddress(ep)}
+          onUndoRemoveAddress={() => void handleUndoRemoveAddress()}
+          onBindRelay={handleTriggerBindRelay}
+          onOpenCloudLogin={onOpenCloudLogin}
+        />
+      ) : null}
       {!mobileSheet && !addressesOpen && <>
       {pluginSummary ? (
-        <SettingSection anchorId="gateway-plugin-update">
-          <SettingsSectionHeading
-            title={t('settings.pluginUpdateTitle')}
-            hint={t('settings.pluginUpdateHint')}
-            meta={<Badge variant={pluginSummary.badgeVariant} data-testid="gateway-plugin-status-badge">{pluginSummary.statusText}</Badge>}
-          />
-          <div className="flex flex-col gap-3">
-            {hideBackHeader ? (
-              <div className="py-2">
-                <SettingField
-                  label={t('settings.pluginUpdatePluginName')}
-                  meta={<span className="font-code text-caption text-muted-foreground">{pluginSummary.versionHint}</span>}
-                >
-                  {pluginSummary.actionButtons}
-                </SettingField>
-              </div>
-            ) : (
-              <SettingRow label={t('settings.pluginUpdatePluginName')} hint={pluginSummary.versionHint}>
-                {pluginSummary.actionButtons}
-              </SettingRow>
-            )}
-            {pluginSummary.stripNode}
-          </div>
-        </SettingSection>
+        <GatewayPluginSection summary={pluginSummary} hideBackHeader={hideBackHeader} />
       ) : null}
 
-      {/* Credentials & Cloud Relay Link */}
-      <section className="flex flex-col gap-3">
+      {/* Credentials */}
+      <section className="flex flex-col gap-3 border-t border-border-subtle pt-4">
         <div className="flex flex-col gap-1">
           <span className="text-aux font-semibold text-foreground">
             {t('settings.gatewayCredentialsSection')}
@@ -1277,26 +1158,6 @@ export function GatewayManageSubpage({
           <p className="text-caption text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
         </div>
         <div className="flex flex-col gap-4">
-          {!hasRelay && cloudSignedIn ? (
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <span className="text-body font-medium text-foreground">{t('settings.gatewayBindRelayCtaTitle')}</span>
-                <span className="text-caption text-muted-foreground">{t('settings.gatewayBindRelayCtaDesc')}</span>
-              </div>
-              <Button
-                density={density}
-                type="button"
-                variant="outline"
-                size="sm"
-                className="hf-press shrink-0"
-                data-testid="gateway-manage-bind-relay-btn"
-                onClick={onBindRelay}
-              >
-                <Cloud size={13} aria-hidden="true" />
-                <span>{t('settings.gatewayBindRelayCtaBtn')}</span>
-              </Button>
-            </div>
-          ) : null}
 
           <div className="flex items-center justify-between gap-3">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -1439,6 +1300,21 @@ export function GatewayManageSubpage({
         mobileSheet={mobileSheet}
         actions={actions}
       />
+      {!mobileSheet ? (
+        <GatewayDirectInstallModal
+          open={directInstallOpen}
+          presentation="modal"
+          density="desktop"
+          gateway={gateway}
+          actions={actions}
+          onClose={() => setDirectInstallOpen(false)}
+          onSwitchToManualInstall={() => {
+            setDirectInstallOpen(false);
+            onBindRelay();
+          }}
+          onSwitchPolicy={(policy) => void persistEndpointsAndPolicy(directEndpoints, policy)}
+        />
+      ) : null}
     </div>
   );
 }

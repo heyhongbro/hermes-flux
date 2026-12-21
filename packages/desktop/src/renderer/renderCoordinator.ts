@@ -32,10 +32,7 @@ import {
   mountNewChatDialog,
   mountConnectionStatusPill,
   type ConnectionStatusPillHandle,
-  renderMiddlePod,
-  renderInspectionPod,
   renderInputDock,
-  renderConversationCanvas,
   hasDockSnapshotChanged,
   type LeftRailActions,
   type LeftRailSnapshot,
@@ -81,11 +78,17 @@ import { resolveConversationScopeKey } from './services/fileViewerScope.js';
 import { createDesktopMediaLightboxController } from './services/desktopMediaLightboxController.js';
 import {
   buildInspectorProps,
+  renderInspectionPodShellHtml,
   setInspectorClassFlag,
   setInspectorPodModeAttr,
   syncInspectorFilesHost,
   syncInspectorRailChrome,
 } from './inspectorDomHelper.js';
+import {
+  buildConversationCanvasProps,
+  createConversationCanvasSync,
+  renderMiddlePodShellHtml,
+} from './middlePodDomHelper.js';
 import { decideConversationPush } from './conversationPush.js';
 import type { MessageWindowManager } from './messageWindowManager.js';
 import type { ModalInteractionController } from './events/modalInteractionController.js';
@@ -161,6 +164,7 @@ function lastVisibleMessageId(messages: readonly MessageViewModel[]): string | u
 }
 
 export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoordinator {
+  const syncConversationCanvas = createConversationCanvasSync();
   const conversationVmCache = new WeakMap<
     MessageViewModel,
     {
@@ -1040,22 +1044,8 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
 
           <!-- 右主块容器：检查舱全屏只覆盖本层，左栏保持可见（用户 2026-11-20 裁决） -->
           <div class="flux-main-block">
-          ${renderMiddlePod({
-            gatewayConnected: state.gatewayConnected,
-            gatewayConnecting: state.gatewayConnecting,
-            connectionPhase: state.connectionPhase,
-            preserveStage: preserveShell,
-            gatewayUrl: state.gatewayUrl,
-            username: state.username,
-            password: state.password,
-            profileName: state.profileName,
-            messages: state.messages,
-            messagesPhase: state.messagesPhase,
-            testStatus: state.testStatus,
-            hasOlderMessages: state.hasOlderMessages,
-            isLoadingOlder: state.isLoadingOlder,
-            isStreaming: deps.isStreamingActiveForCurrentSession(),
-            dockHtml: deps.syncReactInputDock
+          ${renderMiddlePodShellHtml(
+            deps.syncReactInputDock
               ? ''
               : preserveShell
                 ? renderInputDock({
@@ -1087,9 +1077,9 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
                       : null,
                   })
                 : '',
-          })}
+          )}
 
-          ${renderInspectionPod(buildInspectorProps(state, state.inspectorCollapsed, deps.getSessionDeliverables))}
+          ${renderInspectionPodShellHtml(buildInspectorProps(state, state.inspectorCollapsed, deps.getSessionDeliverables))}
           </div><!-- /.flux-main-block -->
         </div>
 
@@ -1099,9 +1089,9 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
 
         <div id="react-newchat-host" data-flux-island style="display: contents;"></div>
 
-        ${deps.modalInteractionController.renderContextMenuHtml()}
+        <div id="react-context-menu-host" data-flux-island="" style="display: contents;"></div>
 
-        ${deps.modalInteractionController.renderConfirmModalHtml()}
+        <div id="react-confirm-modal-host" data-flux-island="" style="display: contents;"></div>
       `;
 
       root.innerHTML = html;
@@ -1111,7 +1101,14 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       if (shouldArmPostRenderPin) {
         armedPostRenderPin = armPostRenderPinAnchor();
       }
+      syncConversationCanvas(
+        document.getElementById('conversation-stream'),
+        buildConversationCanvasProps(state, preserveShell, deps.isStreamingActiveForCurrentSession()),
+      );
       mountReactShellComponents();
+      deps.modalInteractionController.updateModals(root);
+      const initTargetMode = state.rightPodMode?.kind ?? (state.inspectorCollapsed ? 'closed' : 'files');
+      lastInspectorFilesHtml = syncInspectorFilesHost(root, state, initTargetMode, lastInspectorFilesHtml, deps.getSessionDeliverables);
       deps.syncReactInputDock?.(preserveShell, { hasDraft: Boolean(draftText.trim()) });
       lastInspectorCollapsed = state.inspectorCollapsed;
       if (!state.inspectorCollapsed) {
@@ -1128,6 +1125,10 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       if (shouldArmPostRenderPin) {
         armedPostRenderPin = armPostRenderPinAnchor();
       }
+      syncConversationCanvas(
+        document.getElementById('conversation-stream'),
+        buildConversationCanvasProps(state, preserveShell, deps.isStreamingActiveForCurrentSession()),
+      );
       mountReactShellComponents();
 
       const shellEl = root.querySelector('#flux-inspector-shell') as HTMLElement | null;
@@ -1243,23 +1244,10 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
           syncReactMessageList(structureDirty);
           canvasStructureDirty = false;
         } else {
-          activeStream.innerHTML = renderConversationCanvas({
-            gatewayConnected: state.gatewayConnected,
-            gatewayConnecting: state.gatewayConnecting,
-            connectionPhase: state.connectionPhase,
-            preserveStage: preserveShell,
-            gatewayUrl: state.gatewayUrl,
-            username: state.username,
-            password: state.password,
-            profileName: state.profileName,
-            messages: state.messages,
-            messagesPhase: state.messagesPhase,
-            testStatus: state.testStatus,
-            hasOlderMessages: state.hasOlderMessages,
-            isLoadingOlder: state.isLoadingOlder,
-            isStreaming: deps.isStreamingActiveForCurrentSession(),
-            sideAgentCapsules: state.sideAgentCapsules,
-          });
+          syncConversationCanvas(
+            activeStream,
+            buildConversationCanvasProps(state, preserveShell, deps.isStreamingActiveForCurrentSession()),
+          );
           canvasStructureDirty = false;
           syncReactMessageList(true);
         }

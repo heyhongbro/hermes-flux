@@ -28,12 +28,12 @@ import {
   buildGroupedLeftRailModel,
   DEFAULT_CONVERSATION_ORG_PREFS,
   resolveConversationOrgPrefs,
-  renderContextMenu,
   renderLeftRailHtml,
   ReactLeftRail,
   GroupedLeftRail,
   setLocale,
 } from '../dist/index.js';
+import { renderContextMenuHtml as renderContextMenu } from '../dist/components-react/contextMenuStaticRender.js';
 import { RailEntityRow, RowTime } from '../dist/components-react/RailEntityRow.js';
 
 const NOW = Date.UTC(2026, 10, 3, 15, 30);

@@ -15,10 +15,142 @@
  */
 
 import { extractPathBasename, type DeliverableItem } from '@hermes-flux/core';
-import { buildDeliverableListItems, renderInspectionPod } from '@hermes-flux/ui';
+import {
+  buildDeliverableListItems,
+  mountInspectorFilesPane,
+  t,
+  type InspectionPodProps,
+} from '@hermes-flux/ui';
 import { resolveActiveWorkspaceCwd, type AppState } from './state/appState.js';
 
-export type InspectionPodSnapshotProps = Parameters<typeof renderInspectionPod>[0];
+export type InspectionPodSnapshotProps = InspectionPodProps;
+
+interface MountedInspectorFilesEntry {
+  props: InspectionPodProps;
+  update: () => void;
+}
+
+const inspectorFilesMounts = new WeakMap<HTMLElement, MountedInspectorFilesEntry>();
+
+function buildVerticalRailHtml(
+  activeTab: string,
+  collapsed: boolean,
+  podMode: string,
+  deliverablesCount: number,
+  automationActiveCount: number,
+): string {
+  const isPodFilesOpen = !collapsed && podMode === 'files';
+  const isArtifactsActive = isPodFilesOpen && activeTab === 'artifacts';
+  const isAutomationActive = isPodFilesOpen && activeTab === 'automation';
+  const isFilesActive = isPodFilesOpen && !isArtifactsActive && !isAutomationActive;
+  const countBadge =
+    deliverablesCount > 0
+      ? `<span class="vertical-tab-badge" data-testid="desktop-artifacts-badge">${deliverablesCount > 99 ? '99+' : deliverablesCount}</span>`
+      : '';
+  const automationBadge =
+    automationActiveCount > 0
+      ? `<span class="vertical-tab-badge" data-testid="desktop-automation-badge">${automationActiveCount > 99 ? '99+' : automationActiveCount}</span>`
+      : '';
+  return `
+    <nav id="flux-inspector-rail" class="inspector-vertical-rail" aria-label="${t('inspector.filesRailTitle')}">
+      <button type="button" class="vertical-tab-item ${isFilesActive ? 'active-tab' : ''}" data-tab="preview" title="${t('inspector.filesRailTitle')}" aria-pressed="${isFilesActive ? 'true' : 'false'}">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+      </button>
+      <button type="button" class="vertical-tab-item ${isArtifactsActive ? 'active-tab' : ''}" data-tab="artifacts" title="${t('inspector.artifactsRailTitle')}" aria-pressed="${isArtifactsActive ? 'true' : 'false'}">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+        ${countBadge}
+      </button>
+      <button type="button" class="vertical-tab-item ${isAutomationActive ? 'active-tab' : ''}" data-tab="automation" data-testid="desktop-automation-rail-btn" title="${t('automation.railTitle')}" aria-pressed="${isAutomationActive ? 'true' : 'false'}">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h5"/><path d="M17.5 17.5 16 16.3V14"/><circle cx="16" cy="16" r="6"/></svg>
+        ${automationBadge}
+      </button>
+    </nav>
+  `;
+}
+
+/** 渲染右侧检查舱持久外框与 4 个 React 宿主锚点（文件面板内容由 React `InspectorFilesPane` 挂载至 `#flux-inspector-files-host`）。 */
+export function renderInspectionPodShellHtml(props: InspectionPodProps): string {
+  const activeTab = props.activeTab || 'preview';
+  const podMode = props.podMode ?? (props.collapsed ? 'closed' : 'files');
+  const deliverables = props.deliverables ?? [];
+  const hasOpenFiles = Boolean(
+    (props.openFiles && props.openFiles.length > 0) ||
+      (props.artifacts && props.artifacts.length > 0),
+  );
+  const isEmptyArtifactsView = activeTab === 'artifacts' && deliverables.length === 0 && !hasOpenFiles;
+  const isFullscreen = Boolean(props.isFullscreen) && podMode !== 'closed';
+  const podClasses = ['flux-inspector-pod'];
+  if (props.collapsed) {
+    podClasses.push('inspector-collapsed');
+  } else if (isFullscreen) {
+    podClasses.push('inspector-fullscreen');
+  }
+  const railHtml = buildVerticalRailHtml(
+    activeTab,
+    props.collapsed,
+    podMode,
+    deliverables.length,
+    props.automationActiveCount ?? 0,
+  );
+  return `
+    <div id="flux-inspector-shell" class="flux-inspector-shell ${isFullscreen ? 'inspector-shell-fullscreen' : ''}">
+      <aside id="flux-inspector-pod" class="${podClasses.join(' ')}" data-pod-mode="${podMode}" data-inspector-tab="${activeTab}" data-has-open-files="${hasOpenFiles ? 'true' : 'false'}" data-artifacts-empty="${isEmptyArtifactsView ? 'true' : 'false'}">
+        <div class="rail-resize-handle" data-rail-handle="right" role="separator" aria-orientation="vertical" tabindex="0" title="${t('inspector.resizeHandleTitle')}" style="position: absolute; left: 0; top: 0; bottom: 0; z-index: 60; cursor: col-resize;"></div>
+        <div id="react-right-pod-host" data-flux-island=""></div>
+        <div id="react-artifacts-host" data-flux-island=""></div>
+        <div class="inspector-tree-resize-handle inspector-artifacts-resize-handle" data-inspector-tree-handle="true" data-artifacts-resize-handle="true" role="separator" aria-orientation="vertical" tabindex="0" title="${t('inspector.treeResizeHandleTitle')}"></div>
+        <div id="flux-inspector-files-host"></div>
+        <div id="react-automation-host" data-flux-island=""></div>
+      </aside>
+      ${railHtml}
+    </div>
+  `;
+}
+
+let nextObjId = 1;
+const objIds = new WeakMap<object, number>();
+function refId(value: object | undefined | null): number {
+  if (!value) return 0;
+  let id = objIds.get(value);
+  if (!id) {
+    id = nextObjId++;
+    objIds.set(value, id);
+  }
+  return id;
+}
+
+function buildFilesPaneFingerprint(props: InspectionPodProps): string {
+  const filesKey = (props.openFiles ?? [])
+    .map((f) => `${refId(f)}:${f.tabKey || f.path}:${f.language || ''}:${f.content?.length ?? 0}:${f.isLoading ? 1 : 0}:${f.isBinary ? 1 : 0}:${f.isTooLarge ? 1 : 0}:${f.isDiff ? 1 : 0}:${f.isVideo ? 1 : 0}:${refId(f.preview)}:${f.preview?.revision ?? 0}:${f.preview?.frameUrl ? 1 : 0}:${f.preview?.inlinedHtml ? 1 : 0}`)
+    .join('|');
+  const treeKey = `${refId(props.fileTreeState)}:${props.fileTreeState?.status ?? 'idle'}`;
+  return [
+    props.gatewayConnected ? 1 : 0,
+    props.activeTab || 'preview',
+    props.podMode || 'files',
+    props.canReturnToStatus ? 1 : 0,
+    props.isFullscreen ? 1 : 0,
+    props.activeFilePath || '',
+    props.activeFileTabKey || '',
+    props.viewMode || 'rendered',
+    props.showLineNumbers ? 1 : 0,
+    props.wordWrap ? 1 : 0,
+    props.searchOpen ? 1 : 0,
+    props.searchQuery || '',
+    props.fileTreeCollapsed ? 1 : 0,
+    props.fileTreeFilterQuery || '',
+    refId(props.fileTreeExpandedPaths),
+    (props.fileTreeExpandedPaths ?? []).join(','),
+    props.workspaceRoot || '',
+    props.workspaceRootName || '',
+    refId(props.deliverables),
+    (props.deliverables ?? []).length,
+    refId(props.artifacts),
+    refId(props.previewFile),
+    treeKey,
+    filesKey,
+  ].join('::');
+}
 
 function getAutomationActiveCount(state: AppState): number {
   return state.automationJobsState?.status === 'ready'
@@ -44,7 +176,7 @@ export function setInspectorPodModeAttr(el: HTMLElement, mode: string): void {
   el.setAttribute?.('data-pod-mode', mode);
 }
 
-/** 构造传入 `renderInspectionPod` 的完整只读视图 Props。 */
+/** 构造传入 `InspectorFilesPane` / `renderInspectionPodShellHtml` 的完整只读视图 Props。 */
 export function buildInspectorProps(
   state: AppState,
   collapsed: boolean,
@@ -165,19 +297,45 @@ export function syncInspectorFilesHost(
     state.activeInspectorTab === 'automation' ||
     (state.activeInspectorTab === 'artifacts' && !hasOpenFiles)
   ) {
-    if (filesHost && (filesHost.innerHTML !== '' || filesHost.childElementCount > 0)) {
-      filesHost.innerHTML = '';
+    if (filesHost) {
+      const mounted = inspectorFilesMounts.get(filesHost);
+      if (mounted) {
+        if (filesHost.isConnected) {
+          mounted.props = { collapsed: true, gatewayConnected: state.gatewayConnected, innerOnly: true };
+          mounted.update();
+        } else {
+          inspectorFilesMounts.delete(filesHost);
+          filesHost.innerHTML = '';
+        }
+      } else if (filesHost.innerHTML !== '' || filesHost.childElementCount > 0) {
+        filesHost.innerHTML = '';
+      }
     }
     return null;
   }
   if (!filesHost) return lastHtml;
-  const nextFilesHtml = renderInspectionPod({
+  const nextProps: InspectionPodProps = {
     ...buildInspectorProps(state, false, getSessionDeliverables),
     innerOnly: true,
-  });
-  if (lastHtml !== nextFilesHtml || filesHost.childElementCount === 0) {
-    filesHost.innerHTML = nextFilesHtml;
-    return nextFilesHtml;
+  };
+  const nextKey = buildFilesPaneFingerprint(nextProps);
+  if (filesHost.isConnected) {
+    const mounted = inspectorFilesMounts.get(filesHost);
+    if (!mounted) {
+      const entry: MountedInspectorFilesEntry = {
+        props: nextProps,
+        update: () => {},
+      };
+      entry.update = mountInspectorFilesPane(filesHost, () => entry.props);
+      inspectorFilesMounts.set(filesHost, entry);
+      return nextKey;
+    }
+    if (lastHtml !== nextKey || filesHost.childElementCount === 0) {
+      mounted.props = nextProps;
+      mounted.update();
+      return nextKey;
+    }
+    return lastHtml;
   }
-  return lastHtml;
+  return nextKey;
 }

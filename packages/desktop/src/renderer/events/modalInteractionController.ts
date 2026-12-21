@@ -21,10 +21,12 @@
  */
 
 import {
+  type ConfirmModalProps,
   type ContextMenuProps,
+  type ContextMenuViewProps,
   type I18nKey,
-  renderConfirmModal,
-  renderContextMenu,
+  mountConfirmModal,
+  mountContextMenu,
 } from '@hermes-flux/ui';
 import type { AppState } from '../state/appState.js';
 
@@ -88,6 +90,10 @@ export class ModalInteractionController {
   private activeModalTab: 'solo' | 'group' = 'solo';
   private selectedModalAgent = 'default';
   private boundDoc: Document | null = null;
+  private confirmModalHost: HTMLElement | null = null;
+  private updateReactConfirmModal: (() => void) | null = null;
+  private contextMenuHost: HTMLElement | null = null;
+  private updateReactContextMenu: (() => void) | null = null;
 
   constructor(private readonly deps: ModalInteractionDeps) {
     const state = this.deps.getState();
@@ -451,205 +457,102 @@ export class ModalInteractionController {
   }
 
   /**
-   * 生成二次确认弹窗的完整 HTML 模板
+   * 构造传给 React `ConfirmModal` 的受控属性快照。
    */
-  public renderConfirmModalHtml(): string {
-    const state = this.deps.getState();
-    return renderConfirmModal(
-      state.confirmModal
-        ? {
-            isOpen: true,
-            title: state.confirmModal.title,
-            message: state.confirmModal.message,
-            confirmLabel: state.confirmModal.confirmLabel,
-            cancelLabel: state.confirmModal.cancelLabel,
-            isDanger: state.confirmModal.isDanger,
-            inputPlaceholder: state.confirmModal.inputPlaceholder,
-            inputDefaultValue: state.confirmModal.inputDefaultValue,
-            inputLabel: state.confirmModal.inputLabel,
-          }
-        : undefined
-    );
+  public getConfirmModalProps(): ConfirmModalProps {
+    const modal = this.deps.getState().confirmModal;
+    if (!modal) {
+      return { isOpen: false, title: '', message: '' };
+    }
+    return {
+      isOpen: true,
+      title: modal.title,
+      message: modal.message,
+      confirmLabel: modal.confirmLabel,
+      cancelLabel: modal.cancelLabel,
+      isDanger: modal.isDanger,
+      inputPlaceholder: modal.inputPlaceholder,
+      inputDefaultValue: modal.inputDefaultValue,
+      inputLabel: modal.inputLabel,
+      onConfirm: (val) => this.closeConfirmModal('ok', val),
+      onCancel: () => this.closeConfirmModal('cancel'),
+    };
   }
 
   /**
-   * 生成右键上下文菜单的完整 HTML 模板
+   * 构造传给 React `ContextMenu` 的受控属性快照。
    */
-  public renderContextMenuHtml(): string {
+  public getContextMenuProps(): ContextMenuViewProps {
     const state = this.deps.getState();
-    return renderContextMenu(state.sessionContextMenu);
+    return {
+      menu: state.sessionContextMenu ?? null,
+      onSelectAction: (action) => this.handleContextMenuAction(action),
+      onClose: () => {
+        this.deps.commitState({ sessionContextMenu: undefined });
+        this.deps.requestRender();
+      },
+    };
   }
 
   /**
-   * 局部增量同步弹窗与右键菜单 DOM 子树（新建会话已收编至 React #react-newchat-host）
+   * 局部增量同步弹窗与右键菜单 DOM 子树（ConfirmModal 已收编至 React #react-confirm-modal-host，ContextMenu 已收编至 #react-context-menu-host，新建会话已收编至 #react-newchat-host）
    */
   public updateModals(root: HTMLElement): void {
     if (typeof document === 'undefined') return;
 
-    // 1. Confirm Modal
-    const confirmModalRoot = document.getElementById('flux-confirm-modal-overlay');
-    const nextConfirmModalHtml = this.renderConfirmModalHtml();
-    if (confirmModalRoot) {
-      if (nextConfirmModalHtml) {
-        confirmModalRoot.outerHTML = nextConfirmModalHtml;
+    // 1. Confirm Modal (React persistent host)
+    const state = this.deps.getState();
+    let host = document.getElementById('react-confirm-modal-host');
+    if (!host && state.confirmModal) {
+      host = document.createElement('div');
+      host.id = 'react-confirm-modal-host';
+      host.setAttribute('data-flux-island', '');
+      host.style.display = 'contents';
+      root.appendChild(host);
+    }
+    if (this.confirmModalHost && (!host || this.confirmModalHost !== host || !this.confirmModalHost.isConnected)) {
+      this.updateReactConfirmModal = null;
+      this.confirmModalHost = null;
+    }
+    if (host && host.isConnected) {
+      if (!this.updateReactConfirmModal || this.confirmModalHost !== host) {
+        this.updateReactConfirmModal = mountConfirmModal(host, () => this.getConfirmModalProps());
+        this.confirmModalHost = host;
       } else {
-        confirmModalRoot.remove();
+        this.updateReactConfirmModal();
       }
-    } else if (nextConfirmModalHtml) {
-      root.insertAdjacentHTML('beforeend', nextConfirmModalHtml);
     }
 
-    // 3. Context Menu
-    const existingMenu = document.getElementById('session-context-menu');
-    const nextMenuHtml = this.renderContextMenuHtml();
-    if (existingMenu) {
-      if (nextMenuHtml) existingMenu.outerHTML = nextMenuHtml;
-      else existingMenu.remove();
-    } else if (nextMenuHtml) {
-      root.insertAdjacentHTML('beforeend', nextMenuHtml);
+    // 2. Context Menu (React persistent host)
+    let menuHost = document.getElementById('react-context-menu-host');
+    if (!menuHost && state.sessionContextMenu) {
+      menuHost = document.createElement('div');
+      menuHost.id = 'react-context-menu-host';
+      menuHost.setAttribute('data-flux-island', '');
+      menuHost.style.display = 'contents';
+      root.appendChild(menuHost);
+    }
+    if (this.contextMenuHost && (!menuHost || this.contextMenuHost !== menuHost || !this.contextMenuHost.isConnected)) {
+      this.updateReactContextMenu = null;
+      this.contextMenuHost = null;
+    }
+    if (menuHost && menuHost.isConnected) {
+      if (!this.updateReactContextMenu || this.contextMenuHost !== menuHost) {
+        this.updateReactContextMenu = mountContextMenu(menuHost, () => this.getContextMenuProps());
+        this.contextMenuHost = menuHost;
+      } else {
+        this.updateReactContextMenu();
+      }
     }
   }
 
   /**
-   * 绑定所有模态弹窗与右键菜单的 DOM 事件
+   * 绑定快速删除按钮 DOM 事件（ConfirmModal 与 ContextMenu 事件、夹紧与焦点管理由 React 组件托管）
    */
   public bindDomEvents(doc: Document = document): void {
     this.boundDoc = doc;
-    // 2. 确认模态窗按钮、输入区与焦点陷阱
-    const confirmModalOkBtn = doc.getElementById('btn-confirm-modal-ok');
-    const confirmModalCancelBtn = doc.getElementById('btn-confirm-modal-cancel');
-    const confirmModalCloseBtn = doc.getElementById('btn-confirm-modal-close');
-    const confirmModalInput = doc.getElementById('flux-confirm-modal-input');
-    const confirmModalOverlay = doc.getElementById('flux-confirm-modal-overlay');
-    const confirmModalCard = doc.getElementById('flux-confirm-modal-card');
 
-    if (confirmModalOkBtn) {
-      confirmModalOkBtn.onclick = (e) => {
-        e.stopPropagation();
-        this.closeConfirmModal('ok');
-      };
-    }
-    if (confirmModalInput) {
-      confirmModalInput.onkeydown = (e) => {
-        if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
-          e.preventDefault();
-          e.stopPropagation();
-          this.closeConfirmModal('ok');
-        }
-      };
-    }
-    if (confirmModalCancelBtn) {
-      confirmModalCancelBtn.onclick = (e) => {
-        e.stopPropagation();
-        this.closeConfirmModal('cancel');
-      };
-    }
-    if (confirmModalCloseBtn) {
-      confirmModalCloseBtn.onclick = (e) => {
-        e.stopPropagation();
-        this.closeConfirmModal('cancel');
-      };
-    }
-    if (confirmModalOverlay) {
-      confirmModalOverlay.onclick = (e) => {
-        e.stopPropagation();
-        if (e.target === confirmModalOverlay) this.closeConfirmModal('cancel');
-      };
-    }
-    if (confirmModalCard) {
-      const focusable = Array.from(
-        confirmModalCard.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
-      );
-      if (focusable.length > 0 && !confirmModalCard.contains(doc.activeElement)) {
-        (confirmModalInput || confirmModalCancelBtn || focusable[0]).focus({ preventScroll: true });
-        if (
-          confirmModalInput &&
-          'value' in confirmModalInput &&
-          typeof confirmModalInput.value === 'string' &&
-          confirmModalInput.value.length > 0 &&
-          'select' in confirmModalInput &&
-          typeof confirmModalInput.select === 'function'
-        ) {
-          confirmModalInput.select();
-        }
-      }
-      confirmModalCard.onkeydown = (e) => {
-        if (e.key !== 'Tab' || focusable.length === 0) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        const active = doc.activeElement;
-        if (e.shiftKey) {
-          if (active === first || !confirmModalCard.contains(active)) {
-            e.preventDefault();
-            last.focus({ preventScroll: true });
-          }
-        } else if (active === last || !confirmModalCard.contains(active)) {
-          e.preventDefault();
-          first.focus({ preventScroll: true });
-        }
-      };
-    }
-
-    // 4. 右键菜单动作委托与键盘方向键导航
-    const contextMenuEl = doc.getElementById('session-context-menu');
-    const contextMenuItems = Array.from(doc.querySelectorAll<HTMLElement>('#session-context-menu .ctx-item'));
-    contextMenuItems.forEach((el) => {
-      el.onclick = (e) => {
-        e.stopPropagation();
-        const action = el.dataset.action;
-        if (action) {
-          this.handleContextMenuAction(action);
-        }
-      };
-    });
-    if (contextMenuEl) {
-      const win = doc.defaultView;
-      if (win && typeof contextMenuEl.getBoundingClientRect === 'function') {
-        const rect = contextMenuEl.getBoundingClientRect();
-        const rawLeft = Number.parseFloat(contextMenuEl.style.left || '');
-        const rawTop = Number.parseFloat(contextMenuEl.style.top || '');
-        if (win.innerWidth > 0 && rect.width > 0 && Number.isFinite(rawLeft)) {
-          const maxLeft = Math.max(8, win.innerWidth - rect.width - 8);
-          contextMenuEl.style.left = `${Math.round(Math.min(Math.max(8, rawLeft), maxLeft))}px`;
-        }
-        if (win.innerHeight > 0 && rect.height > 0 && Number.isFinite(rawTop)) {
-          const maxTop = Math.max(8, win.innerHeight - rect.height - 8);
-          contextMenuEl.style.top = `${Math.round(Math.min(Math.max(8, rawTop), maxTop))}px`;
-        }
-      }
-      if (contextMenuItems.length > 0 && !contextMenuEl.contains(doc.activeElement)) {
-        contextMenuItems[0].focus({ preventScroll: true });
-      }
-      contextMenuEl.onkeydown = (e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          this.deps.commitState({ sessionContextMenu: undefined });
-          this.deps.requestRender();
-          return;
-        }
-        if (contextMenuItems.length === 0) return;
-        const currentIndex = contextMenuItems.indexOf(doc.activeElement as HTMLElement);
-        let nextIndex = -1;
-        if (e.key === 'ArrowDown') {
-          nextIndex = currentIndex >= 0 ? (currentIndex + 1) % contextMenuItems.length : 0;
-        } else if (e.key === 'ArrowUp') {
-          nextIndex = currentIndex > 0 ? currentIndex - 1 : contextMenuItems.length - 1;
-        } else if (e.key === 'Home') {
-          nextIndex = 0;
-        } else if (e.key === 'End') {
-          nextIndex = contextMenuItems.length - 1;
-        }
-        if (nextIndex >= 0) {
-          e.preventDefault();
-          contextMenuItems[nextIndex].focus({ preventScroll: true });
-        }
-      };
-    }
-
-    // 5. 快速删除按钮
+    // 快速删除按钮
     doc.querySelectorAll('.btn-delete-session').forEach((btn) => {
       const el = btn as HTMLElement;
       el.onclick = (e) => {

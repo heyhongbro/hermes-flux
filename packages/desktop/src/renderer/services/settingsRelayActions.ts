@@ -54,6 +54,16 @@ export interface SettingsRelayController {
   ensureLoaded(force?: boolean): Promise<void>;
   getSnapshot(): RelayAccountSnapshot;
   upsertDirectToCloud: NonNullable<SettingsActions['onRelayUpsertDirectInstance']>;
+  createAutoEnrollBindingCode(
+    ttlSec: number,
+    expectedInstallId?: string,
+  ): Promise<{
+    ok: boolean;
+    preAuthKey?: string;
+    expiresAtMs?: number;
+    ttlSec?: number;
+    message?: string;
+  }>;
   actions: Pick<
     SettingsActions,
     | 'onRelayLogin'
@@ -182,32 +192,47 @@ export function createSettingsRelayController(
   async function mergeCloudInstancesIntoConfigs(
     initialConfigs: readonly GatewayInstanceConfig[],
     instances: readonly RelayAccountInstance[],
-  ): Promise<GatewayInstanceConfig[]> {
+  ): Promise<{ configs: GatewayInstanceConfig[]; migratedIds: Map<string, string> }> {
     const state = deps.getState();
     let nextConfigs = [...initialConfigs];
+    const migratedIds = new Map<string, string>();
     for (const inst of instances) {
       const entryId = `relay_${inst.instanceId}`;
       const existing = findMatchingGatewayConfig(nextConfigs, inst);
       if (existing && existing.id !== entryId) {
+        migratedIds.set(existing.id, entryId);
         nextConfigs = nextConfigs.filter((c) => c.id !== existing.id);
       }
 
       const cloudEndpoints = [...(inst.endpoints ?? [])];
-      if (
-        existing &&
-        existing.url.trim() &&
-        !isRelaySyntheticUrl(existing.url) &&
-        !cloudEndpoints.some((e) => e.url === existing.url.trim().replace(/\/+$/, ''))
-      ) {
+      const seenEndpointUrls = new Set(
+        cloudEndpoints.map((e) => normalizeGatewayOriginUrl(e.url)).filter(Boolean),
+      );
+      if (existing?.endpoints?.length) {
+        for (const ep of existing.endpoints) {
+          const cleanEpUrl = (ep.url ?? '').trim().replace(/\/+$/, '');
+          const normEpUrl = normalizeGatewayOriginUrl(cleanEpUrl);
+          if (!cleanEpUrl || isRelaySyntheticUrl(cleanEpUrl) || !normEpUrl || seenEndpointUrls.has(normEpUrl)) {
+            continue;
+          }
+          seenEndpointUrls.add(normEpUrl);
+          cloudEndpoints.push({ ...ep, url: cleanEpUrl });
+        }
+      }
+      if (existing && existing.url.trim() && !isRelaySyntheticUrl(existing.url)) {
         const cleanUrl = existing.url.trim().replace(/\/+$/, '');
-        cloudEndpoints.unshift({
-          id: 'ep_local',
-          kind: existing.routeKind === 'lan' ? 'lan' : 'custom-direct',
-          url: cleanUrl,
-          label: existing.name || 'Direct',
-          priority: 0,
-          enabled: true,
-        });
+        const normUrl = normalizeGatewayOriginUrl(cleanUrl);
+        if (normUrl && !seenEndpointUrls.has(normUrl)) {
+          seenEndpointUrls.add(normUrl);
+          cloudEndpoints.unshift({
+            id: 'ep_local',
+            kind: existing.routeKind === 'lan' ? 'lan' : 'custom-direct',
+            url: cleanUrl,
+            label: existing.name || 'Direct',
+            priority: 0,
+            enabled: true,
+          });
+        }
       }
 
       const hasRelay = inst.hasRelay ?? Boolean(inst.gwPubKeyHex);
@@ -262,14 +287,14 @@ export function createSettingsRelayController(
       }
       nextConfigs = upsertGatewayConfig(nextConfigs, nextEntry);
     }
-    return nextConfigs;
+    return { configs: nextConfigs, migratedIds };
   }
 
   async function seedMissingCloudConfigsLocally(instances: readonly RelayAccountInstance[]): Promise<void> {
     const current = deps.getGatewayConfigs();
     const missing = instances.filter((inst) => !findMatchingGatewayConfig(current, inst));
     if (missing.length === 0) return;
-    const nextConfigs = await mergeCloudInstancesIntoConfigs(current, missing);
+    const { configs: nextConfigs } = await mergeCloudInstancesIntoConfigs(current, missing);
     reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
   }
 
@@ -324,9 +349,19 @@ export function createSettingsRelayController(
       nextConfigs = nextConfigs.filter((c) => !staleSet.has(c.id));
     }
 
-    nextConfigs = await mergeCloudInstancesIntoConfigs(nextConfigs, instances);
+    const { configs: mergedConfigs, migratedIds } = await mergeCloudInstancesIntoConfigs(nextConfigs, instances);
+    nextConfigs = mergedConfigs;
 
     reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
+
+    if (state.settingsGatewayId && migratedIds.has(state.settingsGatewayId)) {
+      state.settingsGatewayId = migratedIds.get(state.settingsGatewayId)!;
+    }
+
+    const migratedConnectIds = Array.from(new Set(migratedIds.values())).filter((id) => {
+      const cfg = nextConfigs.find((c) => c.id === id);
+      return Boolean(cfg && cfg.enabled !== false);
+    });
 
     const onlineConnectIds = instances
       .filter((inst) => inst.online ?? inst.activePopHealthy)
@@ -342,8 +377,9 @@ export function createSettingsRelayController(
     const reconnectId = options.reconnectInstanceId ? `relay_${options.reconnectInstanceId}` : undefined;
     const reconnectCfg = reconnectId ? nextConfigs.find((c) => c.id === reconnectId) : undefined;
     const reconnectTarget = reconnectCfg && reconnectCfg.enabled !== false ? [reconnectCfg.id] : [];
-    const connectTargets = options.autoConnect ? filteredAutoConnectIds : reconnectTarget;
-    if (staleIds.length === 0 && connectTargets.length === 0) return null;
+    const baseConnectTargets = options.autoConnect ? filteredAutoConnectIds : reconnectTarget;
+    const connectTargets = Array.from(new Set([...baseConnectTargets, ...migratedConnectIds]));
+    if (staleIds.length === 0 && connectTargets.length === 0 && migratedIds.size === 0) return null;
 
     if (
       nextConfigs.length > 0 &&
@@ -559,10 +595,15 @@ export function createSettingsRelayController(
     try {
       const pushedRes = await pushLocalDirectToCloud(initialStatus.instances, isCanceled);
       if (!isCanceled() && pushedRes.pushed) {
-        await reconcileCloudInstancesLocally(pushedRes.instances, { autoConnect: false });
+        const pushedReconciled = await reconcileCloudInstancesLocally(pushedRes.instances, { autoConnect: false });
+        await connectTask;
+        if (pushedReconciled && !isCanceled()) {
+          await applyGatewayConnectionsForReconciled(pushedReconciled, { notifyToast: false });
+        }
         deps.render();
+      } else {
+        await connectTask;
       }
-      await connectTask;
       if (!isCanceled() && initialStatus.error) {
         await refreshStatus({ onlyConnectNew: true });
       }
@@ -623,6 +664,29 @@ export function createSettingsRelayController(
     },
 
     upsertDirectToCloud,
+
+    async createAutoEnrollBindingCode(ttlSec, expectedInstallId) {
+      const createPreAuthKey = deps.getDesktopApi()?.relayCreatePreAuthKey;
+      if (!createPreAuthKey) {
+        return { ok: false, message: 'Relay bridge unavailable' };
+      }
+      const trimmedInstallId = expectedInstallId?.trim();
+      const res = await createPreAuthKey({
+        ttlSec,
+        ...(trimmedInstallId ? { expectedInstallId: trimmedInstallId } : {}),
+      });
+      if (!res.ok || !res.preAuthKey) {
+        return { ok: false, message: res.error || deps.t('settings.cloudCreateCodeFailed') };
+      }
+      const effectiveTtl = res.ttlSec ?? ttlSec;
+      const expiresAtMs = res.expiresAtMs ?? Date.now() + effectiveTtl * 1000;
+      return {
+        ok: true,
+        preAuthKey: res.preAuthKey,
+        expiresAtMs,
+        ttlSec: effectiveTtl,
+      };
+    },
 
     actions: {
       onRelayLogin: async (draft: RelayLoginDraft) => {

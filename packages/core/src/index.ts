@@ -16,6 +16,7 @@ export * from './gateway/credential.js';
 export * from './gateway/GatewayConnectionPool.js';
 export * from './gateway/MultiGatewayAggregator.js';
 export * from './gateway/pluginUpdate.js';
+export * from './gateway/relayInstall.js';
 export * from './relay/index.js';
 export * from './coalesce/tokenCoalescer.js';
 export * from './models/types.js';

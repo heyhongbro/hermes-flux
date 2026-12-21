@@ -101,7 +101,7 @@ test('Design System Tokens & Architectural Invariant Guardrails (Gate 4)', async
   });
 
   await t.test('InspectionPod must strictly adhere to Design Tokens (zero hardcoded theme colors)', async () => {
-    const { renderInspectionPod } = await import('../dist/components/InspectionPod/InspectionPod.js');
+    const { renderInspectionPodHtml: renderInspectionPod } = await import('../dist/components-react/inspector/inspectionPodStaticRender.js');
     const html = renderInspectionPod({
       collapsed: false,
       gatewayConnected: true,

@@ -2608,7 +2608,7 @@ test('检索索引与锚点双向一致：索引项都能跳到，面板锚点�
     readSettingsSource('AppearanceSettingsPanel.tsx'),
     readSettingsSource('GatewaySettingsPanel.tsx'),
     readSettingsSource('GatewayManageSubpage.tsx'),
-    readSettingsSource('CloudSettingsPanel.tsx'),
+    readSettingsSource('GatewayPluginSection.tsx'),
     readSettingsSource('BotManagerView.tsx'),
     readSettingsSource('ProvidersAdminPanel.tsx'),
     readSettingsSource('ModelPicker.tsx'),
@@ -3017,13 +3017,10 @@ test('扩展新增、移除确认与技能市场共用弹窗及 BOT 能力运维
   assert.ok(rmBusyHtml.includes(t('bot.mcpRemoving')));
 
   // 审查守卫：共享弹窗、100% 头像防裁切、焦点环、64KB 进度轨道色阶、扩展页作用域对齐及异步 try/catch/finally 锁保护
-  const carouselSrc = readSettingsSource('BotHeroCarousel.tsx');
   const managerSrc = readSettingsSource('BotManagerView.tsx');
   const modalSrc = readSettingsSource('SettingsModal.tsx');
   const addDlgSrc = readSettingsSource('McpAddDialog.tsx');
   const skillDlgSrc = readSettingsSource('SkillInstallDialog.tsx');
-  assert.ok(carouselSrc.includes("AVATAR_SIZE = '100%'"), '微轨头像尺寸须用 100% 自适应防 13px 字号下裁切');
-  assert.ok(carouselSrc.includes('focus-visible:ring-2 focus-visible:ring-ring'), '微轨头像按钮须保留键盘焦点环');
   assert.ok(managerSrc.includes("IDENTITY_AVATAR_SIZE = '100%'"), '身份头头像须用 100% 自适应防裁切');
   assert.ok(managerSrc.includes('h-1 w-16 overflow-hidden rounded-full bg-popover') && !managerSrc.includes('h-1 w-16 overflow-hidden rounded-full bg-secondary'), 'SOUL 进度轨道必须使用在 surface-raised 底栏下 5 皮肤全分层的 bg-popover');
   assert.equal(managerSrc.includes('mcpRemoveConfirmTitle'), false, 'BotManagerView 必须复用 McpRemoveConfirmDialog，禁止内联拷贝确认弹窗');

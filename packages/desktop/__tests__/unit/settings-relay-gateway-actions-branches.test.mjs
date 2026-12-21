@@ -912,6 +912,70 @@ test('TC-RLY-U-09: onRelayReauthorizeDevice applies signed-out status on SESSION
   assert.equal(legacyItems[0]?.status, 'auth_error');
   assert.equal(legacyItems[0]?.error, 'CONNECT_FAILED: UNAUTHORIZED_CLIENT');
 
+  const routeMismatchLegacy = buildSettingsGatewayItems({
+    configs: [
+      {
+        id: 'gw_route_mismatch',
+        name: 'RouteMismatch',
+        url: 'http://127.0.0.1:9119',
+        enabled: true,
+        routeKind: 'direct',
+        routePolicy: 'relay-only',
+      },
+    ],
+    state: makeBaseAppState({
+      connectionAuthError: true,
+      connectionReason: 'No eligible route candidates for current route policy',
+    }),
+  });
+  assert.equal(routeMismatchLegacy[0]?.status, 'offline');
+
+  const routeMismatchSlot = buildSettingsGatewayItems({
+    configs: [
+      {
+        id: 'gw_slot_mismatch',
+        name: 'SlotMismatch',
+        url: 'http://127.0.0.1:9119',
+        enabled: true,
+        routeKind: 'direct',
+        routePolicy: 'relay-only',
+      },
+      {
+        id: 'gw_slot_auth_fail',
+        name: 'SlotAuthFail',
+        url: 'http://127.0.0.1:9220',
+        enabled: true,
+        routeKind: 'direct',
+      },
+    ],
+    state: makeBaseAppState({}),
+    health: {
+      status: 'offline',
+      onlineCount: 0,
+      totalCount: 2,
+      slots: [
+        {
+          gatewayId: 'gw_slot_mismatch',
+          connected: false,
+          authError: true,
+          status: 'offline',
+          reason: 'No eligible route candidates for current route policy',
+          reconnectAttempt: 0,
+        },
+        {
+          gatewayId: 'gw_slot_auth_fail',
+          connected: false,
+          authError: true,
+          status: 'offline',
+          reason: '401 Unauthorized',
+          reconnectAttempt: 0,
+        },
+      ],
+    },
+  });
+  assert.equal(routeMismatchSlot[0]?.status, 'offline');
+  assert.equal(routeMismatchSlot[1]?.status, 'auth_error');
+
   const ctrl = createSettingsRelayController({
     getState: () => state,
     getDesktopApi: () => ({
@@ -999,4 +1063,93 @@ test('pairing code from a closed guide cannot replace the newest code', async()=
   requests[0]({ok:true,preAuthKey:'demo-stale',ttlSec:300});
   assert.equal((await first).ok,false);
   assert.equal(controller.getSnapshot().bindingCode.preAuthKey,'demo-current');
+});
+
+test('post-auth pushLocalDirectToCloud migrates IDs, remaps settingsGatewayId, and reconnects only enabled gateways', async () => {
+  let configs = [
+    {
+      id: 'gw_local_1',
+      name: 'LocalEnabled',
+      url: 'http://127.0.0.1:9119',
+      enabled: true,
+      routeKind: 'direct',
+    },
+    {
+      id: 'gw_local_disabled',
+      name: 'LocalDisabled',
+      url: 'http://127.0.0.1:9220',
+      enabled: false,
+      routeKind: 'direct',
+    },
+  ];
+  const state = makeBaseAppState({
+    lang: 'zh',
+    settingsGatewayId: 'gw_local_1',
+  });
+  const syncCalls = [];
+  const cloudInstances = [];
+  const makeStatus = (instances) => ({
+    loggedIn: true,
+    controlPlaneUrl: 'https://cloud.hermesflux.com',
+    user: { userId: 'u_mig', email: 'mig@x.com', displayName: 'M', policyId: 'free', disabled: false, hasPassword: true, createdAtMs: 1 },
+    deviceId: 'dev_mig',
+    clientPubKeyHex: 'd'.repeat(64),
+    instances,
+    devices: [],
+  });
+  let pushedCount = 0;
+  const ctrl = createSettingsRelayController({
+    getState: () => state,
+    getDesktopApi: () => ({
+      relayLogin: async () => ({ ok: true, status: makeStatus([]) }),
+      relayUpsertDirectInstance: async (input) => {
+        pushedCount += 1;
+        const instId = pushedCount === 1 ? 'inst_pushed' : 'inst_disabled';
+        cloudInstances.push({
+          instanceId: instId,
+          installId: input.installId,
+          hostname: input.displayName || instId,
+          displayName: input.displayName,
+          gwPubKeyHex: '',
+          hasRelay: false,
+          endpoints: input.endpoints,
+          routePolicy: input.routePolicy,
+          online: false,
+          activePopId: '',
+          activePopRegion: '',
+          activePopHealthy: false,
+        });
+        return { ok: true, instanceId: instId, status: makeStatus([...cloudInstances]) };
+      },
+    }),
+    getGatewayConfigs: () => configs,
+    saveGatewayConfigs: (next) => {
+      configs = [...next];
+      return { ok: true };
+    },
+    syncConfiguredGateways: async (opts) => {
+      syncCalls.push(opts);
+    },
+    render: () => {},
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    t: (k) => k,
+  });
+
+  const res = await ctrl.actions.onRelayLogin({
+    controlPlaneUrl: 'https://cloud.hermesflux.com',
+    email: 'mig@x.com',
+    password: 'pw',
+  });
+  assert.equal(res.ok, true);
+  // Flush post-auth background sync microtasks/timers
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(state.settingsGatewayId, 'relay_inst_pushed');
+  assert.equal(syncCalls.length, 1);
+  const synced = syncCalls[0];
+  assert.ok(synced.configs.some((c) => c.id === 'relay_inst_pushed'));
+  assert.ok(synced.configs.some((c) => c.id === 'relay_inst_disabled' && c.enabled === false));
+  assert.deepEqual(synced.connectIds, ['relay_inst_pushed']);
 });

@@ -2830,116 +2830,6 @@
   color: var(--muted-foreground);
 }
 
-.m-settings-status-pill {
-  font-size: var(--fs-caption);
-  font-weight: 600;
-  color: var(--muted-foreground);
-}
-
-.m-settings-status-pill[data-status="connected"] {
-  color: var(--success);
-}
-
-.m-settings-card {
-  padding: 12px 14px;
-  border-radius: var(--radius-window);
-  border: 1px solid var(--border-subtle);
-  background: var(--card);
-  box-shadow: none;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.m-settings-card--flush {
-  padding: 4px;
-  gap: 0;
-}
-
-.m-settings-seg-row {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 2px;
-  padding: 3px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--foreground) 6%, transparent);
-  border: 1px solid var(--border-subtle);
-}
-
-.m-settings-seg-btn {
-  position: relative;
-  min-height: 30px;
-  height: 30px;
-  padding: 0 10px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted-foreground);
-  font-size: var(--fs-caption);
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
-}
-
-.m-settings-seg-btn::after {
-  content: '';
-  position: absolute;
-  inset: -7px 0;
-}
-
-.m-settings-seg-btn[data-active="true"] {
-  background: var(--card-active);
-  color: var(--foreground);
-  font-weight: 600;
-  box-shadow: var(--shadow-card);
-}
-
-[data-theme="jade-white"] .m-settings-seg-btn[data-active="true"] {
-  background: var(--popover);
-  box-shadow: var(--shadow-card);
-}
-
-.m-settings-kv-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 4px 0;
-}
-
-.m-settings-kv-row--btn {
-  min-height: 44px;
-  box-sizing: border-box;
-  padding: 4px 0;
-  border: none;
-  background: transparent;
-  box-shadow: none;
-  outline: none;
-  appearance: none;
-  -webkit-appearance: none;
-  color: var(--foreground);
-  text-align: left;
-  cursor: pointer;
-}
-
-.m-settings-kv-row--btn:active {
-  opacity: 0.65;
-}
-
-.m-settings-kv-row__link-val {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  text-decoration: none;
-}
-
-.m-settings-kv-row__label {
-  font-size: var(--fs-body);
-  color: var(--foreground);
-}
-
 .m-settings-about-hero {
   display: flex;
   flex-direction: column;
@@ -2957,34 +2847,8 @@
   line-height: 1.25;
 }
 
-.m-settings-kv-row__val {
-  font-size: var(--fs-aux);
-  color: var(--muted-foreground);
-  font-variant-numeric: tabular-nums;
-}
-
 .m-bot-soul-meta {
   font-variant-numeric: tabular-nums;
-}
-
-.m-settings-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.m-settings-field__label {
-  font-size: var(--fs-caption);
-  color: var(--muted-foreground);
-}
-
-.m-settings-test-msg {
-  font-size: var(--fs-aux);
-  color: var(--destructive);
-}
-
-.m-settings-test-msg[data-ok="true"] {
-  color: var(--success);
 }
 
 .m-settings-btn-row {
@@ -3487,13 +3351,6 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   padding: 12px 0 calc(var(--m-bottom-inset) + 20px);
   background: var(--background);
-}
-.m-bot-subpage__scroll > .m-settings-card--form {
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  padding: 0;
-  gap: 20px;
 }
 
 .m-bot-model-opt__body {

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { ArrowRight, CheckCircle2, ChevronRight, Cloud, LogOut, RefreshCw, Smartphone } from 'lucide-react';
 import { t } from '../../i18n/index.js';
+import { cn } from '../../lib/utils.js';
 import { Button } from '../primitives/Button.js';
 import { ModalShell } from '../patterns/ModalShell.js';
 import type { RelayAccountSnapshot } from './settingsModel.js';
@@ -67,7 +68,10 @@ export function GatewayCloudAccountCard({
   if (relayAccount?.status === 'idle') {
     return (
       <div
-        className="hf-gw-cloud-card flex items-center gap-3"
+        className={cn(
+          'hf-gw-cloud-card flex items-center gap-3',
+          mobileSheet && 'rounded-panel border border-border-subtle bg-card p-4',
+        )}
         data-testid="gateway-cloud-checking-card"
       >
         <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-panel badge-tint-cloud">
@@ -91,7 +95,10 @@ export function GatewayCloudAccountCard({
   if (!signedIn) {
     return (
       <div
-        className="hf-gw-cloud-card flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+        className={cn(
+          'hf-gw-cloud-card flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between',
+          mobileSheet && 'rounded-panel border border-border-subtle bg-card p-4',
+        )}
         data-testid="gateway-cloud-pitch-card"
       >
         <div className="flex min-w-0 flex-1 items-center gap-3">

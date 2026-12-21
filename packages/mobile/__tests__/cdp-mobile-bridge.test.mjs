@@ -732,7 +732,7 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   const wizardCheck = await pollCdpValue(
     `(() => {
       const wizard = document.querySelector('[data-testid="mobile-bot-wizard-sheet"]');
-      const card = wizard?.querySelector('.m-settings-card');
+      const card = wizard?.querySelector('[data-testid="mobile-bot-wizard-form-card"]');
       const input = card?.querySelector('input');
       const backBtn = document.querySelector('[data-testid="mobile-bot-wizard-back"]');
       const leakedDialogs = (wizard ? wizard.querySelectorAll('[role="dialog"]').length : 0)

@@ -58,11 +58,11 @@ export function BotWizardForm({ settingsSnapshot, settingsActions, density }: {
         ]}
       />
 
-      <div className={density === 'mobile' ? 'm-settings-card m-settings-card--form' : 'flex flex-col gap-5'}>
+      <div data-testid={density === 'mobile' ? 'mobile-bot-wizard-form-card' : undefined} className={density === 'mobile' ? 'flex flex-col gap-5 rounded-panel border border-border-subtle bg-card p-4' : 'flex flex-col gap-5'}>
         {draft.mode === 'clone' && roster.length > 0 ? (
           <>
             <div className="flex flex-col gap-2 text-aux">
-              <span className="m-settings-field__label">{t('bot.cloneFrom')}</span>
+              <span className="text-caption text-muted-foreground">{t('bot.cloneFrom')}</span>
               <Select
                 density={density}
                 disabled={wizard.busy}
@@ -81,7 +81,7 @@ export function BotWizardForm({ settingsSnapshot, settingsActions, density }: {
               />
             </div>
             <div className="flex items-center justify-between gap-3">
-              <span className="m-settings-kv-row__label">{t('bot.cloneChannels')}</span>
+              <span className="text-body text-foreground">{t('bot.cloneChannels')}</span>
               <Switch
                 density={density}
                 disabled={wizard.busy}
@@ -90,7 +90,7 @@ export function BotWizardForm({ settingsSnapshot, settingsActions, density }: {
               />
             </div>
             <div className="flex items-center justify-between gap-3">
-              <span className="m-settings-kv-row__label">{t('bot.mirrorCredentials')}</span>
+              <span className="text-body text-foreground">{t('bot.mirrorCredentials')}</span>
               <Switch
                 density={density}
                 disabled={wizard.busy}
@@ -101,7 +101,7 @@ export function BotWizardForm({ settingsSnapshot, settingsActions, density }: {
           </>
         ) : null}
         <label className="flex flex-col gap-2 text-aux">
-          <span className="m-settings-field__label">{t('bot.idLabel')}</span>
+          <span className="text-caption text-muted-foreground">{t('bot.idLabel')}</span>
           <Input
             type="text"
             density={density}
@@ -113,7 +113,7 @@ export function BotWizardForm({ settingsSnapshot, settingsActions, density }: {
           {density === 'mobile' && <small className="text-caption text-muted-foreground">{t('bot.idError')}</small>}
         </label>
         <label className="flex flex-col gap-2 text-aux">
-          <span className="m-settings-field__label">{t('bot.nameLabel')}</span>
+          <span className="text-caption text-muted-foreground">{t('bot.nameLabel')}</span>
           <Input
             type="text"
             density={density}
@@ -124,7 +124,7 @@ export function BotWizardForm({ settingsSnapshot, settingsActions, density }: {
           />
         </label>
         <label className="flex flex-col gap-2 text-aux">
-          <span className="m-settings-field__label">{t('bot.descLabel')}</span>
+          <span className="text-caption text-muted-foreground">{t('bot.descLabel')}</span>
           {density === 'mobile' ? (
             <Textarea rows={3} disabled={wizard.busy} value={draft.description} placeholder={t('bot.descPlaceholder')}
               onChange={(e) => settingsActions.onBotWizardDraftChange({ description: e.target.value })} />
@@ -138,7 +138,7 @@ export function BotWizardForm({ settingsSnapshot, settingsActions, density }: {
           />}
         </label>
 
-        {wizard.error ? <div className="m-settings-test-msg" role="alert">{wizard.error}</div> : null}
+        {wizard.error ? <div className="text-aux text-destructive" role="alert">{wizard.error}</div> : null}
       </div>
 
       <div className="flux-flow-actions">

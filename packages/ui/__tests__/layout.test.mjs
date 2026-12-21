@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderInspectionPod } from '../dist/components/InspectionPod/InspectionPod.js';
-import { renderStatusBar } from '../dist/components/StatusBar/StatusBar.js';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { renderInspectionPodHtml as renderInspectionPod } from '../dist/components-react/inspector/inspectionPodStaticRender.js';
+import { StatusBar } from '../dist/components-react/StatusBar.js';
+const renderStatusBar = (props) => renderToStaticMarkup(React.createElement(StatusBar, props));
 import { readFileSync } from 'node:fs';
 import { renderMessages } from './helpers/renderMessages.mjs';
 
@@ -75,7 +78,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
     assert.ok(htmlNormal.includes('data-pod-mode="files"'), 'Normal files mode must have data-pod-mode="files"');
     assert.ok(htmlNormal.includes('id="react-right-pod-host" data-flux-island=""'), 'Must include persistent React right-pod host');
     assert.ok(htmlNormal.includes('id="flux-inspector-files-host"'), 'Must include persistent files host');
-    assert.ok(htmlNormal.includes('class="flux-inspector-pod "'), 'Normal mode must not have inspector-fullscreen class');
+    assert.ok(htmlNormal.includes('class="flux-inspector-pod"'), 'Normal mode must not have inspector-fullscreen class');
     assert.ok(htmlNormal.includes('inspector-vertical-rail'), 'Must have far-right vertical scene rail');
   });
 
@@ -102,7 +105,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
     // Invariant: Code cells must allow text selection for mouse copying, while line-numbers remain unselectable
     assert.ok(html.includes('class="line-code" style="') && html.includes('user-select: text;'), 'Code cells must allow text selection for copy');
     assert.ok(html.includes('class="line-number" style="') && html.includes('user-select: none;'), 'Line numbers must be unselectable so line numbers are not copied into clipboard');
-    assert.ok(html.includes('<aside id="flux-inspector-pod" class="flux-inspector-pod " data-pod-mode="files" data-inspector-tab="preview"'), 'InspectionPod container must keep sizing in CSS classes rather than inline style locks');
+    assert.ok(html.includes('<aside id="flux-inspector-pod" class="flux-inspector-pod" data-pod-mode="files" data-inspector-tab="preview"'), 'InspectionPod container must keep sizing in CSS classes rather than inline style locks');
     assert.equal(/<aside id="flux-inspector-pod"[^>]*\bstyle=/.test(html), false, 'InspectionPod container must not emit inline style locks');
   });
 
@@ -142,7 +145,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
       assert.match(css, /\.status-dot\[data-status="connecting"\]\s*\{\s*background: var\(--warning\)/);
       assert.match(css, /\.status-dot\s*\{[^}]*background: var\(--destructive\)/);
       for (const [state, html] of Object.entries({connected: zhConnected, connecting: zhConnecting, disconnected: zhDisconnected})) {
-        assert.match(html, /height: 22px/);
+        assert.ok(html.includes('class="flux-status-bar"'));
         assert.ok(html.includes('data-status="' + state + '"'));
         assert.ok(!/var\(--[^)]+\)aa/i.test(html), 'Must not append hex alpha to CSS var()');
         assert.ok(!/\binfinite\b/i.test(html), 'StatusBar must not declare infinite CSS animation');
@@ -158,7 +161,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
   });
 
   await t.test('React owns the only Dashboard login form', async () => {
-    const { renderMiddlePod } = await import('../dist/components/MiddlePod/MiddlePod.js');
+    const { renderMiddlePodHtml: renderMiddlePod } = await import('../dist/components-react/middle-pod/middlePodStaticRender.js');
     const html = renderMiddlePod({
       gatewayConnected: false,
       gatewayUrl: 'http://127.0.0.1:9119',
@@ -194,7 +197,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
   });
 
   await t.test('MiddlePod must localize onboarding/connecting/welcome states with token purity and no infinite animation', async () => {
-    const { renderMiddlePod } = await import('../dist/components/MiddlePod/MiddlePod.js');
+    const { renderMiddlePodHtml: renderMiddlePod } = await import('../dist/components-react/middle-pod/middlePodStaticRender.js');
     const { getLocale, setLocale } = await import('../dist/i18n/index.js');
     const stripHtmlComments = (html) => html.replace(/<!--[\s\S]*?-->/g, '');
     const prevLocale = getLocale();
@@ -269,7 +272,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
   });
 
   await t.test('Canvas must be full-bleed and messages must expose incremental DOM hooks', async () => {
-    const { renderMiddlePod } = await import('../dist/components/MiddlePod/MiddlePod.js');
+    const { renderMiddlePodHtml: renderMiddlePod } = await import('../dist/components-react/middle-pod/middlePodStaticRender.js');
     const canvasHtml = renderMiddlePod({ gatewayConnected: true, messages: [] });
     assert.ok(canvasHtml.includes('content-fluid-canvas'), 'MiddlePod must contain content-fluid-canvas');
     assert.ok(canvasHtml.includes('conv-canvas'), 'Canvas must carry conv-canvas structural class');
@@ -283,7 +286,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
   });
 
   await t.test('Markdown code blocks must render md-codeblock wrapper with language label', async () => {
-    const { renderMarkdown } = await import('../dist/components/MiddlePod/MiddlePod.js');
+    const { renderMarkdown } = await import('../dist/lib/middlePodHelpers.js');
     const html = renderMarkdown('```ts\nconst a = 1;\n```');
     assert.ok(html.includes('md-codeblock'), 'Must render Markdown code blocks with md-codeblock wrapper');
     // 语言只保留在 data-lang 上，不再渲染顶部语言条
@@ -293,7 +296,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
   });
 
   await t.test('InputDock must be mounted strictly inside the middle pod conversation area', async () => {
-    const { renderMiddlePod } = await import('../dist/components/MiddlePod/MiddlePod.js');
+    const { renderMiddlePodHtml: renderMiddlePod } = await import('../dist/components-react/middle-pod/middlePodStaticRender.js');
     const html = renderMiddlePod({
       gatewayConnected: true,
       messages: [],
@@ -396,7 +399,8 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
   });
 
   await t.test('MiddlePod and renderMarkdown must handle edge cases without crash or corruption', async () => {
-    const { renderMiddlePod, renderMarkdown } = await import('../dist/components/MiddlePod/MiddlePod.js');
+    const { renderMiddlePodHtml: renderMiddlePod } = await import('../dist/components-react/middle-pod/middlePodStaticRender.js');
+    const { renderMarkdown } = await import('../dist/lib/middlePodHelpers.js');
 
     // 1. Tool args with nested object must not crash with TypeError
     const htmlWithNestedArgs = renderMessages([
@@ -449,7 +453,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
   });
 
   await t.test('renderMarkdown must turn file paths and HTTP links into interactive inspection capsules', async () => {
-    const { renderMarkdown, isLikelyFilePath, isLikelyHttpUrl } = await import('../dist/components/MiddlePod/MiddlePod.js');
+    const { renderMarkdown, isLikelyFilePath, isLikelyHttpUrl } = await import('../dist/lib/middlePodHelpers.js');
 
     // 1. Precise predicate verification
     assert.equal(isLikelyFilePath('/opt/data/projects/hermes-flux/docs/prototypes/desktop-v4-workspace.html'), true, 'Unix path with html extension must be a file path');
@@ -506,7 +510,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
   });
 
   await t.test('highlightCodeSyntax must accurately highlight JSX tags, attributes, and block comments', async () => {
-    const { highlightCodeSyntax } = await import('../dist/components/MiddlePod/MiddlePod.js');
+    const { highlightCodeSyntax } = await import('../dist/lib/middlePodHelpers.js');
 
     const sample = '<article className="flex flex-col gap-4">\n  <header ...>{header}</header>\n  {children} {/* body + comments */}\n</article>';
     const highlighted = highlightCodeSyntax(sample);

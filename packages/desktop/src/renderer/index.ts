@@ -91,8 +91,9 @@ import {
   createProfileManagementService,
 } from './services/profileManagementService.js';
 import { createSettingsDataService } from './services/settingsDataService.js';
-import { createGatewayPluginUpdateService, type GatewayPluginUpdateService } from './services/gatewayPluginUpdateService.js';
-import { buildPluginUpdateGatewayDescriptors, waitForGatewaySlotReady } from './services/pluginUpdateSummaryHelper.js';
+import type { GatewayPluginUpdateService } from './services/gatewayPluginUpdateService.js';
+import type { GatewayRelayInstallService } from './services/gatewayRelayInstallService.js';
+import { createRendererPluginServices } from './services/pluginUpdateSummaryHelper.js';
 import { showFloatingToast, type FloatingToastTone } from './utils/floatingToast.js';
 import { createTelemetryService } from './services/telemetryService.js';
 import { createConversationOrgCoordinator } from './services/conversationOrgCoordinator.js';
@@ -1215,13 +1216,16 @@ const learningService = createLearningService({
   t, describeRpcError,
 });
 const telemetryService = createTelemetryService({ getState: () => state, getDesktopApi: () => desktopApi, render: () => render() });
-gatewayPluginUpdateService = createGatewayPluginUpdateService({
-  getGateways: () => buildPluginUpdateGatewayDescriptors(loadGatewayConfigs(), (gw) => multiGateway.runtime.getSlot(gw)),
+const pluginServices = createRendererPluginServices({
+  getConfigs: () => loadGatewayConfigs(),
+  getSlot: (gw) => multiGateway.runtime.getSlot(gw),
   getClient: (gw) => multiGateway.coordinator.resolveClient(gw),
-  restProxy: async (gw, req) => { const s = multiGateway.runtime.getSlot(gw); if (!s) throw new Error('Gateway slot unavailable'); return s.restProxy(req); },
-  waitForGatewayReady: (gw, ms) => waitForGatewaySlotReady((id) => multiGateway.runtime.getSlot(id), gw, ms),
-  onStateChange: () => render(), showToast, t,
+  onStateChange: () => render(),
+  showToast,
+  t,
 });
+gatewayPluginUpdateService = pluginServices.pluginUpdateService;
+const gatewayRelayInstallService: GatewayRelayInstallService = pluginServices.relayInstallService;
 const settingsDataService = createSettingsDataService({
   openBotChat,
   getState: () => state, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient,
@@ -1255,6 +1259,7 @@ const settingsDataService = createSettingsDataService({
   updateProject: (id, patch, gw) => projectOperationService.updateProject(id, patch, gw), deleteProject: (id, gw) => projectOperationService.deleteProject(id, gw), onOrgPrefsChange: (p) => conversationOrgCoordinator.setOrgPrefs(p),
   telemetryService,
   pluginUpdateService: gatewayPluginUpdateService,
+  relayInstallService: gatewayRelayInstallService,
   getPendingGatewayFocus: () => (state.isSettingsOpen ? pendingGatewayPluginFocus : (pendingGatewayPluginFocus = null)),
 });
 const scopedProfileName = () => settingsDataService.scopedProfileName();

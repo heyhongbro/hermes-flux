@@ -263,6 +263,7 @@ export interface RelayAccountClient {
     controlPlaneUrl?: string;
     sessionToken: string;
     ttlSec?: number;
+    expectedInstallId?: string;
   }): Promise<RelayPreAuthKeyResult>;
   getMe(input: {
     controlPlaneUrl?: string;
@@ -675,13 +676,17 @@ export function createRelayAccountClient(opts?: {
     },
 
     async createPreAuthKey(input) {
+      const body: Record<string, unknown> = {};
+      if (input.ttlSec !== undefined) body.ttlSec = input.ttlSec;
+      const expectedInstallId = input.expectedInstallId?.trim();
+      if (expectedInstallId) body.expectedInstallId = expectedInstallId;
       return callControlPlane<RelayPreAuthKeyResult>(fetchImpl, {
         controlPlaneUrl: input.controlPlaneUrl,
         path: '/v1/auth/pre-auth-keys',
         method: 'POST',
         retryMode: 'replay-safe-post',
         sessionToken: input.sessionToken,
-        body: input.ttlSec !== undefined ? { ttlSec: input.ttlSec } : {},
+        body,
       });
     },
 

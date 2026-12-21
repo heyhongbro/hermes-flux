@@ -2,14 +2,13 @@
  * BOT 配置面板纯逻辑四象限单元测试与变异杀伤力守卫。
  *
  * 【设计意图 (Why)】
- *   静态 SSR 测试只走首帧渲染，`BotHeroCarousel` 与 `BotManagerView` 的事件、边界与
+ *   静态 SSR 测试只走首帧渲染，`BotManagerView` 的事件、边界与
  *   墓碑分支必须由纯函数层承载并逐一验证，确保每一处分支改动都能被精确杀死。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BotHeroCarousel } from '../dist/components-react/settings/BotHeroCarousel.js';
 import { BotManagerView } from '../dist/components-react/settings/BotManagerView.js';
 import {
   OVERFLOW_THRESHOLD_PX,
@@ -214,96 +213,7 @@ test('方案 1 垂直微轨、名单过滤、200+ 能力过滤、SOUL 行数与�
   assert.deepEqual(resolveAnchorNavigation('unknown-anchor'), { tab: 'basic' });
 });
 
-test('BotHeroCarousel preferCollapsed 受控展开联动 & BotManagerView 44px 身份头像槽', () => {
-  const slots = new Map();
-  let pendingEffects = [];
-  const mountTree = () => {
-    let tree = null;
-    const resolve = (node, key = 'r') => {
-      if (node == null || typeof node !== 'object') return node;
-      if (Array.isArray(node)) return node.map((c, i) => resolve(c, `${key}[${i}]`));
-      const t = node.type;
-      const inner = t && typeof t === 'object' && t.$$typeof === Symbol.for('react.memo') ? t.type : t;
-      const fn = typeof inner === 'function' ? inner : null;
-      if (fn) {
-        let slot = slots.get(key);
-        if (!slot) {
-          slot = { states: [], refs: [], memos: [], effects: [] };
-          slots.set(key, slot);
-        }
-        let s = 0, r = 0, m = 0, e = 0;
-        const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
-        const prevH = internals.H;
-        const sched = (eff, deps) => {
-          const i = e++;
-          if (i >= slot.effects.length) slot.effects.push({ deps, hasRun: false });
-          const cur = slot.effects[i];
-          if (!cur.hasRun || !deps || !cur.deps || deps.some((d, k) => !Object.is(d, cur.deps[k]))) {
-            pendingEffects.push(() => { cur.deps = deps; cur.hasRun = true; eff(); });
-          }
-        };
-        internals.H = {
-          useState: (init) => {
-            const i = s++;
-            if (i >= slot.states.length) slot.states.push(typeof init === 'function' ? init() : init);
-            return [slot.states[i], (v) => { slot.states[i] = typeof v === 'function' ? v(slot.states[i]) : v; }];
-          },
-          useRef: (init) => {
-            const i = r++;
-            if (i >= slot.refs.length) slot.refs.push({ current: init });
-            return slot.refs[i];
-          },
-          useMemo: (f, d) => {
-            const i = m++;
-            if (i >= slot.memos.length || !d || !slot.memos[i].deps || d.some((x, k) => !Object.is(x, slot.memos[i].deps[k]))) {
-              slot.memos[i] = { value: f(), deps: d };
-            }
-            return slot.memos[i].value;
-          },
-          useCallback: (cb) => cb,
-          useEffect: sched,
-          useLayoutEffect: sched,
-          useInsertionEffect: sched,
-          useContext: (c) => c?._currentValue,
-          useId: () => `id-${key}`,
-        };
-        let out;
-        try { out = fn(node.props); } finally { internals.H = prevH; }
-        return resolve(out, `${key}>${fn.name || 'F'}`);
-      }
-      if (node.props?.children !== undefined) {
-        return { ...node, props: { ...node.props, children: resolve(node.props.children, key) } };
-      }
-      return node;
-    };
-    const renderWith = (preferCollapsed) => {
-      pendingEffects = [];
-      tree = resolve(React.createElement(BotHeroCarousel, {
-        roster: [{ id: 'default', displayName: 'Hermes', model: '', isDefault: true, hasDraft: false }],
-        activeBotId: 'default',
-        activeDraft: baseDraft({ kind: 'unchanged' }),
-        onSettle: () => {},
-        preferCollapsed,
-      }));
-      for (const eff of pendingEffects) eff();
-      return tree;
-    };
-    const hasFilter = (n) => {
-      if (!n || typeof n !== 'object') return false;
-      if (Array.isArray(n)) return n.some(hasFilter);
-      if (n.props?.['data-bot-rail-filter'] === 'true') return true;
-      return hasFilter(n.props?.children);
-    };
-    return { renderWith, hasFilter };
-  };
-
-  const { renderWith, hasFilter } = mountTree();
-  assert.equal(hasFilter(renderWith(false)), true);
-  renderWith(true);
-  assert.equal(hasFilter(renderWith(true)), false);
-  renderWith(undefined);
-  assert.equal(hasFilter(renderWith(undefined)), false);
-
+test('BotManagerView 44px 身份头像槽', () => {
   const viewHtml = renderToStaticMarkup(
     React.createElement(BotManagerView, {
       snapshot: {

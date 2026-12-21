@@ -301,7 +301,7 @@ async function authenticateWithCredentials(baseUrl, username, password, opts = {
   return { ticket: ticketData.ticket, version, installId };
 }
 
-async function httpProxy(cookie, { baseUrl, path: p = '', method = 'GET', params, body, ticket } = {}) {
+async function httpProxy(cookie, { baseUrl, path: p = '', method = 'GET', params, headers: extraHeaders, body, ticket } = {}) {
   const b = normalizeGatewayUrl(baseUrl);
   if (!b) throw new Error('未配置网关地址');
 
@@ -324,6 +324,13 @@ async function httpProxy(cookie, { baseUrl, path: p = '', method = 'GET', params
     ...(effectiveCookie ? { Cookie: effectiveCookie } : {}),
   };
   if (ticket) headers['X-WS-Ticket'] = ticket;
+  if (extraHeaders && typeof extraHeaders === 'object') {
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      if (k.toLowerCase() === 'x-hermes-flux-enroll' && typeof v === 'string' && v.trim() === '1') {
+        headers['X-Hermes-Flux-Enroll'] = '1';
+      }
+    }
+  }
 
   const fetchOptions = {
     method,
@@ -701,6 +708,7 @@ async function start() {
           path: body.path,
           method: body.method,
           params: body.params,
+          ...(body.headers ? { headers: body.headers } : {}),
           body: body.body,
           ticket: body.ticket,
         });

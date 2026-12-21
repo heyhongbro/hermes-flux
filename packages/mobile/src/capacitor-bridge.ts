@@ -225,6 +225,7 @@ export interface HermesMobileBridge extends Partial<MobileRelayRuntime['bridgeMe
     ticket?: string;
     body?: unknown;
     params?: unknown;
+    headers?: Readonly<Record<string, string>>;
     maxInlineBytes?: number;
     noRetry?: boolean;
   }): Promise<unknown>;
@@ -644,6 +645,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       ticket?: string;
       body?: unknown;
       params?: unknown;
+      headers?: Readonly<Record<string, string>>;
       maxInlineBytes?: number;
       noRetry?: boolean;
     }): Promise<unknown> {
@@ -677,6 +679,13 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       }
       if (options.ticket) {
         headers['X-WS-Ticket'] = options.ticket;
+      }
+      if (options.headers && typeof options.headers === 'object') {
+        for (const [k, v] of Object.entries(options.headers)) {
+          if (k.toLowerCase() === 'x-hermes-flux-enroll' && typeof v === 'string' && v.trim() === '1') {
+            headers['X-Hermes-Flux-Enroll'] = '1';
+          }
+        }
       }
 
       const httpMethod = (options.method || 'GET').trim().toUpperCase();

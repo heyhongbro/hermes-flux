@@ -1,0 +1,350 @@
+import * as React from 'react';
+import { Cloud, Info, Lock, Pencil, Plus, X } from 'lucide-react';
+import { t, type I18nKey } from '../../i18n/index.js';
+import { Button } from '../primitives/Button.js';
+import { SegmentedControl } from '../patterns/SegmentedControl.js';
+import {
+  endpointKindLabelKey,
+  type RelayEndpointView,
+  type RelayRoutePolicyView,
+  type SettingsGatewayItem,
+} from './settingsModel.js';
+
+export interface GatewayRouteSectionProps {
+  gateway: SettingsGatewayItem;
+  density: 'desktop' | 'mobile';
+  cloudSignedIn: boolean;
+  hasRelay: boolean;
+  isEnabled: boolean;
+  busy: boolean;
+  directEndpoints: readonly RelayEndpointView[];
+  normalizedPolicy: 'auto' | 'direct-only' | 'relay-only';
+  policyDescKey: I18nKey;
+  undoDelete: { endpoint: RelayEndpointView; prevEndpoints?: readonly RelayEndpointView[]; prevPolicy?: RelayRoutePolicyView; index?: number } | null;
+  normalizeUrl: (raw: string) => string;
+  onChangePolicy: (policy: RelayRoutePolicyView) => void;
+  onAddAddress: () => void;
+  onEditAddress: (ep: RelayEndpointView) => void;
+  onRemoveAddress: (ep: RelayEndpointView) => void;
+  onUndoRemoveAddress: () => void;
+  onBindRelay: () => void;
+  onOpenCloudLogin?: () => void;
+}
+
+/**
+ * Desktop flat-frameless Gateway Detail sections:
+ * - Section 1: Access Route (always visible SegmentedControl + Design 2.0 20px-aligned Info notice bar)
+ * - Section 2: Direct Addresses (standalone section separated by 1px hairline)
+ */
+export function GatewayRouteSection({
+  gateway,
+  density,
+  cloudSignedIn,
+  hasRelay,
+  isEnabled,
+  busy,
+  directEndpoints,
+  normalizedPolicy,
+  policyDescKey,
+  undoDelete,
+  normalizeUrl,
+  onChangePolicy,
+  onAddAddress,
+  onEditAddress,
+  onRemoveAddress,
+  onUndoRemoveAddress,
+  onBindRelay,
+  onOpenCloudLogin,
+}: GatewayRouteSectionProps): React.ReactElement {
+  const pluginInstalled = Boolean(gateway.pluginUpdate?.installed);
+  const pluginExplicitlyMissing = gateway.pluginUpdate?.installed === false;
+  const canSelectRelay = Boolean(hasRelay && cloudSignedIn);
+  const canSelectDirect = directEndpoints.length > 0;
+  const isPinnedRoute = (gateway.routePolicy ?? 'auto').startsWith('pinned:');
+
+  const relayUnavailableReasonKey: I18nKey = !cloudSignedIn
+    ? pluginInstalled
+      ? 'settings.gatewayMobileRelayUnavailNotSignedInOnly'
+      : 'settings.gatewayMobileRelayUnavailNotSignedIn'
+    : pluginInstalled && !pluginExplicitlyMissing
+      ? 'settings.gatewayMobileRelayUnavailNotBound'
+      : 'settings.gatewayMobileRelayUnavailNoPlugin';
+
+  const triggerRelayAction = (): void => {
+    if (!cloudSignedIn && onOpenCloudLogin) {
+      onOpenCloudLogin();
+      return;
+    }
+    onBindRelay();
+  };
+
+  interface RouteNoticeItem {
+    testId: string;
+    text: string;
+    ctaLabel?: string;
+    ctaTestId?: string;
+    onCta?: () => void;
+  }
+
+  const notices: RouteNoticeItem[] = [];
+  if (isPinnedRoute) {
+    notices.push({
+      testId: 'gateway-desktop-pinned-override-hint',
+      text: t('settings.gatewayMobilePinnedOverrideHint'),
+    });
+  }
+  if (!canSelectDirect) {
+    notices.push({
+      testId: 'gateway-desktop-direct-unavail-hint',
+      text: t('settings.gatewayMobileDirectUnavailHint'),
+      ctaLabel: t('settings.gatewayAddressAddBtn'),
+      onCta: onAddAddress,
+    });
+  }
+  if (!canSelectRelay) {
+    notices.push({
+      testId: 'gateway-desktop-relay-unavail-hint',
+      text: t(relayUnavailableReasonKey),
+      ctaLabel: !cloudSignedIn
+        ? t('settings.gatewayMobileRelayGuideStep1Cta')
+        : pluginInstalled && !pluginExplicitlyMissing
+          ? t('settings.gatewayMobileRelayGuideStep2BindCta')
+          : t('settings.gatewayMobileRelayGuideStep2Cta'),
+      ctaTestId: 'gateway-manage-bind-relay-btn',
+      onCta: triggerRelayAction,
+    });
+  }
+
+  return (
+    <>
+      {/* Section 1: Access Route (Flat Frameless, Standalone) */}
+      <section
+        className="flex flex-col gap-3 border-t border-border-subtle pt-4"
+        data-testid="gateway-desktop-route-section"
+      >
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="text-aux font-semibold text-foreground">{t('settings.cloudRoutesBtn')}</span>
+            <p className="text-caption text-muted-foreground">{t(policyDescKey)}</p>
+          </div>
+          <SegmentedControl
+            density={density}
+            variant="compact"
+            ariaLabel={t('settings.cloudRoutesBtn')}
+            value={normalizedPolicy}
+            options={[
+              {
+                value: 'auto',
+                label: t('settings.cloudRoutePolicyAuto'),
+                testId: 'gateway-desktop-route-opt-auto',
+              },
+              {
+                value: 'direct-only',
+                label: t('settings.cloudRoutePolicyDirectOnly'),
+                icon: !canSelectDirect ? <Lock size={12} aria-hidden="true" /> : undefined,
+                disabled: !canSelectDirect || busy,
+                onDisabledClick: !canSelectDirect ? onAddAddress : undefined,
+                testId: 'gateway-desktop-route-opt-direct-only',
+              },
+              {
+                value: 'relay-only',
+                label: t('settings.cloudRoutePolicyRelayOnly'),
+                icon: !canSelectRelay ? <Lock size={12} aria-hidden="true" /> : undefined,
+                disabled: !canSelectRelay || busy,
+                onDisabledClick: !canSelectRelay ? triggerRelayAction : undefined,
+                testId: 'gateway-desktop-route-opt-relay-only',
+              },
+            ]}
+            onChange={(policy) => onChangePolicy(policy as RelayRoutePolicyView)}
+          />
+        </div>
+
+        {notices.length > 0 ? (
+          <div
+            data-testid="gateway-desktop-route-notices"
+            className="flex flex-col gap-2 rounded-card border border-border-subtle bg-secondary/60 px-3 py-2"
+          >
+            {notices.map((notice) => (
+              <div
+                key={notice.testId}
+                data-testid={notice.testId}
+                className="flex items-center justify-between gap-3"
+              >
+                <p className="flex min-w-0 flex-1 items-start gap-2 text-caption font-normal leading-5 text-secondary-foreground">
+                  <span className="inline-flex h-5 shrink-0 items-center text-info" aria-hidden="true">
+                    <Info size={14} />
+                  </span>
+                  <span>{notice.text}</span>
+                </p>
+                {notice.ctaLabel && notice.onCta ? (
+                  <Button
+                    density={density}
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    className="hf-press shrink-0"
+                    disabled={busy}
+                    data-testid={notice.ctaTestId}
+                    onClick={notice.onCta}
+                  >
+                    {notice.ctaLabel}
+                  </Button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </section>
+
+      {/* Section 2: Direct Addresses (Flat Frameless, Standalone) */}
+      <section
+        className="flex flex-col gap-3 border-t border-border-subtle pt-4"
+        data-testid="gateway-desktop-addresses-section"
+      >
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-aux font-semibold text-foreground">
+                {t('settings.gatewayAddressesHeading')}
+              </span>
+              {hasRelay ? (
+                <span className="inline-flex items-center gap-1 rounded-full badge-tint-cloud px-2 py-0 text-caption font-medium">
+                  <Cloud size={12} aria-hidden="true" />
+                  <span>{t('settings.gatewayCloudBadge')}</span>
+                </span>
+              ) : null}
+              {directEndpoints.length > 0 ? (
+                <span className="inline-flex items-center rounded-full bg-secondary px-2 py-0 text-caption font-medium text-secondary-foreground">
+                  {directEndpoints.length > 1
+                    ? t('settings.gatewayDirectCountBadge', { count: String(directEndpoints.length) })
+                    : t('settings.gatewayDirectBadge')}
+                </span>
+              ) : null}
+            </div>
+            <Button
+              density={density}
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="hf-press"
+              disabled={busy}
+              data-testid="gateway-manage-add-address-btn"
+              onClick={onAddAddress}
+            >
+              <Plus size={12} aria-hidden="true" />
+              <span>{t('settings.gatewayAddressAddBtn')}</span>
+            </Button>
+          </div>
+          <p className="text-caption text-muted-foreground">{t('settings.gatewayAddressesHint')}</p>
+        </div>
+
+        {undoDelete ? (
+          <div
+            data-testid="gateway-manage-undo-banner"
+            className="flex items-center justify-between gap-3 rounded-card border border-border bg-secondary/70 px-3 py-2 text-caption"
+          >
+            <span className="min-w-0 truncate text-foreground">
+              {t('settings.gatewayAddressDeletedUndo', { addr: undoDelete.endpoint.url })}
+            </span>
+            <Button
+              density={density}
+              type="button"
+              variant="outline"
+              size="xs"
+              className="hf-press shrink-0"
+              disabled={busy}
+              data-testid="gateway-manage-undo-btn"
+              onClick={onUndoRemoveAddress}
+            >
+              {t('settings.gatewayUndoBtn')}
+            </Button>
+          </div>
+        ) : null}
+
+        {directEndpoints.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            {directEndpoints.map((ep) => {
+              const disableDel = busy || (directEndpoints.length <= 1 && !hasRelay);
+              const isEndpointActive =
+                gateway.status === 'connected' &&
+                isEnabled &&
+                gateway.activeRouteKind !== 'relay' &&
+                normalizeUrl(gateway.activeEndpointUrl || gateway.url) === normalizeUrl(ep.url);
+              const isPinned = gateway.routePolicy === `pinned:${ep.id}`;
+              return (
+                <div
+                  key={ep.id}
+                  className={density === 'mobile' ? 'flex flex-col gap-1 text-aux' : 'flex items-center justify-between gap-2 text-caption'}
+                >
+                  <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                    {isEndpointActive ? (
+                      <span
+                        className="size-2 shrink-0 rounded-full bg-success"
+                        data-testid={`gateway-manage-active-addr-${ep.id}`}
+                        aria-label={t('settings.gatewayConnected')}
+                      />
+                    ) : null}
+                    <span className="max-w-full break-all rounded-full bg-secondary px-2 text-caption font-medium text-secondary-foreground">
+                      {ep.label || t(endpointKindLabelKey(ep.kind))}
+                    </span>
+                    {isPinned ? (
+                      <span className="shrink-0 text-micro font-medium text-primary">
+                        {t('settings.gatewayRoutePinnedBadge')}
+                      </span>
+                    ) : null}
+                    <span className="min-w-0 break-all font-code text-foreground">{ep.url}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center justify-end gap-1">
+                    {directEndpoints.length > 1 || hasRelay ? (
+                      <Button
+                        density={density}
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={busy}
+                        data-testid={`gateway-manage-pin-addr-${ep.id}`}
+                        onClick={() =>
+                          onChangePolicy(
+                            isPinned ? 'auto' : (`pinned:${ep.id}` as RelayRoutePolicyView),
+                          )
+                        }
+                      >
+                        {isPinned ? t('settings.gatewayRouteUnpinAction') : t('settings.gatewayRoutePinAction')}
+                      </Button>
+                    ) : null}
+                    <Button
+                      density={density}
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      disabled={busy}
+                      aria-label={t('settings.gatewayEditBtn')}
+                      data-testid={`gateway-manage-edit-addr-${ep.id}`}
+                      onClick={() => onEditAddress(ep)}
+                    >
+                      <Pencil size={12} aria-hidden="true" />
+                    </Button>
+                    <Button
+                      density={density}
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      disabled={disableDel}
+                      aria-label={t('settings.gatewayRemoveBtn')}
+                      data-testid={`gateway-manage-del-addr-${ep.id}`}
+                      onClick={() => onRemoveAddress(ep)}
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-caption text-muted-foreground">{t('settings.gatewayMobileDirectUnavailHint')}</p>
+        )}
+      </section>
+    </>
+  );
+}

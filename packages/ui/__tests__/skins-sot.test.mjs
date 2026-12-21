@@ -75,7 +75,12 @@ test('皮肤槽位契约与数据完整性校验：所有槽位具有合法格�
 test('改名锚点：幽灵旧名在组件文件清零，新槽名计数稳定（波③舱重写时随删）', () => {
   const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
   const dock = read('packages/ui/src/components-react/input-dock/InputDock.tsx');
-  const mid = read('packages/ui/src/components/MiddlePod/MiddlePod.ts');
+  const mid = [
+    'packages/ui/src/components-react/middle-pod/MiddlePod.tsx',
+    'packages/ui/src/components-react/middle-pod/ConversationCanvas.tsx',
+    'packages/ui/src/components-react/middle-pod/ContextGauge.tsx',
+    'packages/ui/src/components-react/middle-pod/SideAgentCapsule.tsx',
+  ].map(read).join('\n');
   // 左舵迁 React 后模板文件已删除，锚点改到新组件与其视图模型
   const railReact = read('packages/ui/src/components-react/GroupedLeftRail.tsx');
   const railModel = read('packages/ui/src/components-react/leftRailModel.ts');

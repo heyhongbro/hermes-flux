@@ -22,9 +22,12 @@ const readSettings = (file) => fs.readFileSync(path.join(SETTINGS_DIR, file), 'u
 
 test('分区骨架：SettingInset 零底色零内距、SettingRow 零分隔线、SettingSection 用留白承接分层', () => {
   const src = readSettings('SettingRow.tsx');
-  assert.ok(src.includes("cn('flex flex-col', className)"), 'SettingInset 必须零底色零内距');
+  const insetStart = src.indexOf('export function SettingInset');
+  const insetEnd = src.indexOf('export function ', insetStart + 1);
+  const insetSrc = src.slice(insetStart, insetEnd === -1 ? undefined : insetEnd);
+  assert.ok(insetSrc.includes("cn('flex flex-col', className)"), 'SettingInset 必须零底色零内距');
   assert.equal(src.includes('surface-raised'), false, 'SettingInset 不得再消费派生底色');
-  assert.equal(src.includes('rounded-panel'), false, 'SettingInset 无底色后不得再声明托盘圆角');
+  assert.equal(insetSrc.includes('rounded-panel'), false, 'SettingInset 无底色后不得再声明托盘圆角');
   assert.ok(
     src.includes('className="flex items-start justify-between gap-6 py-3"'),
     'SettingRow 只用 py-3 留白分格，不得再有行分隔线',
@@ -92,10 +95,6 @@ test('网关作用域条与 BOT 面板：静态条不带卡片语言，名单列
   const bot = readSettings('BotManagerView.tsx');
   assert.equal(bot.includes('bg-sidebar'), false, 'BOT 名单列不得再与内容区异色');
   assert.equal(bot.includes('rounded-panel surface-raised'), false, 'BOT 错误 / 确认条不得再套卡片');
-
-  const carousel = readSettings('BotHeroCarousel.tsx');
-  assert.equal(carousel.includes('bg-sidebar'), false, 'BOT 轮播名单列不得再与内容区异色');
-  assert.equal(carousel.includes('border-r'), false, 'BOT 轮播名单列不得再画竖分割线');
 });
 
 test('Surface 原子：flat 档已登记，且显式透明不借用父级色块', () => {

@@ -24,7 +24,7 @@ import {
   type FileTreeLoadState,
   type FileTreeNode,
 } from '@hermes-flux/core';
-import { renderMarkdown, highlightCodeSyntax } from '../components/MiddlePod/MiddlePod.js';
+import { renderMarkdown, highlightCodeSyntax } from './middlePodHelpers.js';
 import { renderFileTypeIcon } from './fileTypeIcons.js';
 import type { DeliverableListRowVM } from './deliverableViewModel.js';
 import { t } from '../i18n/index.js';

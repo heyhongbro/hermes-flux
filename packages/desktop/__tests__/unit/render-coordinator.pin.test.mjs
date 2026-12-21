@@ -63,8 +63,6 @@ function createHarness(overrides = {}) {
 
   const modalInteractionController = {
     renderTaskModalHtml: () => '<!-- task modal -->',
-    renderContextMenuHtml: () => '<!-- context menu -->',
-    renderConfirmModalHtml: () => '<!-- confirm modal -->',
     updateModals: () => {},
   };
 

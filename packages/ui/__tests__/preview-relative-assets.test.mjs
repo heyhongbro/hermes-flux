@@ -11,7 +11,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { renderMarkdownCore } from '../dist/lib/markdown.js';
 import { renderInspectorFileContent } from '../dist/lib/inspectorViewHelpers.js';
-import { renderInspectionPod } from '../dist/components/InspectionPod/InspectionPod.js';
+import { renderInspectionPodHtml as renderInspectionPod } from '../dist/components-react/inspector/inspectionPodStaticRender.js';
 import { MobileInspectorScreen } from '../dist/components-react/mobile/MobileInspectorScreen.js';
 import { MarkdownBlock } from '../dist/components-react/conversation/MarkdownBlock.js';
 import { MediaLightbox } from '../dist/components-react/conversation/MediaLightbox.js';

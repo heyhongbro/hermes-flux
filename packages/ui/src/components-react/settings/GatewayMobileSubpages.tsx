@@ -441,61 +441,32 @@ export interface MobileDirectAddressesPageProps {
   activeRouteKind?: string;
   directEndpoints: readonly RelayEndpointView[];
   routePolicy: RelayRoutePolicyView;
-  normalizedPolicy: 'auto' | 'direct-only' | 'relay-only';
-  policyDescKey: Parameters<typeof t>[0];
   busy: boolean;
   hasHeaderHost: boolean;
   undoDelete: { endpoint: RelayEndpointView } | null;
   normalizeUrl: (u?: string) => string;
-  onChangePolicy: (policy: RelayRoutePolicyView) => void;
   onUndoDelete: () => void;
   onAddAddress: () => void;
   onEditAddress: (ep: RelayEndpointView) => void;
 }
 
 export function MobileDirectAddressesPage({
-  hasRelay,
   isConnected,
   isEnabled,
   activeEndpointUrl,
   activeRouteKind,
   directEndpoints,
   routePolicy,
-  normalizedPolicy,
-  policyDescKey,
   busy,
   hasHeaderHost,
   undoDelete,
   normalizeUrl,
-  onChangePolicy,
   onUndoDelete,
   onAddAddress,
   onEditAddress,
 }: MobileDirectAddressesPageProps): React.ReactElement {
   return (
     <div className="flex flex-col gap-5 pb-6">
-      {hasRelay && directEndpoints.length > 0 ? (
-        <section className="flex flex-col gap-2">
-          <span className="px-1 text-aux font-medium text-muted-foreground">
-            {t('settings.gatewayMobilePolicyLabel')}
-          </span>
-          <SegmentedControl
-            density="mobile"
-            fullWidth
-            variant="compact"
-            ariaLabel={t('settings.gatewayMobilePolicyLabel')}
-            value={normalizedPolicy}
-            onChange={(policy) => onChangePolicy(policy as RelayRoutePolicyView)}
-            options={[
-              { value: 'auto', label: t('settings.cloudRoutePolicyAuto') },
-              { value: 'direct-only', label: t('settings.cloudRoutePolicyDirectOnly') },
-              { value: 'relay-only', label: t('settings.cloudRoutePolicyRelayOnly') },
-            ]}
-          />
-          <p className="px-1 text-caption text-muted-foreground">{t(policyDescKey)}</p>
-        </section>
-      ) : null}
-
       {undoDelete ? (
         <div
           data-testid="gateway-manage-undo-banner"

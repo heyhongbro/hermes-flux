@@ -447,7 +447,7 @@ export function createDropdownKeybindController(
           }
         }
       }
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
         if (deps.modalInteractionController.handleGlobalEnter()) {
           e.preventDefault();
           return;

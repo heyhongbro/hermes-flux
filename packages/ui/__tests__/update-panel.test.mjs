@@ -415,15 +415,24 @@ test('Desktop & Mobile About pages render clickable Official Website and GitHub 
       settingsActions: baseActions,
     }),
   );
+  assert.equal(mobileTree?.props?.['data-flux-island'], '', 'MobileSettingsPage root must declare data-flux-island="" so base button reset applies');
   const mobileButtons = findElements(
     mobileTree,
     (n) => n?.props?.['data-testid'] === 'mobile-about-website' || n?.props?.['data-testid'] === 'mobile-about-github',
   );
   assert.equal(mobileButtons.length, 2);
   for (const btn of mobileButtons) {
-    assert.ok(
-      typeof btn.props.className === 'string' && btn.props.className.split(/\s+/).includes('m-settings-kv-row--btn'),
-      `About external link button ${btn.props['data-testid']} must include m-settings-kv-row--btn to remove native border`,
+    const classes = typeof btn.props.className === 'string' ? btn.props.className.split(/\s+/) : [];
+    for (const token of ['bg-transparent', 'min-h-11']) {
+      assert.ok(
+        classes.includes(token),
+        `About external link button ${btn.props['data-testid']} must include ${token} for borderless mobile row`,
+      );
+    }
+    assert.equal(
+      classes.includes('border-0'),
+      false,
+      `About external link button ${btn.props['data-testid']} must not include border-0 inside divide-y (overrides bottom hairline)`,
     );
     btn.props.onClick();
   }
@@ -432,10 +441,12 @@ test('Desktop & Mobile About pages render clickable Official Website and GitHub 
     'https://github.com/heyhongbro/hermes-flux',
   ]);
 
-  // Verify CSS rule strips native button border and background on .m-settings-kv-row--btn
-  const mobileCss = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'styles', 'mobile-shell.css'), 'utf8');
-  assert.match(mobileCss, /\.m-settings-kv-row--btn\s*\{[^}]*border:\s*none/s);
-  assert.match(mobileCss, /\.m-settings-kv-row--btn\s*\{[^}]*background:\s*transparent/s);
+  // Verify @layer base [data-flux-island] button reset strips native button border and background
+  const tailwindCss = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'tailwind-entry.css'), 'utf8');
+  const baseResetMatch = tailwindCss.match(/@layer\s+base\s*\{[\s\S]*?\[data-flux-island\]\s+button[\s\S]*?\{([^}]*)\}/);
+  assert.ok(baseResetMatch, 'tailwind-entry.css must declare @layer base [data-flux-island] button reset');
+  assert.match(baseResetMatch[1], /background:\s*transparent/);
+  assert.match(baseResetMatch[1], /border:\s*0/);
 });
 
 test('hasPendingAppUpdate classifies actionable update statuses across all states', () => {

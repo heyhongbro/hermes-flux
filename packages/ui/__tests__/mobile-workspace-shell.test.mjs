@@ -1226,9 +1226,6 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     motions.forEach(b=>b.props.onClick());
     snapshot.settingsSubpage = 'gateway';
     view.rerender();
-    findAll(view.tree, (n) => n.props?.className === 'm-settings-card m-settings-card--form')
-      .flatMap((c) => findAll(c, (x) => x.type === 'input'))
-      .forEach((inp) => inp.props.onChange({ target: { value: 'val' } }));
     findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-settings-back')[0]?.props.onClick();
 
     // 8. 长按动作面板（Bot 保护态 / 群聊解散 / 普通会话重命名·置顶·归档·删除）

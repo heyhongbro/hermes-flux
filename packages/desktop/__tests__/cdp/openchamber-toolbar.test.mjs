@@ -14,10 +14,10 @@ test('OpenChamber File Bar - Live Headless Browser CDP Test', async (t) => {
   const browser = await ensureCdpTestPrerequisites(t);
   if (!browser) return;
 
-  // Bundle InspectionPod.js for browser ESM so bare workspace imports (@hermes-flux/core) resolve cleanly
+  // Bundle inspectionPodStaticRender.js for browser ESM so bare workspace imports (@hermes-flux/core, react-dom/server) resolve cleanly
   const rootDir = path.resolve('.');
   const bundledInspectionPod = await esbuild.build({
-    entryPoints: [path.join(rootDir, 'packages/ui/dist/components/InspectionPod/InspectionPod.js')],
+    entryPoints: [path.join(rootDir, 'packages/ui/dist/components-react/inspector/inspectionPodStaticRender.js')],
     bundle: true,
     write: false,
     format: 'esm',
@@ -32,7 +32,7 @@ test('OpenChamber File Bar - Live Headless Browser CDP Test', async (t) => {
   const server = http.createServer((req, res) => {
     let reqPath = decodeURIComponent(req.url?.split('?')[0] || '/');
     if (reqPath === '/') reqPath = '/packages/desktop/__tests__/cdp/test-harness.html';
-    if (reqPath === '/packages/ui/dist/components/InspectionPod/InspectionPod.js') {
+    if (reqPath === '/packages/ui/dist/components-react/inspector/inspectionPodStaticRender.js') {
       res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
       res.end(inspectionPodJs);
       return;

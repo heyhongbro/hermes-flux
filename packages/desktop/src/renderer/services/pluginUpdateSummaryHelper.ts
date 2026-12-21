@@ -5,6 +5,12 @@ import {
 } from '@hermes-flux/core';
 import type { SettingsActions, SettingsGatewayItem, TitlebarGatewayHealthItem } from '@hermes-flux/ui';
 import type { GatewayPluginUpdateService } from './gatewayPluginUpdateService.js';
+import { createGatewayPluginUpdateService } from './gatewayPluginUpdateService.js';
+import type { GatewayRelayInstallService } from './gatewayRelayInstallService.js';
+import { createGatewayRelayInstallService, persistGatewayInstallId } from './gatewayRelayInstallService.js';
+import type { GatewayInstanceConfig, GatewayRestProxyRequest } from '@hermes-flux/core';
+import type { I18nKey, StorageWriteFailure } from '@hermes-flux/ui';
+import type { SettingsRelayController } from './settingsRelayActions.js';
 
 export interface PluginUpdateGatewayLike {
   readonly id: string;
@@ -17,11 +23,20 @@ export interface PluginUpdateGatewayLike {
 export function attachPluginUpdatesToSettingsGateways(
   gateways: readonly SettingsGatewayItem[],
   statesByGatewayId?: ReadonlyMap<string, GatewayPluginUpdateState>,
+  relayInstallService?: GatewayRelayInstallService,
 ): SettingsGatewayItem[] {
-  if (!statesByGatewayId || statesByGatewayId.size === 0) return [...gateways];
+  if ((!statesByGatewayId || statesByGatewayId.size === 0) && !relayInstallService) {
+    return [...gateways];
+  }
   return gateways.map((gw) => {
-    const state = statesByGatewayId.get(gw.id);
-    return state ? { ...gw, pluginUpdate: state } : gw;
+    const state = statesByGatewayId?.get(gw.id);
+    const relayInstall = relayInstallService?.getStateForGateway(gw);
+    if (!state && !relayInstall) return gw;
+    return {
+      ...gw,
+      ...(state ? { pluginUpdate: state } : {}),
+      ...(relayInstall ? { relayInstall } : {}),
+    };
   });
 }
 
@@ -51,28 +66,150 @@ export function deriveGatewayPluginUpdateSummary(
 
 export function createGatewayPluginUpdateSettingsActions(
   service?: GatewayPluginUpdateService,
+  relayInstallService?: GatewayRelayInstallService,
 ): Pick<
   SettingsActions,
   | 'onCheckGatewayPluginUpdate'
   | 'onUpdateGatewayPlugin'
   | 'onRestartGatewayAfterPluginUpdate'
   | 'onCancelGatewayPluginConfirm'
+  | 'onStartDirectRelayInstall'
+  | 'onConfirmDirectRelayInstall'
+  | 'onRetryDirectRelayInstall'
+  | 'onResetDirectRelayInstall'
 > {
-  if (!service) return {};
   return {
-    onCheckGatewayPluginUpdate: async (gatewayId, opts) => {
-      await service.checkGateway(gatewayId, opts);
-    },
-    onUpdateGatewayPlugin: async (gatewayId, opts) => {
-      await service.startUpdate(gatewayId, opts);
-    },
-    onRestartGatewayAfterPluginUpdate: async (gatewayId) => {
-      await service.restartGateway(gatewayId);
-    },
-    onCancelGatewayPluginConfirm: (gatewayId) => {
-      service.cancelPendingConfirm(gatewayId);
-    },
+    ...(service
+      ? {
+          onCheckGatewayPluginUpdate: async (gatewayId, opts) => {
+            await service.checkGateway(gatewayId, opts);
+          },
+          onUpdateGatewayPlugin: async (gatewayId, opts) => {
+            await service.startUpdate(gatewayId, opts);
+          },
+          onRestartGatewayAfterPluginUpdate: async (gatewayId) => {
+            await service.restartGateway(gatewayId);
+          },
+          onCancelGatewayPluginConfirm: (gatewayId) => {
+            service.cancelPendingConfirm(gatewayId);
+          },
+        }
+      : {}),
+    ...(relayInstallService
+      ? {
+          onStartDirectRelayInstall: async (gatewayId) => {
+            await relayInstallService.startInstall(gatewayId);
+          },
+          onConfirmDirectRelayInstall: async (gatewayId, opts) => {
+            await relayInstallService.confirmInstall(gatewayId, opts);
+          },
+          onRetryDirectRelayInstall: async (gatewayId) => {
+            await relayInstallService.retry(gatewayId);
+          },
+          onResetDirectRelayInstall: (gatewayId) => {
+            relayInstallService.reset(gatewayId);
+          },
+        }
+      : {}),
   };
+}
+
+export function createRendererPluginServices(opts: {
+  getConfigs: () => readonly {
+    id: string;
+    name: string;
+    url: string;
+    installId?: string;
+    enabled?: boolean;
+    routeKind?: string;
+    relay?: unknown;
+    endpoints?: readonly import('@hermes-flux/core').GatewayEndpointConfig[];
+    routePolicy?: import('@hermes-flux/core').GatewayRoutePolicy;
+  }[];
+  getSlot: (gatewayId: string) => WaitForSlotLike & {
+    activeRouteKind?: string;
+    activeEndpointUrl?: string;
+    restProxy?: (req: GatewayRestProxyRequest) => Promise<unknown>;
+  } | undefined;
+  getClient: (gatewayId: string) => {
+    request<T = unknown>(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<T>;
+  } | null;
+  onStateChange: () => void;
+  showToast: (message: string, durationMs?: number, tone?: 'success' | 'info' | 'warning' | 'error') => void;
+  t: (key: I18nKey, params?: Record<string, string | number>) => string;
+}): {
+  pluginUpdateService: GatewayPluginUpdateService;
+  relayInstallService: GatewayRelayInstallService;
+} {
+  const restProxy = async (gatewayId: string, req: GatewayRestProxyRequest): Promise<unknown> => {
+    const s = opts.getSlot(gatewayId);
+    if (!s?.restProxy) throw new Error('Gateway slot unavailable');
+    return s.restProxy(req);
+  };
+  const pluginUpdateService = createGatewayPluginUpdateService({
+    getGateways: () => buildPluginUpdateGatewayDescriptors(opts.getConfigs(), opts.getSlot),
+    getClient: opts.getClient,
+    restProxy,
+    waitForGatewayReady: (gw, ms) => waitForGatewaySlotReady(opts.getSlot, gw, ms),
+    onStateChange: opts.onStateChange,
+    showToast: opts.showToast,
+    t: opts.t,
+  });
+  const relayInstallService = createGatewayRelayInstallService({
+    getGateways: () =>
+      opts.getConfigs().map((cfg) => {
+        const slot = opts.getSlot(cfg.id);
+        return {
+          id: cfg.id,
+          name: cfg.name,
+          url: cfg.url,
+          installId: cfg.installId,
+          enabled: cfg.enabled !== false,
+          hasRelay: Boolean(cfg.relay) || cfg.routeKind === 'relay',
+          routeKind: cfg.routeKind,
+          activeRouteKind: slot?.activeRouteKind,
+          activeEndpointUrl: slot?.activeEndpointUrl,
+          status: cfg.enabled === false ? 'disabled' : slot?.connected ? 'connected' : 'offline',
+          endpoints: cfg.endpoints,
+          routePolicy: cfg.routePolicy,
+          pluginUpdate: pluginUpdateService.getState(cfg.id),
+        };
+      }),
+    getClient: opts.getClient,
+    restProxy,
+    pluginUpdateService,
+    onStateChange: opts.onStateChange,
+    t: opts.t,
+  });
+  return { pluginUpdateService, relayInstallService };
+}
+
+export function bindRelayInstallCloudContext(opts: {
+  relayInstallService?: GatewayRelayInstallService;
+  relayController: SettingsRelayController;
+  getGatewayConfigs: () => GatewayInstanceConfig[];
+  saveGatewayConfigs: (configs: readonly GatewayInstanceConfig[]) => StorageWriteFailure;
+}): void {
+  if (!opts.relayInstallService) return;
+  opts.relayInstallService.bindCloudContext({
+    createAutoEnrollBindingCode: (ttlSec, expectedInstallId) =>
+      opts.relayController.createAutoEnrollBindingCode(ttlSec, expectedInstallId),
+    refreshCloudInstances: async () => {
+      await opts.relayController.actions.onRelayRefreshInstances?.();
+    },
+    getCloudInstanceIds: () =>
+      new Set(opts.relayController.getSnapshot().instances.map((i) => i.instanceId)),
+    updateInstanceRoutes: opts.relayController.actions.onRelayUpdateInstanceRoutes
+      ? (instanceId, endpoints, routePolicy) =>
+          opts.relayController.actions.onRelayUpdateInstanceRoutes!(instanceId, endpoints, routePolicy)
+      : undefined,
+    persistLocalInstallId: (gatewayId, installId) => {
+      const res = persistGatewayInstallId(opts.getGatewayConfigs(), gatewayId, installId);
+      if (res.changed) {
+        opts.saveGatewayConfigs(res.configs);
+      }
+    },
+  });
 }
 
 export interface WaitForSlotLike {

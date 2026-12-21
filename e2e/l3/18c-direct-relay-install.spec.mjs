@@ -1,0 +1,214 @@
+import { test, expect } from './harness/pw.mjs';
+import {
+  createEphemeralGateway,
+  startEphemeralBrowserLive,
+} from './harness/ephemeral-gateway-harness.mjs';
+import { startRelayE2EStack } from './harness/relay-e2e-stack.mjs';
+import {
+  addLocalGatewayInSettings,
+  assertNoHorizontalOverflow,
+  attachPageErrorGuard,
+} from './harness/ui-helpers.mjs';
+
+function createDirectInstallMock({ initialEnrolled = false, foreignInstanceId = null } = {}) {
+  let installed = false;
+  let enrolled = initialEnrolled;
+  let restartPolls = 0;
+  let enrollCalls = 0;
+  let installCalls = 0;
+  let inspectCalls = 0;
+  let sawEnrollHeader = false;
+  const installId = 'inst_direct_e2e_001';
+
+  return {
+    stats: () => ({ installed, enrolled, restartPolls, enrollCalls, installCalls, inspectCalls, sawEnrollHeader }),
+    customRpcHandler: (method, params, replyOk) => {
+      if (method !== 'plugins.manage') return false;
+      const action = String(params?.action || '');
+      if (action === 'list') {
+        replyOk({
+          plugins: installed
+            ? [{ name: 'hermes-flux-relay', version: '0.2.0', status: 'enabled', source: 'git' }]
+            : [{ name: 'other-plugin', version: '1.0.0' }],
+        });
+        return true;
+      }
+      if (action === 'check') {
+        replyOk({ check_results: [] });
+        return true;
+      }
+      if (action === 'inspect') {
+        inspectCalls += 1;
+        replyOk({ ok: true, sha: 'deadbeef00112233', capability_hash: 'cap_hash_01' });
+        return true;
+      }
+      if (action === 'install') {
+        installCalls += 1;
+        installed = true;
+        replyOk({ ok: true, restart_required: true, gateway_reloaded: false });
+        return true;
+      }
+      return false;
+    },
+    customHttpHandler: async (req, res, _urlObj, p, ctx) => {
+      if (req.method === 'GET' && p === '/api/status') {
+        ctx.sendJson(res, 200, {
+          overall: 'ok',
+          gateway_running: true,
+          auth_required: true,
+          install_id: installId,
+          version: '0.24.0-l3',
+        });
+        return true;
+      }
+      if (req.method === 'POST' && p === '/api/gateway/restart') {
+        restartPolls = 0;
+        ctx.sendJson(res, 200, { ok: true, name: 'gateway-restart' });
+        return true;
+      }
+      if (req.method === 'GET' && p === '/api/actions/gateway-restart/status') {
+        restartPolls += 1;
+        ctx.sendJson(res, 200, { running: false, exit_code: 0 });
+        return true;
+      }
+      if (req.method === 'GET' && p === '/api/plugins/hermes-flux-relay/status') {
+        if (!installed) {
+          ctx.sendJson(res, 404, { detail: 'not mounted' });
+          return true;
+        }
+        ctx.sendJson(res, 200, {
+          enrolled,
+          instanceId: enrolled ? (foreignInstanceId || 'inst_local_enrolled') : null,
+          installId,
+        });
+        return true;
+      }
+      if (req.method === 'POST' && p === '/api/plugins/hermes-flux-relay/enroll') {
+        enrollCalls += 1;
+        sawEnrollHeader = String(req.headers['x-hermes-flux-enroll'] || '') === '1';
+        if (foreignInstanceId) {
+          ctx.sendJson(res, 409, { ok: false, code: 'ALREADY_ENROLLED', detail: 'ALREADY_ENROLLED' });
+          return true;
+        }
+        enrolled = true;
+        ctx.sendJson(res, 200, { ok: true, instanceId: 'inst_local_enrolled', installId });
+        return true;
+      }
+      return false;
+    },
+  };
+}
+
+test.describe('L3 18c · Direct-Gateway One-Click Relay Plugin Install & Auto-Bind', () => {
+  test('18cA · Desktop split route/address sections & full 3-step install -> restart -> enroll', async ({ page }) => {
+    const mock = createDirectInstallMock();
+    const stack = await startRelayE2EStack();
+    const gw = await createEphemeralGateway({
+      tag: 'DI-DESK',
+      customRpcHandler: mock.customRpcHandler,
+      customHttpHandler: mock.customHttpHandler,
+    });
+    const live = await startEphemeralBrowserLive({ controlPlaneUrl: stack.controlPlaneUrl });
+    const guard = attachPageErrorGuard(page);
+
+    try {
+      await page.goto(`${live.baseUrl}/?reset=1`);
+      await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId('onboard-cloud-entry-btn').click();
+      await page.getByTestId('onboard-toggle-auth-mode').click();
+      await page.getByTestId('onboard-cloud-email-input').fill(stack.email);
+      await page.getByTestId('onboard-cloud-password-input').fill(stack.password);
+      await page.getByTestId('onboard-cloud-login-btn').click();
+      await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 15_000 });
+
+      await page.getByTestId('rail-open-settings-btn').click();
+      await page.locator('[data-settings-section="gateway"]').click();
+      await addLocalGatewayInSettings(page, gw, 'Direct Lab');
+
+      const directRow = page.locator('[data-testid^="gateway-row-body-"]').filter({ hasText: 'Direct Lab' }).first();
+      await expect(directRow).toBeVisible({ timeout: 15_000 });
+      await directRow.click();
+
+      await expect(page.getByTestId('gateway-desktop-route-section')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('gateway-desktop-addresses-section')).toBeVisible({ timeout: 10_000 });
+      await assertNoHorizontalOverflow(page, 'desktop direct gateway manage');
+
+      await page.getByTestId('gateway-manage-bind-relay-btn').click();
+      await expect(page.getByTestId('gateway-direct-install-dialog')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('gateway-direct-install-manual-btn')).toContainText(/手动安装插件|Install manually/);
+
+      await guard.allowExpectedHttpErrors(
+        { urlPattern: /\/__gw\/proxy/, statuses: [502] },
+        async () => {
+          await page.getByTestId('gateway-direct-install-start-btn').click();
+          await expect(page.getByTestId('gateway-direct-install-keep-auto-btn')).toBeVisible({ timeout: 20_000 });
+        },
+      );
+
+      const s = mock.stats();
+      expect(s.inspectCalls).toBe(1);
+      expect(s.installCalls).toBe(1);
+      expect(s.enrollCalls).toBe(1);
+      expect(s.sawEnrollHeader).toBe(true);
+    } finally {
+      await live.close();
+      await gw.close();
+      await stack.close();
+    }
+  });
+
+  test('18cB · Mobile 390x844 in-place bottom sheet transition, 409 conflict & manual fallback', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mock = createDirectInstallMock({ initialEnrolled: true, foreignInstanceId: 'inst_other_account' });
+    const stack = await startRelayE2EStack();
+    const gw = await createEphemeralGateway({
+      tag: 'DI-MOB',
+      customRpcHandler: mock.customRpcHandler,
+      customHttpHandler: mock.customHttpHandler,
+    });
+    const live = await startEphemeralBrowserLive({ controlPlaneUrl: stack.controlPlaneUrl });
+    const guard = attachPageErrorGuard(page);
+
+    try {
+      await page.goto(`${live.baseUrl}/?shell=mobile&reset=1`);
+      await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId('onboard-mobile-tab-direct').click();
+      await page.getByTestId('onboard-direct-host').fill(gw.baseUrl);
+      await page.getByTestId('onboard-direct-user').fill(gw.username);
+      await page.getByTestId('onboard-direct-pass').fill(gw.password);
+      await page.getByTestId('onboard-connect-btn').click();
+      await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 20_000 });
+
+      await page.getByTestId('mobile-settings-trigger').click();
+      await page.getByTestId('mobile-settings-row-gateway').click();
+      await page.getByTestId('gateway-cloud-login-btn').click();
+      await page.getByTestId('onboard-toggle-auth-mode').click();
+      await page.getByTestId('onboard-cloud-email-input').fill(stack.email);
+      await page.getByTestId('onboard-cloud-password-input').fill(stack.password);
+      await page.getByTestId('onboard-cloud-login-btn').click();
+      await expect(page.getByTestId('gateway-cloud-signedin-card')).toBeVisible({ timeout: 15_000 });
+
+      await page.locator('[data-testid^="gateway-manage-btn-"]').first().click();
+      await page.getByTestId('gateway-manage-route-policy-row').click();
+      await expect(page.getByTestId('gateway-mobile-route-picker-sheet')).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('gateway-route-opt-relay-only').click();
+      await expect(page.getByTestId('gateway-mobile-direct-install-sheet')).toBeVisible({ timeout: 10_000 });
+      await assertNoHorizontalOverflow(page, 'mobile direct install sheet');
+
+      await guard.allowExpectedHttpErrors(
+        { urlPattern: /\/__gw\/proxy/, statuses: [502] },
+        async () => {
+          await page.getByTestId('gateway-direct-install-start-btn').click();
+          await expect(page.getByTestId('gateway-direct-install-conflict-box')).toBeVisible({ timeout: 20_000 });
+        },
+      );
+      await expect(page.getByTestId('gateway-direct-install-conflict-box')).toContainText('hermes relay unbind');
+      await page.getByTestId('gateway-direct-install-manual-btn').click();
+      await expect(page.getByTestId('gateway-relay-subpage')).toBeVisible({ timeout: 10_000 });
+    } finally {
+      await live.close();
+      await gw.close();
+      await stack.close();
+    }
+  });
+});

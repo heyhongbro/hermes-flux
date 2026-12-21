@@ -17,7 +17,7 @@ import {
   isPreviewAssetPathAllowed,
   resolveEffectivePreviewScopeRoot,
 } from '@hermes-flux/core';
-import { renderMarkdown } from '../../components/MiddlePod/MiddlePod.js';
+import { renderMarkdown } from '../../lib/middlePodHelpers.js';
 import { mountFileTypeSprite } from '../../lib/fileTypeIcons.js';
 import {
   handleMarkdownPreviewClick,

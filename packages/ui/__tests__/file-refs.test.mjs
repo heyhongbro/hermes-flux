@@ -11,7 +11,7 @@ const repoRoot = path.resolve(__dirname, '../../..');
 const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
 
 const loadMarkdown = async () => {
-  const { renderMarkdown } = await import('../dist/components/MiddlePod/MiddlePod.js');
+  const { renderMarkdown } = await import('../dist/lib/middlePodHelpers.js');
   return renderMarkdown;
 };
 

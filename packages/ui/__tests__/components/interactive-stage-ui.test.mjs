@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderContextGauge } from '../../dist/components/MiddlePod/MiddlePod.js';
+import { renderContextGaugeHtml as renderContextGauge } from '../../dist/components-react/middle-pod/middlePodStaticRender.js';
 import { renderMessages, renderOne } from '../helpers/renderMessages.mjs';
 
 test('Interactive Stage UI Components - 对话区交互操作栏、Token仪表与水位计', async (t) => {

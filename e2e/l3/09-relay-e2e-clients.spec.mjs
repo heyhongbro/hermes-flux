@@ -186,7 +186,7 @@ test.describe('L3 09B · Hybrid Route Policy Isolation, 409 DEVICE_ID_CONFLICT R
 
       // Navigate into HybridGW Manage Subpage and switch routePolicy -> relay-only
       await page.getByTestId('gateway-row-body-relay_inst_hybrid_1').click();
-      const relayOnlyBtn = page.locator('button:has-text("仅中继"), button:has-text("Relay Only")').first();
+      const relayOnlyBtn = page.locator('button:has-text("云端中继"), button:has-text("Cloud relay")').first();
       await expect(relayOnlyBtn).toBeVisible({ timeout: 10_000 });
       openedWsUrls.length = 0;
       const wsBeforeSwitch = multi.getStats().byInstance.inst_hybrid_1.wsMessages;

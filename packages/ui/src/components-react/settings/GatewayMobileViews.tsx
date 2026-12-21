@@ -3,17 +3,23 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Box,
+  Check,
+  ChevronLeft,
   ChevronRight,
   Cloud,
   HardDrive,
+  Info,
   KeyRound,
   Laptop,
+  Lock,
   Network,
   Pencil,
   Power,
   RefreshCw,
+  Route,
   Server,
   Smartphone,
+  Zap,
 } from 'lucide-react';
 import { formatPluginVersionOrRef, isRelayDeviceIdentityError } from '@hermes-flux/core';
 import { cn } from '../../lib/utils.js';
@@ -22,9 +28,11 @@ import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Switch } from '../primitives/Switch.js';
 import { ModalShell } from '../patterns/ModalShell.js';
+import { MobileRoutePickerSheet, type MobileRouteSheetView } from './MobileRoutePickerSheet.js';
 import {
   resolveActiveRouteInfo,
   resolveGatewayStatusVisual,
+  type RelayRoutePolicyView,
   type SettingsActions,
   type SettingsGatewayItem,
 } from './settingsModel.js';
@@ -341,6 +349,9 @@ export interface MobileGatewayManageViewProps {
   relayBusy: boolean;
   hasRelay: boolean;
   directEndpointCount: number;
+  routePolicy: RelayRoutePolicyView;
+  normalizedPolicy: 'auto' | 'direct-only' | 'relay-only';
+  policyDescKey: Parameters<typeof t>[0];
   formattedVersion: string;
   isEnabled: boolean;
   probing: boolean;
@@ -358,13 +369,17 @@ export interface MobileGatewayManageViewProps {
   onRenameOpenChange: (open: boolean) => void;
   onNameDraftChange: (next: string) => void;
   onSaveName: () => Promise<void>;
+  onChangePolicy: (policy: RelayRoutePolicyView) => void;
   onOpenAddresses: () => void;
   onOpenCredentials: () => void;
   onOpenRemoveConfirm: () => void;
   onBindRelay: () => void;
+  onOpenCloudLogin?: () => void;
   onReprobe: () => Promise<void>;
   onSetDefault: () => Promise<void>;
   onError: (msg: string | null) => void;
+  autoOpenDirectInstall?: boolean;
+  onDirectInstallAutoOpened?: () => void;
   actions: SettingsActions;
 }
 
@@ -376,6 +391,9 @@ export function MobileGatewayManageView({
   relayBusy,
   hasRelay,
   directEndpointCount,
+  routePolicy,
+  normalizedPolicy,
+  policyDescKey,
   formattedVersion,
   isEnabled,
   probing,
@@ -393,19 +411,72 @@ export function MobileGatewayManageView({
   onRenameOpenChange,
   onNameDraftChange,
   onSaveName,
+  onChangePolicy,
   onOpenAddresses,
   onOpenCredentials,
   onOpenRemoveConfirm,
   onBindRelay,
+  onOpenCloudLogin,
   onReprobe,
   onSetDefault,
   onError,
+  autoOpenDirectInstall,
+  onDirectInstallAutoOpened,
   actions,
 }: MobileGatewayManageViewProps): React.ReactElement {
   const [serviceSheetOpen, setServiceSheetOpen] = React.useState(false);
   const [pluginSheetOpen, setPluginSheetOpen] = React.useState(false);
+  const [routeSheetView, setRouteSheetView] = React.useState<MobileRouteSheetView>('closed');
+
+  React.useEffect(() => {
+    if (autoOpenDirectInstall) {
+      setRouteSheetView('direct-install');
+      onDirectInstallAutoOpened?.();
+    }
+  }, [autoOpenDirectInstall, onDirectInstallAutoOpened]);
 
   const isConnected = isEnabled && gateway.status === 'connected';
+  const pluginInstalled = Boolean(gateway.pluginUpdate?.installed);
+  const pluginExplicitlyMissing = gateway.pluginUpdate?.installed === false;
+  const canSelectRelay = Boolean(hasRelay && cloudSignedIn);
+  const canSelectDirect = directEndpointCount > 0;
+  const isPinnedRoute = routePolicy.startsWith('pinned:');
+  const relayUnavailableReasonKey = !cloudSignedIn
+    ? pluginInstalled
+      ? 'settings.gatewayMobileRelayUnavailNotSignedInOnly'
+      : 'settings.gatewayMobileRelayUnavailNotSignedIn'
+    : pluginInstalled && !pluginExplicitlyMissing
+      ? 'settings.gatewayMobileRelayUnavailNotBound'
+      : 'settings.gatewayMobileRelayUnavailNoPlugin';
+  const policyLabelKey =
+    normalizedPolicy === 'direct-only'
+      ? 'settings.cloudRoutePolicyDirectOnly'
+      : normalizedPolicy === 'relay-only'
+        ? 'settings.cloudRoutePolicyRelayOnly'
+        : 'settings.cloudRoutePolicyAuto';
+  const routeSummaryLabel = isPinnedRoute
+    ? `${t(policyLabelKey)} · ${t('settings.gatewayMobileRoutePinnedSuffix')}`
+    : t(policyLabelKey);
+  const routeNotices: Array<{ testId: string; text: string }> = [];
+  if (isPinnedRoute) {
+    routeNotices.push({
+      testId: 'gateway-mobile-pinned-override-hint',
+      text: t('settings.gatewayMobilePinnedOverrideHint'),
+    });
+  }
+  if (!canSelectDirect) {
+    routeNotices.push({
+      testId: 'gateway-mobile-direct-unavail-hint',
+      text: t('settings.gatewayMobileDirectUnavailHint'),
+    });
+  }
+  if (!canSelectRelay) {
+    routeNotices.push({
+      testId: 'gateway-mobile-relay-unavail-hint',
+      text: t(relayUnavailableReasonKey),
+    });
+  }
+  void policyDescKey;
   const activeRouteInfo = resolveActiveRouteInfo(gateway);
   const mobileRouteLabel = resolveMobileRouteLabel(gateway);
   const heroStatusText = resolveStatusText(gateway, isEnabled);
@@ -556,6 +627,24 @@ export function MobileGatewayManageView({
               />
             ) : null}
           </div>
+
+          <button
+            type="button"
+            data-card-option="true"
+            data-testid="gateway-manage-route-policy-row"
+            disabled={busy}
+            onClick={() => setRouteSheetView('picker')}
+            className="hf-press flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-card-hover active:bg-card-active disabled:pointer-events-none disabled:opacity-60"
+          >
+            <Route size={18} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate text-body font-medium text-foreground">
+              {t('settings.gatewayMobilePolicyLabel')}
+            </span>
+            <span className="shrink-0 text-aux text-muted-foreground">
+              {routeSummaryLabel}
+            </span>
+            <ChevronRight size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+          </button>
 
           <button
             type="button"
@@ -905,11 +994,45 @@ export function MobileGatewayManageView({
               <Cloud size={14} aria-hidden="true" />
               <span>{t('settings.gatewayBindRelayCtaBtn')}</span>
             </Button>
+          ) : !hasRelay && onOpenCloudLogin ? (
+            <Button
+              density="mobile"
+              type="button"
+              variant="default"
+              size="sm"
+              data-testid="gateway-plugin-sheet-login-btn"
+              onClick={() => {
+                setPluginSheetOpen(false);
+                onOpenCloudLogin();
+              }}
+            >
+              <Cloud size={14} aria-hidden="true" />
+              <span>{t('settings.gatewayMobileRelayGuideStep1Cta')}</span>
+            </Button>
           ) : (
             <p className="text-aux text-muted-foreground">{t('settings.gatewayMobilePluginUnbound')}</p>
           )}
         </div>
       </ModalShell>
+
+      {/* Unified Access Route Picker, Direct Install & Cloud Relay Enable Guide Sheet */}
+      <MobileRoutePickerSheet
+        view={routeSheetView}
+        onViewChange={setRouteSheetView}
+        gateway={gateway}
+        cloudSignedIn={cloudSignedIn}
+        busy={busy}
+        normalizedPolicy={normalizedPolicy}
+        canSelectDirect={canSelectDirect}
+        canSelectRelay={canSelectRelay}
+        pluginInstalled={pluginInstalled}
+        routeNotices={routeNotices}
+        actions={actions}
+        onChangePolicy={onChangePolicy}
+        onOpenAddresses={onOpenAddresses}
+        onBindRelay={onBindRelay}
+        onOpenCloudLogin={onOpenCloudLogin}
+      />
     </div>
   );
 }

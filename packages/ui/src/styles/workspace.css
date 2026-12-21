@@ -158,7 +158,6 @@ html[data-appearance="light"][data-flux-density="desktop"] :is(.flux-main-block,
 .m-shell .m-entity-row__body { gap: 4px; }
 .m-shell .m-entity-row__time { font-size: var(--fs-caption); }
 .m-shell .m-entity-row__subtitle { line-height: 1.5; }
-.m-shell .m-settings-card--flush { border: none; background: transparent; box-shadow: none; }
 .m-shell .m-menu-row { padding: 12px 16px; min-height: 60px; }
 .m-shell .m-menu-row + .m-menu-row::before { left: 0; right: 0; }
 .m-shell .m-menu-row__icon, .m-bot-cap-icon {
@@ -222,3 +221,10 @@ html[data-appearance="light"][data-flux-density="desktop"] :is(.flux-main-block,
 }
 .m-shell #conversation-stream .md-codeblock__copy { min-height: 44px; }
 .m-shell #conversation-stream .md-codeblock .md-pre { padding: 44px 12px 12px; }
+.flux-confirm-modal-overlay {
+  z-index: 2500;
+  animation: flux-fade-in var(--duration-enter) cubic-bezier(0.16, 1, 0.3, 1);
+}
+.flux-confirm-modal-card {
+  max-width: 420px;
+}

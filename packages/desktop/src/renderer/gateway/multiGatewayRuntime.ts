@@ -794,6 +794,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         method: request.method,
         ticket: request.ticket,
         params: request.params,
+        ...(request.headers ? { headers: request.headers } : {}),
         body: request.body,
         ...(request.noRetry !== undefined ? { noRetry: request.noRetry } : {}),
       });

@@ -10,10 +10,7 @@ import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLocale } from '../dist/i18n/index.js';
-import {
-  CloudSettingsPanel,
-  GatewayOnboardingFlow,
-} from '../dist/index.js';
+import { GatewayOnboardingFlow } from '../dist/index.js';
 import { GatewayCloudAccountCard } from '../dist/components-react/settings/GatewayCloudAccountCard.js';
 import { OnboardingGatewayLoginStep } from '../dist/components-react/onboarding/GatewayOnboardingCloudSteps.js';
 import { GatewayScopeGuard } from '../dist/components-react/patterns/GatewaySwitcher.js';
@@ -349,55 +346,8 @@ function makeSnapshot(overrides = {}) {
   };
 }
 
-test('TC-RLY-U-11: CloudSettingsPanel, GatewayCloudAccountCard, OnboardingGatewayLoginStep, GatewayOnboardingFlow, GatewayScopeGuard & MobileSettingsPage handle UNAUTHORIZED_CLIENT and SESSION_DEVICE_MISMATCH', async () => {
+test('TC-RLY-U-11: GatewayCloudAccountCard, OnboardingGatewayLoginStep, GatewayOnboardingFlow, GatewayScopeGuard & MobileSettingsPage handle UNAUTHORIZED_CLIENT and SESSION_DEVICE_MISMATCH', async () => {
   setLocale('zh-CN');
-
-  // 1) CloudSettingsPanel: when matchedGw is in auth_error with UNAUTHORIZED_CLIENT (even without relay.error),
-  // both banner and row show relay-reauthorize-device-btn (NOT cloud-reauth-btn-<id>), and clicking invokes onRelayReauthorizeDevice
-  let cloudPanelReauthCalls = 0;
-  const cloudSnap = makeSnapshot({
-    gateways: [{
-      id: 'relay_inst_c1',
-      name: 'C1',
-      url: 'https://inst_c1.relay.hermes.internal',
-      enabled: true,
-      status: 'auth_error',
-      routeKind: 'relay',
-      error: 'CONNECT_FAILED: UNAUTHORIZED_CLIENT',
-    }],
-    relayAccount: {
-      status: 'signed_in',
-      controlPlaneUrl: 'https://cloud.hermesflux.com',
-      email: 'c1@test.com',
-      instances: [{ instanceId: 'inst_c1', hostname: 'h', gwPubKeyHex: '11'.repeat(32), activePopId: 'p1', activePopRegion: 'us', activePopHealthy: true, online: true, devices: [] }],
-      busy: false,
-    },
-  });
-  const cloudActs = makeActions({
-    onRelayReauthorizeDevice: async () => {
-      cloudPanelReauthCalls += 1;
-      return { ok: true };
-    },
-  });
-  const cloudHtml = renderToStaticMarkup(
-    React.createElement(CloudSettingsPanel, {
-      snapshot: cloudSnap,
-      actions: cloudActs,
-    }),
-  );
-  assert.match(cloudHtml, /data-testid="cloud-panel-error"/);
-  assert.match(cloudHtml, /data-testid="relay-reauthorize-device-btn"/);
-  assert.equal(cloudHtml.includes('cloud-reauth-btn-inst_c1'), false);
-
-  const dCloud = createHookDriver();
-  const cloudMount = dCloud.mount(() =>
-    React.createElement(CloudSettingsPanel, { snapshot: cloudSnap, actions: cloudActs }),
-  );
-  const cloudReauthBtns = findAll(cloudMount.tree, (n) => n.props?.['data-testid'] === 'relay-reauthorize-device-btn');
-  assert.ok(cloudReauthBtns.length >= 1);
-  await cloudReauthBtns[0].props.onClick();
-  assert.equal(cloudPanelReauthCalls, 1);
-  cloudMount.unmount();
 
   // 2) GatewayCloudAccountCard: signed-out state renders gateway-cloud-auth-error when relayAccount.error is present
   const cardHtml = renderToStaticMarkup(
@@ -635,42 +585,6 @@ test('TC-RLY-U-11: CloudSettingsPanel, GatewayCloudAccountCard, OnboardingGatewa
   assert.ok(JSON.stringify(obEmptyMount.tree).includes('操作失败'));
   obEmptyMount.unmount();
 
-  // CloudSettingsPanel also supports non-identity password auth_error row and busy reauth label
-  const cloudPwdHtml = renderToStaticMarkup(
-    React.createElement(CloudSettingsPanel, {
-      snapshot: makeSnapshot({
-        gateways: [{
-          id: 'relay_inst_c1',
-          name: 'C1',
-          url: 'https://inst_c1.relay.hermes.internal',
-          enabled: true,
-          status: 'auth_error',
-          routeKind: 'relay',
-          error: 'HTTP 401: invalid gateway password',
-        }],
-        relayAccount: {
-          status: 'signed_in',
-          controlPlaneUrl: 'https://cloud.hermesflux.com',
-          email: 'c1@test.com',
-          instances: [{ instanceId: 'inst_c1', hostname: 'h', gwPubKeyHex: '11'.repeat(32), activePopId: 'p1', activePopRegion: 'us', activePopHealthy: true, online: true, devices: [] }],
-          busy: true,
-        },
-      }),
-      actions: cloudActs,
-    }),
-  );
-  assert.match(cloudPwdHtml, /data-testid="cloud-reauth-btn-inst_c1"/);
-  const cloudBusyHtml = renderToStaticMarkup(
-    React.createElement(CloudSettingsPanel, {
-      snapshot: makeSnapshot({
-        gateways: cloudSnap.gateways,
-        relayAccount: { ...cloudSnap.relayAccount, busy: true },
-      }),
-      actions: cloudActs,
-    }),
-  );
-  assert.match(cloudBusyHtml, /重新授权中/);
-
   // 6d) GatewayScopeGuard surfaces settings-scope-reauth-error (both explicit and fallback) and busy label when onRelayReauthorizeDevice fails
   let scopeErrRes = { ok: false, message: 'HTTP 500: upstream error' };
   const dScopeErr = createHookDriver();
@@ -749,7 +663,6 @@ test('TC-RLY-U-11: CloudSettingsPanel, GatewayCloudAccountCard, OnboardingGatewa
   for (const rel of [
     'onboarding/GatewayOnboardingCloudSteps.tsx',
     'settings/GatewayCloudAccountCard.tsx',
-    'settings/CloudSettingsPanel.tsx',
     'patterns/GatewaySwitcher.tsx',
     'GatewayHealthPopover.tsx',
     'mobile/MobileBotHubScreen.tsx',

@@ -285,7 +285,7 @@ export function registerIpcHandlers(
   ipcMain.removeHandler('relay:create-pre-auth-key');
   ipcMain.handle(
     'relay:create-pre-auth-key',
-    (_event, input?: { ttlSec?: number }) =>
+    (_event, input?: { ttlSec?: number; expectedInstallId?: string }) =>
       relayAccountService.createPreAuthKey(input),
   );
   ipcMain.removeHandler('relay:rename-instance');
@@ -831,6 +831,7 @@ export function registerIpcHandlers(
     ticket?: string;
     body?: unknown;
     params?: unknown;
+    headers?: Readonly<Record<string, string>>;
     maxInlineBytes?: number;
     noRetry?: boolean;
   }) => {
@@ -855,6 +856,13 @@ export function registerIpcHandlers(
     }
     if (options.ticket) {
       headers['X-WS-Ticket'] = options.ticket;
+    }
+    if (options.headers && typeof options.headers === 'object') {
+      for (const [k, v] of Object.entries(options.headers)) {
+        if (k.toLowerCase() === 'x-hermes-flux-enroll' && typeof v === 'string' && v.trim() === '1') {
+          headers['X-Hermes-Flux-Enroll'] = '1';
+        }
+      }
     }
 
     const httpMethod = (options.method || 'GET').trim().toUpperCase();

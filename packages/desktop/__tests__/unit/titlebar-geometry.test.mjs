@@ -57,7 +57,7 @@ test('styles.css：所有依赖顶栏高度的 fixed 定位必须同步补偿 1p
 
 test('styles.css：移动端检查舱选择器必须命中真实 DOM id', () => {
   const css = read('packages/desktop/src/renderer/styles.css');
-  const inspectionPod = read('packages/ui/src/components/InspectionPod/InspectionPod.ts');
+  const inspectionPod = read('packages/ui/src/components-react/inspector/InspectionPod.tsx');
   const renderCoord = read('packages/desktop/src/renderer/renderCoordinator.ts');
   const renderer = read('packages/desktop/src/renderer/index.ts') + '\n' + renderCoord;
 

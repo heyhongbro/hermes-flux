@@ -4,7 +4,6 @@
  *   - SessionStatusService 右舱关闭态 decoupled groups.state 轮询与 refreshGroupStateNow
  *   - InteractiveWiring 自动 connectors.operation.wake 监听退避 + Capacitor browserFinished 事件转发
  *   - McpOAuthService 严格 RPC 参数契约 (reload.mcp 无 profile, oauth.start 无 client_redirect_uri 且禁调 callback)
- *   - McpOAuthInlinePanel 无弹窗内联渲染与安全外链守卫
  *   - tool.output_risk 与 notification.show/clear 状态归约、去重桥及 ToolCapsule/ToolOutput 渲染
  *
  * (packages/desktop/__tests__/unit/group-and-connection-interactive.test.mjs)
@@ -15,7 +14,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { GroupLogPollerManager, reduceGatewayEvent } from '@hermes-flux/core';
-import { McpOAuthInlinePanel, ToolCapsule, t } from '@hermes-flux/ui';
+import { ToolCapsule, t } from '@hermes-flux/ui';
 import { createMcpOAuthActions } from '../../dist/renderer/services/mcpOAuthService.mjs';
 import { createSessionStatusService } from '../../dist/renderer/services/sessionStatusService.mjs';
 import {
@@ -329,7 +328,7 @@ test('createInteractiveWiring 自动监听 focus/visibility/resume/browser-finis
   }
 });
 
-test('createMcpOAuthActions 与 McpOAuthInlinePanel: 严守 reload.mcp / oauth.* 参数契约与零弹窗内联渲染', async () => {
+test('createMcpOAuthActions: 严守 reload.mcp / oauth.* 参数契约', async () => {
   const rpcCalls = [];
   const openedUrls = [];
   const notices = [];
@@ -401,27 +400,6 @@ test('createMcpOAuthActions 与 McpOAuthInlinePanel: 严守 reload.mcp / oauth.*
 
   await actions.onCancelMcpOAuth('coder', 'linear', 'oauth-s1');
   assert.equal(rpcCalls.some((c) => c.method === 'mcp.servers.oauth.callback'), false, '绝不调用 mcp.servers.oauth.callback');
-
-  const safeHtml = renderToStaticMarkup(
-    React.createElement(McpOAuthInlinePanel, {
-      profile: 'coder',
-      actions: { onNotify: () => {}, onCopy: async () => true },
-      state: {
-        busy: false,
-        reloadConfirm: { message: 'Confirm MCP reload?', rev: 'r1' },
-        oauth: {
-          name: 'linear',
-          sessionId: 'oauth-s1',
-          authUrl: 'javascript:alert(1)',
-          status: 'pending',
-        },
-      },
-      setState: () => {},
-    }),
-  );
-  assert.equal(safeHtml.includes('role="dialog"'), false, 'MCP 重载确认与 OAuth 必须就地内联渲染，严禁弹窗');
-  assert.ok(safeHtml.includes('Confirm MCP reload?'));
-  assert.equal(safeHtml.includes(t('interactive.mcp.oauthOpenUrl')), false, 'javascript: 非法链接不得渲染打开按钮');
 });
 
 test('tool.output_risk 与 notification.show/clear 状态归约、去重桥及 ToolCapsule/ToolOutput 内联风险渲染', (tc) => {

@@ -25,7 +25,19 @@ export {
 } from './components-react/leftRailModel.js';
 export { renderGroupCollageAvatar } from './utils/botAvatar.js';
 export type { LeftRailProject } from './components/LeftRail/types.js';
-export * from './components/MiddlePod/MiddlePod.js';
+export {
+  getCleanReasoningSummary,
+  renderToolCapsuleSlot,
+  isLikelyHttpUrl,
+  formatInlineCodeOrLink,
+  highlightCodeSyntax,
+  renderMarkdown,
+  type MessageViewModel,
+  type ContextGaugeUsage,
+  type SideAgentCapsuleView,
+  type MiddlePodProps,
+} from './lib/middlePodHelpers.js';
+export * from './components-react/middle-pod/index.js';
 export { mountFileTypeSprite, renderFileTypeIcon, resolveFileTypeIcon } from './lib/fileTypeIcons.js';
 export { handleCodeBlockCopyClick } from './lib/codeCopy.js';
 export { flashCopyButtonSuccess, type CopyFeedbackButton } from './lib/messageCopyFeedback.js';
@@ -84,16 +96,29 @@ export * from './tokens/followUpMode.js';
 export * from './tokens/conversationOrgPrefs.js';
 export * from './lib/safeStorage.js';
 export * from './components-react/input-dock/index.js';
-export * from './components/InspectionPod/InspectionPod.js';
+export {
+  InspectionPod,
+  InspectorFilesPane,
+  InspectorVerticalRail,
+  type InspectionPodProps,
+  type InspectorVerticalRailProps,
+  type InspectorTab,
+  type FileViewMode,
+  type OpenFileItem,
+  type OpenFilePreviewProjection,
+} from './components-react/inspector/InspectionPod.js';
 export {
   filterDeliverableRows,
   matchesArtifactCategory,
   type ArtifactsCategoryFilter,
   type ArtifactsViewMode,
 } from './lib/inspectorViewHelpers.js';
-export * from './components/StatusBar/StatusBar.js';
-export * from './components/Modal/ConfirmModal.js';
-export * from './components/ContextMenu/ContextMenu.js';
+export {
+  ContextMenu,
+  type ContextMenuProps,
+  type ContextMenuFolderOption,
+  type ContextMenuViewProps,
+} from './components-react/ContextMenu.js';
 export * from './lib/globalTooltip.js';
 export * from './lib/autoHideScrollbars.js';
 export * from './lib/reasoningDepthScrubber.js';
@@ -238,7 +263,8 @@ export {
 } from './components-react/onboarding/mount.js';
 export * from './components-react/learning/index.js';
 export * from './components-react/automation/index.js';
-export { getStatusBarSnapshot, getTitlebarSnapshot } from './components-react/mount-shell-components.js';
+export { ConfirmModal, type ConfirmModalProps } from './components-react/ConfirmModal.js';
+export { getStatusBarSnapshot, getTitlebarSnapshot, mountConfirmModal, mountContextMenu, mountInspectorFilesPane, mountConversationCanvas } from './components-react/mount-shell-components.js';
 export * from './components-react/mobile/index.js';
 export * from './motion/index.js';
 

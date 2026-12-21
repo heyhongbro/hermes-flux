@@ -1287,6 +1287,19 @@ export async function createEphemeralCloudPlane(opts = {}) {
       return send(200, { ok: true, ...rec });
     }
 
+    const routesMatch = p.match(/^\/v1\/me\/instances\/([^/]+)\/routes$/);
+    if (req.method === 'PUT' && routesMatch) {
+      if (!userId) return send(401, { error: 'UNAUTHORIZED' });
+      const instId = decodeURIComponent(routesMatch[1]);
+      const body = await readJsonReqBody(req);
+      const existing = instances.get(instId);
+      if (existing && existing.userId === userId) {
+        if (Array.isArray(body.endpoints)) existing.endpoints = body.endpoints;
+        if (typeof body.routePolicy === 'string') existing.routePolicy = body.routePolicy;
+      }
+      return send(200, { ok: true });
+    }
+
     return send(404, { error: 'NOT_FOUND' });
   });
 
@@ -1295,6 +1308,33 @@ export async function createEphemeralCloudPlane(opts = {}) {
   return {
     baseUrl: `http://127.0.0.1:${port}`,
     password,
+    seedInstance: (rec) => {
+      const email = String(rec.email || '').trim().toLowerCase();
+      const uid =
+        rec.userId ||
+        (email
+          ? `usr_${crypto.createHash('sha256').update(email).digest('hex').slice(0, 10)}`
+          : '*');
+      const { email: _ignoredEmail, ...rest } = rec;
+      const saved = {
+        instanceId: rest.instanceId || `inst_${crypto.randomBytes(6).toString('hex')}`,
+        hostname: rest.hostname || rest.instanceId || 'cloud-host',
+        displayName: rest.displayName ?? null,
+        gwPubKeyHex: rest.gwPubKeyHex ?? '',
+        hasRelay: typeof rest.hasRelay === 'boolean' ? rest.hasRelay : Boolean(rest.gwPubKeyHex),
+        endpoints: Array.isArray(rest.endpoints) ? rest.endpoints : [],
+        routePolicy: rest.routePolicy || 'auto',
+        activePopId: rest.activePopId ?? null,
+        activePopRegion: rest.activePopRegion ?? null,
+        activePopHealthy: Boolean(rest.activePopHealthy ?? rest.online),
+        online: Boolean(rest.online),
+        deviceCount: typeof rest.deviceCount === 'number' ? rest.deviceCount : 0,
+        ...rest,
+        userId: uid,
+      };
+      instances.set(saved.instanceId, saved);
+      return saved;
+    },
     getTelemetryRequests: () => [...telemetryRequests],
     clearTelemetryRequests: () => {
       telemetryRequests.length = 0;

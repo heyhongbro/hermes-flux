@@ -205,7 +205,7 @@ test('React color utilities compile from the theme map, and the probe detects a 
   const utilityNames = new Set();
   for (const file of sourceFiles) {
     const source = fs.readFileSync(path.join(sourceDir, file), 'utf8');
-    for (const match of source.matchAll(/\b(?:bg|text|border)-([a-z][a-z0-9-]*)\b/g)) {
+    for (const match of source.matchAll(/(?<!-)\b(?:bg|text|border)-([a-z][a-z0-9-]*)\b/g)) {
       if (['body', 'caption'].includes(match[1])) continue;
       utilityNames.add(match[0]);
     }
