@@ -75,7 +75,7 @@ test('size · 已登记的存量文件在登记值内放行，涨过登记值即
 });
 
 test('size · 已登记文件降到上限以下时给出"可移除登记"提示而非阻断', () => {
-  const file = 'packages/ui/src/components/InspectionPod/InspectionPod.ts';
+  const file = 'scripts/contract/probe.mjs';
   const ctx = ctxOf(lines(800));
   const found = fileLineLimitRules.check(file, ctx);
   assert.deepEqual(found, [], '达标不得阻断');

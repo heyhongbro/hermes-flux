@@ -84,7 +84,17 @@ export * from './tokens/followUpMode.js';
 export * from './tokens/conversationOrgPrefs.js';
 export * from './lib/safeStorage.js';
 export * from './components-react/input-dock/index.js';
-export * from './components/InspectionPod/InspectionPod.js';
+export {
+  InspectionPod,
+  InspectorFilesPane,
+  InspectorVerticalRail,
+  type InspectionPodProps,
+  type InspectorVerticalRailProps,
+  type InspectorTab,
+  type FileViewMode,
+  type OpenFileItem,
+  type OpenFilePreviewProjection,
+} from './components-react/inspector/InspectionPod.js';
 export {
   filterDeliverableRows,
   matchesArtifactCategory,
@@ -242,7 +252,7 @@ export {
 export * from './components-react/learning/index.js';
 export * from './components-react/automation/index.js';
 export { ConfirmModal, type ConfirmModalProps } from './components-react/ConfirmModal.js';
-export { getStatusBarSnapshot, getTitlebarSnapshot, mountConfirmModal, mountContextMenu } from './components-react/mount-shell-components.js';
+export { getStatusBarSnapshot, getTitlebarSnapshot, mountConfirmModal, mountContextMenu, mountInspectorFilesPane } from './components-react/mount-shell-components.js';
 export * from './components-react/mobile/index.js';
 export * from './motion/index.js';
 

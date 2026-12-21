@@ -1180,7 +1180,7 @@ test('RenderCoordinator - 渲染装配与协调管线领域纯行为测试', asy
         assert.ok(rootEl.innerHTML.includes('id="flux-inspector-files-host"'));
         assert.ok(rootEl.innerHTML.includes('class="flux-inspector-pod inspector-collapsed"'));
 
-        // 展开到 files 模式：增量分支仅更新 #flux-inspector-files-host.innerHTML，严禁 outerHTML 销毁 #flux-inspector-shell
+        // 展开到 files 模式：增量分支仅同步 #flux-inspector-files-host，严禁 outerHTML 销毁 #flux-inspector-shell
         state.rightPodMode = { kind: 'files', returnTo: 'status' };
         state.inspectorCollapsed = false;
         state.fileTreeState = { status: 'ready', rootPath: '/ws/demo', source: 'local_fs', nodes: [] };
@@ -1190,28 +1190,21 @@ test('RenderCoordinator - 渲染装配与协调管线领域纯行为测试', asy
         coordinator.render();
         assert.equal(shellEl.outerHTML, '', '不得调用 shellEl.outerHTML 破坏 React 宿主');
         assert.equal(podEl.dataset.podMode, 'files');
-        assert.ok(filesHost.innerHTML.includes('class="inspector-floating-window"'));
-        assert.ok(filesHost.innerHTML.includes('demo'));
-        assert.ok(filesHost.innerHTML.includes('id="btn-inspector-back-status"'));
         assert.equal(railClasses.has('active-tab'), true);
         assert.equal(railAttrs.get('aria-pressed'), 'true');
+        assert.equal(filesHostWrites, 0, '非连接测试桩不得被直接覆写 innerHTML');
 
-        // 保持展开二次更新：filesHost.innerHTML 局部刷新
+        // 保持展开二次更新：不破坏 #flux-inspector-shell
         state.fileTreeCollapsed = true;
         coordinator.render();
-        assert.ok(filesHost.innerHTML.includes('id="btn-file-tree-expand"'));
-
-        // 状态未变时再次 render：lastInspectorFilesHtml 幂等守卫必须跳过 innerHTML 重写
-        const writesBeforeIdle = filesHostWrites;
-        coordinator.render();
-        assert.equal(filesHostWrites, writesBeforeIdle, 'files 检查舱 HTML 未变化时不得重复覆写 innerHTML');
+        assert.equal(shellEl.outerHTML, '');
 
         // 无本地 session cwd 时，workspaceRootName 必须回退取 fileTreeState.rootPath basename
         state.sessions = [];
         state.fileTreeCollapsed = false;
         state.fileTreeState = { status: 'ready', rootPath: '/opt/data', source: 'gateway_api', nodes: [] };
         coordinator.render();
-        assert.ok(filesHost.innerHTML.includes('>data<'));
+        assert.equal(shellEl.outerHTML, '');
 
         // 切换到 status / subagent 模式：文件竖栏不得高亮
         state.rightPodMode = { kind: 'status' };

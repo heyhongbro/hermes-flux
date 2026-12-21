@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { renderInspectionPod } from '../dist/components/InspectionPod/InspectionPod.js';
+import { renderInspectionPodHtml as renderInspectionPod } from '../dist/components-react/inspector/inspectionPodStaticRender.js';
 import { StatusBar } from '../dist/components-react/StatusBar.js';
 const renderStatusBar = (props) => renderToStaticMarkup(React.createElement(StatusBar, props));
 import { readFileSync } from 'node:fs';
@@ -78,7 +78,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
     assert.ok(htmlNormal.includes('data-pod-mode="files"'), 'Normal files mode must have data-pod-mode="files"');
     assert.ok(htmlNormal.includes('id="react-right-pod-host" data-flux-island=""'), 'Must include persistent React right-pod host');
     assert.ok(htmlNormal.includes('id="flux-inspector-files-host"'), 'Must include persistent files host');
-    assert.ok(htmlNormal.includes('class="flux-inspector-pod "'), 'Normal mode must not have inspector-fullscreen class');
+    assert.ok(htmlNormal.includes('class="flux-inspector-pod"'), 'Normal mode must not have inspector-fullscreen class');
     assert.ok(htmlNormal.includes('inspector-vertical-rail'), 'Must have far-right vertical scene rail');
   });
 
@@ -105,7 +105,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
     // Invariant: Code cells must allow text selection for mouse copying, while line-numbers remain unselectable
     assert.ok(html.includes('class="line-code" style="') && html.includes('user-select: text;'), 'Code cells must allow text selection for copy');
     assert.ok(html.includes('class="line-number" style="') && html.includes('user-select: none;'), 'Line numbers must be unselectable so line numbers are not copied into clipboard');
-    assert.ok(html.includes('<aside id="flux-inspector-pod" class="flux-inspector-pod " data-pod-mode="files" data-inspector-tab="preview"'), 'InspectionPod container must keep sizing in CSS classes rather than inline style locks');
+    assert.ok(html.includes('<aside id="flux-inspector-pod" class="flux-inspector-pod" data-pod-mode="files" data-inspector-tab="preview"'), 'InspectionPod container must keep sizing in CSS classes rather than inline style locks');
     assert.equal(/<aside id="flux-inspector-pod"[^>]*\bstyle=/.test(html), false, 'InspectionPod container must not emit inline style locks');
   });
 

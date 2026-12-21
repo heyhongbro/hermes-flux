@@ -404,7 +404,7 @@ const perfRules = {
 const KNOWN_LAYOUT_DEVIATIONS = [
   {
     id: 'inspector-right-width',
-    file: 'packages/ui/src/components/InspectionPod/InspectionPod.ts',
+    file: 'packages/ui/src/components-react/inspector/InspectionPod.tsx',
     spec: 410,
     specSource: 'AGENTS.md 六-2（检查舱总宽 410px = 详情舱 348px + 竖向轨 62px）',
     actualPattern: /var\(--rail-w-right,\s*(\d+)px\)/,

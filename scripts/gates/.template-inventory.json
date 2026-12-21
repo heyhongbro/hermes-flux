@@ -15,9 +15,6 @@
     "packages/ui/src/components/Group/GroupRoomView.ts": [
       "renderGroupRoomView"
     ],
-    "packages/ui/src/components/InspectionPod/InspectionPod.ts": [
-      "renderInspectionPod"
-    ],
     "packages/ui/src/components/InspectionPod/SubagentTerminalView.ts": [
       "renderSubagentTerminalView"
     ],

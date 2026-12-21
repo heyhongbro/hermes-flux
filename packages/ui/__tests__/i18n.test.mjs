@@ -93,7 +93,7 @@ test('i18n standard dictionary parity and placeholder interpolation', async (t) 
   await t.test('Strict Zero-Hardcoded-Text Gate: InspectionPod source code must not contain hardcoded Chinese text literals', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
-    const inspectionPodSrcPath = path.resolve('packages/ui/src/components/InspectionPod/InspectionPod.ts');
+    const inspectionPodSrcPath = path.resolve('packages/ui/src/components-react/inspector/InspectionPod.tsx');
     const code = fs.readFileSync(inspectionPodSrcPath, 'utf8');
 
     // Remove JS comments and template HTML comments (<!-- ... -->)
@@ -106,7 +106,7 @@ test('i18n standard dictionary parity and placeholder interpolation', async (t) 
     assert.equal(
       chineseMatches,
       null,
-      `InspectionPod.ts must NOT contain any hardcoded Chinese text literals! Found: ${chineseMatches ? chineseMatches.slice(0, 10).join(', ') : ''}. All UI strings must strictly go through t('...')!`
+      `InspectionPod.tsx must NOT contain any hardcoded Chinese text literals! Found: ${chineseMatches ? chineseMatches.slice(0, 10).join(', ') : ''}. All UI strings must strictly go through t('...')!`
     );
   });
 });

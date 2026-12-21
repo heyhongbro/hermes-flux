@@ -33,7 +33,6 @@ import {
   mountConnectionStatusPill,
   type ConnectionStatusPillHandle,
   renderMiddlePod,
-  renderInspectionPod,
   renderInputDock,
   renderConversationCanvas,
   hasDockSnapshotChanged,
@@ -81,6 +80,7 @@ import { resolveConversationScopeKey } from './services/fileViewerScope.js';
 import { createDesktopMediaLightboxController } from './services/desktopMediaLightboxController.js';
 import {
   buildInspectorProps,
+  renderInspectionPodShellHtml,
   setInspectorClassFlag,
   setInspectorPodModeAttr,
   syncInspectorFilesHost,
@@ -1089,7 +1089,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
                 : '',
           })}
 
-          ${renderInspectionPod(buildInspectorProps(state, state.inspectorCollapsed, deps.getSessionDeliverables))}
+          ${renderInspectionPodShellHtml(buildInspectorProps(state, state.inspectorCollapsed, deps.getSessionDeliverables))}
           </div><!-- /.flux-main-block -->
         </div>
 
@@ -1113,6 +1113,8 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       }
       mountReactShellComponents();
       deps.modalInteractionController.updateModals(root);
+      const initTargetMode = state.rightPodMode?.kind ?? (state.inspectorCollapsed ? 'closed' : 'files');
+      lastInspectorFilesHtml = syncInspectorFilesHost(root, state, initTargetMode, lastInspectorFilesHtml, deps.getSessionDeliverables);
       deps.syncReactInputDock?.(preserveShell, { hasDraft: Boolean(draftText.trim()) });
       lastInspectorCollapsed = state.inspectorCollapsed;
       if (!state.inspectorCollapsed) {

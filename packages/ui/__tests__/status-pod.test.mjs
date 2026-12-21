@@ -16,9 +16,9 @@ import {
   ToolSection,
   formatDurationSecondsCompact,
   formatElapsedCompact,
-  renderInspectionPod,
   renderToolCapsuleSlot,
 } from '../dist/index.js';
+import { renderInspectionPodHtml as renderInspectionPod } from '../dist/components-react/inspector/inspectionPodStaticRender.js';
 import { enStatusPod, zhStatusPod } from '../dist/i18n/messages/statusPod.js';
 
 const ROOT = path.resolve(import.meta.dirname, '../../..');

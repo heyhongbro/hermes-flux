@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { renderInspectionPod } from '../dist/components/InspectionPod/InspectionPod.js';
+import { renderInspectionPodHtml as renderInspectionPod } from '../dist/components-react/inspector/inspectionPodStaticRender.js';
 import { detectFileLanguage, filterDeliverableRows, renderFileTab, renderInspectorArtifactsPane, renderInspectorFileContent } from '../dist/lib/inspectorViewHelpers.js';
 import { buildDeliverableListItems, formatDeliverableTime } from '../dist/lib/deliverableViewModel.js';
 import { t, setLocale } from '../dist/i18n/index.js';

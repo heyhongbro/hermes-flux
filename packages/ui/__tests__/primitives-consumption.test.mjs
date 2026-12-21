@@ -122,7 +122,7 @@ const CONSUMPTION = {
   Input: {
     state: 'consumed',
     consumers: [
-      'components-react/patterns/StaticControls.tsx',
+      'components-react/inspector/InspectionPod.tsx',
       'components-react/ConfirmModal.tsx',
       'components-react/RailEntityRow.tsx',
       'components-react/GroupedLeftRail.tsx',

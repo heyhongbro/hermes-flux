@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { StatusBar, type StatusBarProps } from './StatusBar.js';
 import { Titlebar, type TitlebarProps } from './Titlebar.js';
@@ -11,6 +12,7 @@ import { InteractivePromptHost, type InteractivePromptHostProps } from './intera
 import { BackgroundPromptTopPill, type BackgroundPromptTopPillProps } from './interactive/BackgroundPromptTopPill.js';
 import { ConfirmModal, type ConfirmModalProps } from './ConfirmModal.js';
 import { ContextMenu, type ContextMenuViewProps } from './ContextMenu.js';
+import { InspectorFilesPane, type InspectionPodProps } from './inspector/InspectionPod.js';
 
 export type { RightPodActions, RightPodSnapshot };
 export type InteractivePromptHostSnapshot = InteractivePromptHostProps;
@@ -137,4 +139,27 @@ export function mountContextMenu(
   const render = (): React.ReactElement => <ContextMenu {...getProps()} />;
   const update = createUpdater(host, render(), createRootForHost);
   return () => update(render());
+}
+
+/**
+ * 右侧检查舱文件面板持久挂载桥（仅挂载 `#flux-inspector-files-host`）。
+ * 更新时使用 `flushSync` 同步提交，确保随后的 `fileViewerService.bindEvents()` 立即可查到控件节点。
+ */
+export function mountInspectorFilesPane(
+  host: HTMLElement,
+  getProps: () => InspectionPodProps,
+  createRootForHost: (element: HTMLElement) => { render(value: React.ReactElement): void } = createRoot,
+): () => void {
+  const render = (): React.ReactElement => <InspectorFilesPane {...getProps()} />;
+  const useSync = createRootForHost === createRoot && typeof document !== 'undefined';
+  const update = useSync
+    ? flushSync(() => createUpdater(host, render(), createRootForHost))
+    : createUpdater(host, render(), createRootForHost);
+  return () => {
+    if (useSync) {
+      flushSync(() => update(render()));
+    } else {
+      update(render());
+    }
+  };
 }

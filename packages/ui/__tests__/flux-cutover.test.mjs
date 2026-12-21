@@ -147,7 +147,7 @@ test('connection feedback follows the active locale, including an already open l
 });
 
 test('retired templates cannot ship beside their React replacements', () => {
-  const files = ["Group/GroupRoomView","Group/GroupPromotionDialog","Bot/BotProfileCard","MiddlePod/BtwCapsule","MiddlePod/WorkerDelegationCard","InspectionPod/SubagentTerminalView","TaskModal/NewTaskModal","Project/ProjectTreeViewer","StatusBar/StatusBar","Modal/ConfirmModal","ContextMenu/ContextMenu"];
+  const files = ["Group/GroupRoomView","Group/GroupPromotionDialog","Bot/BotProfileCard","MiddlePod/BtwCapsule","MiddlePod/WorkerDelegationCard","InspectionPod/SubagentTerminalView","TaskModal/NewTaskModal","Project/ProjectTreeViewer","StatusBar/StatusBar","Modal/ConfirmModal","ContextMenu/ContextMenu","InspectionPod/InspectionPod"];
   const entry = fs.readFileSync(path.join(root, 'packages/ui/src/index.ts'), 'utf8');
   for (const file of files) {
     assert.ok(!entry.includes('components/' + file + '.js'), file);
@@ -178,7 +178,7 @@ test('static islands use the shared input and confirmation button contracts', as
     assert.doesNotMatch(html, /<script>/);
     assert.ok(html.includes(isDanger ? 'btn-tint-destructive' : 'btn-tint-primary'));
   }
-  for (const file of ['InspectionPod/InspectionPod', 'MiddlePod/MiddlePod']) {
+  for (const file of ['MiddlePod/MiddlePod']) {
     const code = fs.readFileSync(path.join(root, 'packages/ui/src/components', file + '.ts'), 'utf8');
     assert.doesNotMatch(code, /<input\b|<select\b|font-size:\s*\d+(?:\.\d+)?px/);
   }
