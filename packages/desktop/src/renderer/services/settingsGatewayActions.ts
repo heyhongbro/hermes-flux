@@ -10,6 +10,7 @@
 import {
   DEFAULT_CACHE_GATEWAY_ID,
   deriveGatewayShortLabel,
+  isRouteConfigError,
   normalizeGatewayOriginUrl,
   type GatewayEndpointConfig,
   type GatewayInstanceConfig,
@@ -120,14 +121,16 @@ export function resolveSelectedGatewayIdFromState(
 function resolveGatewayItemStatus(
   cfg: GatewayInstanceConfig,
   slotHealth: GatewayPoolHealthSummary['slots'][number] | undefined,
-  singleLegacyState: Pick<AppState, 'gatewayConnected' | 'gatewayConnecting' | 'connectionAuthError'>,
+  singleLegacyState: Pick<AppState, 'gatewayConnected' | 'gatewayConnecting' | 'connectionAuthError'> & {
+    connectionReason?: string;
+  },
   totalConfigs: number,
   inFlightConnectingIds?: ReadonlySet<string>,
 ): SettingsGatewayStatus {
   if (cfg.enabled === false) return 'disabled';
   if (slotHealth) {
     if (slotHealth.connected) return 'connected';
-    if (slotHealth.authError) return 'auth_error';
+    if (slotHealth.authError && !isRouteConfigError(slotHealth.reason)) return 'auth_error';
     if (
       slotHealth.status === 'reconnecting' ||
       slotHealth.status === 'syncing' ||
@@ -140,7 +143,7 @@ function resolveGatewayItemStatus(
   if (inFlightConnectingIds?.has(cfg.id)) return 'connecting';
   if (totalConfigs <= 1) {
     if (singleLegacyState.gatewayConnected) return 'connected';
-    if (singleLegacyState.connectionAuthError) return 'auth_error';
+    if (singleLegacyState.connectionAuthError && !isRouteConfigError(singleLegacyState.connectionReason)) return 'auth_error';
     if (singleLegacyState.gatewayConnecting) return 'connecting';
   }
   return 'offline';

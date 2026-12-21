@@ -912,6 +912,70 @@ test('TC-RLY-U-09: onRelayReauthorizeDevice applies signed-out status on SESSION
   assert.equal(legacyItems[0]?.status, 'auth_error');
   assert.equal(legacyItems[0]?.error, 'CONNECT_FAILED: UNAUTHORIZED_CLIENT');
 
+  const routeMismatchLegacy = buildSettingsGatewayItems({
+    configs: [
+      {
+        id: 'gw_route_mismatch',
+        name: 'RouteMismatch',
+        url: 'http://127.0.0.1:9119',
+        enabled: true,
+        routeKind: 'direct',
+        routePolicy: 'relay-only',
+      },
+    ],
+    state: makeBaseAppState({
+      connectionAuthError: true,
+      connectionReason: 'No eligible route candidates for current route policy',
+    }),
+  });
+  assert.equal(routeMismatchLegacy[0]?.status, 'offline');
+
+  const routeMismatchSlot = buildSettingsGatewayItems({
+    configs: [
+      {
+        id: 'gw_slot_mismatch',
+        name: 'SlotMismatch',
+        url: 'http://127.0.0.1:9119',
+        enabled: true,
+        routeKind: 'direct',
+        routePolicy: 'relay-only',
+      },
+      {
+        id: 'gw_slot_auth_fail',
+        name: 'SlotAuthFail',
+        url: 'http://127.0.0.1:9220',
+        enabled: true,
+        routeKind: 'direct',
+      },
+    ],
+    state: makeBaseAppState({}),
+    health: {
+      status: 'offline',
+      onlineCount: 0,
+      totalCount: 2,
+      slots: [
+        {
+          gatewayId: 'gw_slot_mismatch',
+          connected: false,
+          authError: true,
+          status: 'offline',
+          reason: 'No eligible route candidates for current route policy',
+          reconnectAttempt: 0,
+        },
+        {
+          gatewayId: 'gw_slot_auth_fail',
+          connected: false,
+          authError: true,
+          status: 'offline',
+          reason: '401 Unauthorized',
+          reconnectAttempt: 0,
+        },
+      ],
+    },
+  });
+  assert.equal(routeMismatchSlot[0]?.status, 'offline');
+  assert.equal(routeMismatchSlot[1]?.status, 'auth_error');
+
   const ctrl = createSettingsRelayController({
     getState: () => state,
     getDesktopApi: () => ({

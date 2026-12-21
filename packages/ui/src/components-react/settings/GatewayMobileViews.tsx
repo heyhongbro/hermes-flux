@@ -1322,19 +1322,6 @@ export function MobileGatewayManageView({
                     : 'settings.gatewayMobileRelayGuideStep2DescNoPlugin',
                 )}
               </p>
-              {!pluginInstalled ? (
-                <div className="flex flex-col gap-1">
-                  <span className="text-caption text-muted-foreground">
-                    {t('settings.gatewayMobileRelayGuideCmdLabel')}
-                  </span>
-                  <code
-                    data-testid="gateway-relay-guide-install-cmd"
-                    className="block break-all rounded-card border border-border-subtle bg-code p-3 font-code text-caption text-foreground select-all"
-                  >
-                    hermes plugins install https://github.com/heyhongbro/hermes-flux-relay-plugin --enable
-                  </code>
-                </div>
-              ) : null}
               {cloudSignedIn ? (
                 <Button
                   density="mobile"

@@ -4,6 +4,7 @@ import {
   classifyConnectionError,
   computeColdStartRetryDelayMs,
   isRelayDeviceIdentityError,
+  isRouteConfigError,
   resolveConnectionPhase,
   resolveTitlebarConnectionStatus,
   isLegacyRpcMethodError,
@@ -25,6 +26,9 @@ test('connectionPhase: classifyConnectionError distinguishes auth, config, and t
   assert.equal(classifyConnectionError('请先填写网关地址'), 'config');
   assert.equal(classifyConnectionError('未配置网关地址'), 'config');
   assert.equal(classifyConnectionError('Invalid URL: bad host'), 'config');
+  assert.equal(classifyConnectionError('No eligible route candidates for current route policy'), 'config');
+  assert.equal(isRouteConfigError('No eligible route candidates for current route policy'), true);
+  assert.equal(isRouteConfigError('HTTP 401 Unauthorized'), false);
 
   // Bug #5: 4009 SESSION_DISPLACED and 4003 DEVICE_REVOKED classify as terminal auth failures
   assert.equal(classifyConnectionError('4009 SESSION_DISPLACED'), 'auth');

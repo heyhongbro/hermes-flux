@@ -499,7 +499,7 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await sheet.getByTestId('gateway-route-opt-relay-only').click();
       const guide = page.getByTestId('gateway-mobile-relay-guide-sheet');
       await expect(guide).toBeVisible();
-      await expect(guide.getByTestId('gateway-relay-guide-install-cmd')).toBeVisible();
+      await expect(guide.getByTestId('gateway-relay-guide-install-cmd')).toHaveCount(0);
       await guide.getByTestId('gateway-relay-guide-login-btn').click();
       await expect(page.getByTestId('gateway-cloud-auth-subpage')).toBeVisible();
 
@@ -520,7 +520,8 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await expect(page.getByTestId('gateway-mobile-relay-unavail-hint')).toContainText(/该网关尚未安装中继插件，暂不可选云端中继|Install the relay plugin on this gateway/);
       await page.getByTestId('gateway-route-opt-relay-only').click();
       await expect(page.getByTestId('gateway-relay-guide-step1')).toContainText(/已完成|Completed/);
-      await expect(page.getByTestId('gateway-relay-guide-install-cmd')).toBeVisible();
+      await expect(page.getByTestId('gateway-relay-guide-install-cmd')).toHaveCount(0);
+      await expect(page.getByTestId('gateway-relay-guide-bind-btn')).toContainText(/安装插件|Install plugin/);
       await page.getByTestId('gateway-relay-guide-close-btn').click();
 
       // ── State 5: Pinned direct address warning & clearing pin ──

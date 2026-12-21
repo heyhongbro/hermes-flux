@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MobileSettingsPage, setLocale } from '../dist/index.js';
+import { gatewayFeedback } from '../dist/i18n/gatewayFeedback.js';
 import { GatewaySettingsPanel } from '../dist/components-react/settings/GatewaySettingsPanel.js';
 import { GatewayManageSubpage } from '../dist/components-react/settings/GatewayManageSubpage.js';
 import { GatewayCloudAccountCard } from '../dist/components-react/settings/GatewayCloudAccountCard.js';
@@ -762,7 +763,7 @@ test('mobile gateway detail route policy (Scheme 2): clean row + bottom picker s
     // In-place transition to 2-step guide sheet
     const guideHtml = renderToStaticMarkup(mounted1.tree);
     assert.match(guideHtml, /data-testid="gateway-mobile-relay-guide-sheet"/);
-    assert.match(guideHtml, /hermes plugins install https:\/\/github\.com\/heyhongbro\/hermes-flux-relay-plugin --enable/);
+    assert.equal(guideHtml.includes('data-testid="gateway-relay-guide-install-cmd"'), false);
     assert.match(guideHtml, /完成第 1 步登录后，将自动进入插件安装与绑定向导/);
 
     // Back button returns to picker sheet
@@ -859,8 +860,18 @@ test('mobile gateway detail route policy (Scheme 2): clean row + bottom picker s
     mounted2.rerender();
     const html2 = renderToStaticMarkup(mounted2.tree);
     assert.match(html2, /已完成/);
-    assert.match(html2, /data-testid="gateway-relay-guide-install-cmd"/);
-    assert.match(html2, /获取安装与绑定指令/);
+    assert.equal(html2.includes('data-testid="gateway-relay-guide-install-cmd"'), false);
+    assert.match(html2, /安装插件/);
+    setLocale('en-US');
+    assert.equal(
+      gatewayFeedback('No eligible route candidates for current route policy'),
+      'No available address for the current access route. Switch route mode or add a direct address.',
+    );
+    setLocale('zh-CN');
+    assert.equal(
+      gatewayFeedback('No eligible route candidates for current route policy'),
+      '当前接入路由下无可用地址，请切换接入路由或添加直连地址',
+    );
     findByTestId(mounted2.tree, 'gateway-relay-guide-bind-btn').props.onClick();
     mounted2.rerender();
     assert.ok(findByTestId(mounted2.tree, 'gateway-relay-subpage'));
