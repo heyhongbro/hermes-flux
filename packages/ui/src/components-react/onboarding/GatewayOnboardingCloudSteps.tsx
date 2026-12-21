@@ -481,6 +481,7 @@ export function OnboardingCloudAuthStep({
 }
 
 export interface OnboardingPluginWizardStepProps {
+  inlineGateway?: { readonly hasRelay?: boolean; readonly relayOnline?: boolean };
   snapshot: SettingsSnapshot;
   actions: SettingsActions;
   hideSkipButton?: boolean;
@@ -492,6 +493,7 @@ export interface OnboardingPluginWizardStepProps {
 
 /** Screen 3: Reuses Settings' CloudBindGatewaySection + online Gateway auto-discovery. */
 export function OnboardingPluginWizardStep({
+  inlineGateway,
   snapshot,
   actions,
   hideSkipButton = false,
@@ -608,6 +610,29 @@ export function OnboardingPluginWizardStep({
     }
     return () => onHeaderActionChange(null);
   }, [onHeaderActionChange, isMobile, hideSkipButton, codeBusy, canGenCode]);
+
+  if (inlineGateway) {
+    return (
+      <CloudBindGatewaySection
+        inline
+        hideHeading
+        density={isMobile ? 'mobile' : 'desktop'}
+        activeBindingCode={activeBindingCode}
+        bindingRemainingSec={bindingRemainingSec}
+        codeBusy={codeBusy}
+        codeError={codeError}
+        canGenerateCode={canGenCode}
+        onGenerateBindingCode={handleGenerateCode}
+        bindTab={bindTab}
+        onBindTabChange={setBindTab}
+        copiedId={copiedId}
+        onCopy={(id, text) => void handleCopy(id, text)}
+        showOnlineHint={Boolean(inlineGateway.hasRelay && inlineGateway.relayOnline)}
+        pollingHint={t('settings.directInstallManualWaiting')}
+        onlineHint={t('settings.directInstallRelayOnlineBadge')}
+      />
+    );
+  }
 
   if (isMobile && hideSkipButton) {
     return (

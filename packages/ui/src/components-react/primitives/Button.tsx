@@ -3,17 +3,16 @@ import { Slot } from '@radix-ui/react-slot';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils.js';
 
-/*
- * 设计意图(Why)：对标 OpenChamber button.tsx 的扁平微透着色按钮（Flat Tinted）与柔和面板圆角（8px），
- *   消除刺眼的纯色实心块与生硬直角，三档尺寸共用同一语义圆角。
- * 约束与规则(Rules)：圆角只允许出现在 base 一层，尺寸档禁止再覆盖 radius。
+/**
+ * 场景与尺寸见 docs/design-system/buttons.md。常规操作使用 action，
+ * outline 在两端均使用 card 底色，避免继承页面或工具栏的背景色。
  */
 const buttonVariants = cva('box-border inline-flex items-center justify-center gap-2 rounded-card border border-transparent text-body font-medium tracking-wide transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50', {
   variants: {
     variant: {
       default: 'btn-tint-primary',
       secondary: 'bg-secondary text-secondary-foreground border-border-subtle hover:bg-card-hover active:bg-card-active',
-      outline: 'border-border bg-transparent text-foreground hover:bg-card-hover active:bg-card-active',
+      outline: 'border-border bg-card text-foreground hover:bg-card-hover active:bg-card-active',
       ghost: 'bg-transparent text-foreground hover:bg-card-hover active:bg-card-active',
       destructive: 'btn-tint-destructive',
       link: 'bg-transparent text-info hover:bg-card-hover active:bg-card-active',
@@ -28,6 +27,7 @@ const buttonVariants = cva('box-border inline-flex items-center justify-center g
      */
     size: {
       default: 'h-9 px-4 py-2',
+      action: 'h-8 px-3',
       sm: 'h-8 px-3',
       xs: 'h-7 px-2 text-aux',
       lg: 'h-10 px-6',
@@ -41,6 +41,11 @@ const buttonVariants = cva('box-border inline-flex items-center justify-center g
     },
   },
   compoundVariants: [
+    {
+      density: 'mobile',
+      size: 'action',
+      className: 'h-auto px-4 py-2 text-action',
+    },
     {
       density: 'mobile',
       size: 'sm',
@@ -73,6 +78,7 @@ export function Button({ className, variant, size, density, asChild = false, ...
     <Component
       className={cn(buttonVariants({ variant, size, density }), className)}
       data-variant={variant ?? 'default'}
+      data-action-size={size === 'action' ? 'true' : undefined}
       data-density={density ?? 'desktop'}
       {...props}
     />

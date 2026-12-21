@@ -200,6 +200,7 @@ const CONSUMPTION = {
       'components-react/settings/SettingsModal.tsx',
       'components-react/settings/GatewaySettingsPanel.tsx',
       'components-react/settings/GatewayManageSubpage.tsx',
+      'components-react/settings/GatewayDirectInstallModal.tsx',
       'components-react/settings/GatewayPluginSection.tsx',
       'components-react/settings/GatewayDevicesSubpage.tsx',
       'components-react/onboarding/GatewayOnboardingCloudSteps.tsx',

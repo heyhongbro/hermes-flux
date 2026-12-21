@@ -24,13 +24,29 @@ export function SettingsSectionHeading({
   meta,
   action,
   density,
+  compact = false,
 }: {
   title: string;
   hint?: string;
   meta?: React.ReactNode;
   density?: FluxDensity;
+  compact?: boolean;
   action?: React.ReactNode;
 }): React.ReactElement {
+  if (compact) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-body font-semibold text-foreground">{title}</h3>
+            {meta}
+          </div>
+          {hint && <p className="text-aux text-muted-foreground">{hint}</p>}
+        </div>
+        {action}
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-3">

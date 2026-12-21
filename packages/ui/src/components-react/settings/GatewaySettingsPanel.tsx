@@ -686,6 +686,17 @@ export function GatewaySettingsPanel({
             onSubModalBackChange={setSubModalBack}
             onRenameActionChange={isMobileShell ? setManageRenameAction : undefined}
             onBack={() => setSubpage(null)}
+            manualInstall={cloudSignedIn ? (
+              <OnboardingPluginWizardStep
+                snapshot={snapshot}
+                actions={actions}
+                isMobile={isMobileShell}
+                inlineGateway={manageTarget}
+                hideSkipButton
+                onSkip={() => setSubpage(null)}
+                onSelectGatewayForLogin={() => setReauthTarget(manageTarget)}
+              />
+            ) : undefined}
             autoOpenDirectInstall={Boolean(subpage.autoOpenDirectInstall)}
             onDirectInstallAutoOpened={() => {
               setSubpageState((current) =>

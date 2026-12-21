@@ -113,6 +113,9 @@
  */
 @theme {
   --spacing: 4px;
+  --spacing-badge: 2px;
+  --leading-badge: 1.5;
+  --container-flow: 492px;
 }
 
 /*
@@ -152,6 +155,12 @@
   --text-section--line-height: 20px;
   --text-body: var(--fs-body, 13px);
   --text-body--line-height: 20px;
+  --text-action: var(--fs-action, 14px);
+  --text-action--line-height: 20px;
+  --text-dialog: var(--fs-dialog, 15px);
+  --text-dialog--line-height: 22px;
+  --text-description: var(--fs-description, 12px);
+  --text-description--line-height: 18px;
   --text-aux: var(--fs-aux, 12px);
   --text-aux--line-height: 18px;
   --text-caption: var(--fs-caption, 11px);

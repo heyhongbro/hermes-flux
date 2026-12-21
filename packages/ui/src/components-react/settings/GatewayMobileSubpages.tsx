@@ -167,7 +167,7 @@ export function MobileCloudBindPage({
               density="mobile"
               type="button"
               variant="default"
-              size="xs"
+              size="action"
               className="hf-press shrink-0"
               data-testid="onboard-discovered-login-btn"
               onClick={() => onSelectGatewayForLogin(`relay_${discovered.instanceId}`)}
@@ -192,7 +192,7 @@ export function MobileCloudBindPage({
                 density="mobile"
                 type="button"
                 variant="link"
-                size="xs"
+                size="action"
                 className="shrink-0"
                 disabled={codeBusy || !canGenerateCode}
                 data-testid="cloud-generate-code-btn"
@@ -278,7 +278,7 @@ export function MobileCloudBindPage({
                 density="mobile"
                 type="button"
                 variant="link"
-                size="xs"
+                size="action"
                 data-testid="cloud-toggle-prompt-preview-btn"
                 aria-expanded={promptExpanded}
                 onClick={() => setPromptExpanded((prev) => !prev)}
@@ -301,7 +301,7 @@ export function MobileCloudBindPage({
             density="mobile"
             type="button"
             variant="default"
-            size="sm"
+            size="action"
             className="hf-press w-full"
             disabled={codeUnavailable}
             data-testid="cloud-copy-agent-prompt-btn"
@@ -352,7 +352,7 @@ export function MobileCloudBindPage({
                     density="mobile"
                     type="button"
                     variant="ghost"
-                    size="xs"
+                    size="action"
                     className="hf-press shrink-0"
                     disabled={row.disabled}
                     data-testid={row.testId}
@@ -401,7 +401,7 @@ export function MobileCloudBindPage({
                       density="mobile"
                       type="button"
                       variant="ghost"
-                      size="xs"
+                      size="action"
                       className="hf-press shrink-0"
                       data-testid={row.testId}
                       onClick={() => onCopy(row.id, row.command)}
@@ -479,7 +479,7 @@ export function MobileDirectAddressesPage({
             density="mobile"
             type="button"
             variant="outline"
-            size="xs"
+            size="action"
             className="hf-press shrink-0"
             disabled={busy}
             data-testid="gateway-manage-undo-btn"
@@ -501,7 +501,7 @@ export function MobileDirectAddressesPage({
               density="mobile"
               type="button"
               variant="link"
-              size="xs"
+              size="action"
               disabled={busy}
               data-testid="gateway-manage-add-address-btn"
               onClick={onAddAddress}
@@ -567,7 +567,7 @@ export function MobileDirectAddressesPage({
               density="mobile"
               type="button"
               variant="outline"
-              size="sm"
+              size="action"
               disabled={busy}
               data-testid={hasHeaderHost ? undefined : 'gateway-manage-add-address-btn'}
               onClick={onAddAddress}
@@ -694,7 +694,7 @@ export function MobileDirectAddressFormPage({
                   density="mobile"
                   type="button"
                   variant="secondary"
-                  size="xs"
+                  size="action"
                   disabled={busy}
                   data-testid="gateway-addr-scheme-http"
                   onClick={() => onAddrUrlChange(applySchemePrefix(addrUrl, 'http://'))}
@@ -705,7 +705,7 @@ export function MobileDirectAddressFormPage({
                   density="mobile"
                   type="button"
                   variant="secondary"
-                  size="xs"
+                  size="action"
                   disabled={busy}
                   data-testid="gateway-addr-scheme-https"
                   onClick={() => onAddrUrlChange(applySchemePrefix(addrUrl, 'https://'))}
@@ -837,7 +837,7 @@ export function MobileDirectAddressFormPage({
             density="mobile"
             type="button"
             variant="ghost-destructive"
-            size="sm"
+            size="action"
             className="hf-press px-6"
             disabled={disableDelete}
             data-testid={`gateway-manage-del-addr-${editingEp.id}`}
@@ -854,7 +854,7 @@ export function MobileDirectAddressFormPage({
             density="mobile"
             type="button"
             variant="outline"
-            size="sm"
+            size="action"
             className="hf-press w-full"
             disabled={busy || !addrUrl.trim()}
             data-testid="gateway-add-addr-save-offline-btn"
@@ -867,7 +867,7 @@ export function MobileDirectAddressFormPage({
           density="mobile"
           type="submit"
           variant="default"
-          size="sm"
+          size="action"
           className="hf-press w-full"
           disabled={busy || !addrUrl.trim()}
           data-testid="gateway-add-addr-submit-btn"

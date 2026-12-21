@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Cloud, Info, Lock, Pencil, Plus, X } from 'lucide-react';
+import { Info, Lock, Plus } from 'lucide-react';
 import { isDirectRelayInstallEligible } from '@hermes-flux/core';
 import { t, type I18nKey } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
@@ -15,6 +15,7 @@ export interface GatewayRouteSectionProps {
   gateway: SettingsGatewayItem;
   density: 'desktop' | 'mobile';
   cloudSignedIn: boolean;
+  canInstallDirectly?: boolean;
   hasRelay: boolean;
   isEnabled: boolean;
   busy: boolean;
@@ -41,6 +42,7 @@ export function GatewayRouteSection({
   gateway,
   density,
   cloudSignedIn,
+  canInstallDirectly,
   hasRelay,
   isEnabled,
   busy,
@@ -58,7 +60,6 @@ export function GatewayRouteSection({
   onOpenCloudLogin,
 }: GatewayRouteSectionProps): React.ReactElement {
   const pluginInstalled = Boolean(gateway.pluginUpdate?.installed);
-  const pluginExplicitlyMissing = gateway.pluginUpdate?.installed === false;
   const canSelectRelay = Boolean(hasRelay && cloudSignedIn);
   const canSelectDirect = directEndpoints.length > 0;
   const isPinnedRoute = (gateway.routePolicy ?? 'auto').startsWith('pinned:');
@@ -72,17 +73,18 @@ export function GatewayRouteSection({
     pluginUpdate: gateway.pluginUpdate,
   });
 
+  const canInstall = canInstallDirectly ?? directInstallEligibility.eligible;
   const relayUnavailableReasonKey: I18nKey = !cloudSignedIn
     ? pluginInstalled
       ? 'settings.gatewayMobileRelayUnavailNotSignedInOnly'
       : 'settings.gatewayMobileRelayUnavailNotSignedIn'
-    : pluginInstalled && !pluginExplicitlyMissing
-      ? 'settings.gatewayMobileRelayUnavailNotBound'
-      : !directInstallEligibility.eligible
-        ? gateway.status !== 'connected'
-          ? 'settings.gatewayDesktopRouteOfflineFallback'
-          : 'settings.directInstallFallbackBanner'
-        : 'settings.gatewayMobileRelayUnavailNoPlugin';
+    : gateway.status !== 'connected'
+      ? 'settings.gatewayDesktopRouteOfflineFallback'
+      : pluginInstalled
+        ? 'settings.gatewayMobileRelayUnavailNotBound'
+        : canInstall
+          ? 'settings.gatewayMobileRelayUnavailNoPlugin'
+          : 'settings.directInstallFallbackBanner';
 
   const triggerRelayAction = (): void => {
     if (!cloudSignedIn && onOpenCloudLogin) {
@@ -121,9 +123,9 @@ export function GatewayRouteSection({
       text: t(relayUnavailableReasonKey),
       ctaLabel: !cloudSignedIn
         ? t('settings.gatewayDesktopRouteLoginCta')
-        : pluginInstalled && !pluginExplicitlyMissing
+        : pluginInstalled
           ? t('settings.gatewayMobileRelayGuideStep2BindCta')
-          : !directInstallEligibility.eligible
+          : !canInstall
             ? t('settings.directInstallManualBtn')
             : t('settings.gatewayDesktopRouteDirectInstallCta'),
       ctaTestId: 'gateway-manage-bind-relay-btn',
@@ -135,17 +137,18 @@ export function GatewayRouteSection({
     <>
       {/* Section 1: Access Route (Flat Frameless, Standalone) */}
       <section
-        className="flex flex-col gap-3 border-t border-border-subtle pt-4"
+        className="flex flex-col gap-3"
         data-testid="gateway-desktop-route-section"
       >
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="text-aux font-semibold text-foreground">{t('settings.cloudRoutesBtn')}</span>
-            <p className="text-caption text-muted-foreground">{t(policyDescKey)}</p>
+            <span className="text-body font-semibold text-foreground">{t('settings.cloudRoutesBtn')}</span>
+            <p className="text-aux text-muted-foreground">{t(policyDescKey)}</p>
           </div>
           <SegmentedControl
             density={density}
             variant="compact"
+            disabled={busy}
             ariaLabel={t('settings.cloudRoutesBtn')}
             value={normalizedPolicy}
             options={[
@@ -184,9 +187,9 @@ export function GatewayRouteSection({
               <div
                 key={notice.testId}
                 data-testid={notice.testId}
-                className="flex items-center justify-between gap-3"
+                className="flex flex-wrap items-center justify-between gap-3"
               >
-                <p className="flex min-w-0 flex-1 items-start gap-2 text-caption font-normal leading-5 text-secondary-foreground">
+                <p className="flex min-w-0 flex-1 items-start gap-2 text-aux font-normal leading-5 text-secondary-foreground">
                   <span className="inline-flex h-5 shrink-0 items-center text-info" aria-hidden="true">
                     <Info size={14} />
                   </span>
@@ -220,22 +223,9 @@ export function GatewayRouteSection({
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-aux font-semibold text-foreground">
+              <span className="text-body font-semibold text-foreground">
                 {t('settings.gatewayMobileDirectAddrRow')}
               </span>
-              {hasRelay ? (
-                <span className="inline-flex items-center gap-1 rounded-full badge-tint-cloud px-2 py-0 text-caption font-medium">
-                  <Cloud size={12} aria-hidden="true" />
-                  <span>{t('settings.gatewayCloudBadge')}</span>
-                </span>
-              ) : null}
-              {directEndpoints.length > 0 ? (
-                <span className="inline-flex items-center rounded-full bg-secondary px-2 py-0 text-caption font-medium text-secondary-foreground">
-                  {directEndpoints.length > 1
-                    ? t('settings.gatewayDirectCountBadge', { count: String(directEndpoints.length) })
-                    : t('settings.gatewayDirectBadge')}
-                </span>
-              ) : null}
             </div>
             <Button
               density={density}
@@ -251,13 +241,13 @@ export function GatewayRouteSection({
               <span>{t('settings.gatewayAddressAddBtn')}</span>
             </Button>
           </div>
-          <p className="text-caption text-muted-foreground">{t('settings.gatewayAddressesHint')}</p>
+          <p className="text-aux text-muted-foreground">{t('settings.gatewayAddressesHint')}</p>
         </div>
 
         {undoDelete ? (
           <div
             data-testid="gateway-manage-undo-banner"
-            className="flex items-center justify-between gap-3 rounded-card border border-border bg-secondary/70 px-3 py-2 text-caption"
+            className="flex items-center justify-between gap-3 rounded-card border border-border bg-secondary/70 px-3 py-2 text-aux"
           >
             <span className="min-w-0 truncate text-foreground">
               {t('settings.gatewayAddressDeletedUndo', { addr: undoDelete.endpoint.url })}
@@ -290,7 +280,7 @@ export function GatewayRouteSection({
               return (
                 <div
                   key={ep.id}
-                  className={density === 'mobile' ? 'flex flex-col gap-1 text-aux' : 'flex items-center justify-between gap-2 text-caption'}
+                  className={density === 'mobile' ? 'flex flex-col gap-1 text-aux' : 'flex items-center justify-between gap-2 text-aux'}
                 >
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                     {isEndpointActive ? (
@@ -300,7 +290,7 @@ export function GatewayRouteSection({
                         aria-label={t('settings.gatewayConnected')}
                       />
                     ) : null}
-                    <span className="max-w-full break-all rounded-full bg-secondary px-2 text-caption font-medium text-secondary-foreground">
+                    <span className="max-w-full break-all rounded-full bg-secondary px-2 text-aux font-medium text-secondary-foreground">
                       {ep.label || t(endpointKindLabelKey(ep.kind))}
                     </span>
                     {isPinned ? (
@@ -332,25 +322,25 @@ export function GatewayRouteSection({
                       density={density}
                       type="button"
                       variant="ghost"
-                      size="icon-xs"
+                      size="xs"
                       disabled={busy}
                       aria-label={t('settings.gatewayEditBtn')}
                       data-testid={`gateway-manage-edit-addr-${ep.id}`}
                       onClick={() => onEditAddress(ep)}
                     >
-                      <Pencil size={12} aria-hidden="true" />
+                      {t('settings.gatewayEditBtn')}
                     </Button>
                     <Button
                       density={density}
                       type="button"
                       variant="ghost"
-                      size="icon-xs"
+                      size="xs"
                       disabled={disableDel}
                       aria-label={t('settings.gatewayRemoveBtn')}
                       data-testid={`gateway-manage-del-addr-${ep.id}`}
                       onClick={() => onRemoveAddress(ep)}
                     >
-                      <X size={12} aria-hidden="true" />
+                      {t('settings.gatewayRemoveBtn')}
                     </Button>
                   </div>
                 </div>
@@ -358,7 +348,7 @@ export function GatewayRouteSection({
             })}
           </div>
         ) : (
-          <p className="text-caption text-muted-foreground">{t('settings.gatewayAddressesEmptyHint')}</p>
+          <p className="text-aux text-muted-foreground">{t('settings.gatewayAddressesEmptyHint')}</p>
         )}
       </section>
     </>

@@ -10258,6 +10258,11 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   padding: 10px 0 var(--m-bottom-inset, env(safe-area-inset-bottom, 0px));
 }
 
+.hf-dialog-sheet[data-flow-sheet='true'][data-mobile-sheet='true'] {
+  border-radius: calc(var(--radius-window) + 8px) calc(var(--radius-window) + 8px) 0 0;
+  max-height: min(92dvh, calc(100% - env(safe-area-inset-top, 0px) - 24px));
+}
+
 .hf-sheet-in {
   animation: hfSheetIn 240ms var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)) both;
 }

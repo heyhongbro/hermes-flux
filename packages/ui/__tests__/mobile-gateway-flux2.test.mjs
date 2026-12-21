@@ -874,7 +874,12 @@ test('mobile gateway detail route policy (Scheme 2): clean row + bottom picker s
     );
     findByTestId(mounted2.tree, 'gateway-relay-guide-bind-btn').props.onClick();
     mounted2.rerender();
-    assert.ok(findByTestId(mounted2.tree, 'gateway-relay-subpage'));
+    assert.ok(findByTestId(mounted2.tree, 'gateway-mobile-direct-install-sheet'));
+    assert.ok(findByTestId(mounted2.tree, 'cloud-bind-section'));
+    assert.equal(findByTestId(mounted2.tree, 'gateway-relay-subpage'), null);
+    findByTestId(mounted2.tree, 'gateway-manual-done').props.onClick();
+    mounted2.rerender();
+    assert.ok(findByTestId(mounted2.tree, 'gateway-manage-route-policy-row'));
   } finally {
     mounted2.unmount();
   }

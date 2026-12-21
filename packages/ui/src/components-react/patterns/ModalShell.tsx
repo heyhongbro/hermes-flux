@@ -12,10 +12,11 @@ import {
 } from '../primitives/Dialog.js';
 import { Tooltip } from '../primitives/Tooltip.js';
 
-export type ModalShellSize = 'sm' | 'md' | 'lg' | 'xl' | '2xl' | 'sheet-xl';
+export type ModalShellSize = 'flow' | 'sm' | 'md' | 'lg' | 'xl' | '2xl' | 'sheet-xl';
 export type ModalShellMaxHeight = 'sm' | 'md' | 'lg' | 'xl' | 'none';
 
 const SIZE_MAP: Record<ModalShellSize, string> = {
+  flow: 'max-w-flow',
   sm: 'max-w-sm',
   md: 'max-w-md',
   lg: 'max-w-lg',
@@ -108,6 +109,7 @@ export function ModalShell({
 }: ModalShellProps): React.ReactElement | null {
   if (!open) return null;
 
+  const flow = size === 'flow';
   const closeLabel = closeAriaLabel ?? t('settings.close');
   const handleCloseClick = (): void => {
     if (onClose) onClose();
@@ -124,6 +126,7 @@ export function ModalShell({
       {...bodyDataAttrs}
       className={cn(
         scrollableBody ? 'scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 py-4' : 'px-5 py-3',
+        flow && mobileSheet && 'px-4 pb-5 pt-3',
         bodyClassName,
       )}
     >
@@ -168,6 +171,7 @@ export function ModalShell({
       <DialogContent
         portal={portal}
         mobileSheet={mobileSheet}
+        data-flow-sheet={flow && mobileSheet ? 'true' : undefined}
         overlayClassName={overlayClassName}
         onEscapeKeyDown={onEscapeKeyDown}
         data-testid={dataTestId}
@@ -190,20 +194,21 @@ export function ModalShell({
           <div
             className={cn(
               'flex shrink-0 items-start justify-between gap-4 px-5 pb-3 pt-5',
-              scrollableBody && !hasSubHeader && 'border-b border-border-subtle',
+              flow && (mobileSheet ? 'px-4 pt-3 pb-0' : 'pb-0'),
+              !flow && scrollableBody && !hasSubHeader && 'border-b border-border-subtle',
             )}
           >
             <div className="flex min-w-0 flex-1 items-start gap-3">
               {leading ? <div className="shrink-0">{leading}</div> : null}
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <DialogTitle className="truncate text-section font-semibold text-foreground">
+                  <DialogTitle className={cn('font-semibold text-foreground', flow ? 'break-words text-dialog' : 'truncate text-section')}>
                     {title}
                   </DialogTitle>
                   {titleMeta}
                 </div>
                 {description !== undefined ? (
-                  <DialogDescription className="mt-1 text-caption leading-relaxed text-muted-foreground">
+                  <DialogDescription className={cn('mt-1 break-words leading-relaxed text-muted-foreground', flow ? 'text-description' : 'text-caption')}>
                     {description}
                   </DialogDescription>
                 ) : srDescription ? (

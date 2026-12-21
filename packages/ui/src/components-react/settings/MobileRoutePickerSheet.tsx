@@ -18,7 +18,7 @@ import { ModalShell } from '../patterns/ModalShell.js';
 import { GatewayDirectInstallModal, resolveDirectInstallHeader } from './GatewayDirectInstallModal.js';
 import type { RelayRoutePolicyView, SettingsActions, SettingsGatewayItem } from './settingsModel.js';
 
-export type MobileRouteSheetView = 'closed' | 'picker' | 'relay-guide' | 'direct-install';
+export type MobileRouteSheetView = 'closed' | 'manual' | 'picker' | 'relay-guide' | 'direct-install';
 
 export interface MobileRoutePickerSheetProps {
   view: MobileRouteSheetView;
@@ -34,6 +34,7 @@ export interface MobileRoutePickerSheetProps {
   actions: SettingsActions;
   onChangePolicy: (policy: RelayRoutePolicyView) => void;
   onOpenAddresses: () => void;
+  manualInstall?: React.ReactNode;
   onBindRelay: () => void;
   onOpenCloudLogin?: () => void;
 }
@@ -52,6 +53,7 @@ export function MobileRoutePickerSheet({
   actions,
   onChangePolicy,
   onOpenAddresses,
+  manualInstall,
   onBindRelay,
   onOpenCloudLogin,
 }: MobileRoutePickerSheetProps): React.ReactElement {
@@ -72,6 +74,8 @@ export function MobileRoutePickerSheet({
     view === 'direct-install' &&
     (installPhase === 'installing' || installPhase === 'restarting' || installPhase === 'enrolling');
   const isInstallTerminal =
+    installPhase === 'consent_required' ||
+    installPhase === 'scan_caution' ||
     installPhase === 'done' ||
     installPhase === 'failed' ||
     installPhase === 'conflict_409' ||
@@ -84,16 +88,27 @@ export function MobileRoutePickerSheet({
     onViewChange('closed');
   }, [actions, gateway.id, isInstallTerminal, onViewChange, view]);
 
-  const directInstallHeader = resolveDirectInstallHeader(installPhase, isBindOnly, installState);
+  const manual = view === 'manual';
+  const showInstall = manual || view === 'direct-install';
+  const switchToManual = (): void => {
+    if (manualInstall) {
+      if (isInstallTerminal) actions.onResetDirectRelayInstall?.(gateway.id);
+      onViewChange('manual');
+    } else {
+      closeAndResetIfTerminal();
+      onBindRelay();
+    }
+  };
+  const directInstallHeader = resolveDirectInstallHeader(installPhase, isBindOnly, installState, gateway);
 
-  const modalTitle =
+  const modalTitle = manual ? t('settings.directInstallManualTitle') :
     view === 'direct-install'
       ? directInstallHeader.title
       : view === 'relay-guide'
         ? t('settings.gatewayMobileRelayGuideTitle')
         : t('settings.gatewayMobileRoutePickerTitle');
 
-  const modalDescription =
+  const modalDescription = manual ? t('settings.directInstallManualDesc') :
     view === 'direct-install'
       ? directInstallHeader.description
       : view === 'relay-guide'
@@ -112,13 +127,13 @@ export function MobileRoutePickerSheet({
       }}
       portal={false}
       mobileSheet
-      size="sm"
+      size="flow"
       maxHeight="none"
       scrollableBody={false}
       showClose={false}
       leading={modalLeading}
       data-testid={
-        view === 'direct-install'
+        showInstall
           ? 'gateway-mobile-direct-install-sheet'
           : view === 'relay-guide'
             ? 'gateway-mobile-relay-guide-sheet'
@@ -127,13 +142,13 @@ export function MobileRoutePickerSheet({
       title={modalTitle}
       description={modalDescription}
       footer={
-        view === 'direct-install' || view === 'picker' ? undefined : (
+        showInstall || view === 'picker' ? undefined : (
           <>
             <Button
               density="mobile"
               type="button"
               variant="ghost"
-              size="sm"
+              size="action"
               data-testid="gateway-relay-guide-back-btn"
               onClick={() => onViewChange('picker')}
             >
@@ -144,7 +159,7 @@ export function MobileRoutePickerSheet({
               density="mobile"
               type="button"
               variant="ghost"
-              size="sm"
+              size="action"
               data-testid="gateway-relay-guide-close-btn"
               onClick={closeAndResetIfTerminal}
             >
@@ -154,15 +169,16 @@ export function MobileRoutePickerSheet({
         )
       }
     >
-      {view === 'direct-install' ? (
+      {showInstall ? (
         <GatewayDirectInstallModal
+          manualContent={manual ? manualInstall : undefined}
           open
           presentation="inline-sheet"
           density="mobile"
           gateway={gateway}
           actions={actions}
-          onClose={closeAndResetIfTerminal}
-          onBack={() => {
+          onClose={() => onViewChange('closed')}
+          onBack={manual ? (canDirectInstall ? () => onViewChange('direct-install') : undefined) : () => {
             if (!isInstallRunning) {
               if (isInstallTerminal) {
                 actions.onResetDirectRelayInstall?.(gateway.id);
@@ -170,14 +186,8 @@ export function MobileRoutePickerSheet({
               onViewChange('picker');
             }
           }}
-          onSwitchToManualInstall={() => {
-            closeAndResetIfTerminal();
-            onBindRelay();
-          }}
-          onSwitchPolicy={(policy) => {
-            onChangePolicy(policy);
-            closeAndResetIfTerminal();
-          }}
+          onSwitchToManualInstall={switchToManual}
+          onSwitchPolicy={onChangePolicy}
         />
       ) : view === 'picker' ? (
         <div className="flex flex-col gap-3">
@@ -190,7 +200,7 @@ export function MobileRoutePickerSheet({
                 <p
                   key={notice.testId}
                   data-testid={notice.testId}
-                  className="flex items-start gap-2 text-caption font-normal leading-5 text-secondary-foreground"
+                  className="flex items-start gap-2 text-aux font-normal leading-5 text-secondary-foreground"
                 >
                   <span className="inline-flex h-5 shrink-0 items-center text-info" aria-hidden="true">
                     <Info size={14} />
@@ -229,12 +239,12 @@ export function MobileRoutePickerSheet({
               </span>
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className={cn('text-body font-medium', normalizedPolicy === 'auto' ? 'text-info' : 'text-foreground')}>
+                  <span className={cn('text-action font-medium', normalizedPolicy === 'auto' ? 'text-info' : 'text-foreground')}>
                     {t('settings.cloudRoutePolicyAuto')}
                   </span>
                   {normalizedPolicy === 'auto' ? <Check size={16} className="shrink-0 text-info" aria-hidden="true" /> : null}
                 </div>
-                <p className="text-caption leading-snug text-muted-foreground">
+                <p className="text-aux leading-snug text-muted-foreground">
                   {t('settings.gatewayRoutePolicyDescAuto')}
                 </p>
               </div>
@@ -275,7 +285,7 @@ export function MobileRoutePickerSheet({
                 <div className="flex items-center justify-between gap-2">
                   <span
                     className={cn(
-                      'text-body font-medium',
+                      'text-action font-medium',
                       !canSelectDirect
                         ? 'text-muted-foreground'
                         : normalizedPolicy === 'direct-only'
@@ -288,13 +298,13 @@ export function MobileRoutePickerSheet({
                   {canSelectDirect && normalizedPolicy === 'direct-only' ? (
                     <Check size={16} className="shrink-0 text-info" aria-hidden="true" />
                   ) : !canSelectDirect ? (
-                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-caption font-medium text-info">
+                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-aux font-medium text-info">
                       <span>{t('settings.gatewayMobileDirectAddCta')}</span>
                       <ChevronRight size={14} aria-hidden="true" />
                     </span>
                   ) : null}
                 </div>
-                <p className="text-caption leading-snug text-muted-foreground">
+                <p className="text-aux leading-snug text-muted-foreground">
                   {t('settings.gatewayRoutePolicyDescDirect')}
                 </p>
               </div>
@@ -334,7 +344,7 @@ export function MobileRoutePickerSheet({
                 <div className="flex items-center justify-between gap-2">
                   <span
                     className={cn(
-                      'text-body font-medium',
+                      'text-action font-medium',
                       !canSelectRelay
                         ? 'text-muted-foreground'
                         : normalizedPolicy === 'relay-only'
@@ -347,13 +357,13 @@ export function MobileRoutePickerSheet({
                   {canSelectRelay && normalizedPolicy === 'relay-only' ? (
                     <Check size={16} className="shrink-0 text-info" aria-hidden="true" />
                   ) : !canSelectRelay ? (
-                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-caption font-medium text-info">
+                    <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-aux font-medium text-info">
                       <span>{t('settings.gatewayMobileRelayEnableCta')}</span>
                       <ChevronRight size={14} aria-hidden="true" />
                     </span>
                   ) : null}
                 </div>
-                <p className="text-caption leading-snug text-muted-foreground">
+                <p className="text-aux leading-snug text-muted-foreground">
                   {t('settings.gatewayRoutePolicyDescRelay')}
                 </p>
               </div>
@@ -363,7 +373,7 @@ export function MobileRoutePickerSheet({
             density="mobile"
             type="button"
             variant="ghost"
-            size="sm"
+            size="action"
             className="w-full justify-center"
             data-testid="gateway-route-picker-close-btn"
             onClick={closeAndResetIfTerminal}
@@ -382,7 +392,7 @@ export function MobileRoutePickerSheet({
                 {t('settings.gatewayMobileRelayGuideStep1Title')}
               </span>
               {cloudSignedIn ? (
-                <span className="inline-flex shrink-0 items-center gap-1 text-caption font-medium text-success">
+                <span className="inline-flex shrink-0 items-center gap-1 text-aux font-medium text-success">
                   <Check size={14} aria-hidden="true" />
                   <span>{t('settings.gatewayMobileRelayGuideStep1Done')}</span>
                 </span>
@@ -390,7 +400,7 @@ export function MobileRoutePickerSheet({
             </div>
             {!cloudSignedIn ? (
               <>
-                <p className="text-caption text-muted-foreground">
+                <p className="text-aux text-muted-foreground">
                   {t('settings.gatewayMobileRelayGuideStep1Desc')}
                 </p>
                 {onOpenCloudLogin ? (
@@ -398,7 +408,7 @@ export function MobileRoutePickerSheet({
                     density="mobile"
                     type="button"
                     variant="default"
-                    size="sm"
+                    size="action"
                     data-testid="gateway-relay-guide-login-btn"
                     onClick={() => {
                       onViewChange('closed');
@@ -420,7 +430,7 @@ export function MobileRoutePickerSheet({
             <span className="text-body font-semibold text-foreground">
               {t('settings.gatewayMobileRelayGuideStep2Title')}
             </span>
-            <p className="text-caption text-muted-foreground">
+            <p className="text-aux text-muted-foreground">
               {t(
                 pluginInstalled
                   ? 'settings.gatewayMobileRelayGuideStep2DescUnbound'
@@ -432,15 +442,14 @@ export function MobileRoutePickerSheet({
                 density="mobile"
                 type="button"
                 variant="default"
-                size="sm"
+                size="action"
                 data-testid="gateway-relay-guide-bind-btn"
                 onClick={() => {
                   if (canDirectInstall) {
                     onViewChange('direct-install');
                     return;
                   }
-                  onViewChange('closed');
-                  onBindRelay();
+                  switchToManual();
                 }}
               >
                 <Box size={14} aria-hidden="true" />
@@ -453,7 +462,7 @@ export function MobileRoutePickerSheet({
                 </span>
               </Button>
             ) : (
-              <p className="text-caption text-muted-foreground">
+              <p className="text-aux text-muted-foreground">
                 {t('settings.gatewayMobileRelayGuideStep2NeedLogin')}
               </p>
             )}

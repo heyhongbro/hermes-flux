@@ -62,6 +62,7 @@ export interface GatewayManageSubpageProps {
   onSubModalBackChange?: (modalBack: { title: string; onBack: () => void; rightAction?: React.ReactNode } | null) => void;
   onRenameActionChange?: (action: React.ReactNode) => void;
   onBack: () => void;
+  manualInstall?: React.ReactNode;
   onBindRelay: () => void;
   onOpenCloudLogin?: () => void;
   onOpenCredentials: () => void;
@@ -106,6 +107,7 @@ export function GatewayManageSubpage({
   onSubModalBackChange,
   onRenameActionChange,
   onBack,
+  manualInstall,
   onBindRelay,
   onOpenCloudLogin,
   onOpenCredentials,
@@ -148,7 +150,7 @@ export function GatewayManageSubpage({
   const undoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyCmdTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pluginCmdCopied, setPluginCmdCopied] = React.useState(false);
-  const [directInstallOpen, setDirectInstallOpen] = React.useState(false);
+  const [installView, setInstallView] = React.useState<'closed' | 'direct' | 'manual' | 'login'>('closed');
 
   const directInstallEligibility = isDirectRelayInstallEligible({
     status: gateway.status,
@@ -163,24 +165,18 @@ export function GatewayManageSubpage({
     cloudSignedIn && directInstallEligibility.eligible && actions.onStartDirectRelayInstall,
   );
 
+  const handleTriggerBindRelay = React.useCallback((): void => {
+    if (!mobileSheet && canOpenDirectInstall) setInstallView('direct');
+    else if (!mobileSheet && manualInstall) setInstallView('manual');
+    else onBindRelay();
+  }, [mobileSheet, canOpenDirectInstall, manualInstall, onBindRelay]);
+
   React.useEffect(() => {
     if (autoOpenDirectInstall && !mobileSheet) {
-      if (canOpenDirectInstall) {
-        setDirectInstallOpen(true);
-      } else {
-        onBindRelay();
-      }
+      handleTriggerBindRelay();
       onDirectInstallAutoOpened?.();
     }
-  }, [autoOpenDirectInstall, mobileSheet, canOpenDirectInstall, onBindRelay, onDirectInstallAutoOpened]);
-
-  const handleTriggerBindRelay = React.useCallback((): void => {
-    if (!mobileSheet && canOpenDirectInstall) {
-      setDirectInstallOpen(true);
-      return;
-    }
-    onBindRelay();
-  }, [mobileSheet, canOpenDirectInstall, onBindRelay]);
+  }, [autoOpenDirectInstall, mobileSheet, handleTriggerBindRelay, onDirectInstallAutoOpened]);
 
   React.useEffect(() => {
     savedNameRef.current = gateway.name;
@@ -649,6 +645,9 @@ export function GatewayManageSubpage({
             ? 'hf-gw-squircle hf-gw-squircle--error'
             : 'hf-gw-squircle';
 
+  const missingLabel = gateway.pluginUpdate?.installed === false
+    ? t('settings.gatewayMobilePluginNotInstalled')
+    : t('settings.gatewayPluginUnknown');
   const pluginSummary = (() => {
     const pu = gateway.pluginUpdate;
     if (!pu?.installed) return null;
@@ -662,7 +661,7 @@ export function GatewayManageSubpage({
     const manualCmd = pu.manualCommand || resolveManualPluginUpdateCommand({ provenanceClass: pu.provenanceClass, reason: pu.reason, pinnedSha: targetRaw, restartOnly: pu.phase === 'restart_manual_required' });
     const badgeVariant: 'default' | 'secondary' | 'outline' | 'destructive' = pu.phase === 'scan_blocked' || pu.phase === 'failed' ? 'destructive' : pu.phase === 'up_to_date' || pu.phase === 'updated' ? 'outline' : 'secondary';
     const STATUS_KEYS: Record<typeof pu.phase, string> = {
-      idle: 'settings.pluginUpdateStatusUpToDate', available: 'settings.pluginUpdateStatusAvailable', checking: 'settings.pluginUpdateStatusChecking',
+      idle: 'settings.pluginUpdateStatusInstalled', available: 'settings.pluginUpdateStatusAvailable', checking: 'settings.pluginUpdateStatusChecking',
       updating: 'settings.pluginUpdateStatusUpdating', restarting: 'settings.pluginUpdateStatusRestarting', reconnecting: 'settings.pluginUpdateStatusReconnecting',
       updated: 'settings.pluginUpdateStatusUpdated', restart_manual_required: 'settings.pluginUpdateStatusRestartManual',
       manual_required: 'settings.pluginUpdateStatusManualRequired', consent_required: 'settings.pluginUpdateStatusConsentRequired',
@@ -698,25 +697,26 @@ export function GatewayManageSubpage({
       pu.phase === 'updated' ||
       showManualStrip ||
       showErrorStrip;
+    const pluginSize = density === 'mobile' ? 'action' : 'xs';
+    const showCheck = hasRelay || !cloudSignedIn || isActionablePhase || density === 'mobile';
     const actionButtons = (
       <div className="flex flex-wrap items-center gap-3">
         {!hasRelay && cloudSignedIn ? (
-          <Button density={density} type="button" variant="default" size="xs" disabled={pluginBusy} data-testid="gateway-plugin-bind-btn" onClick={handleTriggerBindRelay}>
-            <Cloud size={12} aria-hidden="true" />
-            <span>{t('settings.gatewayDesktopPluginCtaBind')}</span>
+          <Button density={density} type="button" variant="outline" size={pluginSize} disabled={pluginBusy} data-testid="gateway-plugin-bind-btn" onClick={handleTriggerBindRelay}>
+            <span>{t(canOpenDirectInstall ? 'settings.gatewayDesktopPluginCtaBind' : 'settings.gatewayMobileRelayGuideStep2BindCta')}</span>
           </Button>
         ) : null}
-        <Button density={density} type="button" variant="outline" size="xs" disabled={pluginBusy} data-testid="gateway-plugin-check-btn" onClick={() => void actions.onCheckGatewayPluginUpdate?.(gateway.id, { force: true })}>
+        {showCheck && <Button density={density} type="button" variant="outline" size={pluginSize} disabled={pluginBusy} data-testid="gateway-plugin-check-btn" onClick={() => void actions.onCheckGatewayPluginUpdate?.(gateway.id, { force: true })}>
           <RefreshCw size={12} className={pu.phase === 'checking' ? 'animate-spin' : undefined} aria-hidden="true" />
           <span>{pu.phase === 'checking' ? t('settings.pluginUpdateStatusChecking') : t('settings.pluginUpdateBtnCheck')}</span>
-        </Button>
+        </Button>}
         {pu.phase === 'restart_manual_required' ? (
-          <Button density={density} type="button" variant="default" size="xs" disabled={pluginBusy} data-testid="gateway-plugin-restart-btn" onClick={() => void actions.onRestartGatewayAfterPluginUpdate?.(gateway.id)}>
+          <Button density={density} type="button" variant="default" size={pluginSize} disabled={pluginBusy} data-testid="gateway-plugin-restart-btn" onClick={() => void actions.onRestartGatewayAfterPluginUpdate?.(gateway.id)}>
             <RefreshCw size={12} aria-hidden="true" />
             <span>{t('settings.pluginUpdateBtnRestart')}</span>
           </Button>
         ) : (pu.updateAvailable || pluginBusy || pu.phase === 'failed') && pu.autoUpdateSupported ? (
-          <Button density={density} type="button" variant="default" size="xs" disabled={pluginBusy} data-testid="gateway-plugin-update-btn" onClick={() => void actions.onUpdateGatewayPlugin?.(gateway.id)}>
+          <Button density={density} type="button" variant="default" size={pluginSize} disabled={pluginBusy} data-testid="gateway-plugin-update-btn" onClick={() => void actions.onUpdateGatewayPlugin?.(gateway.id)}>
             <Download size={12} aria-hidden="true" />
             <span>{pluginBusy ? statusText : t('settings.pluginUpdateBtnUpdate')}</span>
           </Button>
@@ -751,7 +751,7 @@ export function GatewayManageSubpage({
               {manualCmd}
             </code>
             <div className="flex flex-wrap items-center gap-3">
-              <Button density={density} type="button" variant="outline" size="xs" data-testid="gateway-plugin-copy-cmd-btn" onClick={() => void handleCopyPluginCmd(manualCmd)}>
+              <Button density={density} type="button" variant="outline" size={pluginSize} data-testid="gateway-plugin-copy-cmd-btn" onClick={() => void handleCopyPluginCmd(manualCmd)}>
                 {pluginCmdCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
                 <span>{pluginCmdCopied ? t('settings.pluginUpdateBtnCopied') : t('settings.pluginUpdateBtnCopy')}</span>
               </Button>
@@ -787,7 +787,7 @@ export function GatewayManageSubpage({
   return (
     <div className={settingsStack(density) + ' pb-6'} data-testid={`gateway-manage-subpage-${gateway.id}`}>
       {hideBackHeader ? null : (
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 border-b border-border-subtle pb-3">
           <Button
             density={density}
             type="button"
@@ -800,7 +800,7 @@ export function GatewayManageSubpage({
             <ChevronLeft size={14} aria-hidden="true" />
             <span>{t('settings.gatewayBackToList')}</span>
           </Button>
-          <span className="text-aux font-medium text-muted-foreground">{gateway.name}</span>
+          <span className="min-w-0 break-all text-aux font-medium text-foreground">/ {gateway.name}</span>
         </div>
       )}
 
@@ -861,14 +861,7 @@ export function GatewayManageSubpage({
           savedNotice={savedNotice}
           renameOpen={renameOpen}
           showInlineRenameFallback={!onRenameActionChange}
-          pluginSummaryLabel={
-            pluginSummary?.currentLabel ??
-            (hasRelay
-              ? '—'
-              : gateway.pluginUpdate?.installed === false
-                ? t('settings.gatewayMobilePluginNotInstalled')
-                : t('settings.gatewayMobilePluginUnbound'))
-          }
+          pluginSummaryLabel={pluginSummary?.currentLabel ?? missingLabel}
           pluginInlineSlot={pluginSummary?.mobileInlineSlot ?? null}
           pluginSheetStatusBadge={pluginSummary?.mobileBadge ?? null}
           pluginChecking={Boolean(pluginSummary?.pluginBusy)}
@@ -879,6 +872,7 @@ export function GatewayManageSubpage({
           onOpenAddresses={() => setAddressesOpen(true)}
           onOpenCredentials={onOpenCredentials}
           onOpenRemoveConfirm={onOpenRemoveConfirm}
+          manualInstall={manualInstall}
           onBindRelay={onBindRelay}
           onOpenCloudLogin={onOpenCloudLogin}
           autoOpenDirectInstall={autoOpenDirectInstall}
@@ -1003,31 +997,31 @@ export function GatewayManageSubpage({
 
         <div className="grid grid-cols-2 gap-3 border-y border-border-subtle py-3 sm:grid-cols-4">
           <div className="flex flex-col gap-1">
-            <span className="text-micro text-muted-foreground">{t('settings.gatewayTelemetryRoute')}</span>
-            <span className="truncate text-caption font-medium text-foreground">
+            <span className="text-caption text-muted-foreground">{t('settings.gatewayTelemetryRoute')}</span>
+            <span className="truncate text-aux font-medium text-foreground">
               {gateway.status === 'connected' && isEnabled ? activeRouteLabel : '—'}
             </span>
           </div>
           <div className="flex flex-col gap-1">
-            <span className="text-micro text-muted-foreground">{t('settings.gatewayTelemetryLatency')}</span>
-            <span className="font-code text-caption font-medium tabular-nums text-foreground">
+            <span className="text-caption text-muted-foreground">{t('settings.gatewayTelemetryLatency')}</span>
+            <span className="font-code text-aux font-medium tabular-nums text-foreground">
               {gateway.status === 'connected' && isEnabled && typeof gateway.latencyMs === 'number'
                 ? `${gateway.latencyMs} ms`
                 : '—'}
             </span>
           </div>
           <div className="flex flex-col gap-1">
-            <span className="text-micro text-muted-foreground">{t('settings.gatewayTelemetryVersion')}</span>
-            <span className="truncate font-code text-caption font-medium text-foreground">{formattedVersion}</span>
+            <span className="text-caption text-muted-foreground">{t('settings.gatewayTelemetryVersion')}</span>
+            <span className="truncate font-code text-aux font-medium text-foreground">{formattedVersion}</span>
           </div>
           <div className="flex flex-col gap-1">
-            <span className="text-micro text-muted-foreground">{t('settings.gatewayMobilePluginRow')}</span>
-            <span className="truncate font-code text-caption font-medium text-foreground">
+            <span className="text-caption text-muted-foreground">{t('settings.gatewayMobilePluginRow')}</span>
+            <span className="truncate font-code text-aux font-medium text-foreground">
               {pluginSummary
                 ? hasRelay
                   ? pluginSummary.currentLabel
                   : `${pluginSummary.currentLabel} · ${t('settings.gatewayMobilePluginUnbound')}`
-                : t('settings.gatewayMobilePluginNotInstalled')}
+                : missingLabel}
             </span>
           </div>
         </div>
@@ -1037,8 +1031,101 @@ export function GatewayManageSubpage({
         ) : null}
       </section>
 
+      </>}
+      {!mobileSheet ? (
+        <GatewayRouteSection
+          gateway={gateway}
+          density={density}
+          cloudSignedIn={cloudSignedIn}
+          hasRelay={hasRelay}
+          isEnabled={isEnabled}
+          busy={busy}
+          directEndpoints={directEndpoints}
+          normalizedPolicy={normalizedPolicy}
+          policyDescKey={policyDescKey}
+          canInstallDirectly={canOpenDirectInstall}
+          undoDelete={undoDelete}
+          normalizeUrl={normalizeEndpointUrl}
+          onChangePolicy={(policy) => void persistEndpointsAndPolicy(directEndpoints, policy)}
+          onAddAddress={openAddAddressDialog}
+          onEditAddress={openEditAddressDialog}
+          onRemoveAddress={(ep) => void handleRemoveAddress(ep)}
+          onUndoRemoveAddress={() => void handleUndoRemoveAddress()}
+          onBindRelay={handleTriggerBindRelay}
+          onOpenCloudLogin={onOpenCloudLogin ? () => setInstallView('login') : undefined}
+        />
+      ) : null}
+      {!mobileSheet && !addressesOpen && <>
+      {pluginSummary ? (
+        <GatewayPluginSection
+          summary={pluginSummary}
+          hideBackHeader={hideBackHeader}
+          compactSingleRow
+          titleKey="settings.gatewayMobilePluginRow"
+          hintKey={hasRelay
+            ? directEndpoints.length ? 'settings.gatewayHybridHint' : 'settings.gatewayCloudOnlyHint'
+            : canOpenDirectInstall ? 'settings.gatewayDesktopPluginHintUnbound' : 'settings.pluginUpdateHint'}
+        />
+      ) : (
+        <GatewayPluginSection
+          hideBackHeader={hideBackHeader}
+          compactSingleRow
+          titleKey="settings.gatewayMobilePluginRow"
+          hintKey={
+            !cloudSignedIn
+              ? 'settings.gatewayDesktopPluginHintSignedOut'
+              : canOpenDirectInstall
+                ? 'settings.gatewayDesktopPluginHintDirectOnline'
+                : 'settings.gatewayDesktopPluginHintOffline'
+          }
+          summary={{
+            currentLabel: null,
+            versionHint: missingLabel,
+            badgeVariant: 'outline',
+            statusText: missingLabel,
+            pluginBusy: false,
+            actionButtons: (
+              <div className="flex flex-wrap items-center gap-2">
+                {!cloudSignedIn && onOpenCloudLogin ? (
+                  <Button
+                    density={density}
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    className="hf-press"
+                    data-testid="gateway-plugin-login-btn"
+                    onClick={() => setInstallView('login')}
+                  >
+                    <span>{t('settings.gatewayMobileRelayGuideStep2Cta')}</span>
+                  </Button>
+                ) : (
+                  <Button
+                    density={density}
+                    type="button"
+                    variant={canOpenDirectInstall ? 'default' : 'outline'}
+                    size="xs"
+                    className="hf-press"
+                    data-testid="gateway-plugin-install-btn"
+                    onClick={handleTriggerBindRelay}
+                  >
+                    <span>
+                      {canOpenDirectInstall
+                        ? t('settings.gatewayDesktopPluginCtaDirectInstall')
+                        : t('settings.directInstallManualBtn')}
+                    </span>
+                  </Button>
+                )}
+              </div>
+            ),
+            stripNode: null,
+            mobileBadge: null,
+            mobileInlineSlot: null,
+          }}
+        />
+      )}
+
       {/* General: Explicit Name Save, Enable Switch & Default Gateway */}
-      <section className="flex flex-col gap-4">
+      <section className="flex flex-col gap-4 border-t border-border-subtle pt-4">
         <div className="flex items-center justify-between gap-4">
           <label htmlFor="gateway-manage-name" className="shrink-0 text-body font-medium text-foreground">
             {t('settings.gatewayRenameLabel')}
@@ -1138,95 +1225,6 @@ export function GatewayManageSubpage({
           </div>
         ) : null}
       </section>
-      </>}
-      {!mobileSheet ? (
-        <GatewayRouteSection
-          gateway={gateway}
-          density={density}
-          cloudSignedIn={cloudSignedIn}
-          hasRelay={hasRelay}
-          isEnabled={isEnabled}
-          busy={busy}
-          directEndpoints={directEndpoints}
-          normalizedPolicy={normalizedPolicy}
-          policyDescKey={policyDescKey}
-          undoDelete={undoDelete}
-          normalizeUrl={normalizeEndpointUrl}
-          onChangePolicy={(policy) => void persistEndpointsAndPolicy(directEndpoints, policy)}
-          onAddAddress={openAddAddressDialog}
-          onEditAddress={openEditAddressDialog}
-          onRemoveAddress={(ep) => void handleRemoveAddress(ep)}
-          onUndoRemoveAddress={() => void handleUndoRemoveAddress()}
-          onBindRelay={handleTriggerBindRelay}
-          onOpenCloudLogin={onOpenCloudLogin}
-        />
-      ) : null}
-      {!mobileSheet && !addressesOpen && <>
-      {pluginSummary ? (
-        <GatewayPluginSection
-          summary={pluginSummary}
-          hideBackHeader={hideBackHeader}
-          hintKey={!hasRelay && cloudSignedIn ? 'settings.gatewayDesktopPluginHintUnbound' : 'settings.pluginUpdateHint'}
-        />
-      ) : (
-        <GatewayPluginSection
-          hideBackHeader={hideBackHeader}
-          compactSingleRow
-          titleKey="settings.gatewayMobilePluginRow"
-          hintKey={
-            !cloudSignedIn
-              ? 'settings.gatewayDesktopPluginHintSignedOut'
-              : directInstallEligibility.eligible
-                ? 'settings.gatewayDesktopPluginHintDirectOnline'
-                : 'settings.gatewayDesktopPluginHintOffline'
-          }
-          summary={{
-            currentLabel: t('settings.gatewayMobilePluginNotInstalled'),
-            versionHint: hasRelay
-              ? t('settings.gatewayMobilePluginUnbound')
-              : t('settings.gatewayMobilePluginNotInstalled'),
-            badgeVariant: 'outline',
-            statusText: t('settings.gatewayMobilePluginNotInstalled'),
-            pluginBusy: false,
-            actionButtons: (
-              <div className="flex flex-wrap items-center gap-2">
-                {!cloudSignedIn && onOpenCloudLogin ? (
-                  <Button
-                    density={density}
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    className="hf-press"
-                    data-testid="gateway-plugin-login-btn"
-                    onClick={onOpenCloudLogin}
-                  >
-                    <span>{t('settings.gatewayMobileRelayGuideStep2Cta')}</span>
-                  </Button>
-                ) : (
-                  <Button
-                    density={density}
-                    type="button"
-                    variant={directInstallEligibility.eligible ? 'default' : 'outline'}
-                    size="xs"
-                    className="hf-press"
-                    data-testid="gateway-plugin-install-btn"
-                    onClick={handleTriggerBindRelay}
-                  >
-                    <span>
-                      {directInstallEligibility.eligible
-                        ? t('settings.gatewayDesktopPluginCtaDirectInstall')
-                        : t('settings.directInstallManualBtn')}
-                    </span>
-                  </Button>
-                )}
-              </div>
-            ),
-            stripNode: null,
-            mobileBadge: null,
-            mobileInlineSlot: null,
-          }}
-        />
-      )}
 
       {/* Credentials */}
       <section className="flex flex-col gap-3 border-t border-border-subtle pt-4">
@@ -1380,19 +1378,36 @@ export function GatewayManageSubpage({
         actions={actions}
       />
       {!mobileSheet ? (
+        <>
+        <ModalShell open={installView === 'login'} size="flow"
+          onOpenChange={() => setInstallView('closed')}
+          title={t('settings.gatewayLoginFirst')}
+          description={t('settings.gatewayLoginResume')}
+          footer={<>
+            <Button size="sm" variant="outline" onClick={() => setInstallView('closed')}>{t('settings.cancel')}</Button>
+            <Button size="sm" data-testid="gateway-continue-login" onClick={onOpenCloudLogin}>{t('settings.gatewayMobileRelayGuideStep1Cta')}</Button>
+          </>}
+        >{null}</ModalShell>
         <GatewayDirectInstallModal
-          open={directInstallOpen}
+          open={installView === 'direct' || installView === 'manual'}
+          manualContent={installView === 'manual' ? manualInstall : undefined}
+          onBack={canOpenDirectInstall ? () => setInstallView('direct') : undefined}
           presentation="modal"
           density="desktop"
           gateway={gateway}
           actions={actions}
-          onClose={() => setDirectInstallOpen(false)}
+          onClose={() => setInstallView('closed')}
           onSwitchToManualInstall={() => {
-            setDirectInstallOpen(false);
-            onBindRelay();
+            if (gateway.relayInstall) actions.onResetDirectRelayInstall?.(gateway.id);
+            if (manualInstall) setInstallView('manual');
+            else {
+              setInstallView('closed');
+              onBindRelay();
+            }
           }}
           onSwitchPolicy={(policy) => void persistEndpointsAndPolicy(directEndpoints, policy)}
         />
+        </>
       ) : null}
     </div>
   );

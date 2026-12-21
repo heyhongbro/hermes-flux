@@ -5,7 +5,7 @@ import { SettingField, SettingRow, SettingSection } from './SettingRow.js';
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 
 export interface GatewayPluginSummaryView {
-  currentLabel: string;
+  currentLabel: string | null;
   versionHint: string;
   badgeVariant: React.ComponentProps<typeof Badge>['variant'];
   statusText: string;
@@ -34,10 +34,18 @@ export function GatewayPluginSection({
       <SettingsSectionHeading
         title={t(titleKey)}
         hint={t(hintKey)}
+        compact={compactSingleRow}
         meta={
-          <Badge variant={summary.badgeVariant} data-testid="gateway-plugin-status-badge">
-            {summary.statusText}
-          </Badge>
+          <>
+            {compactSingleRow && summary.currentLabel && (
+              <span className="break-all font-code text-aux text-muted-foreground" data-testid="gateway-plugin-version">
+                {summary.currentLabel}
+              </span>
+            )}
+            <Badge variant={summary.badgeVariant} data-testid="gateway-plugin-status-badge">
+              {summary.statusText}
+            </Badge>
+          </>
         }
         action={compactSingleRow ? summary.actionButtons : undefined}
       />

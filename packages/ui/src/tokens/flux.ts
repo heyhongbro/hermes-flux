@@ -24,7 +24,10 @@ export function fluxMetrics(density: FluxDensity, sizeScale: FontSizeScale = 'me
   const factor = mobile ? MOBILE_FONT_SCALE_FACTORS[sizeScale] ?? 1 : 1;
   return {
     '--flux-hit': mobile ? '44px' : '32px', '--flux-unit': '4px',
-    '--fs-body': mobile ? scaleMobilePx(14, factor) : '13px',
+    '--fs-body': mobile ? scaleMobilePx(15, factor) : '13px',
+    '--fs-action': mobile ? scaleMobilePx(14, factor) : '13px',
+    '--fs-dialog': mobile ? scaleMobilePx(16, factor) : '15px',
+    '--fs-description': mobile ? scaleMobilePx(13, factor) : '12px',
     '--fs-aux': mobile ? scaleMobilePx(12, factor) : '12px',
     '--fs-caption': mobile ? scaleMobilePx(11, factor) : '11px',
     '--fs-micro': mobile ? scaleMobilePx(10, factor) : '10px',
