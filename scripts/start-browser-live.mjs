@@ -194,6 +194,8 @@ async function authenticateWithCredentials(baseUrl, username, password, opts = {
     if (statusRes.ok) {
       statusOk = true;
       statusData = await statusRes.json().catch(() => ({}));
+    } else if (statusRes.status === 401 || statusRes.status === 403) {
+      statusErr = new Error(`服务返回异常 HTTP ${statusRes.status}`);
     } else if (opts?.probeOnly || statusRes.status >= 500) {
       statusErr = new Error(`HTTP ${statusRes.status}`);
     }
@@ -207,11 +209,25 @@ async function authenticateWithCredentials(baseUrl, username, password, opts = {
     ? statusData.install_id.trim()
     : undefined;
 
+  const authRequired = Boolean(statusData?.auth_required);
   if (opts?.probeOnly) {
     if (!statusOk) {
       throw statusErr || new Error(`Probe failed (${base})`);
     }
-    return { ticket: null, version, installId };
+    const hasReusableSession = Boolean(getOriginCookie(base));
+    if (opts?.failFastOnMissingCredentials && authRequired && !hasReusableSession) {
+      return {
+        ok: false,
+        authError: true,
+        authRequired: true,
+        hasReusableSession: false,
+        ticket: null,
+        version,
+        installId,
+        message: '该网关开启了安全拦截，必须输入用户名与密码',
+      };
+    }
+    return { ticket: null, version, installId, authRequired, hasReusableSession };
   }
 
   // 免密网关判定：如果不需要认证，且用户没有输入密码，清理对应 Origin 旧凭据后直接放行无需 Basic Auth
@@ -642,15 +658,30 @@ async function start() {
           typeof body.password === 'string' ? body.password : '',
           {
             probeOnly: Boolean(body?.probeOnly),
+            failFastOnMissingCredentials: Boolean(body?.failFastOnMissingCredentials),
             ...(Number(body?.timeoutMs) > 0 ? { timeoutMs: Number(body.timeoutMs) } : {}),
           },
         );
+        if (authResult?.ok === false) {
+          return sendJson({
+            ok: false,
+            authError: Boolean(authResult.authError),
+            ...(authResult.authRequired !== undefined ? { authRequired: authResult.authRequired } : {}),
+            ...(authResult.hasReusableSession !== undefined ? { hasReusableSession: authResult.hasReusableSession } : {}),
+            latency: Date.now() - startAt,
+            ...(authResult.version ? { version: authResult.version } : {}),
+            ...(authResult.installId ? { installId: authResult.installId } : {}),
+            message: authResult.message || '认证失败',
+          });
+        }
         return sendJson({
           ok: true,
           ticket: authResult.ticket,
           latency: Date.now() - startAt,
           ...(authResult.version ? { version: authResult.version } : {}),
           ...(authResult.installId ? { installId: authResult.installId } : {}),
+          ...(authResult.authRequired !== undefined ? { authRequired: authResult.authRequired } : {}),
+          ...(authResult.hasReusableSession !== undefined ? { hasReusableSession: authResult.hasReusableSession } : {}),
           message: `认证就绪 · Gateway ${body.url || body.baseUrl || GW_BASE || '未配置'}`,
         });
       } catch (e) {

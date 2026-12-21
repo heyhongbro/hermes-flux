@@ -628,7 +628,7 @@ export function registerIpcHandlers(
 
   ipcMain.handle(
     'gateway:authenticate',
-    async (_event, options: { url: string; username?: string; password?: string; probeOnly?: boolean; timeoutMs?: number }) => {
+    async (_event, options: { url: string; username?: string; password?: string; probeOnly?: boolean; timeoutMs?: number; failFastOnMissingCredentials?: boolean }) => {
       const baseUrl = normalizeGatewayBaseUrl(options.url);
       if (!baseUrl) {
         return { ok: false, authError: true, message: '请先填写网关地址', latency: 0 };
@@ -678,7 +678,13 @@ export function registerIpcHandlers(
           latency = Date.now() - start;
           if (!statusRes.ok) {
             await cancelResponseBody(statusRes);
-            return { ok: false, message: `服务返回异常 HTTP ${statusRes.status}`, latency };
+            const isAuthStatus = statusRes.status === 401 || statusRes.status === 403;
+            return {
+              ok: false,
+              ...(isAuthStatus ? { authError: true } : {}),
+              message: `服务返回异常 HTTP ${statusRes.status}`,
+              latency,
+            };
           }
           // gate-degrade: 路径越界判定失败一律按不安全处理（返回 false），这是安全默认值
           statusData = asRecord(await statusRes.json().catch(() => ({})));
@@ -693,12 +699,26 @@ export function registerIpcHandlers(
             : undefined;
 
         if (options.probeOnly) {
+          if (options.failFastOnMissingCredentials && authRequired) {
+            return {
+              ok: false,
+              authError: true,
+              authRequired: true,
+              hasReusableSession: false,
+              message: '该网关开启了安全拦截，必须输入用户名与密码',
+              latency,
+              version: gatewayVersion,
+              installId,
+            };
+          }
           return {
             ok: true,
             message: `Probe ok (${latency}ms)`,
             latency,
             version: gatewayVersion,
             installId,
+            authRequired,
+            hasReusableSession: false,
           };
         }
 

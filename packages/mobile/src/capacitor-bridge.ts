@@ -51,11 +51,13 @@ import {
   detectMediaMimeFromRequestPath,
   detectPreviewBinaryMimeFromRequestPath,
   type BinaryWsTransportFactory,
+  type GatewayAuthResult,
   type RelayAccountClient,
   type SaveFileItemOptions,
   type SaveFilesBatchResult,
   type ShareFilesResult,
 } from '@hermes-flux/core';
+export type { GatewayAuthResult };
 import {
   assertNonReservedRelaySecretKey,
   createMobileRelayRuntime,
@@ -85,6 +87,9 @@ import {
 export { createMobileUpdater, type MobileUpdateState } from './mobileUpdater.js';
 import {
   dedupeBatchFileNames,
+  describeError,
+  readJsonObject,
+  readOptionalString,
   resolveCssKeyboardHeight,
   resolveMobileFileWriteDataHelper,
   resolveVisualViewportKeyboardHeight,
@@ -118,16 +123,6 @@ export interface WindowControlState {
   isFocused?: boolean;
 }
 
-export interface GatewayAuthResult {
-  ok: boolean;
-  message: string;
-  latency: number;
-  ticket?: string;
-  version?: string;
-  installId?: string;
-  authError?: boolean;
-}
-
 /**
  * 网关 /api/status 的响应最小面。
  *
@@ -144,36 +139,6 @@ interface GatewayStatusPayload {
 /** 网关 /api/auth/ws-ticket 的响应最小面 */
 interface GatewayTicketPayload {
   ticket?: string;
-}
-
-/**
- * 从任意 JSON 值中安全取值，绝不把外部输入当作已知类型。
- *
- * 【防范的历史坑 (Pitfall)】直接把 `await res.json()` 断言成形状，
- * 会在网关返回错误信封（如 `{ ok: false, error: ... }`）时读出 undefined，
- * 上层再把 undefined 当成功继续跑，最终表现为"登录成功但连不上"。
- */
-function readJsonObject(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
-}
-
-/** 读取响应里的字符串字段；非字符串一律视为缺失 */
-function readOptionalString(record: Record<string, unknown>, key: string): string | undefined {
-  const v = record[key];
-  return typeof v === 'string' ? v : undefined;
-}
-
-/**
- * 从 unknown 异常里取人类可读原因。
- *
- * 【约束与规则 (Rules)】不得假定 err 一定有 message：`throw 'x'` 与
- * 原生插件抛出的非 Error 对象同样会进 catch。
- */
-function describeError(err: unknown, fallback: string): string {
-  if (err instanceof Error) return err.message || fallback;
-  if (typeof err === 'string' && err.length > 0) return err;
-  const candidate = readJsonObject(err).message;
-  return typeof candidate === 'string' && candidate.length > 0 ? candidate : fallback;
 }
 
 /**
@@ -495,6 +460,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       password?: string;
       probeOnly?: boolean;
       timeoutMs?: number;
+      failFastOnMissingCredentials?: boolean;
     }): Promise<GatewayAuthResult> {
       let baseUrl = (options.url || '').trim();
       if (!baseUrl) {
@@ -527,7 +493,13 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         const latency = Date.now() - start;
         if (!statusRes.ok) {
           await (statusRes as { body?: { cancel?: () => Promise<unknown> } }).body?.cancel?.().catch((e) => console.debug(e));
-          return { ok: false, message: `服务返回异常 HTTP ${statusRes.status}`, latency };
+          const isAuthStatus = statusRes.status === 401 || statusRes.status === 403;
+          return {
+            ok: false,
+            ...(isAuthStatus ? { authError: true } : {}),
+            message: `服务返回异常 HTTP ${statusRes.status}`,
+            latency,
+          };
         }
 
         const statusData = readJsonObject(await statusRes.json().catch(() => ({})) as unknown);
@@ -536,12 +508,26 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         const installId = readOptionalString(statusData, 'install_id');
 
         if (options.probeOnly) {
+          if (options.failFastOnMissingCredentials && authRequired) {
+            return {
+              ok: false,
+              authError: true,
+              authRequired: true,
+              hasReusableSession: false,
+              message: '该网关开启了安全拦截，必须输入用户名与密码',
+              latency,
+              version: statusVersion,
+              ...(installId ? { installId } : {}),
+            };
+          }
           return {
             ok: true,
             message: `Probe ok (${latency}ms)`,
             latency,
             version: statusVersion,
             ...(installId ? { installId } : {}),
+            authRequired,
+            hasReusableSession: false,
           };
         }
 

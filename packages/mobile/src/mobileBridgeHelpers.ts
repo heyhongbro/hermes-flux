@@ -209,3 +209,24 @@ export async function resolveMobileFileWriteDataHelper(
 
   return { writeData, isRawBase64 };
 }
+
+/**
+ * 从任意 JSON 值中安全取值，绝不把外部输入当作已知类型。
+ */
+export function readJsonObject(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+/** 读取响应里的字符串字段；非字符串一律视为缺失。 */
+export function readOptionalString(record: Record<string, unknown>, key: string): string | undefined {
+  const v = record[key];
+  return typeof v === 'string' ? v : undefined;
+}
+
+/** 从 unknown 异常里取人类可读原因。 */
+export function describeError(err: unknown, fallback: string): string {
+  if (err instanceof Error) return err.message || fallback;
+  if (typeof err === 'string' && err.length > 0) return err;
+  const candidate = readJsonObject(err).message;
+  return typeof candidate === 'string' && candidate.length > 0 ? candidate : fallback;
+}
