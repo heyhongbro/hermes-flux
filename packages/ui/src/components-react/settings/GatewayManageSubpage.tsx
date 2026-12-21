@@ -266,7 +266,10 @@ export function GatewayManageSubpage({
     return [];
   }, [gateway.endpoints, gateway.routeKind, gateway.url]);
 
-  const hasRelay = Boolean(gateway.hasRelay || gateway.routeKind === 'relay' || gateway.relayInstanceId);
+  const hasRelay = Boolean(
+    gateway.hasRelay === true ||
+      (gateway.hasRelay !== false && (gateway.routeKind === 'relay' || gateway.relayInstanceId)),
+  );
   const cloudInstanceId = gateway.relayInstanceId || (gateway.id.startsWith('relay_') ? gateway.id.slice('relay_'.length) : undefined);
 
   const persistEndpointsAndPolicy = async (

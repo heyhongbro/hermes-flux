@@ -4,9 +4,11 @@ import {
   ArrowUpRight,
   Box,
   Check,
+  ChevronLeft,
   ChevronRight,
   Cloud,
   HardDrive,
+  Info,
   KeyRound,
   Laptop,
   Lock,
@@ -17,6 +19,7 @@ import {
   Route,
   Server,
   Smartphone,
+  Zap,
 } from 'lucide-react';
 import { formatPluginVersionOrRef, isRelayDeviceIdentityError } from '@hermes-flux/core';
 import { cn } from '../../lib/utils.js';
@@ -25,7 +28,6 @@ import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Switch } from '../primitives/Switch.js';
 import { ModalShell } from '../patterns/ModalShell.js';
-import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import {
   resolveActiveRouteInfo,
   resolveGatewayStatusVisual,
@@ -419,18 +421,50 @@ export function MobileGatewayManageView({
 }: MobileGatewayManageViewProps): React.ReactElement {
   const [serviceSheetOpen, setServiceSheetOpen] = React.useState(false);
   const [pluginSheetOpen, setPluginSheetOpen] = React.useState(false);
-  const [relayGuideOpen, setRelayGuideOpen] = React.useState(false);
+  const [routeSheetView, setRouteSheetView] = React.useState<'closed' | 'picker' | 'relay-guide'>('closed');
 
   const isConnected = isEnabled && gateway.status === 'connected';
   const pluginInstalled = Boolean(gateway.pluginUpdate?.installed);
-  const canSelectRelay = hasRelay;
+  const pluginExplicitlyMissing = gateway.pluginUpdate?.installed === false;
+  const canSelectRelay = Boolean(hasRelay && cloudSignedIn && !pluginExplicitlyMissing);
   const canSelectDirect = directEndpointCount > 0;
   const isPinnedRoute = routePolicy.startsWith('pinned:');
   const relayUnavailableReasonKey = !cloudSignedIn
-    ? 'settings.gatewayMobileRelayUnavailNotSignedIn'
-    : pluginInstalled
+    ? pluginInstalled
+      ? 'settings.gatewayMobileRelayUnavailNotSignedInOnly'
+      : 'settings.gatewayMobileRelayUnavailNotSignedIn'
+    : pluginInstalled && !pluginExplicitlyMissing
       ? 'settings.gatewayMobileRelayUnavailNotBound'
       : 'settings.gatewayMobileRelayUnavailNoPlugin';
+  const policyLabelKey =
+    normalizedPolicy === 'direct-only'
+      ? 'settings.cloudRoutePolicyDirectOnly'
+      : normalizedPolicy === 'relay-only'
+        ? 'settings.cloudRoutePolicyRelayOnly'
+        : 'settings.cloudRoutePolicyAuto';
+  const routeSummaryLabel = isPinnedRoute
+    ? `${t(policyLabelKey)} · ${t('settings.gatewayMobileRoutePinnedSuffix')}`
+    : t(policyLabelKey);
+  const routeNotices: Array<{ testId: string; text: string }> = [];
+  if (isPinnedRoute) {
+    routeNotices.push({
+      testId: 'gateway-mobile-pinned-override-hint',
+      text: t('settings.gatewayMobilePinnedOverrideHint'),
+    });
+  }
+  if (!canSelectDirect) {
+    routeNotices.push({
+      testId: 'gateway-mobile-direct-unavail-hint',
+      text: t('settings.gatewayMobileDirectUnavailHint'),
+    });
+  }
+  if (!canSelectRelay) {
+    routeNotices.push({
+      testId: 'gateway-mobile-relay-unavail-hint',
+      text: t(relayUnavailableReasonKey),
+    });
+  }
+  void policyDescKey;
   const activeRouteInfo = resolveActiveRouteInfo(gateway);
   const mobileRouteLabel = resolveMobileRouteLabel(gateway);
   const heroStatusText = resolveStatusText(gateway, isEnabled);
@@ -582,81 +616,23 @@ export function MobileGatewayManageView({
             ) : null}
           </div>
 
-          <div
-            className="flex flex-col gap-3 px-4 py-3"
+          <button
+            type="button"
+            data-card-option="true"
             data-testid="gateway-manage-route-policy-row"
+            disabled={busy}
+            onClick={() => setRouteSheetView('picker')}
+            className="hf-press flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-card-hover active:bg-card-active disabled:pointer-events-none disabled:opacity-60"
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-3">
-                <Route size={18} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span className="truncate text-body font-medium text-foreground">
-                  {t('settings.gatewayMobilePolicyLabel')}
-                </span>
-              </div>
-              {!canSelectRelay ? (
-                <button
-                  type="button"
-                  data-testid="gateway-mobile-relay-guide-trigger"
-                  onClick={() => setRelayGuideOpen(true)}
-                  className="hf-press inline-flex shrink-0 items-center gap-1 rounded-card px-2 py-1 text-caption font-medium text-info hover:bg-card-hover"
-                >
-                  <span>{t('settings.gatewayMobileRelaySetupLink')}</span>
-                  <ChevronRight size={14} aria-hidden="true" />
-                </button>
-              ) : null}
-            </div>
-            <SegmentedControl
-              density="mobile"
-              fullWidth
-              variant="compact"
-              disabled={busy}
-              ariaLabel={t('settings.gatewayMobilePolicyLabel')}
-              value={normalizedPolicy}
-              onChange={(policy) => onChangePolicy(policy as RelayRoutePolicyView)}
-              options={[
-                {
-                  value: 'auto',
-                  label: t('settings.cloudRoutePolicyAuto'),
-                  testId: 'gateway-route-opt-auto',
-                },
-                {
-                  value: 'direct-only',
-                  label: t('settings.cloudRoutePolicyDirectOnly'),
-                  testId: 'gateway-route-opt-direct-only',
-                  disabled: !canSelectDirect,
-                  icon: !canSelectDirect ? <Lock size={12} aria-hidden="true" /> : undefined,
-                  onDisabledClick: !canSelectDirect ? onOpenAddresses : undefined,
-                },
-                {
-                  value: 'relay-only',
-                  label: t('settings.cloudRoutePolicyRelayOnly'),
-                  testId: 'gateway-route-opt-relay-only',
-                  disabled: !canSelectRelay,
-                  icon: !canSelectRelay ? <Lock size={12} aria-hidden="true" /> : undefined,
-                  onDisabledClick: !canSelectRelay ? () => setRelayGuideOpen(true) : undefined,
-                },
-              ]}
-            />
-            <p className="text-caption text-muted-foreground">
-              {t(isPinnedRoute ? 'settings.gatewayMobilePinnedOverrideHint' : policyDescKey)}
-            </p>
-            {!canSelectRelay ? (
-              <div
-                data-testid="gateway-mobile-relay-unavail-hint"
-                className="rounded-card border border-border-subtle bg-secondary/40 px-3 py-2 text-caption text-muted-foreground"
-              >
-                {t(relayUnavailableReasonKey)}
-              </div>
-            ) : null}
-            {!canSelectDirect ? (
-              <p
-                data-testid="gateway-mobile-direct-unavail-hint"
-                className="text-caption text-muted-foreground"
-              >
-                {t('settings.gatewayMobileDirectUnavailHint')}
-              </p>
-            ) : null}
-          </div>
+            <Route size={18} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate text-body font-medium text-foreground">
+              {t('settings.gatewayMobilePolicyLabel')}
+            </span>
+            <span className="shrink-0 text-aux text-muted-foreground">
+              {routeSummaryLabel}
+            </span>
+            <ChevronRight size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+          </button>
 
           <button
             type="button"
@@ -1027,128 +1003,367 @@ export function MobileGatewayManageView({
         </div>
       </ModalShell>
 
-      {/* Cloud Relay Enable Guide Sheet */}
+      {/* Unified Access Route Picker & Cloud Relay Enable Guide Sheet */}
       <ModalShell
-        open={relayGuideOpen}
-        onOpenChange={setRelayGuideOpen}
+        open={routeSheetView !== 'closed'}
+        onOpenChange={(next) => {
+          if (!next) setRouteSheetView('closed');
+        }}
         portal={false}
         mobileSheet
         size="sm"
         maxHeight="none"
         scrollableBody={false}
         showClose={false}
-        data-testid="gateway-mobile-relay-guide-sheet"
-        title={t('settings.gatewayMobileRelayGuideTitle')}
-        description={t('settings.gatewayMobileRelayGuideDesc')}
-        footer={
-          <Button
-            density="mobile"
-            type="button"
-            variant="ghost"
-            size="sm"
-            data-testid="gateway-relay-guide-close-btn"
-            onClick={() => setRelayGuideOpen(false)}
-          >
-            {t('settings.cancel')}
-          </Button>
+        data-testid={
+          routeSheetView === 'relay-guide'
+            ? 'gateway-mobile-relay-guide-sheet'
+            : 'gateway-mobile-route-picker-sheet'
         }
-      >
-        <div className="flex flex-col gap-3">
-          <div
-            data-testid="gateway-relay-guide-step1"
-            className="flex flex-col gap-2 rounded-panel border border-border-subtle bg-secondary/40 p-4"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-body font-semibold text-foreground">
-                {t('settings.gatewayMobileRelayGuideStep1Title')}
-              </span>
-              {cloudSignedIn ? (
-                <span className="inline-flex shrink-0 items-center gap-1 text-caption font-medium text-success">
-                  <Check size={14} aria-hidden="true" />
-                  <span>{t('settings.gatewayMobileRelayGuideStep1Done')}</span>
-                </span>
-              ) : null}
-            </div>
-            {!cloudSignedIn ? (
-              <>
-                <p className="text-caption text-muted-foreground">
-                  {t('settings.gatewayMobileRelayGuideStep1Desc')}
-                </p>
-                {onOpenCloudLogin ? (
-                  <Button
-                    density="mobile"
-                    type="button"
-                    variant="default"
-                    size="sm"
-                    data-testid="gateway-relay-guide-login-btn"
-                    onClick={() => {
-                      setRelayGuideOpen(false);
-                      onOpenCloudLogin();
-                    }}
-                  >
-                    <Cloud size={14} aria-hidden="true" />
-                    <span>{t('settings.gatewayMobileRelayGuideStep1Cta')}</span>
-                  </Button>
-                ) : null}
-              </>
-            ) : null}
-          </div>
-
-          <div
-            data-testid="gateway-relay-guide-step2"
-            className="flex flex-col gap-2 rounded-panel border border-border-subtle bg-secondary/40 p-4"
-          >
-            <span className="text-body font-semibold text-foreground">
-              {t('settings.gatewayMobileRelayGuideStep2Title')}
-            </span>
-            <p className="text-caption text-muted-foreground">
-              {t(
-                pluginInstalled
-                  ? 'settings.gatewayMobileRelayGuideStep2DescUnbound'
-                  : 'settings.gatewayMobileRelayGuideStep2DescNoPlugin',
-              )}
-            </p>
-            {!pluginInstalled ? (
-              <div className="flex flex-col gap-1">
-                <span className="text-caption text-muted-foreground">
-                  {t('settings.gatewayMobileRelayGuideCmdLabel')}
-                </span>
-                <code
-                  data-testid="gateway-relay-guide-install-cmd"
-                  className="block break-all rounded-card border border-border-subtle bg-code p-3 font-code text-caption text-foreground select-all"
-                >
-                  hermes plugins install https://github.com/heyhongbro/hermes-flux-relay-plugin --enable
-                </code>
-              </div>
-            ) : null}
-            {cloudSignedIn ? (
+        title={
+          routeSheetView === 'relay-guide'
+            ? t('settings.gatewayMobileRelayGuideTitle')
+            : t('settings.gatewayMobileRoutePickerTitle')
+        }
+        description={
+          routeSheetView === 'relay-guide'
+            ? t('settings.gatewayMobileRelayGuideDesc')
+            : t('settings.gatewayMobileRoutePickerDesc')
+        }
+        footer={
+          routeSheetView === 'relay-guide' ? (
+            <>
               <Button
                 density="mobile"
                 type="button"
-                variant="default"
+                variant="ghost"
                 size="sm"
-                data-testid="gateway-relay-guide-bind-btn"
-                onClick={() => {
-                  setRelayGuideOpen(false);
-                  onBindRelay();
-                }}
+                data-testid="gateway-relay-guide-back-btn"
+                onClick={() => setRouteSheetView('picker')}
               >
-                <Box size={14} aria-hidden="true" />
-                <span>
-                  {t(
-                    pluginInstalled
-                      ? 'settings.gatewayMobileRelayGuideStep2BindCta'
-                      : 'settings.gatewayMobileRelayGuideStep2Cta',
+                <ChevronLeft size={14} aria-hidden="true" />
+                <span>{t('settings.gatewayMobilePolicyLabel')}</span>
+              </Button>
+              <Button
+                density="mobile"
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="gateway-relay-guide-close-btn"
+                onClick={() => setRouteSheetView('closed')}
+              >
+                {t('settings.cancel')}
+              </Button>
+            </>
+          ) : (
+            <Button
+              density="mobile"
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="gateway-route-picker-close-btn"
+              onClick={() => setRouteSheetView('closed')}
+            >
+              {t('settings.cancel')}
+            </Button>
+          )
+        }
+      >
+        {routeSheetView === 'picker' ? (
+          <div className="flex flex-col gap-3">
+            {routeNotices.length > 0 ? (
+              <div
+                data-testid="gateway-mobile-route-notices"
+                className="flex flex-col gap-2 rounded-card border border-border-subtle bg-secondary/60 px-3 py-2"
+              >
+                {routeNotices.map((notice) => (
+                  <p
+                    key={notice.testId}
+                    data-testid={notice.testId}
+                    className="flex items-start gap-2 text-caption font-normal leading-relaxed text-secondary-foreground"
+                  >
+                    <Info size={14} className="shrink-0 text-info" aria-hidden="true" />
+                    <span>{notice.text}</span>
+                  </p>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="divide-y divide-border-subtle overflow-hidden rounded-panel border border-border-subtle bg-secondary/40">
+              {/* Auto */}
+              <button
+                type="button"
+                data-card-option="true"
+                data-testid="gateway-route-opt-auto"
+                aria-pressed={normalizedPolicy === 'auto'}
+                disabled={busy}
+                onClick={() => {
+                  onChangePolicy('auto');
+                  setRouteSheetView('closed');
+                }}
+                className={cn(
+                  'hf-press flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-card-hover active:bg-card-active',
+                  normalizedPolicy === 'auto' && 'bg-info/10',
+                )}
+              >
+                <span
+                  className={cn(
+                    'inline-flex size-8 shrink-0 items-center justify-center rounded-card border',
+                    normalizedPolicy === 'auto'
+                      ? 'border-info/50 bg-info/15 text-info'
+                      : 'border-border-subtle bg-card text-muted-foreground',
+                  )}
+                >
+                  <Zap size={16} aria-hidden="true" />
+                </span>
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={cn(
+                        'text-body font-medium',
+                        normalizedPolicy === 'auto' ? 'text-info' : 'text-foreground',
+                      )}
+                    >
+                      {t('settings.cloudRoutePolicyAuto')}
+                    </span>
+                    {normalizedPolicy === 'auto' ? (
+                      <Check size={16} className="shrink-0 text-info" aria-hidden="true" />
+                    ) : null}
+                  </div>
+                  <p className="text-caption leading-snug text-muted-foreground">
+                    {t('settings.gatewayRoutePolicyDescAuto')}
+                  </p>
+                </div>
+              </button>
+
+              {/* Direct only */}
+              <button
+                type="button"
+                data-card-option="true"
+                data-testid="gateway-route-opt-direct-only"
+                aria-pressed={canSelectDirect && normalizedPolicy === 'direct-only'}
+                data-option-disabled={!canSelectDirect ? 'true' : undefined}
+                disabled={busy}
+                onClick={() => {
+                  if (!canSelectDirect) {
+                    setRouteSheetView('closed');
+                    onOpenAddresses();
+                    return;
+                  }
+                  onChangePolicy('direct-only');
+                  setRouteSheetView('closed');
+                }}
+                className={cn(
+                  'hf-press flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-card-hover active:bg-card-active',
+                  canSelectDirect && normalizedPolicy === 'direct-only' && 'bg-info/10',
+                )}
+              >
+                <span
+                  className={cn(
+                    'inline-flex size-8 shrink-0 items-center justify-center rounded-card border',
+                    canSelectDirect && normalizedPolicy === 'direct-only'
+                      ? 'border-info/50 bg-info/15 text-info'
+                      : 'border-border-subtle bg-card text-muted-foreground',
+                  )}
+                >
+                  {canSelectDirect ? (
+                    <Network size={16} aria-hidden="true" />
+                  ) : (
+                    <Lock size={16} aria-hidden="true" />
                   )}
                 </span>
-              </Button>
-            ) : (
-              <p className="text-caption text-muted-foreground">
-                {t('settings.gatewayMobileRelayGuideStep2NeedLogin')}
-              </p>
-            )}
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={cn(
+                        'text-body font-medium',
+                        !canSelectDirect
+                          ? 'text-muted-foreground'
+                          : normalizedPolicy === 'direct-only'
+                            ? 'text-info'
+                            : 'text-foreground',
+                      )}
+                    >
+                      {t('settings.cloudRoutePolicyDirectOnly')}
+                    </span>
+                    {canSelectDirect && normalizedPolicy === 'direct-only' ? (
+                      <Check size={16} className="shrink-0 text-info" aria-hidden="true" />
+                    ) : !canSelectDirect ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-caption font-medium text-info">
+                        <span>{t('settings.gatewayMobileDirectAddCta')}</span>
+                        <ChevronRight size={14} aria-hidden="true" />
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-caption leading-snug text-muted-foreground">
+                    {t('settings.gatewayRoutePolicyDescDirect')}
+                  </p>
+                </div>
+              </button>
+
+              {/* Cloud relay */}
+              <button
+                type="button"
+                data-card-option="true"
+                data-testid="gateway-route-opt-relay-only"
+                aria-pressed={canSelectRelay && normalizedPolicy === 'relay-only'}
+                data-option-disabled={!canSelectRelay ? 'true' : undefined}
+                disabled={busy}
+                onClick={() => {
+                  if (!canSelectRelay) {
+                    setRouteSheetView('relay-guide');
+                    return;
+                  }
+                  onChangePolicy('relay-only');
+                  setRouteSheetView('closed');
+                }}
+                className={cn(
+                  'hf-press flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-card-hover active:bg-card-active',
+                  canSelectRelay && normalizedPolicy === 'relay-only' && 'bg-info/10',
+                )}
+              >
+                <span
+                  className={cn(
+                    'inline-flex size-8 shrink-0 items-center justify-center rounded-card border',
+                    canSelectRelay && normalizedPolicy === 'relay-only'
+                      ? 'border-info/50 bg-info/15 text-info'
+                      : 'border-border-subtle bg-card text-muted-foreground',
+                  )}
+                >
+                  {canSelectRelay ? (
+                    <Cloud size={16} aria-hidden="true" />
+                  ) : (
+                    <Lock size={16} aria-hidden="true" />
+                  )}
+                </span>
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={cn(
+                        'text-body font-medium',
+                        !canSelectRelay
+                          ? 'text-muted-foreground'
+                          : normalizedPolicy === 'relay-only'
+                            ? 'text-info'
+                            : 'text-foreground',
+                      )}
+                    >
+                      {t('settings.cloudRoutePolicyRelayOnly')}
+                    </span>
+                    {canSelectRelay && normalizedPolicy === 'relay-only' ? (
+                      <Check size={16} className="shrink-0 text-info" aria-hidden="true" />
+                    ) : !canSelectRelay ? (
+                      <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-caption font-medium text-info">
+                        <span>{t('settings.gatewayMobileRelayEnableCta')}</span>
+                        <ChevronRight size={14} aria-hidden="true" />
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-caption leading-snug text-muted-foreground">
+                    {t('settings.gatewayRoutePolicyDescRelay')}
+                  </p>
+                </div>
+              </button>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <div
+              data-testid="gateway-relay-guide-step1"
+              className="flex flex-col gap-2 rounded-panel border border-border-subtle bg-secondary/40 p-4"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-body font-semibold text-foreground">
+                  {t('settings.gatewayMobileRelayGuideStep1Title')}
+                </span>
+                {cloudSignedIn ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 text-caption font-medium text-success">
+                    <Check size={14} aria-hidden="true" />
+                    <span>{t('settings.gatewayMobileRelayGuideStep1Done')}</span>
+                  </span>
+                ) : null}
+              </div>
+              {!cloudSignedIn ? (
+                <>
+                  <p className="text-caption text-muted-foreground">
+                    {t('settings.gatewayMobileRelayGuideStep1Desc')}
+                  </p>
+                  {onOpenCloudLogin ? (
+                    <Button
+                      density="mobile"
+                      type="button"
+                      variant="default"
+                      size="sm"
+                      data-testid="gateway-relay-guide-login-btn"
+                      onClick={() => {
+                        setRouteSheetView('closed');
+                        onOpenCloudLogin();
+                      }}
+                    >
+                      <Cloud size={14} aria-hidden="true" />
+                      <span>{t('settings.gatewayMobileRelayGuideStep1Cta')}</span>
+                    </Button>
+                  ) : null}
+                </>
+              ) : null}
+            </div>
+
+            <div
+              data-testid="gateway-relay-guide-step2"
+              className="flex flex-col gap-2 rounded-panel border border-border-subtle bg-secondary/40 p-4"
+            >
+              <span className="text-body font-semibold text-foreground">
+                {t('settings.gatewayMobileRelayGuideStep2Title')}
+              </span>
+              <p className="text-caption text-muted-foreground">
+                {t(
+                  pluginInstalled
+                    ? 'settings.gatewayMobileRelayGuideStep2DescUnbound'
+                    : 'settings.gatewayMobileRelayGuideStep2DescNoPlugin',
+                )}
+              </p>
+              {!pluginInstalled ? (
+                <div className="flex flex-col gap-1">
+                  <span className="text-caption text-muted-foreground">
+                    {t('settings.gatewayMobileRelayGuideCmdLabel')}
+                  </span>
+                  <code
+                    data-testid="gateway-relay-guide-install-cmd"
+                    className="block break-all rounded-card border border-border-subtle bg-code p-3 font-code text-caption text-foreground select-all"
+                  >
+                    hermes plugins install https://github.com/heyhongbro/hermes-flux-relay-plugin --enable
+                  </code>
+                </div>
+              ) : null}
+              {cloudSignedIn ? (
+                <Button
+                  density="mobile"
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  data-testid="gateway-relay-guide-bind-btn"
+                  onClick={() => {
+                    setRouteSheetView('closed');
+                    onBindRelay();
+                  }}
+                >
+                  <Box size={14} aria-hidden="true" />
+                  <span>
+                    {t(
+                      pluginInstalled
+                        ? 'settings.gatewayMobileRelayGuideStep2BindCta'
+                        : 'settings.gatewayMobileRelayGuideStep2Cta',
+                    )}
+                  </span>
+                </Button>
+              ) : (
+                <p className="text-caption text-muted-foreground">
+                  {t('settings.gatewayMobileRelayGuideStep2NeedLogin')}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
       </ModalShell>
     </div>
   );

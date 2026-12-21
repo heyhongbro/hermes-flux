@@ -62,7 +62,7 @@ type GatewaySubpage =
   | { kind: 'cloud-auth' }
   | { kind: 'add-relay' }
   | { kind: 'add-direct' }
-  | { kind: 'manage'; gatewayId: string }
+  | { kind: 'manage'; gatewayId: string; installId?: string; url?: string }
   | { kind: 'devices' }
   | null;
 
@@ -132,6 +132,8 @@ function buildUnifiedGateways(
 ): SettingsGatewayItem[] {
   const list = gateways.map((gw) => ({ ...gw }));
   for (const inst of relayInstances) {
+    const instHasRelay =
+      typeof inst.hasRelay === 'boolean' ? inst.hasRelay : Boolean(inst.gwPubKeyHex);
     const matched = list.find(
       (gw) =>
         gw.id === `relay_${inst.instanceId}` ||
@@ -139,7 +141,7 @@ function buildUnifiedGateways(
         Boolean(inst.installId && gw.installId === inst.installId),
     );
     if (matched) {
-      matched.hasRelay = true;
+      matched.hasRelay = Boolean(matched.hasRelay || instHasRelay);
       matched.relayInstanceId = matched.relayInstanceId ?? inst.instanceId;
       matched.relayOnline = inst.online;
       if (!matched.activePopRegion && inst.activePopRegion) {
@@ -153,15 +155,21 @@ function buildUnifiedGateways(
       }
     } else {
       const id = `relay_${inst.instanceId}`;
+      const primaryEndpoint =
+        inst.endpoints?.find((ep) => ep.enabled !== false) ?? inst.endpoints?.[0];
       list.push({
         id,
         name: inst.displayName || inst.hostname || inst.instanceId,
-        url: '',
+        url: instHasRelay ? '' : (primaryEndpoint?.url ?? ''),
         username: '',
         enabled: true,
         status: inst.online ? 'connected' : 'offline',
-        routeKind: 'relay',
-        hasRelay: true,
+        routeKind: instHasRelay
+          ? 'relay'
+          : primaryEndpoint?.kind === 'lan'
+            ? 'lan'
+            : 'direct',
+        hasRelay: instHasRelay,
         relayInstanceId: inst.instanceId,
         installId: inst.installId ?? undefined,
         activePopRegion: inst.activePopRegion,
@@ -268,6 +276,11 @@ export function GatewaySettingsPanel({
   );
 
   const lastFocusSeqRef = useRef<number>(0);
+  const openManageSubpage = React.useCallback((item: SettingsGatewayItem): void => {
+    const cleanUrl = item.url?.trim().replace(/\/+$/, '');
+    setSubpage({ kind: 'manage', gatewayId: item.id, ...(item.installId ? { installId: item.installId } : {}), ...(cleanUrl ? { url: cleanUrl } : {}) });
+  }, [setSubpage]);
+
   useEffect(() => {
     if (!focusRequest || focusRequest.seq === lastFocusSeqRef.current) return;
     lastFocusSeqRef.current = focusRequest.seq;
@@ -287,10 +300,10 @@ export function GatewaySettingsPanel({
       if (focusRequest.anchorId === 'gateway-password' || focusRequest.anchorId === 'gateway-username') {
         setReauthTarget(target);
       } else if (focusRequest.anchorId === 'gateway-url' || focusRequest.anchorId === 'gateway-plugin-update') {
-        setSubpage({ kind: 'manage', gatewayId: target.id });
+        openManageSubpage(target);
       }
     }
-  }, [focusRequest, unifiedGateways, setSubpage]);
+  }, [focusRequest, unifiedGateways, setSubpage, openManageSubpage]);
 
   const returnToChoices = React.useCallback(() => {
     setSubpage(null);
@@ -635,10 +648,13 @@ export function GatewaySettingsPanel({
       </div>
     );
   } else if (subpage?.kind === 'manage') {
-    const manageTarget = unifiedGateways.find((item) => item.id === subpage.gatewayId);
+    const manageTarget =
+      unifiedGateways.find((item) => item.id === subpage.gatewayId) ??
+      (subpage.installId ? unifiedGateways.find((item) => item.installId === subpage.installId) : undefined) ??
+      (subpage.url ? unifiedGateways.find((item) => item.url?.trim().replace(/\/+$/, '') === subpage.url || item.endpoints?.some((ep) => ep.url.trim().replace(/\/+$/, '') === subpage.url)) : undefined);
     if (manageTarget) {
       body = (
-        <div key={`subpage-manage-${manageTarget.id}`} className="hf-nav-push">
+        <div key="subpage-manage" className="hf-nav-push">
           <GatewayManageSubpage
             gateway={manageTarget}
             cloudSignedIn={cloudSignedIn}
@@ -740,7 +756,11 @@ export function GatewaySettingsPanel({
               gateways={unifiedGateways}
               optimisticEnabled={optimisticEnabled}
               canToggleEnabled={Boolean(actions.onToggleGatewayEnabled)}
-              onSelectGateway={(gatewayId) => setSubpage({ kind: 'manage', gatewayId })}
+              onSelectGateway={(gatewayId) => {
+                const target = unifiedGateways.find((g) => g.id === gatewayId);
+                if (target) openManageSubpage(target);
+                else setSubpage({ kind: 'manage', gatewayId });
+              }}
               onToggleEnabled={(item, checked) => void handleToggleEnabled(item, checked)}
               gatewayFeedback={gatewayFeedback}
               renderRecoveryAction={(item, isEnabled) => {
@@ -898,7 +918,7 @@ export function GatewaySettingsPanel({
                         type="button"
                         className="hf-gw-row-body hf-press rounded-panel hover:bg-card-hover"
                         data-testid={isMobileShell ? `gateway-manage-btn-${item.id}` : `gateway-row-body-${item.id}`}
-                        onClick={() => setSubpage({ kind: 'manage', gatewayId: item.id })}
+                        onClick={() => openManageSubpage(item)}
                       >
                         <GatewayRouteSquircle
                           iconKind={activeRoute.iconKind}
@@ -965,7 +985,7 @@ export function GatewaySettingsPanel({
                                 variant="secondary"
                                 size="xs"
                                 className="hf-press"
-                                onClick={() => setSubpage({ kind: 'manage', gatewayId: item.id })}
+                                onClick={() => openManageSubpage(item)}
                                 data-testid={`gateway-plugin-list-update-btn-${item.id}`}
                               >
                                 {t('settings.pluginUpdateListBtn', {
@@ -985,7 +1005,7 @@ export function GatewaySettingsPanel({
                               variant="ghost"
                               size="xs"
                               className="hf-press"
-                              onClick={() => setSubpage({ kind: 'manage', gatewayId: item.id })}
+                              onClick={() => openManageSubpage(item)}
                               data-testid={`gateway-manage-btn-${item.id}`}
                             >
                               <span>{t('settings.gatewayManageBtn')}</span>
@@ -1016,7 +1036,7 @@ export function GatewaySettingsPanel({
                             variant="secondary"
                             size="xs"
                             className="hf-press"
-                            onClick={() => setSubpage({ kind: 'manage', gatewayId: item.id })}
+                            onClick={() => openManageSubpage(item)}
                             data-testid={`gateway-plugin-list-update-btn-${item.id}`}
                           >
                             {t('settings.pluginUpdateListBtn', {

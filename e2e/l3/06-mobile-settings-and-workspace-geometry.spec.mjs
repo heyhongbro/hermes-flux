@@ -460,4 +460,162 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       guard.dispose();
     }
   });
+
+  test('Mobile Gateway Detail Access Route: states 1, 2, 4, 5 verified end-to-end at 390x844', async ({ page }) => {
+    const email = 'l3-routes@example.com';
+    const guard = attachPageErrorGuard(page);
+    try {
+      // Seed a pure cloud-relay instance (0 direct endpoints) for State 4
+      cloud.seedInstance({
+        email,
+        instanceId: 'inst_pure_cloud',
+        hostname: 'pure-cloud-node',
+        displayName: 'PureCloud',
+        gwPubKeyHex: '11'.repeat(32),
+        hasRelay: true,
+        endpoints: [],
+        routePolicy: 'relay-only',
+        online: true,
+        activePopId: 'pop-sg',
+        activePopRegion: 'sg',
+        activePopHealthy: true,
+      });
+
+      await connectMobileDirectGateway(page, live.baseUrl, gwA);
+      await page.getByTestId('mobile-settings-trigger').click();
+      await page.getByTestId('mobile-settings-row-gateway').click();
+      await expect(page.getByTestId('mobile-settings-gateway')).toBeVisible();
+
+      // ── State 1: Signed out + no relay plugin ──
+      await page.locator('[data-testid^="gateway-manage-btn-"]').first().click();
+      await expect(page.getByTestId('gateway-manage-route-policy-row')).toBeVisible();
+      await expect(page.locator('[data-testid^="gateway-manage-subpage-"]')).not.toContainText(/未登录云账号|Sign in to/);
+      await page.getByTestId('gateway-manage-route-policy-row').click();
+      const sheet = page.getByTestId('gateway-mobile-route-picker-sheet');
+      await expect(sheet).toBeVisible();
+      await expect(sheet.getByTestId('gateway-route-opt-relay-only')).toHaveAttribute('data-option-disabled', 'true');
+      await expect(sheet.getByTestId('gateway-route-opt-relay-only')).toContainText(/强制全部流量通过端到端加密|end-to-end encrypted Cloud Relay/);
+      await expect(sheet.getByTestId('gateway-mobile-relay-unavail-hint')).toContainText(/未登录云账号且网关未安装中继插件，暂不可选云端中继|Sign in to Flux Cloud and install the relay plugin/);
+      await sheet.getByTestId('gateway-route-opt-relay-only').click();
+      const guide = page.getByTestId('gateway-mobile-relay-guide-sheet');
+      await expect(guide).toBeVisible();
+      await expect(guide.getByTestId('gateway-relay-guide-install-cmd')).toBeVisible();
+      await guide.getByTestId('gateway-relay-guide-login-btn').click();
+      await expect(page.getByTestId('gateway-cloud-auth-subpage')).toBeVisible();
+
+      // Sign in to Cloud -> auto-advances to add-relay wizard
+      await page.getByTestId('onboard-toggle-auth-mode').click();
+      await page.getByTestId('onboard-cloud-email-input').fill(email);
+      await page.getByTestId('onboard-cloud-password-input').fill(cloud.password);
+      await page.getByTestId('onboard-cloud-login-btn').click();
+      await expect(page.getByTestId('gateway-relay-subpage')).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId('mobile-settings-back').click();
+      await expect(page.getByTestId('mobile-settings-gateway')).toBeVisible();
+
+      // ── State 2: Signed in + no relay plugin (even after cloud sync) ──
+      const mobARow = page.locator('[data-testid^="gateway-item-"]', { hasText: '127.0.0.1' }).first();
+      await mobARow.locator('[data-testid^="gateway-manage-btn-"]').click();
+      await page.getByTestId('gateway-manage-route-policy-row').click();
+      await expect(page.getByTestId('gateway-route-opt-relay-only')).toHaveAttribute('data-option-disabled', 'true');
+      await expect(page.getByTestId('gateway-mobile-relay-unavail-hint')).toContainText(/该网关尚未安装中继插件，暂不可选云端中继|Install the relay plugin on this gateway/);
+      await page.getByTestId('gateway-route-opt-relay-only').click();
+      await expect(page.getByTestId('gateway-relay-guide-step1')).toContainText(/已完成|Completed/);
+      await expect(page.getByTestId('gateway-relay-guide-install-cmd')).toBeVisible();
+      await page.getByTestId('gateway-relay-guide-close-btn').click();
+
+      // ── State 5: Pinned direct address warning & clearing pin ──
+      await page.getByTestId('gateway-open-addresses').click();
+      await page.getByTestId('gateway-manage-add-address-btn').click();
+      const aliasUrl = gwA.baseUrl.replace('127.0.0.1', 'localhost');
+      await page.getByTestId('gateway-add-addr-url-input').fill(aliasUrl);
+      await page.getByTestId('gateway-add-addr-submit-btn').click();
+      await expect(page.getByTestId('gateway-address-subpage')).toHaveCount(0, { timeout: 15_000 });
+      await page.locator('[data-testid^="gateway-manage-edit-addr-"]').last().click();
+      await page.locator('[data-testid^="gateway-manage-pin-addr-"]').click();
+      await page.getByTestId('gateway-add-addr-submit-btn').click();
+      await expect(page.getByTestId('gateway-address-subpage')).toHaveCount(0, { timeout: 15_000 });
+      await page.getByTestId('mobile-settings-back').click();
+      await expect(page.getByTestId('gateway-manage-route-policy-row')).toContainText(/已首选|Pinned/);
+      await page.getByTestId('gateway-manage-route-policy-row').click();
+      await expect(page.getByTestId('gateway-mobile-pinned-override-hint')).toContainText(/当前已首选指定直连地址，切换路由模式将取消首选|A direct address is pinned/);
+      await page.getByTestId('gateway-route-opt-auto').click();
+      await expect(page.getByTestId('gateway-manage-route-policy-row')).not.toContainText(/已首选|Pinned/);
+      await page.getByTestId('mobile-settings-back').click();
+
+      // ── State 4: Pure cloud relay gateway (0 direct endpoints) locks direct-only ──
+      const pureRow = page.locator('[data-testid^="gateway-item-"]', { hasText: 'PureCloud' }).first();
+      await expect(pureRow).toBeVisible({ timeout: 10_000 });
+      await pureRow.locator('[data-testid^="gateway-manage-btn-"]').click();
+      await page.getByTestId('gateway-manage-route-policy-row').click();
+      await expect(page.getByTestId('gateway-route-opt-direct-only')).toHaveAttribute('data-option-disabled', 'true');
+      await expect(page.getByTestId('gateway-mobile-direct-unavail-hint')).toContainText(/暂无直连地址，请先在「直连地址」中添加后再切换|No direct addresses yet/);
+      await page.getByTestId('gateway-route-opt-direct-only').click();
+      await expect(page.locator('.m-float-back-bar__title')).toHaveText(/直连地址|Direct addresses/i);
+
+      guard.assertClean();
+    } finally {
+      guard.dispose();
+    }
+  });
+
+  test('Mobile Gateway Detail Access Route State 3: signed in with installed but unbound plugin at 390x844', async ({ page }) => {
+    const email = 'l3-unbound-plugin@example.com';
+    const gwPluginUnbound = await createEphemeralGateway({
+      tag: 'MobPlug',
+      customRpcHandler: (method, params, replyOk) => {
+        if (method !== 'plugins.manage') return false;
+        const action = String(params?.action || '');
+        if (action === 'list') {
+          replyOk({
+            plugins: [{ name: 'hermes-flux-relay', version: '0.3.2', source: 'catalog', catalog_version: '0.3.2' }],
+          });
+          return true;
+        }
+        if (action === 'check') {
+          replyOk({
+            check_results: [{ name: 'hermes-flux-relay', class: 'catalog', current: '0.3.2', latest: '0.3.2', update_available: false }],
+          });
+          return true;
+        }
+        return false;
+      },
+    });
+    const guard = attachPageErrorGuard(page);
+    try {
+      await connectMobileDirectGateway(page, live.baseUrl, gwPluginUnbound);
+      await page.getByTestId('mobile-settings-trigger').click();
+      await page.getByTestId('mobile-settings-row-gateway').click();
+      await expect(page.getByTestId('mobile-settings-gateway')).toBeVisible();
+
+      // Open gateway detail before signing in so we confirm plugin check sees 0.3.2 while connected
+      const gwRow = page.locator('[data-testid^="gateway-item-"]').first();
+      await expect(gwRow).toContainText(/Connected|已连接/, { timeout: 10_000 });
+      await gwRow.locator('[data-testid^="gateway-manage-btn-"]').click();
+      await expect(page.getByTestId('gateway-mobile-plugin-row')).toContainText('0.3.2', { timeout: 10_000 });
+      await page.getByTestId('mobile-settings-back').click();
+
+      // Sign in to Cloud (gateway has plugin installed, but is NOT bound to this Cloud account)
+      await page.getByTestId('gateway-cloud-login-btn').click();
+      await page.getByTestId('onboard-toggle-auth-mode').click();
+      await page.getByTestId('onboard-cloud-email-input').fill(email);
+      await page.getByTestId('onboard-cloud-password-input').fill(cloud.password);
+      await page.getByTestId('onboard-cloud-login-btn').click();
+      await expect(page.getByTestId('gateway-cloud-signedin-card')).toBeVisible({ timeout: 15_000 });
+
+      // Open gateway detail -> plugin check detects 0.3.2 installed -> route picker shows unbound hint & bind-only CTA
+      await page.locator('[data-testid^="gateway-manage-btn-"]').first().click();
+      await expect(page.getByTestId('gateway-mobile-plugin-row')).toContainText('0.3.2', { timeout: 15_000 });
+      await page.getByTestId('gateway-manage-route-policy-row').click();
+      await expect(page.getByTestId('gateway-route-opt-relay-only')).toHaveAttribute('data-option-disabled', 'true');
+      await expect(page.getByTestId('gateway-mobile-relay-unavail-hint')).toContainText(/已检测到中继插件，但尚未绑定到当前云账号|Relay plugin detected, but this gateway is not paired/);
+      await page.getByTestId('gateway-route-opt-relay-only').click();
+      await expect(page.getByTestId('gateway-relay-guide-bind-btn')).toContainText(/去绑定此网关|Pair this gateway/);
+      await expect(page.getByTestId('gateway-relay-guide-install-cmd')).toHaveCount(0);
+
+      guard.assertClean();
+    } finally {
+      guard.dispose();
+      await gwPluginUnbound.close();
+    }
+  });
 });

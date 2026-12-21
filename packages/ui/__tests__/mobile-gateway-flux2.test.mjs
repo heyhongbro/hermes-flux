@@ -620,11 +620,11 @@ test('Screens 05, 06, 07: mobile direct addresses list, add, and edit render as 
   try {
     findByTestId(mounted.tree, 'gateway-manage-btn-gw_studio').props.onClick();
     mounted.rerender();
-    // Screen 02: Access route lives directly on Gateway Detail page
+    // Screen 02: Access route renders as a clean single-line row on Gateway Detail page
     const html02 = renderToStaticMarkup(mounted.tree);
     assert.match(html02, /data-testid="gateway-manage-route-policy-row"/);
     assert.match(html02, /接入路由/);
-    assert.match(html02, /云端中继/);
+    assert.equal(html02.includes('data-testid="gateway-mobile-relay-unavail-hint"'), false, 'detail page must stay clean');
 
     findByTestId(mounted.tree, 'gateway-open-addresses').props.onClick();
     mounted.rerender();
@@ -696,7 +696,7 @@ test('Screens 05, 06, 07: mobile direct addresses list, add, and edit render as 
   }
 });
 
-test('mobile gateway detail route policy: locks Cloud relay when unbound/no-plugin with 2-step login & install guidance', async () => {
+test('mobile gateway detail route policy (Scheme 2): clean row + bottom picker sheet with emphasized warnings, 2-step guide, and accurate hasRelay', async () => {
   setLocale('zh-CN');
   let updatedDraft = null;
   const directGw = {
@@ -732,24 +732,47 @@ test('mobile gateway detail route policy: locks Cloud relay when unbound/no-plug
   try {
     findByTestId(mounted1.tree, 'gateway-manage-btn-gw_direct_only').props.onClick();
     mounted1.rerender();
-    const html = renderToStaticMarkup(mounted1.tree);
-    assert.match(html, /接入路由/);
-    assert.match(html, /云端中继/);
-    assert.match(html, /未登录云账号且网关未安装中继插件，暂不可选云端中继/);
+    // Detail page MUST stay clean: no "未登录云账号..." inline clutter
+    const detailHtml = renderToStaticMarkup(mounted1.tree);
+    assert.match(detailHtml, /data-testid="gateway-manage-route-policy-row"/);
+    assert.match(detailHtml, /接入路由/);
+    assert.equal(detailHtml.includes('未登录云账号'), false, 'detail page must NOT display signed-out warning text');
+    assert.equal(detailHtml.includes('gateway-mobile-relay-unavail-hint'), false);
+
+    // Open route picker bottom sheet
+    findByTestId(mounted1.tree, 'gateway-manage-route-policy-row').props.onClick();
+    mounted1.rerender();
+    const pickerHtml = renderToStaticMarkup(mounted1.tree);
+    assert.match(pickerHtml, /data-testid="gateway-mobile-route-picker-sheet"/);
+    assert.match(pickerHtml, /云端中继/);
+    // Normal description always shown + unified Design 2.0 top notice bar (non-bold)
+    assert.match(pickerHtml, /data-testid="gateway-mobile-route-notices"/);
+    assert.match(pickerHtml, /强制全部流量通过端到端加密的 Cloud 中继隧道传输/);
+    assert.match(pickerHtml, /data-testid="gateway-mobile-relay-unavail-hint"[^>]*font-normal[^>]*text-secondary-foreground/);
+    assert.equal(pickerHtml.includes('text-warning'), false, 'top notice must follow calm Design 2.0 palette without warning yellow');
+    assert.match(pickerHtml, /未登录云账号且网关未安装中继插件，暂不可选云端中继/);
 
     const relayOpt = findByTestId(mounted1.tree, 'gateway-route-opt-relay-only');
-    assert.equal(relayOpt.props['aria-disabled'], true);
+    assert.equal(relayOpt.props['aria-pressed'], false);
     assert.equal(relayOpt.props['data-option-disabled'], 'true');
     relayOpt.props.onClick();
     mounted1.rerender();
     assert.equal(updatedDraft, null, 'must not update routePolicy when relay is unavailable');
 
+    // In-place transition to 2-step guide sheet
     const guideHtml = renderToStaticMarkup(mounted1.tree);
     assert.match(guideHtml, /data-testid="gateway-mobile-relay-guide-sheet"/);
     assert.match(guideHtml, /hermes plugins install https:\/\/github\.com\/heyhongbro\/hermes-flux-relay-plugin --enable/);
     assert.match(guideHtml, /完成第 1 步登录后，将自动进入插件安装与绑定向导/);
 
-    // Clicking login CTA opens cloud-auth and onAuthenticated auto-advances to add-relay once signed in
+    // Back button returns to picker sheet
+    findByTestId(mounted1.tree, 'gateway-relay-guide-back-btn').props.onClick();
+    mounted1.rerender();
+    assert.match(renderToStaticMarkup(mounted1.tree), /data-testid="gateway-mobile-route-picker-sheet"/);
+
+    // Re-enter guide & click login -> cloud-auth -> onAuthenticated auto-advances to add-relay
+    findByTestId(mounted1.tree, 'gateway-route-opt-relay-only').props.onClick();
+    mounted1.rerender();
     findByTestId(mounted1.tree, 'gateway-relay-guide-login-btn').props.onClick();
     mounted1.rerender();
     assert.ok(findByTestId(mounted1.tree, 'gateway-cloud-auth-subpage'));
@@ -785,11 +808,40 @@ test('mobile gateway detail route policy: locks Cloud relay when unbound/no-plug
     mounted1b.unmount();
   }
 
-  // Case 2: Signed in, no plugin installed
+  // Case 2: Signed in, cloud-synced direct-only instance (hasRelay: false, gwPubKeyHex: '') MUST NOT be misclassified as relay-enabled
+  const syncedDirectGw = {
+    ...directGw,
+    installId: 'inst_sync_direct_1',
+    relayInstanceId: 'cloud_direct_1',
+    hasRelay: false,
+  };
+  const syncedDirectSnap = makeSnapshot({
+    gateways: [syncedDirectGw],
+    relayAccount: {
+      status: 'signed_in',
+      email: 'u@example.com',
+      instances: [
+        {
+          instanceId: 'cloud_direct_1',
+          installId: 'inst_sync_direct_1',
+          hostname: 'local-box',
+          gwPubKeyHex: '',
+          hasRelay: false,
+          endpoints: [{ id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.20:9119', enabled: true }],
+          routePolicy: 'auto',
+          activePopId: null,
+          activePopRegion: null,
+          activePopHealthy: false,
+          online: false,
+          deviceCount: 0,
+        },
+      ],
+    },
+  });
   const driver2 = createHookDriver({}, { shallowComponents: [Switch] });
   const mounted2 = driver2.mount(() =>
     React.createElement(GatewaySettingsPanel, {
-      snapshot: makeSnapshot({ gateways: [directGw] }),
+      snapshot: syncedDirectSnap,
       actions: {},
       gateway: dummyBinding,
       mobileShell: { onNestedNavChange: () => {}, onHeaderActionChange: () => {} },
@@ -798,8 +850,12 @@ test('mobile gateway detail route policy: locks Cloud relay when unbound/no-plug
   try {
     findByTestId(mounted2.tree, 'gateway-manage-btn-gw_direct_only').props.onClick();
     mounted2.rerender();
-    assert.match(renderToStaticMarkup(mounted2.tree), /该网关尚未安装中继插件，暂不可选云端中继/);
-    findByTestId(mounted2.tree, 'gateway-mobile-relay-guide-trigger').props.onClick();
+    findByTestId(mounted2.tree, 'gateway-manage-route-policy-row').props.onClick();
+    mounted2.rerender();
+    const pickerHtml2 = renderToStaticMarkup(mounted2.tree);
+    assert.match(pickerHtml2, /强制全部流量通过端到端加密的 Cloud 中继隧道传输/);
+    assert.match(pickerHtml2, /该网关尚未安装中继插件，暂不可选云端中继/);
+    findByTestId(mounted2.tree, 'gateway-route-opt-relay-only').props.onClick();
     mounted2.rerender();
     const html2 = renderToStaticMarkup(mounted2.tree);
     assert.match(html2, /已完成/);
@@ -829,7 +885,11 @@ test('mobile gateway detail route policy: locks Cloud relay when unbound/no-plug
   try {
     findByTestId(mounted3.tree, 'gateway-manage-btn-gw_direct_only').props.onClick();
     mounted3.rerender();
-    assert.match(renderToStaticMarkup(mounted3.tree), /已检测到中继插件，但尚未绑定到当前云账号/);
+    findByTestId(mounted3.tree, 'gateway-manage-route-policy-row').props.onClick();
+    mounted3.rerender();
+    const pickerHtml3 = renderToStaticMarkup(mounted3.tree);
+    assert.match(pickerHtml3, /强制全部流量通过端到端加密的 Cloud 中继隧道传输/);
+    assert.match(pickerHtml3, /已检测到中继插件，但尚未绑定到当前云账号/);
     findByTestId(mounted3.tree, 'gateway-route-opt-relay-only').props.onClick();
     mounted3.rerender();
     const html3 = renderToStaticMarkup(mounted3.tree);
@@ -839,7 +899,7 @@ test('mobile gateway detail route policy: locks Cloud relay when unbound/no-plug
     mounted3.unmount();
   }
 
-  // Case 4: Hybrid gateway switches to relay-only; relay-only gateway locks direct-only & opens addresses; en-US + pinned hint
+  // Case 4: Hybrid gateway with pinned direct endpoint shows emphasized pin warning & clears pin on switch
   const hybridGw = { ...makeGateways()[0], routePolicy: 'pinned:ep_lan' };
   const relayOnlyGw = {
     ...makeGateways()[0],
@@ -865,6 +925,10 @@ test('mobile gateway detail route policy: locks Cloud relay when unbound/no-plug
   try {
     findByTestId(mounted4.tree, 'gateway-manage-btn-gw_studio').props.onClick();
     mounted4.rerender();
+    assert.match(renderToStaticMarkup(mounted4.tree), /已首选/);
+    findByTestId(mounted4.tree, 'gateway-manage-route-policy-row').props.onClick();
+    mounted4.rerender();
+    assert.match(renderToStaticMarkup(mounted4.tree), /data-testid="gateway-mobile-pinned-override-hint"/);
     assert.match(renderToStaticMarkup(mounted4.tree), /当前已首选指定直连地址，切换路由模式将取消首选/);
     findByTestId(mounted4.tree, 'gateway-route-opt-relay-only').props.onClick();
     await flush();
@@ -873,15 +937,12 @@ test('mobile gateway detail route policy: locks Cloud relay when unbound/no-plug
     setLocale('en-US');
     mounted4.rerender();
     assert.match(renderToStaticMarkup(mounted4.tree), /Access route/);
-    assert.match(renderToStaticMarkup(mounted4.tree), /Cloud relay/);
     setLocale('zh-CN');
-
-    // Navigate back and open relay-only gateway with 0 direct endpoints
-    findByTestId(mounted4.tree, 'gateway-subpage-back-btn')?.props?.onClick?.();
   } finally {
     mounted4.unmount();
   }
 
+  // Case 5: Pure cloud relay gateway (0 direct endpoints) locks direct-only with normal copy + warning below & opens addresses
   let navState5 = null;
   const driver5 = createHookDriver({}, { shallowComponents: [Switch] });
   const mounted5 = driver5.mount(() =>
@@ -898,9 +959,14 @@ test('mobile gateway detail route policy: locks Cloud relay when unbound/no-plug
   try {
     findByTestId(mounted5.tree, 'gateway-manage-btn-gw_relay_only').props.onClick();
     mounted5.rerender();
-    assert.match(renderToStaticMarkup(mounted5.tree), /data-testid="gateway-mobile-direct-unavail-hint"/);
+    findByTestId(mounted5.tree, 'gateway-manage-route-policy-row').props.onClick();
+    mounted5.rerender();
+    const pickerHtml5 = renderToStaticMarkup(mounted5.tree);
+    assert.match(pickerHtml5, /仅尝试局域网 \/ Tailscale \/ 公网直连/);
+    assert.match(pickerHtml5, /data-testid="gateway-mobile-direct-unavail-hint"/);
     const directOpt = findByTestId(mounted5.tree, 'gateway-route-opt-direct-only');
-    assert.equal(directOpt.props['aria-disabled'], true);
+    assert.equal(directOpt.props['aria-pressed'], false);
+    assert.equal(directOpt.props['data-option-disabled'], 'true');
     directOpt.props.onClick();
     mounted5.rerender();
     assert.equal(navState5?.title, '直连地址');
