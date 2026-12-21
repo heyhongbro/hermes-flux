@@ -431,7 +431,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
           authError: true,
         };
       }
-      const hasMultiOrRelay = candidates.length > 1 || (candidates.length === 1 && candidates[0].kind === 'relay');
+      const hasMultiCandidate = candidates.length > 1;
       let cachedRelayTargetUrl: string | null = null;
       let cachedRelayFailure: { ok: false; error?: string; code?: string; status?: number } | null = null;
       const connectRelayRoute = async (): Promise<{
@@ -456,8 +456,8 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         return res;
       };
 
-      if (!hasMultiOrRelay) {
-        const directUrl = normalizeEffectiveGatewayUrl(candidates[0]!.target);
+      if (!hasMultiCandidate) {
+        let effectiveUrl = normalizeEffectiveGatewayUrl(candidates[0]!.target);
         const routeKind: GatewayRouteKind = toGatewayRouteKind(candidates[0]!.kind);
         if (routeKind === 'relay' && config.relay?.instanceId && desktopApi.relayConnectInstance) {
           const relayConn = await connectRelayRoute();
@@ -470,10 +470,13 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
                 classifyConnectionError(relayConn.error, relayConn.status) !== 'transient',
             };
           }
+          if (relayConn.url) {
+            effectiveUrl = relayConn.url;
+          }
         }
         const password = await deps.resolvePassword(config);
         const res = await desktopApi.authenticateGateway({
-          url: directUrl,
+          url: effectiveUrl,
           username: config.username || '',
           password,
         });
@@ -481,7 +484,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
           const selectedAtMs = now();
           routeSelectedAtByGatewayId.set(config.id, selectedAtMs);
           activeRouteByGatewayId.set(config.id, {
-            url: directUrl,
+            url: effectiveUrl,
             routeKind,
           });
           if (candidates[0]) {
@@ -506,7 +509,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
           version: res.version,
           installId: res.installId,
           activeRouteKind: routeKind,
-          activeEndpointUrl: directUrl,
+          activeEndpointUrl: effectiveUrl,
           authError: !res.ok && detectAuthFailureFlag(res),
         };
       }

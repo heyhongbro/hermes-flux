@@ -16,7 +16,9 @@ import type {
   RelayAccountSnapshot,
   RelayBindingCodeView,
   RelayDeviceView,
+  RelayEndpointView,
   RelayLoginDraft,
+  RelayRoutePolicyView,
   SettingsActions,
   StorageWriteFailure,
 } from '@hermes-flux/ui';
@@ -54,6 +56,12 @@ export interface SettingsRelayController {
   ensureLoaded(force?: boolean): Promise<void>;
   getSnapshot(): RelayAccountSnapshot;
   upsertDirectToCloud: NonNullable<SettingsActions['onRelayUpsertDirectInstance']>;
+  syncInstanceRoutesToCloud(
+    instanceId: string,
+    endpoints: readonly Partial<RelayEndpointView>[],
+    routePolicy?: RelayRoutePolicyView,
+    opts?: { reconnect?: boolean },
+  ): Promise<{ ok: boolean; message?: string }>;
   createAutoEnrollBindingCode(
     ttlSec: number,
     expectedInstallId?: string,
@@ -641,8 +649,46 @@ export function createSettingsRelayController(
     return { ok: true };
   }
 
+  const syncInstanceRoutesToCloud: SettingsRelayController['syncInstanceRoutesToCloud'] = async (
+    instanceId,
+    endpoints,
+    routePolicy,
+    opts,
+  ) => {
+    const updateRoutes = deps.getDesktopApi()?.relayUpdateInstanceRoutes;
+    if (!updateRoutes) {
+      return { ok: false, message: 'Relay bridge unavailable' };
+    }
+    snapshot = { ...snapshot, busy: true, error: undefined };
+    deps.render();
+    const res = await updateRoutes({
+      instanceId,
+      endpoints: endpoints as readonly Partial<GatewayEndpointConfig>[],
+      routePolicy: routePolicy as GatewayRoutePolicy | undefined,
+    });
+    if (!res.ok || !res.status) {
+      const msg = res.error || deps.t('settings.cloudActionFailed');
+      if (res.status) {
+        applyStatusView(res.status);
+      }
+      snapshot = { ...snapshot, busy: false, error: msg };
+      deps.render();
+      return { ok: false, message: msg };
+    }
+    applyStatusView(res.status);
+    if (res.status.loggedIn) {
+      await syncCloudInstancesToGateways(res.status.instances, {
+        autoConnect: false,
+        ...(opts?.reconnect === false ? {} : { reconnectInstanceId: instanceId }),
+      });
+    }
+    deps.render();
+    return { ok: true };
+  };
+
   return {
     hydrateCachedStatus,
+    syncInstanceRoutesToCloud,
 
     async syncInBackground(): Promise<void> {
       if (snapshot.status === 'signed_out') {
@@ -816,37 +862,8 @@ export function createSettingsRelayController(
         return { ok: true };
       },
 
-      onRelayUpdateInstanceRoutes: async (instanceId, endpoints, routePolicy) => {
-        const updateRoutes = deps.getDesktopApi()?.relayUpdateInstanceRoutes;
-        if (!updateRoutes) {
-          return { ok: false, message: 'Relay bridge unavailable' };
-        }
-        snapshot = { ...snapshot, busy: true, error: undefined };
-        deps.render();
-        const res = await updateRoutes({
-          instanceId,
-          endpoints: endpoints as readonly Partial<GatewayEndpointConfig>[],
-          routePolicy: routePolicy as GatewayRoutePolicy | undefined,
-        });
-        if (!res.ok || !res.status) {
-          const msg = res.error || deps.t('settings.cloudActionFailed');
-          if (res.status) {
-            applyStatusView(res.status);
-          }
-          snapshot = { ...snapshot, busy: false, error: msg };
-          deps.render();
-          return { ok: false, message: msg };
-        }
-        applyStatusView(res.status);
-        if (res.status.loggedIn) {
-          await syncCloudInstancesToGateways(res.status.instances, {
-            autoConnect: false,
-            reconnectInstanceId: instanceId,
-          });
-        }
-        deps.render();
-        return { ok: true };
-      },
+      onRelayUpdateInstanceRoutes: (instanceId, endpoints, routePolicy) =>
+        syncInstanceRoutesToCloud(instanceId, endpoints, routePolicy, { reconnect: true }),
 
       onRelayUpsertDirectInstance: upsertDirectToCloud,
 

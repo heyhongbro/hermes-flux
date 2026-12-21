@@ -13,7 +13,9 @@ export const ROUTE_PROBE_DEFAULTS = {
   cachedRouteTimeoutMs: 1200,
   singleProbeTimeoutMs: 1200,
   routeTotalTimeoutMs: 3000,
-  prepareTimeoutMs: 10_000,
+  prepareTimeoutMs: 3_500,
+  fastWinnerGraceMs: 800,
+  fastWinnerMaxScoreMs: 80,
   sampleCount: 3,
   degradedRttThresholdMs: 600,
   degradedConsecutiveRttCount: 3,
@@ -378,6 +380,8 @@ export async function arbitrateRoute<TMeta = unknown>(opts: {
   readonly probe: (candidate: RouteCandidate, signal: AbortSignal, timeoutMs?: number) => Promise<RouteProbeResult<TMeta>>;
   readonly prepareCandidate?: (candidate: RouteCandidate, signal: AbortSignal, timeoutMs: number) => Promise<RoutePrepareResult>;
   readonly prepareTimeoutMs?: number;
+  readonly fastWinnerGraceMs?: number;
+  readonly fastWinnerMaxScoreMs?: number;
   readonly cachedTarget?: string;
   readonly cachedRouteTimeoutMs?: number;
   readonly sampleCount?: number;
@@ -450,7 +454,7 @@ export async function arbitrateRoute<TMeta = unknown>(opts: {
     }
   }
 
-  const probeCandidate = (candidate: RouteCandidate) =>
+  const probeCandidate = (candidate: RouteCandidate, outerSignal?: AbortSignal) =>
     probeRouteQuality({
       candidate,
       probe: opts.probe,
@@ -460,6 +464,7 @@ export async function arbitrateRoute<TMeta = unknown>(opts: {
       singleProbeTimeoutMs: opts.singleProbeTimeoutMs,
       routeTotalTimeoutMs: opts.routeTotalTimeoutMs,
       warmup: opts.warmup,
+      outerSignal,
     });
 
   // 若缓存路由刚失败，先并发测其余候选（避免失效黑洞 IP 拖累整批）；全挂时再兜底重测该候选
@@ -468,7 +473,36 @@ export async function arbitrateRoute<TMeta = unknown>(opts: {
       ? opts.candidates.filter((c) => c !== failedCachedCand)
       : opts.candidates;
 
-  let allResults = await Promise.all(primaryBatch.map(probeCandidate));
+  const fastWinnerGraceMs = opts.fastWinnerGraceMs ?? ROUTE_PROBE_DEFAULTS.fastWinnerGraceMs;
+  const fastWinnerMaxScoreMs = opts.fastWinnerMaxScoreMs ?? ROUTE_PROBE_DEFAULTS.fastWinnerMaxScoreMs;
+  const batchAc = primaryBatch.length > 1 && fastWinnerGraceMs > 0 ? new AbortController() : null;
+  let graceTimer: ReturnType<typeof setTimeout> | null = null;
+  let allResults: RouteQualityProbeResult<TMeta>[];
+  try {
+    allResults = await Promise.all(
+      primaryBatch.map((cand) =>
+        probeCandidate(cand, batchAc?.signal).then((res) => {
+          if (
+            batchAc &&
+            !graceTimer &&
+            !batchAc.signal.aborted &&
+            res.ok &&
+            res.metrics &&
+            res.metrics.lossCount === 0 &&
+            res.metrics.score <= fastWinnerMaxScoreMs
+          ) {
+            graceTimer = setTimeout(() => {
+              graceTimer = null;
+              batchAc.abort();
+            }, fastWinnerGraceMs);
+          }
+          return res;
+        }),
+      ),
+    );
+  } finally {
+    if (graceTimer) clearTimeout(graceTimer);
+  }
   let succeeded = allResults.filter(
     (r): r is RouteQualityProbeResult<TMeta> & { readonly ok: true; readonly metrics: RouteQualityMetrics } =>
       r.ok && r.metrics !== undefined,

@@ -1153,3 +1153,61 @@ test('post-auth pushLocalDirectToCloud migrates IDs, remaps settingsGatewayId, a
   assert.ok(synced.configs.some((c) => c.id === 'relay_inst_disabled' && c.enabled === false));
   assert.deepEqual(synced.connectIds, ['relay_inst_pushed']);
 });
+
+test('syncInstanceRoutesToCloud with reconnect=false does not trigger secondary reconnectInstanceId disconnect', async () => {
+  const syncCalls = [];
+  const state = { gatewayUrl: '', username: '', profileName: 'default', settingsGatewayId: 'relay_inst_r' };
+  let configs = [{
+    id: 'relay_inst_r',
+    name: 'Box',
+    url: 'https://inst_r.relay.hermes.internal',
+    enabled: true,
+    routeKind: 'relay',
+    routePolicy: 'auto',
+    relay: { instanceId: 'inst_r', gwPubKey: '11'.repeat(32) },
+  }];
+  const ctrl = createSettingsRelayController({
+    getState: () => state,
+    getDesktopApi: () => ({
+      relayUpdateInstanceRoutes: async (input) => ({
+        ok: true,
+        status: {
+          loggedIn: true,
+          controlPlaneUrl: 'https://cloud.hermesflux.com',
+          deviceId: 'dev_r',
+          clientPubKeyHex: '22'.repeat(32),
+          instances: [{
+            instanceId: 'inst_r',
+            hostname: 'box',
+            displayName: 'Box',
+            gwPubKeyHex: '11'.repeat(32),
+            keyEpoch: 1,
+            routePolicy: input.routePolicy,
+            endpoints: input.endpoints,
+            online: true,
+            activePopId: 'pop-cn-1',
+            activePopRegion: 'cn-east',
+            activePopHealthy: true,
+          }],
+          devices: [],
+        },
+      }),
+    }),
+    getGatewayConfigs: () => configs,
+    saveGatewayConfigs: (next) => { configs = [...next]; return { ok: true }; },
+    syncConfiguredGateways: async (opts) => { syncCalls.push(opts); },
+    render: () => {},
+    bootLog: { warn: () => {} },
+    showToast: () => {},
+    t: (k) => k,
+  });
+
+  assert.equal(typeof ctrl.syncInstanceRoutesToCloud, 'function');
+  const res = await ctrl.syncInstanceRoutesToCloud('inst_r', [], 'relay-only', { reconnect: false });
+  assert.equal(res.ok, true);
+  assert.equal(
+    syncCalls.some((call) => Array.isArray(call?.connectIds) && call.connectIds.length > 0),
+    false,
+    'reconnect=false must NOT trigger a second connectIds reconnect collision',
+  );
+});

@@ -704,3 +704,55 @@ test('TC-RLY-U-04b: createDesktopRelaySocketFactory forwards relayRpcOpen reject
   });
   assert.equal(emptyEv, undefined);
 });
+
+test('single-candidate relay-only connects directly without 4-round probeOnly arbitration', async () => {
+  const authCalls = [];
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => ({
+      relayConnectInstance: async () => ({
+        ok: true,
+        gatewayUrl: 'https://inst_fast.relay.hermes.internal',
+      }),
+      authenticateGateway: async (req) => {
+        authCalls.push(req);
+        return { ok: true, ticket: 'tk_direct_relay', latency: 35, version: '0.23.2' };
+      },
+    }),
+    resolvePassword: async () => 'pw',
+    socketFactory: () => {
+      const sock = {
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send() {},
+        close() { sock.readyState = 3; sock.onclose?.({ code: 1000, reason: '' }); },
+      };
+      queueMicrotask(() => { sock.readyState = 1; sock.onopen?.({}); });
+      return sock;
+    },
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+
+  try {
+    runtime.syncGateways([
+      {
+        id: 'gw-single-relay',
+        name: 'SingleRelay',
+        url: 'https://inst_fast.relay.hermes.internal',
+        enabled: true,
+        routeKind: 'relay',
+        routePolicy: 'relay-only',
+        relay: { instanceId: 'inst_fast', gwPubKey: '33'.repeat(32) },
+      },
+    ]);
+    assert.equal(await runtime.connectGateway('gw-single-relay'), true);
+    assert.equal(authCalls.length, 1, 'single-candidate relay-only must authenticate once without probeOnly rounds');
+    assert.notEqual(authCalls[0]?.probeOnly, true);
+    assert.equal(runtime.getSlot('gw-single-relay')?.activeRouteKind, 'relay');
+  } finally {
+    runtime.dispose();
+  }
+});
