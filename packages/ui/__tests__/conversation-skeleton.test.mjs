@@ -32,7 +32,10 @@ test('对话区 CSS：五个结构选择器、无裸色值、无 smooth、无裸
 });
 
 test('MiddlePod 结构容器：结构类与 data-conv-layer 钩子，几何不得留在模板', () => {
-  const ts = read('packages/ui/src/components/MiddlePod/MiddlePod.ts');
+  const ts =
+    read('packages/ui/src/components-react/middle-pod/MiddlePod.tsx') +
+    '\n' +
+    read('packages/ui/src/components-react/middle-pod/ConversationCanvas.tsx');
   for (const layer of ['stage', 'canvas', 'stream', 'scrim', 'top-scrim']) {
     assert.ok(ts.includes(`data-conv-layer="${layer}"`), `缺少 data-conv-layer="${layer}"`);
   }

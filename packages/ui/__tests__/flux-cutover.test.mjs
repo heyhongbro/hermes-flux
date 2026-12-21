@@ -147,7 +147,7 @@ test('connection feedback follows the active locale, including an already open l
 });
 
 test('retired templates cannot ship beside their React replacements', () => {
-  const files = ["Group/GroupRoomView","Group/GroupPromotionDialog","Bot/BotProfileCard","MiddlePod/BtwCapsule","MiddlePod/WorkerDelegationCard","InspectionPod/SubagentTerminalView","TaskModal/NewTaskModal","Project/ProjectTreeViewer","StatusBar/StatusBar","Modal/ConfirmModal","ContextMenu/ContextMenu","InspectionPod/InspectionPod"];
+  const files = ["Group/GroupRoomView","Group/GroupPromotionDialog","Bot/BotProfileCard","MiddlePod/BtwCapsule","MiddlePod/WorkerDelegationCard","InspectionPod/SubagentTerminalView","TaskModal/NewTaskModal","Project/ProjectTreeViewer","StatusBar/StatusBar","Modal/ConfirmModal","ContextMenu/ContextMenu","InspectionPod/InspectionPod","MiddlePod/MiddlePod"];
   const entry = fs.readFileSync(path.join(root, 'packages/ui/src/index.ts'), 'utf8');
   for (const file of files) {
     assert.ok(!entry.includes('components/' + file + '.js'), file);
@@ -178,10 +178,18 @@ test('static islands use the shared input and confirmation button contracts', as
     assert.doesNotMatch(html, /<script>/);
     assert.ok(html.includes(isDanger ? 'btn-tint-destructive' : 'btn-tint-primary'));
   }
-  for (const file of ['MiddlePod/MiddlePod']) {
-    const code = fs.readFileSync(path.join(root, 'packages/ui/src/components', file + '.ts'), 'utf8');
-    assert.doesNotMatch(code, /<input\b|<select\b|font-size:\s*\d+(?:\.\d+)?px/);
-  }
+  const remainingComponents = [];
+  const walk = (dir) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) walk(full);
+      else if (ent.name.endsWith('.ts')) {
+        remainingComponents.push(path.relative(path.join(root, 'packages/ui/src/components'), full).split(path.sep).join('/'));
+      }
+    }
+  };
+  walk(path.join(root, 'packages/ui/src/components'));
+  assert.deepEqual(remainingComponents, ['LeftRail/types.ts'], 'packages/ui/src/components 只能保留纯类型文件 LeftRail/types.ts');
 });
 
 test('the same code block refreshes its accessible copy label on locale-only changes', async () => {

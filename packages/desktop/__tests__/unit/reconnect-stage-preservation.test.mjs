@@ -5,12 +5,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  renderConversationCanvas,
-  renderMiddlePod,
-  setLocale,
-  t,
-} from '@hermes-flux/ui';
+import { setLocale, t } from '@hermes-flux/ui';
+import { renderConversationCanvasHtml as renderConversationCanvas, renderMiddlePodHtml as renderMiddlePod } from '../../../ui/dist/components-react/middle-pod/middlePodStaticRender.js';
 import {
   createInitialState,
 } from '../../dist/renderer/state/appState.mjs';

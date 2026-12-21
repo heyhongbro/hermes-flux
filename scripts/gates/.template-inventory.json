@@ -22,16 +22,6 @@
     "packages/ui/src/components/MiddlePod/BtwCapsule.ts": [
       "renderBtwCapsule"
     ],
-    "packages/ui/src/components/MiddlePod/MiddlePod.ts": [
-      "renderContextGauge",
-      "renderConversationCanvas",
-      "renderMarkdown",
-      "renderMessage",
-      "renderMiddlePod",
-      "renderSideAgentCapsule",
-      "renderTokenMetrics",
-      "renderToolCapsuleSlot"
-    ],
     "packages/ui/src/components/MiddlePod/WorkerDelegationCard.ts": [
       "renderWorkerDelegationCard"
     ],

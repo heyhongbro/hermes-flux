@@ -32,9 +32,7 @@ import {
   mountNewChatDialog,
   mountConnectionStatusPill,
   type ConnectionStatusPillHandle,
-  renderMiddlePod,
   renderInputDock,
-  renderConversationCanvas,
   hasDockSnapshotChanged,
   type LeftRailActions,
   type LeftRailSnapshot,
@@ -86,6 +84,11 @@ import {
   syncInspectorFilesHost,
   syncInspectorRailChrome,
 } from './inspectorDomHelper.js';
+import {
+  buildConversationCanvasProps,
+  createConversationCanvasSync,
+  renderMiddlePodShellHtml,
+} from './middlePodDomHelper.js';
 import { decideConversationPush } from './conversationPush.js';
 import type { MessageWindowManager } from './messageWindowManager.js';
 import type { ModalInteractionController } from './events/modalInteractionController.js';
@@ -161,6 +164,7 @@ function lastVisibleMessageId(messages: readonly MessageViewModel[]): string | u
 }
 
 export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoordinator {
+  const syncConversationCanvas = createConversationCanvasSync();
   const conversationVmCache = new WeakMap<
     MessageViewModel,
     {
@@ -1040,22 +1044,8 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
 
           <!-- 右主块容器：检查舱全屏只覆盖本层，左栏保持可见（用户 2026-11-20 裁决） -->
           <div class="flux-main-block">
-          ${renderMiddlePod({
-            gatewayConnected: state.gatewayConnected,
-            gatewayConnecting: state.gatewayConnecting,
-            connectionPhase: state.connectionPhase,
-            preserveStage: preserveShell,
-            gatewayUrl: state.gatewayUrl,
-            username: state.username,
-            password: state.password,
-            profileName: state.profileName,
-            messages: state.messages,
-            messagesPhase: state.messagesPhase,
-            testStatus: state.testStatus,
-            hasOlderMessages: state.hasOlderMessages,
-            isLoadingOlder: state.isLoadingOlder,
-            isStreaming: deps.isStreamingActiveForCurrentSession(),
-            dockHtml: deps.syncReactInputDock
+          ${renderMiddlePodShellHtml(
+            deps.syncReactInputDock
               ? ''
               : preserveShell
                 ? renderInputDock({
@@ -1087,7 +1077,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
                       : null,
                   })
                 : '',
-          })}
+          )}
 
           ${renderInspectionPodShellHtml(buildInspectorProps(state, state.inspectorCollapsed, deps.getSessionDeliverables))}
           </div><!-- /.flux-main-block -->
@@ -1111,6 +1101,10 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       if (shouldArmPostRenderPin) {
         armedPostRenderPin = armPostRenderPinAnchor();
       }
+      syncConversationCanvas(
+        document.getElementById('conversation-stream'),
+        buildConversationCanvasProps(state, preserveShell, deps.isStreamingActiveForCurrentSession()),
+      );
       mountReactShellComponents();
       deps.modalInteractionController.updateModals(root);
       const initTargetMode = state.rightPodMode?.kind ?? (state.inspectorCollapsed ? 'closed' : 'files');
@@ -1131,6 +1125,10 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       if (shouldArmPostRenderPin) {
         armedPostRenderPin = armPostRenderPinAnchor();
       }
+      syncConversationCanvas(
+        document.getElementById('conversation-stream'),
+        buildConversationCanvasProps(state, preserveShell, deps.isStreamingActiveForCurrentSession()),
+      );
       mountReactShellComponents();
 
       const shellEl = root.querySelector('#flux-inspector-shell') as HTMLElement | null;
@@ -1246,23 +1244,10 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
           syncReactMessageList(structureDirty);
           canvasStructureDirty = false;
         } else {
-          activeStream.innerHTML = renderConversationCanvas({
-            gatewayConnected: state.gatewayConnected,
-            gatewayConnecting: state.gatewayConnecting,
-            connectionPhase: state.connectionPhase,
-            preserveStage: preserveShell,
-            gatewayUrl: state.gatewayUrl,
-            username: state.username,
-            password: state.password,
-            profileName: state.profileName,
-            messages: state.messages,
-            messagesPhase: state.messagesPhase,
-            testStatus: state.testStatus,
-            hasOlderMessages: state.hasOlderMessages,
-            isLoadingOlder: state.isLoadingOlder,
-            isStreaming: deps.isStreamingActiveForCurrentSession(),
-            sideAgentCapsules: state.sideAgentCapsules,
-          });
+          syncConversationCanvas(
+            activeStream,
+            buildConversationCanvasProps(state, preserveShell, deps.isStreamingActiveForCurrentSession()),
+          );
           canvasStructureDirty = false;
           syncReactMessageList(true);
         }

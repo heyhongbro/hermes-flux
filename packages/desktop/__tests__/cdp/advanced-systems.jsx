@@ -7,7 +7,7 @@ import { MobileSubagentSheet } from '../../../ui/dist/components-react/mobile/Mo
 import { NewChatDialog } from '../../../ui/dist/components-react/NewChatDialog.js';
 import { MobileMorphingComposer } from '../../../ui/dist/components-react/mobile/MobileMorphingComposer.js';
 import { renderInspectorFileTreePane } from '../../../ui/dist/lib/inspectorViewHelpers.js';
-import { renderSideAgentCapsule } from '../../../ui/dist/components/MiddlePod/MiddlePod.js';
+import { SideAgentCapsule } from '../../../ui/dist/components-react/middle-pod/SideAgentCapsule.js';
 import { MarkdownBlock } from '../../../ui/dist/components-react/conversation/MarkdownBlock.js';
 import { setLocale, t } from '../../../ui/dist/i18n/index.js';
 
@@ -63,9 +63,9 @@ function Scenario({ name }) {
         filterQuery: '', workspaceRootName: '/opt/hermes-flux',
       })}} />;
     case 'btw':
-      return <div dangerouslySetInnerHTML={{__html: renderSideAgentCapsule({
+      return <SideAgentCapsule capsule={{
         kind: 'btw', id: 'advice', profile: 'arch-wang', question: '建议？', answer: summary, status: 'done',
-      })}} />;
+      }} />;
     case 'mobile':
       return <MobileSubagentSheet sheet={{ tools: [{ id: '1', name: 'delegate_task', status: 'running', args: JSON.stringify({ goal }) }] }}
         isStreaming onClose={() => close(true)} onInterruptTurn={() => record('stop')} />;

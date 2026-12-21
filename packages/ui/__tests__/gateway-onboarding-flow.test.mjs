@@ -5,13 +5,13 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLocale, t } from '../dist/i18n/index.js';
 import * as uiExports from '../dist/index.js';
+import { renderMiddlePodHtml as renderMiddlePod } from '../dist/components-react/middle-pod/middlePodStaticRender.js';
 const {
   DEFAULT_MOBILE_SECTIONS_COLLAPSED,
   GatewayOnboardingFlow,
   MobileHomeScreen,
   MobileOnboardingScreen,
   buildMobileHomeModel,
-  renderMiddlePod,
 } = uiExports;
 
 function findAllNodes(node, predicate, acc = []) {

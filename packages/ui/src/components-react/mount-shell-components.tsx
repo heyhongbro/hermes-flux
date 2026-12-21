@@ -13,6 +13,8 @@ import { BackgroundPromptTopPill, type BackgroundPromptTopPillProps } from './in
 import { ConfirmModal, type ConfirmModalProps } from './ConfirmModal.js';
 import { ContextMenu, type ContextMenuViewProps } from './ContextMenu.js';
 import { InspectorFilesPane, type InspectionPodProps } from './inspector/InspectionPod.js';
+import { ConversationCanvas } from './middle-pod/ConversationCanvas.js';
+import type { MiddlePodProps } from '../lib/middlePodHelpers.js';
 
 export type { RightPodActions, RightPodSnapshot };
 export type InteractivePromptHostSnapshot = InteractivePromptHostProps;
@@ -151,6 +153,29 @@ export function mountInspectorFilesPane(
   createRootForHost: (element: HTMLElement) => { render(value: React.ReactElement): void } = createRoot,
 ): () => void {
   const render = (): React.ReactElement => <InspectorFilesPane {...getProps()} />;
+  const useSync = createRootForHost === createRoot && typeof document !== 'undefined';
+  const update = useSync
+    ? flushSync(() => createUpdater(host, render(), createRootForHost))
+    : createUpdater(host, render(), createRootForHost);
+  return () => {
+    if (useSync) {
+      flushSync(() => update(render()));
+    } else {
+      update(render());
+    }
+  };
+}
+
+/**
+ * 中间对话画布骨架持久挂载桥（仅挂载 `#conversation-stream`）。
+ * 使用 `flushSync` 同步提交，确保随后的 `syncReactMessageList` / `syncReactOnboarding` 立即可查到宿主锚点。
+ */
+export function mountConversationCanvas(
+  host: HTMLElement,
+  getProps: () => MiddlePodProps,
+  createRootForHost: (element: HTMLElement) => { render(value: React.ReactElement): void } = createRoot,
+): () => void {
+  const render = (): React.ReactElement => <ConversationCanvas {...getProps()} />;
   const useSync = createRootForHost === createRoot && typeof document !== 'undefined';
   const update = useSync
     ? flushSync(() => createUpdater(host, render(), createRootForHost))

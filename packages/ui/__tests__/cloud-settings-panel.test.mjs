@@ -9,8 +9,8 @@ import {
   GatewaySettingsPanel,
   GatewayHealthPopover,
   SettingsModal,
-  renderMiddlePod,
 } from '../dist/index.js';
+import { renderMiddlePodHtml as renderMiddlePod } from '../dist/components-react/middle-pod/middlePodStaticRender.js';
 import {
   GatewayDirectSubpage,
   GatewayManageSubpage,

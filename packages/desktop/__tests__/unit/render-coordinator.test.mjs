@@ -2,7 +2,9 @@ import { installDomStub } from './renderDomStub.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { createRenderCoordinator } from '../../dist/renderer/renderCoordinator.mjs';
+import { createRenderCoordinator, shouldPreserveConversationShell } from '../../dist/renderer/renderCoordinator.mjs';
+import { buildConversationCanvasProps } from '../../dist/renderer/middlePodDomHelper.mjs';
+import { renderConversationCanvasHtml } from '../../../ui/dist/components-react/middle-pod/middlePodStaticRender.js';
 import { createPostCommitPinObservers } from '../../dist/renderer/viewport/postCommitPinObservers.mjs';
 import { decideViewportPin, chooseViewportAnchor } from '@hermes-flux/core';
 
@@ -118,8 +120,10 @@ test('RenderCoordinator - 渲染装配与协调管线领域纯行为测试', asy
         Object.assign(state, changes);
         stream.innerHTML = '';
         coordinator.render();
-        assert.match(stream.innerHTML, /conv-canvas/);
-        assert.equal(stream.innerHTML.includes('id="react-onboarding-host"'), onboarding);
+        const preserve = shouldPreserveConversationShell(state, id => !disabled.has(id));
+        const html = renderConversationCanvasHtml(buildConversationCanvasProps(state, preserve, false));
+        assert.match(html, /conv-canvas/);
+        assert.equal(html.includes('id="react-onboarding-host"'), onboarding);
       };
       check({ activeGatewayId: direct.gatewayId, gatewayHealthSummary: { slots: [direct] } }, true);
       check({ activeGatewayId: relay.gatewayId, gatewayCount: 2, gatewayHealthSummary: { slots: [relay, direct] } }, false);

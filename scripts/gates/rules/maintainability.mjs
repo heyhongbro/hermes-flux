@@ -48,7 +48,6 @@ export const KNOWN_OVERSIZE = {
   'scripts/verify/control-flux.mjs': { max: 1701 },
   'scripts/contract/probe.mjs': { max: 966 },
   'packages/desktop/__tests__/unit/reconnect-stage-preservation.test.mjs': { max: 1647 },
-  'packages/desktop/__tests__/unit/render-coordinator.test.mjs': { max: 1519 },
   'packages/desktop/__tests__/unit/stream-viewport-manager.test.mjs': { max: 2898 },
   'packages/ui/__tests__/mobile-workspace-shell.test.mjs': { max: 5863 },
   'packages/ui/__tests__/settings-modal.test.mjs': { max: 3819 },

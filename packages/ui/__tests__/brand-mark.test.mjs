@@ -23,7 +23,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { BrandSwiftMark, renderBrandSwiftHtml, BRAND_SPEC } from '../dist/icons/BrandMark.js';
 import { ConversationSkeleton } from '../dist/components-react/conversation/ConversationSkeleton.js';
 import { ConversationMessageList, ConversationStage } from '../dist/components-react/conversation/index.js';
-import { renderConversationCanvas } from '../dist/components/MiddlePod/MiddlePod.js';
+import { renderConversationCanvasHtml as renderConversationCanvas } from '../dist/components-react/middle-pod/middlePodStaticRender.js';
 import { SettingsModal } from '../dist/components-react/settings/SettingsModal.js';
 import { RailBrandFooter } from '../dist/components-react/RailBrandFooter.js';
 

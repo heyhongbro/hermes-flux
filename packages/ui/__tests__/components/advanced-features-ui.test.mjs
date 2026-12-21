@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { NewChatDialog } from '../../dist/components-react/NewChatDialog.js';
 import { LeftRail } from '../../dist/components-react/LeftRail.js';
 import { buildGroupedLeftRailModel } from '../../dist/components-react/groupedLeftRailModel.js';
-import { renderSideAgentCapsule } from '../../dist/components/MiddlePod/MiddlePod.js';
+import { renderSideAgentCapsuleHtml as renderSideAgentCapsule } from '../../dist/components-react/middle-pod/middlePodStaticRender.js';
 import { setLocale, getLocale, t } from '../../dist/i18n/index.js';
 
 const profiles = [{ name: 'default', displayName: 'Atlas' }, { name: 'reviewer', displayName: 'Reviewer <A>' }];

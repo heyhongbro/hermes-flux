@@ -25,7 +25,19 @@ export {
 } from './components-react/leftRailModel.js';
 export { renderGroupCollageAvatar } from './utils/botAvatar.js';
 export type { LeftRailProject } from './components/LeftRail/types.js';
-export * from './components/MiddlePod/MiddlePod.js';
+export {
+  getCleanReasoningSummary,
+  renderToolCapsuleSlot,
+  isLikelyHttpUrl,
+  formatInlineCodeOrLink,
+  highlightCodeSyntax,
+  renderMarkdown,
+  type MessageViewModel,
+  type ContextGaugeUsage,
+  type SideAgentCapsuleView,
+  type MiddlePodProps,
+} from './lib/middlePodHelpers.js';
+export * from './components-react/middle-pod/index.js';
 export { mountFileTypeSprite, renderFileTypeIcon, resolveFileTypeIcon } from './lib/fileTypeIcons.js';
 export { handleCodeBlockCopyClick } from './lib/codeCopy.js';
 export { flashCopyButtonSuccess, type CopyFeedbackButton } from './lib/messageCopyFeedback.js';
@@ -252,7 +264,7 @@ export {
 export * from './components-react/learning/index.js';
 export * from './components-react/automation/index.js';
 export { ConfirmModal, type ConfirmModalProps } from './components-react/ConfirmModal.js';
-export { getStatusBarSnapshot, getTitlebarSnapshot, mountConfirmModal, mountContextMenu, mountInspectorFilesPane } from './components-react/mount-shell-components.js';
+export { getStatusBarSnapshot, getTitlebarSnapshot, mountConfirmModal, mountContextMenu, mountInspectorFilesPane, mountConversationCanvas } from './components-react/mount-shell-components.js';
 export * from './components-react/mobile/index.js';
 export * from './motion/index.js';
 
