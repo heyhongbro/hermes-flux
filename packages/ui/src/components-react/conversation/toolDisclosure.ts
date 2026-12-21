@@ -5,9 +5,7 @@ export function snapshot(root: HTMLElement) {
   for (const row of Array.from(root.querySelectorAll<HTMLDetailsElement>('details[data-tool-id]'))) {
     const id = row.dataset.toolId;
     if (!id) continue;
-    // A running package opens automatically. Let it collapse on completion
-    // unless the reader is inspecting output inside it.
-    if (id === 'package' && (row.dataset.status === 'running') === row.open) continue;
+    // Execution changes the summary only. Preserve both explicit choices across patches.
     choices.set(id, row.open);
   }
   return (target: HTMLElement) => {

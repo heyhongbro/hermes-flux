@@ -141,6 +141,7 @@ test('ToolSection 流式→收口原子 key 交接：流式态空壳让权给 to
 test('tool detail disclosure is keyed by call across live patches, regrouping and settlement', async () => {
   const tools = ['A','B'].map(id => ({ id, name: 'read_file', status: 'completed', args: '{}', output: 'ok' }));
   const html = renderToStaticMarkup(React.createElement(ToolSection, {messageId: 'turn', tools}));
+  assert.match(html, /data-tool-id="package:A"/);
   assert.match(html, /data-tool-id="call:A"/);
   assert.match(html, /data-tool-id="call:B"/);
   const { snapshot, replaceToolMarkup } = await import('../dist/components-react/conversation/toolDisclosure.js');
@@ -150,20 +151,25 @@ test('tool detail disclosure is keyed by call across live patches, regrouping an
     set innerHTML(value) { assert.equal(value, 'patch'); items = next; },
   });
   const live = slot([detail('call:B', true), detail('call:A')]);
-  const next = [detail('package'), detail('group:A'), detail('call:A'), detail('call:B'), detail('call:C')];
+  const next = [detail('package:A'), detail('group:A'), detail('call:A'), detail('call:B'), detail('call:C')];
   replaceToolMarkup(live, 'patch');
   assert.deepEqual(next.map(d => d.open), [true,true,false,true,false]);
   next[0].dataset.status = 'running';
   next[0].open = false;
   const restore = snapshot(live);
-  const settled = [detail('package', true), detail('call:B'), detail('call:A')];
+  const settled = [detail('package:A', true), detail('call:B'), detail('call:A')];
   restore(slot(settled));
   assert.deepEqual(settled.map(d => d.open), [false,true,false]);
-  const pending = snapshot(slot([detail('package', true, 'running'), detail('call:A')]));
-  const done = {...detail('package'), querySelector: () => null};
+  const pending = snapshot(slot([detail('package:A', true, 'running'), detail('call:A')]));
+  const done = {...detail('package:A'), querySelector: () => null};
   pending(slot([done]));
-  assert.equal(done.open, false);
-  const running = detail('package', true, 'running');
+  assert.equal(done.open, true, '手动打开的工具包在执行结束时保持打开');
+  done.open = false;
+  const running = detail('package:A', true, 'running');
   snapshot(slot([done]))(slot([running]));
-  assert.equal(running.open, true);
+  assert.equal(running.open, false, '读者收起后，下一个工具启动时不得重新展开');
+  const first = detail('package:A');
+  const second = detail('package:B');
+  snapshot(slot([detail('package:A', true), detail('package:B')]))(slot([second, first]));
+  assert.deepEqual([first.open, second.open], [true, false], '同一轮不同工具包的手动选择互相独立');
 });

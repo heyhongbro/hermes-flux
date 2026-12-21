@@ -301,8 +301,7 @@ export function ToolBlocks({
   onOpenSubagent?: (subagentId: string) => void;
 }): React.ReactElement {
   // 只有存在未完成的运行项时才启用秒脉冲，完成态不空转定时器
-  const hasRunning = tools.some((tool) => tool.status === 'running' && tool.durationMs === undefined);
-  const now = useNow(hasRunning);
+  const now = useNow(tools.some((tool) => tool.status === 'running' && tool.durationMs === undefined));
 
   const blocks: React.ReactNode[] = [];
   let index = 0;
@@ -332,6 +331,7 @@ export function ToolBlocks({
   }
 
   const runningCount = tools.filter((tool) => tool.status === 'running').length;
+  const hasRunning = runningCount > 0;
   const completedCount = tools.filter((tool) => tool.status === 'completed').length;
   const failedCount = tools.filter((tool) => tool.status === 'failed').length;
   // 【设计意图 (Why)】打包卡片收起时用户仍需要知道"现在到底在跑什么命令"，
@@ -348,8 +348,15 @@ export function ToolBlocks({
     ? t('tool.completedWithFailed', { completed: String(completedCount), failed: String(failedCount) })
     : t('tool.completedAll', { completed: String(completedCount) });
 
+  // Multiple packages can share a turn at settlement. Appending calls must keep
+  // each package's identity and never drive the reader's native open state.
+  const packageId = 'package:' + tools[0].id;
   return (
-    <details className="conv-package" data-tool-id="package" data-status={hasRunning ? 'running' : failedCount ? 'failed' : 'completed'} open={hasRunning || undefined}>
+    <details
+      className="conv-package"
+      data-tool-id={packageId}
+      data-status={hasRunning ? 'running' : failedCount ? 'failed' : 'completed'}
+    >
       <summary className="conv-package__summary">
           <span className="conv-package__icon">
             {hasRunning ? (
