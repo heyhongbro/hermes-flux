@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLocale } from '../dist/index.js';
-import { GatewayDirectInstallModal } from '../dist/components-react/settings/GatewayDirectInstallModal.js';
+import { GatewayDirectInstallModal, resolveDirectInstallHeader } from '../dist/components-react/settings/GatewayDirectInstallModal.js';
 import { MobileRoutePickerSheet } from '../dist/components-react/settings/MobileRoutePickerSheet.js';
 import { GatewaySettingsPanel } from '../dist/components-react/settings/GatewaySettingsPanel.js';
 import { Switch } from '../dist/components-react/primitives/Switch.js';
@@ -53,13 +53,46 @@ test('GatewayDirectInstallModal renders all phases in modal & inline-sheet with 
     if (state.phase === 'done') {
       assert.match(html, /保持自动择优（推荐）/);
       assert.match(html, /立即切为云端中继/);
+      assert.match(html, /gateway-direct-install-done-icon/);
+      assert.equal(html.includes('gateway-direct-install-steps'), false);
     } else if (state.phase !== 'installing' && state.phase !== 'restarting' && state.phase !== 'enrolling') {
       assert.match(html, /手动安装插件/, `phase ${state.phase} must show 手动安装插件`);
     } else {
       assert.match(html, /进行中/);
+      assert.match(html, /1\. 安装并启用中继插件/);
+      assert.match(html, /2\. 恢复网关连接/);
+      assert.match(html, /3\. 绑定云账号并启动中继/);
+      const modalRunningHtml = renderToStaticMarkup(React.createElement(GatewayDirectInstallModal, {
+        open: true,
+        presentation: 'modal',
+        density: 'desktop',
+        gateway: { ...directGw, relayInstall: { targetKey: 'url:x', gatewayId: 'gw_local', updatedAtMs: 0, ...state } },
+        actions: {},
+        onClose: () => {},
+        onSwitchToManualInstall: () => {},
+        onSwitchPolicy: () => {},
+      }));
+      assert.match(modalRunningHtml, /正在开启云端中继/);
+      const hdr = resolveDirectInstallHeader(state.phase, false, state);
+      assert.match(hdr.title, /正在开启云端中继/);
+    }
+    if (state.phase === 'ready') {
+      assert.match(html, /直接通过网关安装并开启中继/);
+      assert.match(html, /一键安装并开启/);
+      assert.match(html, /gateway-direct-install-target-strip/);
+    }
+    if (state.phase === 'bind_only') {
+      assert.match(html, /绑定此网关到当前云账号/);
+      assert.match(html, /一键绑定并开启/);
+    }
+    if (state.phase === 'failed') {
+      assert.match(html, /自动安装未完成/);
+      assert.match(html, /重试自动安装/);
     }
     if (state.phase === 'conflict_409') {
       assert.match(html, /hermes relay unbind/);
+      assert.match(html, /我知道了/);
+      assert.match(html, /返回/);
     }
   }
 

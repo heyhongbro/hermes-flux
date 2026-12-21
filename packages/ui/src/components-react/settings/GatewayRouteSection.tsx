@@ -79,7 +79,9 @@ export function GatewayRouteSection({
     : pluginInstalled && !pluginExplicitlyMissing
       ? 'settings.gatewayMobileRelayUnavailNotBound'
       : !directInstallEligibility.eligible
-        ? 'settings.directInstallFallbackBanner'
+        ? gateway.status !== 'connected'
+          ? 'settings.gatewayDesktopRouteOfflineFallback'
+          : 'settings.directInstallFallbackBanner'
         : 'settings.gatewayMobileRelayUnavailNoPlugin';
 
   const triggerRelayAction = (): void => {
@@ -118,12 +120,12 @@ export function GatewayRouteSection({
       testId: 'gateway-desktop-relay-unavail-hint',
       text: t(relayUnavailableReasonKey),
       ctaLabel: !cloudSignedIn
-        ? t('settings.gatewayMobileRelayGuideStep1Cta')
+        ? t('settings.gatewayDesktopRouteLoginCta')
         : pluginInstalled && !pluginExplicitlyMissing
           ? t('settings.gatewayMobileRelayGuideStep2BindCta')
           : !directInstallEligibility.eligible
             ? t('settings.directInstallManualBtn')
-            : t('settings.gatewayMobileRelayGuideStep2Cta'),
+            : t('settings.gatewayDesktopRouteDirectInstallCta'),
       ctaTestId: 'gateway-manage-bind-relay-btn',
       onCta: triggerRelayAction,
     });
@@ -302,7 +304,7 @@ export function GatewayRouteSection({
                       {ep.label || t(endpointKindLabelKey(ep.kind))}
                     </span>
                     {isPinned ? (
-                      <span className="shrink-0 text-micro font-medium text-primary">
+                      <span className="shrink-0 text-micro font-medium text-info">
                         {t('settings.gatewayRoutePinnedBadge')}
                       </span>
                     ) : null}

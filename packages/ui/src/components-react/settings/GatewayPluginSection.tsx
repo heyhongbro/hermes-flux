@@ -19,11 +19,13 @@ export interface GatewayPluginSummaryView {
 export function GatewayPluginSection({
   summary,
   hideBackHeader,
+  compactSingleRow = false,
   titleKey = 'settings.pluginUpdateTitle',
   hintKey = 'settings.pluginUpdateHint',
 }: {
   summary: GatewayPluginSummaryView;
   hideBackHeader: boolean;
+  compactSingleRow?: boolean;
   titleKey?: Parameters<typeof t>[0];
   hintKey?: Parameters<typeof t>[0];
 }): React.ReactElement {
@@ -37,24 +39,29 @@ export function GatewayPluginSection({
             {summary.statusText}
           </Badge>
         }
+        action={compactSingleRow ? summary.actionButtons : undefined}
       />
-      <div className="flex flex-col gap-3">
-        {hideBackHeader ? (
-          <div className="py-2">
-            <SettingField
-              label={t('settings.pluginUpdatePluginName')}
-              meta={<span className="font-code text-caption text-muted-foreground">{summary.versionHint}</span>}
-            >
+      {compactSingleRow ? (
+        summary.stripNode
+      ) : (
+        <div className="flex flex-col gap-3">
+          {hideBackHeader ? (
+            <div className="py-2">
+              <SettingField
+                label={t('settings.pluginUpdatePluginName')}
+                meta={<span className="font-code text-caption text-muted-foreground">{summary.versionHint}</span>}
+              >
+                {summary.actionButtons}
+              </SettingField>
+            </div>
+          ) : (
+            <SettingRow label={t('settings.pluginUpdatePluginName')} hint={summary.versionHint}>
               {summary.actionButtons}
-            </SettingField>
-          </div>
-        ) : (
-          <SettingRow label={t('settings.pluginUpdatePluginName')} hint={summary.versionHint}>
-            {summary.actionButtons}
-          </SettingRow>
-        )}
-        {summary.stripNode}
-      </div>
+            </SettingRow>
+          )}
+          {summary.stripNode}
+        </div>
+      )}
     </SettingSection>
   );
 }

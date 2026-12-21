@@ -703,7 +703,7 @@ export function GatewayManageSubpage({
         {!hasRelay && cloudSignedIn ? (
           <Button density={density} type="button" variant="default" size="xs" disabled={pluginBusy} data-testid="gateway-plugin-bind-btn" onClick={handleTriggerBindRelay}>
             <Cloud size={12} aria-hidden="true" />
-            <span>{t('settings.gatewayMobileRelayGuideStep2BindCta')}</span>
+            <span>{t('settings.gatewayDesktopPluginCtaBind')}</span>
           </Button>
         ) : null}
         <Button density={density} type="button" variant="outline" size="xs" disabled={pluginBusy} data-testid="gateway-plugin-check-btn" onClick={() => void actions.onCheckGatewayPluginUpdate?.(gateway.id, { force: true })}>
@@ -1163,12 +1163,23 @@ export function GatewayManageSubpage({
       ) : null}
       {!mobileSheet && !addressesOpen && <>
       {pluginSummary ? (
-        <GatewayPluginSection summary={pluginSummary} hideBackHeader={hideBackHeader} />
+        <GatewayPluginSection
+          summary={pluginSummary}
+          hideBackHeader={hideBackHeader}
+          hintKey={!hasRelay && cloudSignedIn ? 'settings.gatewayDesktopPluginHintUnbound' : 'settings.pluginUpdateHint'}
+        />
       ) : (
         <GatewayPluginSection
           hideBackHeader={hideBackHeader}
+          compactSingleRow
           titleKey="settings.gatewayMobilePluginRow"
-          hintKey="settings.gatewayBindRelayCtaDesc"
+          hintKey={
+            !cloudSignedIn
+              ? 'settings.gatewayDesktopPluginHintSignedOut'
+              : directInstallEligibility.eligible
+                ? 'settings.gatewayDesktopPluginHintDirectOnline'
+                : 'settings.gatewayDesktopPluginHintOffline'
+          }
           summary={{
             currentLabel: t('settings.gatewayMobilePluginNotInstalled'),
             versionHint: hasRelay
@@ -1189,23 +1200,21 @@ export function GatewayManageSubpage({
                     data-testid="gateway-plugin-login-btn"
                     onClick={onOpenCloudLogin}
                   >
-                    <Cloud size={12} aria-hidden="true" />
-                    <span>{t('settings.gatewayMobileRelayGuideStep1Cta')}</span>
+                    <span>{t('settings.gatewayMobileRelayGuideStep2Cta')}</span>
                   </Button>
                 ) : (
                   <Button
                     density={density}
                     type="button"
-                    variant="outline"
+                    variant={directInstallEligibility.eligible ? 'default' : 'outline'}
                     size="xs"
                     className="hf-press"
                     data-testid="gateway-plugin-install-btn"
                     onClick={handleTriggerBindRelay}
                   >
-                    <Cloud size={12} aria-hidden="true" />
                     <span>
                       {directInstallEligibility.eligible
-                        ? t('settings.gatewayMobileRelayGuideStep2Cta')
+                        ? t('settings.gatewayDesktopPluginCtaDirectInstall')
                         : t('settings.directInstallManualBtn')}
                     </span>
                   </Button>

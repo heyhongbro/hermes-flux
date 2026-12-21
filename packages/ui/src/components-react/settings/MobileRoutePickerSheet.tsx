@@ -12,10 +12,10 @@ import {
 } from 'lucide-react';
 import { isDirectRelayInstallEligible } from '@hermes-flux/core';
 import { cn } from '../../lib/utils.js';
-import { t, type I18nKey } from '../../i18n/index.js';
+import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { ModalShell } from '../patterns/ModalShell.js';
-import { GatewayDirectInstallModal } from './GatewayDirectInstallModal.js';
+import { GatewayDirectInstallModal, resolveDirectInstallHeader } from './GatewayDirectInstallModal.js';
 import type { RelayRoutePolicyView, SettingsActions, SettingsGatewayItem } from './settingsModel.js';
 
 export type MobileRouteSheetView = 'closed' | 'picker' | 'relay-guide' | 'direct-install';
@@ -84,53 +84,23 @@ export function MobileRoutePickerSheet({
     onViewChange('closed');
   }, [actions, gateway.id, isInstallTerminal, onViewChange, view]);
 
-  const directInstallTitleKey: I18nKey =
-    installPhase === 'done'
-      ? 'settings.directInstallDoneTitle'
-      : installPhase === 'conflict_409'
-        ? 'settings.directInstallConflictTitle'
-        : installPhase === 'consent_required'
-          ? 'settings.directInstallConsentTitle'
-          : installPhase === 'scan_caution'
-            ? 'settings.directInstallScanCautionTitle'
-            : installPhase === 'scan_blocked'
-              ? 'settings.directInstallScanBlockedTitle'
-              : installPhase === 'failed'
-                ? 'settings.pluginUpdateStatusFailed'
-                : isBindOnly
-                  ? 'settings.directInstallBindTitle'
-                  : 'settings.directInstallTitle';
+  const directInstallHeader = resolveDirectInstallHeader(installPhase, isBindOnly, installState);
 
-  const directInstallDescKey: I18nKey =
-    installPhase === 'done'
-      ? 'settings.directInstallDoneDesc'
-      : installPhase === 'conflict_409'
-        ? 'settings.directInstallConflictDesc'
-        : installPhase === 'consent_required'
-          ? 'settings.directInstallConsentDesc'
-          : installPhase === 'scan_caution'
-            ? 'settings.directInstallScanCautionDesc'
-            : installPhase === 'scan_blocked'
-              ? 'settings.directInstallScanBlockedDesc'
-              : installPhase === 'failed'
-                ? 'settings.directInstallErrorGeneric'
-                : isBindOnly
-                  ? 'settings.directInstallBindDesc'
-                  : 'settings.directInstallDesc';
-
-  const titleKey: I18nKey =
+  const modalTitle =
     view === 'direct-install'
-      ? directInstallTitleKey
+      ? directInstallHeader.title
       : view === 'relay-guide'
-        ? 'settings.gatewayMobileRelayGuideTitle'
-        : 'settings.gatewayMobileRoutePickerTitle';
+        ? t('settings.gatewayMobileRelayGuideTitle')
+        : t('settings.gatewayMobileRoutePickerTitle');
 
-  const descKey: I18nKey =
+  const modalDescription =
     view === 'direct-install'
-      ? directInstallDescKey
+      ? directInstallHeader.description
       : view === 'relay-guide'
-        ? 'settings.gatewayMobileRelayGuideDesc'
-        : 'settings.gatewayMobileRoutePickerDesc';
+        ? t('settings.gatewayMobileRelayGuideDesc')
+        : t('settings.gatewayMobileRoutePickerDesc');
+
+  const modalLeading = view === 'direct-install' ? directInstallHeader.leading : undefined;
 
   return (
     <ModalShell
@@ -146,6 +116,7 @@ export function MobileRoutePickerSheet({
       maxHeight="none"
       scrollableBody={false}
       showClose={false}
+      leading={modalLeading}
       data-testid={
         view === 'direct-install'
           ? 'gateway-mobile-direct-install-sheet'
@@ -153,10 +124,10 @@ export function MobileRoutePickerSheet({
             ? 'gateway-mobile-relay-guide-sheet'
             : 'gateway-mobile-route-picker-sheet'
       }
-      title={t(titleKey)}
-      description={t(descKey)}
+      title={modalTitle}
+      description={modalDescription}
       footer={
-        view === 'direct-install' ? undefined : view === 'relay-guide' ? (
+        view === 'direct-install' || view === 'picker' ? undefined : (
           <>
             <Button
               density="mobile"
@@ -180,17 +151,6 @@ export function MobileRoutePickerSheet({
               {t('settings.cancel')}
             </Button>
           </>
-        ) : (
-          <Button
-            density="mobile"
-            type="button"
-            variant="ghost"
-            size="sm"
-            data-testid="gateway-route-picker-close-btn"
-            onClick={closeAndResetIfTerminal}
-          >
-            {t('settings.cancel')}
-          </Button>
         )
       }
     >
@@ -399,6 +359,17 @@ export function MobileRoutePickerSheet({
               </div>
             </button>
           </div>
+          <Button
+            density="mobile"
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="w-full justify-center"
+            data-testid="gateway-route-picker-close-btn"
+            onClick={closeAndResetIfTerminal}
+          >
+            {t('settings.cancel')}
+          </Button>
         </div>
       ) : (
         <div className="flex flex-col gap-3">

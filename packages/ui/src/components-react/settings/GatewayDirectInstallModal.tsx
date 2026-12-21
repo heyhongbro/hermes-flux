@@ -5,15 +5,14 @@ import {
   ChevronDown,
   ChevronLeft,
   Copy,
-  Info,
   Loader2,
   Shield,
   ShieldAlert,
-  Terminal,
-  XCircle,
 } from 'lucide-react';
 import {
+  formatPluginVersionOrRef,
   isDirectRelayInstallEligible,
+  type GatewayRelayInstallPhase,
   type GatewayRelayInstallState,
   type GatewayRelayInstallStepStatus,
 } from '@hermes-flux/core';
@@ -35,33 +34,97 @@ export interface GatewayDirectInstallModalProps {
   onSwitchPolicy: (policy: 'auto' | 'relay-only') => void;
 }
 
-function stepStatusLabelKey(status: GatewayRelayInstallStepStatus): I18nKey {
-  switch (status) {
-    case 'active':
-      return 'settings.directInstallStepActive';
-    case 'done':
-      return 'settings.directInstallStepDone';
-    case 'skipped':
-      return 'settings.directInstallStepSkipped';
-    case 'error':
-      return 'settings.directInstallStepError';
-    case 'pending':
-    default:
-      return 'settings.directInstallStepPending';
-  }
+export interface DirectInstallHeaderInfo {
+  readonly title: string;
+  readonly description: string;
+  readonly leading?: React.ReactNode;
+}
+
+export function resolveDirectInstallHeader(
+  phase: GatewayRelayInstallPhase,
+  isBindOnly: boolean,
+  installState?: GatewayRelayInstallState,
+): DirectInstallHeaderInfo {
+  const isRunning = phase === 'installing' || phase === 'restarting' || phase === 'enrolling';
+  const title =
+    phase === 'done'
+      ? t('settings.directInstallDoneTitle')
+      : isRunning
+        ? t('settings.directInstallRunningTitle')
+        : phase === 'conflict_409'
+          ? t('settings.directInstallConflictTitle')
+          : phase === 'consent_required'
+            ? t('settings.directInstallConsentTitle')
+            : phase === 'scan_caution'
+              ? t('settings.directInstallScanCautionTitle')
+              : phase === 'scan_blocked'
+                ? t('settings.directInstallScanBlockedTitle')
+                : phase === 'failed'
+                  ? t('settings.directInstallFailedTitle')
+                  : isBindOnly
+                    ? t('settings.directInstallBindTitle')
+                    : t('settings.directInstallTitle');
+
+  const description =
+    phase === 'done'
+      ? t('settings.directInstallDoneDesc')
+      : isRunning
+        ? t('settings.directInstallRunningDesc')
+        : phase === 'conflict_409'
+          ? t('settings.directInstallConflictDesc')
+          : phase === 'consent_required'
+            ? t('settings.directInstallConsentDesc')
+            : phase === 'scan_caution'
+              ? t('settings.directInstallScanCautionDesc')
+              : phase === 'scan_blocked'
+                ? t('settings.directInstallScanBlockedDesc')
+                : phase === 'failed'
+                  ? installState?.errorMessage || t('settings.directInstallErrorGeneric')
+                  : isBindOnly
+                    ? t('settings.directInstallBindDesc')
+                    : t('settings.directInstallDesc');
+
+  const leading =
+    phase === 'done' ? (
+      <span
+        data-testid="gateway-direct-install-done-icon"
+        className="inline-flex size-7 shrink-0 items-center justify-center rounded-full surface-success-pill"
+        aria-hidden="true"
+      >
+        <Check size={15} strokeWidth={2.4} />
+      </span>
+    ) : undefined;
+
+  return { title, description, leading };
 }
 
 function StepIcon({ status }: { status: GatewayRelayInstallStepStatus }): React.ReactElement {
   if (status === 'active') {
-    return <Loader2 size={14} className="shrink-0 animate-spin text-info" aria-hidden="true" />;
+    return (
+      <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-info/15 text-info" aria-hidden="true">
+        <Loader2 size={12} className="animate-spin" />
+      </span>
+    );
   }
-  if (status === 'done' || status === 'skipped') {
-    return <Check size={14} className="shrink-0 text-success" aria-hidden="true" />;
+  if (status === 'done') {
+    return (
+      <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full surface-success-pill" aria-hidden="true">
+        <Check size={12} strokeWidth={2.4} />
+      </span>
+    );
   }
   if (status === 'error') {
-    return <XCircle size={14} className="shrink-0 text-destructive" aria-hidden="true" />;
+    return (
+      <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full badge-tint-destructive text-micro font-semibold" aria-hidden="true">
+        !
+      </span>
+    );
   }
-  return <span className="size-2 shrink-0 rounded-full bg-border" aria-hidden="true" />;
+  return (
+    <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-secondary text-caption font-semibold text-muted-foreground" aria-hidden="true">
+      ·
+    </span>
+  );
 }
 
 export function GatewayDirectInstallModal({
@@ -104,7 +167,7 @@ export function GatewayDirectInstallModal({
   const isTerminal =
     phase === 'done' || phase === 'failed' || phase === 'conflict_409' || phase === 'scan_blocked';
   const canSwitchRelay = Boolean(gateway.hasRelay && gateway.relayOnline === true);
-  const showStepper = phase !== 'ready' && phase !== 'bind_only';
+  const showStepper = isRunning || phase === 'failed';
 
   const handleClose = (): void => {
     if (isRunning) return;
@@ -131,46 +194,55 @@ export function GatewayDirectInstallModal({
     setCopiedCmd(true);
   };
 
-  const titleText =
-    phase === 'done'
-      ? t('settings.directInstallDoneTitle')
-      : phase === 'conflict_409'
-        ? t('settings.directInstallConflictTitle')
-        : phase === 'consent_required'
-          ? t('settings.directInstallConsentTitle')
-          : phase === 'scan_caution'
-            ? t('settings.directInstallScanCautionTitle')
-            : phase === 'scan_blocked'
-              ? t('settings.directInstallScanBlockedTitle')
-              : phase === 'failed'
-                ? t('settings.pluginUpdateStatusFailed')
-                : isBindOnly
-                  ? t('settings.directInstallBindTitle')
-                  : t('settings.directInstallTitle');
+  const headerInfo = resolveDirectInstallHeader(phase, isBindOnly, installState);
+  const formattedVersion = gateway.version
+    ? gateway.version.startsWith('v')
+      ? gateway.version
+      : `v${gateway.version}`
+    : '';
+  const pluginVersionLabel = formatPluginVersionOrRef(
+    gateway.pluginUpdate?.currentVersion ?? gateway.pluginUpdate?.currentSha,
+    '',
+  );
 
-  const descText =
-    phase === 'done'
-      ? t('settings.directInstallDoneDesc')
-      : phase === 'conflict_409'
-        ? t('settings.directInstallConflictDesc')
-        : phase === 'consent_required'
-          ? t('settings.directInstallConsentDesc')
-          : phase === 'scan_caution'
-            ? t('settings.directInstallScanCautionDesc')
-            : phase === 'scan_blocked'
-              ? t('settings.directInstallScanBlockedDesc')
-              : phase === 'failed'
-                ? t('settings.directInstallErrorGeneric')
-                : isBindOnly
-                  ? t('settings.directInstallBindDesc')
-                  : t('settings.directInstallDesc');
-
-  const stepItems: Array<{ key: string; label: string; status: GatewayRelayInstallStepStatus }> = isBindOnly
-    ? [{ key: 'enroll', label: t('settings.directInstallStepEnroll'), status: steps.enroll }]
+  const stepItems: Array<{
+    key: string;
+    num: number;
+    titleKey: I18nKey;
+    subKey: I18nKey;
+    status: GatewayRelayInstallStepStatus;
+  }> = isBindOnly
+    ? [
+        {
+          key: 'enroll',
+          num: 1,
+          titleKey: 'settings.directInstallStepEnroll',
+          subKey: 'settings.directInstallStepEnrollSub',
+          status: steps.enroll,
+        },
+      ]
     : [
-        { key: 'install', label: t('settings.directInstallStepInstall'), status: steps.install },
-        { key: 'restart', label: t('settings.directInstallStepRestart'), status: steps.restart },
-        { key: 'enroll', label: t('settings.directInstallStepEnroll'), status: steps.enroll },
+        {
+          key: 'install',
+          num: 1,
+          titleKey: 'settings.directInstallStepInstall',
+          subKey: 'settings.directInstallStepInstallSub',
+          status: steps.install,
+        },
+        {
+          key: 'restart',
+          num: 2,
+          titleKey: 'settings.directInstallStepRestart',
+          subKey: 'settings.directInstallStepRestartSub',
+          status: steps.restart,
+        },
+        {
+          key: 'enroll',
+          num: 3,
+          titleKey: 'settings.directInstallStepEnroll',
+          subKey: 'settings.directInstallStepEnrollSub',
+          status: steps.enroll,
+        },
       ];
 
   const isInlineMobile = presentation === 'inline-sheet';
@@ -180,15 +252,16 @@ export function GatewayDirectInstallModal({
     <Button
       density={density}
       type="button"
-      variant="ghost"
+      variant={isInlineMobile && phase === 'failed' ? 'outline' : 'ghost'}
       size="sm"
-      className={cn(btnWidthClass, !isInlineMobile && 'mr-auto')}
+      className={cn(btnWidthClass, !isInlineMobile && 'px-2')}
       disabled={isRunning}
       data-testid="gateway-direct-install-manual-btn"
       onClick={onSwitchToManualInstall}
     >
-      <Terminal size={14} aria-hidden="true" />
-      <span>{t('settings.directInstallManualBtn')}</span>
+      <span className={!isInlineMobile ? 'text-muted-foreground underline underline-offset-4' : undefined}>
+        {t('settings.directInstallManualBtn')}
+      </span>
     </Button>
   );
 
@@ -196,13 +269,13 @@ export function GatewayDirectInstallModal({
     <Button
       density={density}
       type="button"
-      variant="ghost"
+      variant="outline"
       size="sm"
       className={btnWidthClass}
       disabled={isRunning}
       onClick={handleClose}
     >
-      {t('settings.cancel')}
+      {phase === 'failed' ? t('settings.directInstallCloseBtn') : t('settings.cancel')}
     </Button>
   );
 
@@ -266,7 +339,7 @@ export function GatewayDirectInstallModal({
       >
         {t('settings.directInstallScanForceBtn')}
       </Button>
-    ) : phase === 'failed' || phase === 'conflict_409' ? (
+    ) : phase === 'failed' ? (
       <Button
         density={density}
         type="button"
@@ -277,6 +350,18 @@ export function GatewayDirectInstallModal({
         onClick={() => void actions.onRetryDirectRelayInstall?.(gateway.id)}
       >
         {t('settings.directInstallRetryBtn')}
+      </Button>
+    ) : phase === 'conflict_409' ? (
+      <Button
+        density={density}
+        type="button"
+        variant="default"
+        size="sm"
+        className={btnWidthClass}
+        data-testid="gateway-direct-install-conflict-ack-btn"
+        onClick={handleClose}
+      >
+        {t('settings.directInstallConflictAckBtn')}
       </Button>
     ) : phase === 'scan_blocked' ? (
       <Button
@@ -319,6 +404,22 @@ export function GatewayDirectInstallModal({
       </Button>
     );
 
+  const conflictBackButton = (
+    <Button
+      density={density}
+      type="button"
+      variant="outline"
+      size="sm"
+      className={btnWidthClass}
+      data-testid="gateway-direct-install-conflict-back-btn"
+      onClick={() => actions.onResetDirectRelayInstall?.(gateway.id)}
+    >
+      {t('settings.directInstallConflictBackBtn')}
+    </Button>
+  );
+
+  const showDesktopFooterLeft = !isInlineMobile && !isRunning && phase !== 'done';
+
   const footerContent = isInlineMobile ? (
     phase === 'done' ? (
       <>
@@ -338,7 +439,12 @@ export function GatewayDirectInstallModal({
         >
           {t('settings.directInstallSwitchRelayBtn')}
         </Button>
-        {backButton}
+      </>
+    ) : phase === 'conflict_409' ? (
+      <>
+        {primaryAction}
+        {conflictBackButton}
+        {manualButton}
       </>
     ) : isRunning ? (
       primaryAction
@@ -367,15 +473,107 @@ export function GatewayDirectInstallModal({
       </Button>
       {primaryAction}
     </>
+  ) : phase === 'conflict_409' ? (
+    <>
+      {conflictBackButton}
+      {primaryAction}
+    </>
   ) : isRunning ? (
     primaryAction
   ) : (
     <>
-      {manualButton}
       {phase === 'scan_blocked' ? null : cancelButton}
       {primaryAction}
     </>
   );
+
+  const renderTargetStrip = (): React.ReactNode => {
+    if (phase === 'failed' || phase === 'conflict_409') return null;
+
+    if (phase === 'consent_required' && installState?.consent) {
+      const shortSha = installState.consent.sha ? installState.consent.sha.slice(0, 12) : '—';
+      return (
+        <div
+          data-testid="gateway-direct-install-target-strip"
+          className="flex items-center justify-between gap-3 rounded-card border border-border-subtle bg-card px-3 py-2"
+        >
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="truncate text-body font-semibold text-foreground">
+                {t('settings.pluginUpdatePluginName')}
+              </span>
+              <span className="inline-flex shrink-0 items-center rounded-full badge-tint-cloud px-2 py-0 text-micro font-medium">
+                {t('settings.directInstallConsentOfficialBadge')}
+              </span>
+            </div>
+            <span className="truncate font-code text-caption text-muted-foreground">
+              SHA: {shortSha}
+            </span>
+          </div>
+          <span className="inline-flex shrink-0 items-center rounded-full bg-warning/15 px-2 py-0 text-micro font-medium text-warning">
+            {t('settings.directInstallConsentNeedConfirm')}
+          </span>
+        </div>
+      );
+    }
+
+    if (phase === 'done') {
+      const region = gateway.activePopRegion || 'Cloud';
+      const rightLabel =
+        typeof gateway.latencyMs === 'number' && gateway.latencyMs > 0
+          ? `${gateway.latencyMs} ms`
+          : t('settings.directInstallRelayOnlineBadge');
+      return (
+        <div
+          data-testid="gateway-direct-install-target-strip"
+          className="flex items-center justify-between gap-3 rounded-card border border-border-subtle bg-card px-3 py-2"
+        >
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="truncate text-body font-semibold text-foreground">
+              {t('settings.directInstallDoneRelayTitle', { name: gateway.name })}
+            </span>
+            <span className="truncate font-code text-caption text-muted-foreground">
+              {t('settings.directInstallDoneRelaySub', { region })}
+            </span>
+          </div>
+          <span className="inline-flex shrink-0 items-center rounded-full surface-success-pill px-2 py-0 text-micro font-medium tabular-nums">
+            {rightLabel}
+          </span>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        data-testid="gateway-direct-install-target-strip"
+        className="flex items-center justify-between gap-3 rounded-card border border-border-subtle bg-card px-3 py-2"
+      >
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="truncate text-body font-semibold text-foreground">{gateway.name}</span>
+            {phase === 'bind_only' && pluginVersionLabel ? (
+              <span className="inline-flex shrink-0 items-center rounded-full badge-tint-cloud px-2 py-0 text-micro font-medium">
+                {t('settings.directInstallPluginReadyBadge', { version: pluginVersionLabel })}
+              </span>
+            ) : formattedVersion ? (
+              <span className="text-caption font-normal text-muted-foreground">
+                Gateway {formattedVersion}
+              </span>
+            ) : null}
+          </div>
+          <span className="truncate font-code text-caption text-muted-foreground">
+            {gateway.activeEndpointUrl || gateway.url}
+          </span>
+        </div>
+        {gateway.status === 'connected' ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full surface-success-pill px-2 py-0 text-micro font-medium">
+            <span className="size-1 rounded-full bg-success" aria-hidden="true" />
+            <span>{t('settings.directInstallDirectOnlineBadge')}</span>
+          </span>
+        ) : null}
+      </div>
+    );
+  };
 
   const bodyContent = (
     <div
@@ -383,28 +581,10 @@ export function GatewayDirectInstallModal({
       data-testid="gateway-direct-install-panel"
       data-install-phase={phase}
     >
-      <div className="flex items-center justify-between gap-2 rounded-card border border-border-subtle bg-secondary/40 px-3 py-2 text-caption">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-medium text-foreground">{gateway.name}</span>
-          {phase === 'done' && canSwitchRelay ? (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full badge-tint-cloud px-2 py-0 text-micro font-medium">
-              <span className="size-1 rounded-full bg-success" aria-hidden="true" />
-              <span>{t('settings.directInstallRelayOnlineBadge')}</span>
-            </span>
-          ) : gateway.status === 'connected' ? (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-secondary px-2 py-0 text-micro font-medium text-secondary-foreground">
-              <span className="size-1 rounded-full bg-success" aria-hidden="true" />
-              <span>{t('settings.directInstallDirectOnlineBadge')}</span>
-            </span>
-          ) : null}
-        </div>
-        <span className="truncate font-code text-muted-foreground">
-          {gateway.activeEndpointUrl || gateway.url}
-        </span>
-      </div>
+      {renderTargetStrip()}
 
       {phase === 'ready' || phase === 'bind_only' ? (
-        <p
+        <div
           className="flex items-start gap-2 rounded-card border border-border-subtle bg-secondary/60 px-3 py-2 text-caption font-normal leading-5 text-secondary-foreground"
           data-testid="gateway-direct-install-security-notice"
         >
@@ -412,16 +592,16 @@ export function GatewayDirectInstallModal({
             <Shield size={14} />
           </span>
           <span className="min-w-0 break-words">{t('settings.directInstallSecurityNotice')}</span>
-        </p>
+        </div>
       ) : null}
 
       {phase === 'consent_required' && installState?.consent ? (
         <ul
-          className="flex flex-col gap-2 font-code text-caption text-foreground"
+          className="m-0 flex list-disc flex-col gap-1 rounded-card border border-warning/25 bg-warning/10 py-3 pl-6 pr-3 text-caption text-foreground"
           data-testid="gateway-direct-install-consent-list"
         >
           {installState.consent.deltaLines.map((line) => (
-            <li key={line} className="rounded-card border border-border-subtle bg-secondary/40 px-3 py-2">
+            <li key={line} className="leading-relaxed">
               {line}
             </li>
           ))}
@@ -430,13 +610,13 @@ export function GatewayDirectInstallModal({
 
       {(phase === 'scan_caution' || phase === 'scan_blocked') && (installState?.scanFindings?.length ?? 0) > 0 ? (
         <ul
-          className="flex flex-col gap-2 text-caption text-foreground"
+          className="m-0 flex flex-col gap-2 text-caption text-foreground"
           data-testid="gateway-direct-install-scan-list"
         >
           {(installState?.scanFindings ?? []).map((finding, idx) => (
             <li
               key={`${finding.code ?? 'finding'}-${idx}`}
-              className="rounded-card border border-border-subtle bg-secondary/40 px-3 py-2"
+              className="rounded-card border border-border-subtle bg-card px-3 py-2"
             >
               <div className="flex items-center gap-1 font-semibold">
                 {phase === 'scan_blocked' ? (
@@ -456,12 +636,18 @@ export function GatewayDirectInstallModal({
       ) : null}
 
       {phase === 'conflict_409' ? (
-        <div
-          className="flex flex-col gap-2 rounded-card border border-border-subtle bg-secondary/40 p-3"
-          data-testid="gateway-direct-install-conflict-box"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <code className="font-code text-caption text-foreground">{unbindCmd}</code>
+        <>
+          <div className="flex items-start gap-2 rounded-card border border-border-subtle bg-secondary/60 px-3 py-2 text-caption font-normal leading-5 text-secondary-foreground">
+            <span className="inline-flex h-5 shrink-0 items-center text-destructive" aria-hidden="true">
+              <Shield size={14} />
+            </span>
+            <span className="min-w-0 break-words">{t('settings.directInstallConflictNotice')}</span>
+          </div>
+          <div
+            className="flex items-center justify-between gap-2 rounded-card border border-border-subtle bg-secondary/60 px-3 py-2"
+            data-testid="gateway-direct-install-conflict-box"
+          >
+            <code className="font-code text-aux text-foreground">{unbindCmd}</code>
             <Button
               density={density}
               type="button"
@@ -474,19 +660,19 @@ export function GatewayDirectInstallModal({
               <span>{copiedCmd ? t('settings.directInstallCopiedBtn') : t('settings.directInstallCopyBtn')}</span>
             </Button>
           </div>
-        </div>
+        </>
       ) : null}
 
-      {phase === 'failed' && installState?.errorMessage ? (
-        <p
+      {phase === 'failed' ? (
+        <div
           className="flex items-start gap-2 rounded-card border border-border-subtle bg-secondary/60 px-3 py-2 text-caption font-normal leading-5 text-secondary-foreground"
           data-testid="gateway-direct-install-error"
         >
           <span className="inline-flex h-5 shrink-0 items-center text-destructive" aria-hidden="true">
-            <Info size={14} />
+            <AlertTriangle size={14} />
           </span>
-          <span className="min-w-0 break-words">{installState.errorMessage}</span>
-        </p>
+          <span className="min-w-0 break-words">{t('settings.directInstallFailedHint')}</span>
+        </div>
       ) : null}
 
       {phase === 'done' && !canSwitchRelay ? (
@@ -497,64 +683,55 @@ export function GatewayDirectInstallModal({
 
       {showStepper ? (
         <div
-          className="divide-y divide-border-subtle overflow-hidden rounded-panel border border-border-subtle bg-secondary/40"
+          className="divide-y divide-border-subtle overflow-hidden rounded-card border border-border-subtle bg-card"
           data-testid="gateway-direct-install-steps"
         >
           {stepItems.map((step) => (
             <div
               key={step.key}
-              className="flex items-center justify-between gap-3 px-3 py-2 text-caption"
+              className="flex items-start gap-3 p-3"
               data-testid={`gateway-direct-install-step-${step.key}`}
               data-step-status={step.status}
             >
-              <div className="flex min-w-0 items-center gap-2 text-foreground">
-                <StepIcon status={step.status} />
-                <span className="truncate">{step.label}</span>
+              <StepIcon status={step.status} />
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <span className="text-body font-medium text-foreground">
+                  {step.num}. {t(step.titleKey)}
+                </span>
+                <span className="text-caption leading-snug text-muted-foreground">
+                  {t(step.subKey)}
+                </span>
               </div>
-              <span
-                className={cn(
-                  'shrink-0 text-micro',
-                  step.status === 'error'
-                    ? 'text-destructive'
-                    : step.status === 'done'
-                      ? 'text-success'
-                      : step.status === 'active'
-                        ? 'text-info'
-                        : 'text-muted-foreground',
-                )}
-              >
-                {t(stepStatusLabelKey(step.status))}
-              </span>
             </div>
           ))}
         </div>
       ) : null}
 
       {techLogs.length > 0 ? (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-2 rounded-card border border-border-subtle bg-secondary/60 px-3 py-2">
           <Button
             density={density}
             type="button"
             variant="ghost"
             size="xs"
-            className="self-start px-1"
+            className="w-full justify-between px-0"
             aria-expanded={techOpen}
             data-testid="gateway-direct-install-tech-toggle"
             onClick={() => setTechOpen((prev) => !prev)}
           >
-            <ChevronDown
-              size={14}
-              className={cn('transition-transform', techOpen && 'rotate-180')}
-              aria-hidden="true"
-            />
-            <span>
+            <span className="text-muted-foreground">
               {techOpen ? t('settings.directInstallTechToggleHide') : t('settings.directInstallTechToggleShow')}
             </span>
+            <ChevronDown
+              size={14}
+              className={cn('shrink-0 text-muted-foreground transition-transform', techOpen && 'rotate-180')}
+              aria-hidden="true"
+            />
           </Button>
           <div className="hf-collapse-grid" data-open={techOpen ? 'true' : 'false'}>
             <div className="hf-collapse-grid__inner">
               <pre
-                className="max-h-36 overflow-auto rounded-card border border-border-subtle bg-secondary/40 p-2 font-code text-micro text-muted-foreground"
+                className="m-0 max-h-36 overflow-auto pt-1 font-code text-micro leading-relaxed text-muted-foreground"
                 data-testid="gateway-direct-install-tech-log"
               >
                 {techLogs.join('\n')}
@@ -582,11 +759,13 @@ export function GatewayDirectInstallModal({
         if (!next) handleClose();
       }}
       portal={false}
-      size="md"
+      size="lg"
       showClose={!isRunning}
+      leading={headerInfo.leading}
       data-testid="gateway-direct-install-dialog"
-      title={titleText}
-      description={descText}
+      title={headerInfo.title}
+      description={headerInfo.description}
+      footerLeft={showDesktopFooterLeft ? manualButton : undefined}
       footer={footerContent}
     >
       {bodyContent}
