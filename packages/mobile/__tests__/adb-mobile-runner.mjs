@@ -722,7 +722,14 @@ async function runRelayWebViewE2E(deviceId) {
       await clickSelector(cdpClient, `[data-testid="gateway-manage-btn-${gatewayId}"]`);
       await waitForCondition(
         cdpClient,
-        `Boolean(document.querySelector('[data-testid="gateway-manage-disconnect-btn"]'))`,
+        `Boolean(document.querySelector('[data-testid="gateway-mobile-service-row"]'))`,
+        'gateway mobile service row',
+        10_000,
+      );
+      await clickSelector(cdpClient, '[data-testid="gateway-mobile-service-row"]');
+      await waitForCondition(
+        cdpClient,
+        `Boolean(document.querySelector('[data-testid="gateway-mobile-service-sheet"]')) && Boolean(document.querySelector('[data-testid="gateway-manage-disconnect-btn"]'))`,
         'gateway manage disconnect button',
         10_000,
       );
@@ -731,6 +738,13 @@ async function runRelayWebViewE2E(deviceId) {
         cdpClient,
         `!document.querySelector('[data-testid="gateway-manage-disconnect-btn"]')`,
         'gateway manage disconnect button cleared after disconnect',
+        10_000,
+      );
+      await clickSelector(cdpClient, '[data-testid="gateway-mobile-service-close-btn"]');
+      await waitForCondition(
+        cdpClient,
+        `!document.querySelector('[data-testid="gateway-mobile-service-sheet"]')`,
+        'gateway mobile service sheet closed after disconnect',
         10_000,
       );
       await clickSelector(cdpClient, '[data-testid="mobile-settings-back"]');

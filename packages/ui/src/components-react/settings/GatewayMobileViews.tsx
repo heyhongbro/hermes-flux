@@ -737,6 +737,7 @@ export function MobileGatewayManageView({
             type="button"
             variant="ghost"
             size="sm"
+            data-testid="gateway-mobile-service-close-btn"
             onClick={() => setServiceSheetOpen(false)}
           >
             {t('settings.cancel')}

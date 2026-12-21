@@ -340,6 +340,11 @@ test('Screen 02: mobile GatewayManageSubpage renders hero topology, Connection &
     assert.equal(reprobed, 1);
     assert.equal(disconnected, 1);
 
+    // Close service sheet via footer close button
+    findByTestId(panelMounted.tree, 'gateway-mobile-service-close-btn').props.onClick();
+    panelMounted.rerender();
+    assert.equal(findByTestId(panelMounted.tree, 'gateway-mobile-service-sheet'), null);
+
     // Open plugin sheet
     findByTestId(panelMounted.tree, 'gateway-mobile-plugin-row').props.onClick();
     panelMounted.rerender();
@@ -362,6 +367,33 @@ test('Screen 02: mobile GatewayManageSubpage renders hero topology, Connection &
       }),
     );
     assert.match(standalone, /data-testid="gateway-mobile-rename-btn"/);
+
+    // Post-update phase ('updated') keeps mobile inline status badge mounted for confirmation
+    const updatedStandalone = renderToStaticMarkup(
+      React.createElement(GatewayManageSubpage, {
+        gateway: {
+          ...gw,
+          pluginUpdate: {
+            installed: true,
+            phase: 'updated',
+            currentVersion: '0.1.10',
+            updateAvailable: false,
+            autoUpdateSupported: true,
+          },
+        },
+        cloudSignedIn: true,
+        canRemove: true,
+        hideBackHeader: true,
+        mobileSheet: true,
+        onBack: () => {},
+        onBindRelay: () => {},
+        onOpenCredentials: () => {},
+        onOpenRemoveConfirm: () => {},
+        actions: {},
+      }),
+    );
+    assert.match(updatedStandalone, /data-testid="gateway-plugin-status-badge"/);
+    assert.match(updatedStandalone, /data-testid="gateway-plugin-check-btn"/);
   } finally {
     panelMounted.unmount();
   }

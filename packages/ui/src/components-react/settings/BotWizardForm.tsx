@@ -58,7 +58,7 @@ export function BotWizardForm({ settingsSnapshot, settingsActions, density }: {
         ]}
       />
 
-      <div className="flex flex-col gap-5">
+      <div className={density === 'mobile' ? 'm-settings-card m-settings-card--form' : 'flex flex-col gap-5'}>
         {draft.mode === 'clone' && roster.length > 0 ? (
           <>
             <div className="flex flex-col gap-2 text-aux">

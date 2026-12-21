@@ -189,7 +189,7 @@ test.describe('L3 18b · Mobile 390x844 Plugin Update Reminders, SettingField La
       expect(btnMetrics.width).toBeGreaterThanOrEqual(44);
       expect(btnMetrics.ownsEdges).toBe(true);
 
-      // 4. Open Manage subpage -> wait for .hf-nav-push animation settle -> verify SettingField layout
+      // 4. Open Manage subpage -> wait for .hf-nav-push animation settle -> verify mobile plugin row & inline slot layout
       await page.locator('[data-testid^="gateway-manage-btn-"]').first().click();
       await expect(page.locator('[data-testid^="gateway-manage-subpage-"]')).toBeVisible({ timeout: 10_000 });
       const pluginAnchor = page.locator('[data-settings-anchor="gateway-plugin-update"]');
@@ -197,26 +197,29 @@ test.describe('L3 18b · Mobile 390x844 Plugin Update Reminders, SettingField La
       await waitForMobileNavSettle();
       await assertLayoutIntegrity(page, '.m-settings-page__scroll', {
         minTextWidthSelectors: [
-          { selector: '[data-settings-anchor="gateway-plugin-update"] h3', minWidth: 100, maxHeight: 40 },
+          { selector: '[data-testid="gateway-mobile-plugin-row"] > span:first-of-type', minWidth: 80, maxHeight: 40 },
         ],
       });
       await assertNoHorizontalOverflow(page);
 
-      // Verify stacked SettingField geometry (controls sit below label, not crushed beside label)
+      // Verify stacked mobile plugin inline card geometry (controls sit below row & version/status header)
       const stackedLayout = await page.evaluate(() => {
         const anchor = document.querySelector('[data-settings-anchor="gateway-plugin-update"]');
-        const label = anchor?.querySelector('label');
+        const badge = document.querySelector('[data-testid="gateway-plugin-status-badge"]');
+        const versionEl = badge?.previousElementSibling ?? null;
         const checkBtn = document.querySelector('[data-testid="gateway-plugin-check-btn"]');
-        if (!label || !checkBtn) return null;
+        if (!anchor || !badge || !versionEl || !checkBtn) return null;
         return {
-          labelWidth: label.getBoundingClientRect().width,
-          labelBottom: label.getBoundingClientRect().bottom,
+          rowBottom: anchor.getBoundingClientRect().bottom,
+          versionWidth: versionEl.getBoundingClientRect().width,
+          versionBottom: versionEl.getBoundingClientRect().bottom,
           btnTop: checkBtn.getBoundingClientRect().top,
         };
       });
       expect(stackedLayout).not.toBeNull();
-      expect(stackedLayout.labelWidth).toBeGreaterThanOrEqual(90);
-      expect(stackedLayout.btnTop).toBeGreaterThanOrEqual(stackedLayout.labelBottom - 1);
+      expect(stackedLayout.versionWidth).toBeGreaterThanOrEqual(80);
+      expect(stackedLayout.btnTop).toBeGreaterThanOrEqual(stackedLayout.versionBottom - 1);
+      expect(stackedLayout.btnTop).toBeGreaterThanOrEqual(stackedLayout.rowBottom - 1);
 
       // 5. Switch to manual_required -> verify visible InlineStrip(surface="raised") contrasts parent card
       mode = 'manual';

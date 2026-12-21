@@ -118,7 +118,21 @@ export function MobileBotHubScreen(props: MobileBotHubScreenProps): React.ReactE
         <div className="m-bot-hub__scroll flex min-h-0 flex-col">
           {showOfflineBanner && <Button className="m-home__offline-banner" density="mobile" variant="outline" onClick={onOpenSettingsGateway}>{t('mobile.botHub.offlineHint')}</Button>}
           {view.status.status === 'list_error' && <Button density="mobile" variant="outline" onClick={settingsActions.onRetryBotList}>{t('bot.retry')}</Button>}
-          {!roster.length && !settingsSnapshot.botDirectory?.length && !settingsSnapshot.gateways?.length ? <p>{t('mobile.botHub.emptyBots')}</p> : <BotGalleryView view={{ ...view, roster }} state={gallery} density="mobile"
+          {!roster.length && !settingsSnapshot.botDirectory?.length && !settingsSnapshot.gateways?.length ? (
+            <div className="flex flex-col items-center gap-4 px-4 py-8 text-center">
+              <p className="text-aux text-muted-foreground">{t('mobile.botHub.emptyBots')}</p>
+              <Button
+                type="button"
+                variant="outline"
+                density="mobile"
+                data-testid="mobile-bot-create-trigger"
+                onClick={() => settingsActions.onOpenBotWizard('blank')}
+              >
+                <Plus size={16} aria-hidden="true" />
+                <span>{t('flow.newBot')}</span>
+              </Button>
+            </div>
+          ) : <BotGalleryView view={{ ...view, roster }} state={gallery} density="mobile"
             onCreate={() => settingsActions.onOpenBotWizard('blank')}
             directory={settingsSnapshot.botDirectory ?? allProfiles.flatMap(p => p.gatewayId ? [{ ...toFallbackRoster([p], { status: 'idle' })[0], gatewayId: p.gatewayId }] : [])}
             gateways={settingsSnapshot.gateways} selectedGatewayId={selectedGatewayId}

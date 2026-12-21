@@ -650,6 +650,7 @@ export function GatewayManageSubpage({
     const isActionablePhase =
       Boolean(pu.updateAvailable) ||
       pluginBusy ||
+      pu.phase === 'updated' ||
       showManualStrip ||
       showErrorStrip;
     const actionButtons = (

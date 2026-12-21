@@ -2615,6 +2615,40 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
       }),
     );
     assert.ok(emptyHubHtml.includes('暂无智能体配置'));
+    assert.ok(emptyHubHtml.includes('data-testid="mobile-bot-create-trigger"'));
+    const emptyHubDriver = createReactHookDriver();
+    const emptyHubMounted = emptyHubDriver.mount(() =>
+      React.createElement(MobileBotHubScreen, {
+        allProfiles: [],
+        activeBotName: '',
+        gatewayConnected: false,
+        settingsSnapshot: {
+          ...snapshot.settingsSnapshot,
+          gateways: [],
+          botDirectory: [],
+          botManagement: {
+            ...snapshot.settingsSnapshot.botManagement,
+            activeBotId: '',
+            status: { status: 'idle' },
+            roster: [],
+          },
+        },
+        modelDetails: [],
+        onSelectBotSubpage: () => {},
+        onOpenBotChat: () => {},
+        onOpenSettingsGateway: () => {},
+        settingsActions: actions.settingsActions,
+      }),
+    );
+    const emptyCreateBtn = findAll(
+      emptyHubMounted.tree,
+      (n) => n.props?.['data-testid'] === 'mobile-bot-create-trigger',
+    )[0];
+    assert.ok(emptyCreateBtn, 'Empty MobileBotHubScreen must render create Bot trigger');
+    assert.equal(emptyCreateBtn.props['data-density'], 'mobile');
+    emptyCreateBtn.props.onClick();
+    assert.ok(log.some(([k, v]) => k === 'settings.onOpenBotWizard' && v === 'blank'));
+    emptyHubMounted.unmount();
     assert.ok(
       renderToStaticMarkup(
         React.createElement(MobileBotHubScreen, {
