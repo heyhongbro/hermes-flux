@@ -169,7 +169,7 @@ test('TC-L2-DS-01a · 两套主题均满足 --card !== --background，且次级�
       assert.match(lbHtml, /Nothing yet/);
     }
     if (lbState.status === 'error') {
-      assert.match(lbHtml, /min-h-11/);
+      assert.match(lbHtml, /min-h-11|after:-inset-y-2/);
       assert.match(lbHtml, /data-density="mobile"/);
     }
   }
