@@ -231,7 +231,7 @@ export function GatewayScopeGuard({
     return <>{children}</>;
   }
 
-  const btnSize = density === 'mobile' ? 'default' : 'sm';
+  const btnSize = 'sm';
 
   if (selected.status === 'disabled') {
     return (

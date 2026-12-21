@@ -487,12 +487,12 @@ export function MobileSettingsPage({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
+                  size="xs"
                   density="mobile"
                   disabled={snapshot.busy || !isConnected}
                   onClick={settingsActions.onRefreshProjects}
                 >
-                  <RefreshCw size={14} aria-hidden="true" />
+                  <RefreshCw size={13} aria-hidden="true" />
                   <span>{t('mobile.settings.refreshBtn')}</span>
                 </Button>
               ) : null}
@@ -500,13 +500,13 @@ export function MobileSettingsPage({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
+                  size="xs"
                   density="mobile"
                   disabled={snapshot.busy || !isConnected}
                   data-testid="mobile-projects-open-create-btn"
                   onClick={() => setCreateProjectOpen(true)}
                 >
-                  <Plus size={14} aria-hidden="true" />
+                  <Plus size={13} aria-hidden="true" />
                   <span>{t('settings.projectsCreateTitle')}</span>
                 </Button>
               ) : null}
@@ -761,7 +761,7 @@ export function MobileSettingsPage({
       </div>
       {(settingsActions.onCheckForUpdates || (snapshot.appUpdate && snapshot.appUpdate.status !== 'idle')) ? (
         <div className="mt-3">
-          <UpdatePanel update={snapshot.appUpdate} actions={settingsActions} />
+          <UpdatePanel density="mobile" update={snapshot.appUpdate} actions={settingsActions} />
         </div>
       ) : null}
     </section>

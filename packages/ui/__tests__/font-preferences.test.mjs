@@ -52,6 +52,16 @@ test('fluxMetrics mobile scales --fs-* tokens monotonically while keeping --flux
   assert.equal(sm['--flux-hit'], '44px');
   assert.equal(md['--flux-hit'], '44px');
   assert.equal(lg['--flux-hit'], '44px');
+  assert.equal(sm['--fs-body'], '12px');
   assert.equal(md['--fs-body'], '14px');
+  assert.equal(lg['--fs-body'], '17px');
+  assert.equal(sm['--fs-aux'], '10px');
   assert.equal(md['--fs-aux'], '12px');
+  assert.equal(lg['--fs-aux'], '14px');
+  assert.equal(sm['--fs-section'], '13px');
+  assert.equal(md['--fs-section'], '15px');
+  assert.equal(lg['--fs-section'], '18px');
+  assert.equal(sm['--chat-text-markdown'], '12px');
+  assert.equal(md['--chat-text-markdown'], '14px');
+  assert.equal(lg['--chat-text-markdown'], '17px');
 });

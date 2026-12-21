@@ -301,7 +301,7 @@ export function MobileCloudBindPage({
             density="mobile"
             type="button"
             variant="default"
-            size="lg"
+            size="sm"
             className="hf-press w-full"
             disabled={codeUnavailable}
             data-testid="cloud-copy-agent-prompt-btn"
@@ -854,7 +854,7 @@ export function MobileDirectAddressFormPage({
             density="mobile"
             type="button"
             variant="outline"
-            size="lg"
+            size="sm"
             className="hf-press w-full"
             disabled={busy || !addrUrl.trim()}
             data-testid="gateway-add-addr-save-offline-btn"
@@ -867,7 +867,7 @@ export function MobileDirectAddressFormPage({
           density="mobile"
           type="submit"
           variant="default"
-          size="lg"
+          size="sm"
           className="hf-press w-full"
           disabled={busy || !addrUrl.trim()}
           data-testid="gateway-add-addr-submit-btn"

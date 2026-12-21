@@ -177,7 +177,7 @@ export function CreateProjectDialog({
           <Button
             type="button"
             variant="ghost"
-            size="default"
+            size="sm"
             density="mobile"
             className="w-full justify-center"
             disabled={creating}
@@ -187,7 +187,7 @@ export function CreateProjectDialog({
           </Button>
           <Button
             type="submit"
-            size="default"
+            size="sm"
             density="mobile"
             className="w-full justify-center"
             disabled={!isConnected || creating || !nameDraft.trim() || !pathDraft.trim()}

@@ -6,6 +6,7 @@ import type { DeliverableItem } from '@hermes-flux/core';
 import type {
   ConversationSnapshot,
   DataPhase,
+  FontSizeScale,
   LeftRailActions,
   LeftRailSnapshot,
   MediaLightboxItem,
@@ -62,6 +63,7 @@ export interface DesktopOnboardingChromeCallbacks {
 
 export interface RenderCoordinatorDeps {
   getState: () => AppState;
+  getFontPreferences?: () => { sizeScale?: FontSizeScale } | undefined;
   messageWindowManager: MessageWindowManager;
   modalInteractionController: ModalInteractionController;
   isStreamingActiveForCurrentSession: () => boolean;

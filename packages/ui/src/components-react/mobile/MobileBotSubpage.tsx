@@ -1175,6 +1175,7 @@ export function MobileBotSubpagePanel({
             <Button
               type="button"
               variant="default"
+              size="sm"
               density="mobile"
               data-testid="mobile-bot-memory-open-chat"
               className="w-full"

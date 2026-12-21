@@ -446,6 +446,16 @@ export function createGatewayRelayInstallService(
         return fail('install', 'NO_CLIENT', deps.t('settings.notConnected'));
       }
 
+      let inspectedSha = current.inspectedSha ?? undefined;
+      let inspectedCapHash = current.inspectedCapabilityHash ?? undefined;
+      const buildCapabilityConsent = () => {
+        const consentSha = prevEntry?.state.consent?.sha || inspectedSha;
+        const consentHash = prevEntry?.state.consent?.hash || inspectedCapHash;
+        return opts?.acceptCapabilities && consentSha
+          ? { sha: consentSha, ...(consentHash ? { hash: consentHash } : {}) }
+          : undefined;
+      };
+
       const recoverAsAlreadyInstalled = async (
         reasonLog: string,
         alreadyEnabledKnown: boolean,
@@ -455,8 +465,97 @@ export function createGatewayRelayInstallService(
           technicalLog: appendLog(current.technicalLog, reasonLog),
           updatedAtMs: nowFn(),
         });
+        let dashboardMounted = false;
+        try {
+          const existingStatus = await probeDashboardStatus(initialGw.id);
+          dashboardMounted = existingStatus !== null;
+        // gate-degrade: 404/error means installed plugin is incomplete or needs update+restart
+        } catch {
+          dashboardMounted = false;
+        }
+        if (dashboardMounted) {
+          current = setState(key, {
+            ...current,
+            technicalLog: appendLog(
+              current.technicalLog,
+              'dashboard api already mounted (/status 200); skipping update/restart',
+            ),
+            updatedAtMs: nowFn(),
+          });
+          installRes = { ok: true, restart_required: false };
+          return;
+        }
+
         await ensurePluginEnabledForInstall(client, alreadyEnabledKnown);
-        installRes = { ok: true, restart_required: false };
+        current = setState(key, {
+          ...current,
+          technicalLog: appendLog(
+            current.technicalLog,
+            'existing plugin missing dashboard api (/status failed); running plugins.manage update',
+          ),
+          updatedAtMs: nowFn(),
+        });
+
+        let updateFailed = false;
+        let updateRes: PluginsManageInstallPayload | null = null;
+        try {
+          updateRes = await client.request<PluginsManageInstallPayload>(
+            'plugins.manage',
+            {
+              action: 'update',
+              name: RELAY_PLUGIN_NAME,
+              ...(opts?.acceptCapabilities ? { accept_capabilities: true } : {}),
+              ...(opts?.force ? { force: true } : {}),
+            },
+            PLUGIN_MANAGE_TIMEOUT_MS,
+          );
+        } catch (updateErr) {
+          if (isInstallTimeoutError(updateErr)) {
+            let statusAliveAfterUpdate = false;
+            try {
+              statusAliveAfterUpdate = (await probeDashboardStatus(initialGw.id)) !== null;
+            // gate-degrade: timeout recovery falls through to restart+probe if /status is still down
+            } catch {
+              statusAliveAfterUpdate = false;
+            }
+            installRes = { ok: true, restart_required: !statusAliveAfterUpdate };
+            return;
+          }
+          updateFailed = true;
+        }
+
+        if (!updateFailed) {
+          if (updateRes?.consent_required || updateRes?.scan_blocked) {
+            installRes = updateRes;
+            return;
+          }
+          if (updateRes?.ok !== false) {
+            installRes = updateRes ?? { ok: true, restart_required: true };
+            return;
+          }
+        }
+
+        current = setState(key, {
+          ...current,
+          technicalLog: appendLog(
+            current.technicalLog,
+            'update failed on existing plugin; retrying install with force=true',
+          ),
+          updatedAtMs: nowFn(),
+        });
+        const capabilityConsent = buildCapabilityConsent();
+        installRes = await client.request<PluginsManageInstallPayload>(
+          'plugins.manage',
+          {
+            action: 'install',
+            repo: RELAY_PLUGIN_REPO_URL,
+            enable: true,
+            force: true,
+            ...(inspectedSha ? { inspected_sha: inspectedSha } : {}),
+            ...(capabilityConsent ? { capability_consent: capabilityConsent } : {}),
+          },
+          PLUGIN_MANAGE_TIMEOUT_MS,
+        );
       };
 
       try {
@@ -485,8 +584,6 @@ export function createGatewayRelayInstallService(
               !preListed.disabled,
             );
           } else {
-            let inspectedSha = current.inspectedSha ?? undefined;
-            let inspectedCapHash = current.inspectedCapabilityHash ?? undefined;
             if (!inspectedSha) {
               current = setState(key, {
                 ...current,
@@ -512,12 +609,7 @@ export function createGatewayRelayInstallService(
               });
             }
 
-            const consentSha = prevEntry?.state.consent?.sha || inspectedSha;
-            const consentHash = prevEntry?.state.consent?.hash || inspectedCapHash;
-            const capabilityConsent =
-              opts?.acceptCapabilities && consentSha
-                ? { sha: consentSha, ...(consentHash ? { hash: consentHash } : {}) }
-                : undefined;
+            const capabilityConsent = buildCapabilityConsent();
 
             current = setState(key, {
               ...current,
