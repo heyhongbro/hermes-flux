@@ -666,7 +666,7 @@ export function MobileBotSubpagePanel({
       });
 
       return (
-        <div className="m-settings-card m-settings-card--form">
+        <div className="flex flex-col gap-5">
           <div className="m-bot-identity-avatar-row">
             <button
               type="button"
@@ -716,8 +716,8 @@ export function MobileBotSubpagePanel({
             </div>
           </div>
 
-          <label className="m-settings-field">
-            <span className="m-settings-field__label">{t('bot.nameLabel')}</span>
+          <label className="flex flex-col gap-1">
+            <span className="text-caption text-muted-foreground">{t('bot.nameLabel')}</span>
             <Input
               type="text"
               density="mobile"
@@ -728,8 +728,8 @@ export function MobileBotSubpagePanel({
             />
           </label>
 
-          <label className="m-settings-field">
-            <span className="m-settings-field__label">{t('bot.descLabel')}</span>
+          <label className="flex flex-col gap-1">
+            <span className="text-caption text-muted-foreground">{t('bot.descLabel')}</span>
             <Textarea
               rows={3}
               value={draft.description}
@@ -747,10 +747,10 @@ export function MobileBotSubpagePanel({
               testId="mobile-identity-model"
               onClick={() => { setModelChoice(null); setModelQuery(''); setIdentityModelOpen(true); }}
             />
-            <div className="m-settings-kv-row px-4 py-3">
+            <div className="flex w-full items-center justify-between gap-3 px-4 py-3">
               <div>
-                <div className="m-settings-kv-row__label">{t('bot.setDefault')}</div>
-                <div className="m-settings-field__label">{t('bot.setDefaultHint')}</div>
+                <div className="text-body text-foreground">{t('bot.setDefault')}</div>
+                <div className="text-caption text-muted-foreground">{t('bot.setDefaultHint')}</div>
               </div>
               <Switch
                 density="mobile"
@@ -873,7 +873,7 @@ export function MobileBotSubpagePanel({
       const soulLines = computeSoulLineCount(draft.soul);
       const overLimit = isSoulOverLimit(soulBytes);
       return (
-        <div className="m-settings-card m-settings-card--form">
+        <div className="flex flex-col gap-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <SegmentedControl density="mobile" ariaLabel={t('bot.skillViewModeAria')} roleMode="radiogroup"
               options={[{ value: 'edit', label: t('flow.edit') }, { value: 'preview', label: t('flow.preview'), testId: 'bot-soul-preview' }]}
@@ -938,9 +938,9 @@ export function MobileBotSubpagePanel({
             className="font-code text-aux leading-relaxed"
           />}
           </div>
-          <div className="m-settings-kv-row m-bot-soul-meta">
-            <span className="m-settings-field__label">{t('bot.soulLines', { count: soulLines })}</span>
-            <span className={overLimit ? 'm-settings-test-msg' : 'm-settings-field__label'}>
+          <div className="flex w-full items-center justify-between gap-3 m-bot-soul-meta">
+            <span className="text-caption text-muted-foreground">{t('bot.soulLines', { count: soulLines })}</span>
+            <span className={overLimit ? 'text-aux text-destructive' : 'text-caption text-muted-foreground'}>
               {overLimit ? t('bot.soulLengthWarn') : t('bot.soulCount', { bytes: soulBytes })}
             </span>
           </div>
@@ -1163,15 +1163,15 @@ export function MobileBotSubpagePanel({
           />
         ) : null}
         {!constellationNestedNav ? (
-          <div className="m-settings-card m-settings-card--form">
+          <div className="flex flex-col gap-5">
             <div className="m-bot-memory-head">
               <Lock size={16} aria-hidden="true" />
-              <span className="m-settings-kv-row__label">{t('bot.memoryTitle')}</span>
+              <span className="text-body text-foreground">{t('bot.memoryTitle')}</span>
             </div>
             <div>
               <Badge variant="secondary">{t('bot.memoryLocked')}</Badge>
             </div>
-            <p className="m-settings-field__label">{t('bot.memoryNotice')}</p>
+            <p className="text-caption text-muted-foreground">{t('bot.memoryNotice')}</p>
             <Button
               type="button"
               variant="default"

@@ -17,7 +17,6 @@ import {
   SettingsModal,
   GatewaySettingsPanel,
   GatewayManageSubpage,
-  CloudSettingsPanel,
   GatewaySwitcher,
   GatewayScopeGuard,
   GeneralSettingsPanel,
@@ -1214,137 +1213,8 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
   assert.match(fallbackSheetHtml, /class="m-target-pill__name">Beta Display<\/span>/);
 });
 
-test('CloudSettingsPanel renders flat inline OTP/password auth, signed-in instances, and GatewaySettingsPanel cloud badges', async () => {
+test('GatewaySettingsPanel cloud badges and dual endpoints active highlight', () => {
   setLocale('zh');
-  const signedOutHtml = renderToStaticMarkup(
-    React.createElement(CloudSettingsPanel, {
-      snapshot: makeBaseSnapshot({
-        relayAccount: {
-          status: 'signed_out',
-          controlPlaneUrl: 'https://cloud.hermesflux.com',
-          instances: [],
-          busy: false,
-          error: 'auth failed',
-        },
-      }),
-      actions: {
-        ...makeBaseActions(),
-        onRelayLogin: async () => ({ ok: true }),
-      },
-    }),
-  );
-  assert.match(signedOutHtml, /data-testid="cloud-settings-panel"/);
-  assert.match(signedOutHtml, /data-testid="cloud-send-otp-btn"/);
-  assert.match(signedOutHtml, /data-testid="cloud-toggle-password-mode"/);
-  assert.equal(signedOutHtml.includes('data-atom="surface"'), false);
-  assert.match(signedOutHtml, /auth failed/);
-
-  const driver = createReactHookDriver();
-  let loginResult = { ok: false, message: 'bad creds' };
-  const loginPayloads = [];
-  const mounted = driver.mount(() =>
-    React.createElement(CloudSettingsPanel, {
-      snapshot: makeBaseSnapshot({
-        relayAccount: {
-          status: 'signed_out',
-          controlPlaneUrl: 'https://cloud.hermesflux.com',
-          instances: [],
-          busy: false,
-        },
-      }),
-      actions: {
-        ...makeBaseActions(),
-        onRelayLogin: async (draft) => {
-          loginPayloads.push(draft);
-          return loginResult;
-        },
-      },
-    }),
-  );
-  findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-toggle-password-mode')[0].props.onClick();
-  mounted.rerender();
-  assert.equal(findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-password-input').length, 1);
-
-  findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-toggle-server-btn')[0].props.onClick();
-  mounted.rerender();
-  assert.equal(findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-cp-url-input').length, 1);
-
-  findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-email-input')[0].props.onChange({ target: { value: 'demo@hermesflux.com' } });
-  findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-password-input')[0].props.onChange({ target: { value: 'pass123' } });
-  mounted.rerender();
-  const formNode = findAll(mounted.tree, (n) => typeof n.props?.onSubmit === 'function')[0];
-  await formNode.props.onSubmit({ preventDefault: () => {} });
-  mounted.rerender();
-  assert.equal(findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-auth-error').length, 1);
-
-  loginResult = { ok: true };
-  const formNode2 = findAll(mounted.tree, (n) => typeof n.props?.onSubmit === 'function')[0];
-  await formNode2.props.onSubmit({ preventDefault: () => {} });
-  mounted.rerender();
-  assert.equal(findAll(mounted.tree, (n) => n.props?.['data-testid'] === 'cloud-auth-error').length, 0);
-  assert.equal(loginPayloads.length, 2);
-
-  const signedInEmptyHtml = renderToStaticMarkup(
-    React.createElement(CloudSettingsPanel, {
-      snapshot: makeBaseSnapshot({
-        relayAccount: {
-          status: 'signed_in',
-          controlPlaneUrl: 'https://cloud.hermesflux.com',
-          email: 'u@test.com',
-          policyId: 'default',
-          instances: [],
-          busy: false,
-        },
-      }),
-      actions: {
-        ...makeBaseActions(),
-        onRelayRefreshInstances: async () => {},
-        onRelayLogout: async () => {},
-      },
-    }),
-  );
-  assert.match(signedInEmptyHtml, /data-testid="cloud-empty-instances"/);
-  assert.match(signedInEmptyHtml, /data-testid="cloud-bind-section"/);
-  assert.match(signedInEmptyHtml, /u@test\.com/);
-
-  const signedInListHtml = renderToStaticMarkup(
-    React.createElement(CloudSettingsPanel, {
-      snapshot: makeBaseSnapshot({
-        relayAccount: {
-          status: 'signed_in',
-          controlPlaneUrl: 'https://cloud.hermesflux.com',
-          email: 'u@test.com',
-          policyId: 'pro',
-          instances: [
-            {
-              instanceId: 'inst_1',
-              hostname: 'home-mac',
-              gwPubKeyHex: '11'.repeat(32),
-              activePopId: 'pop-cn-1',
-              activePopRegion: 'cn-east',
-              activePopHealthy: true,
-              deviceCount: 1,
-            },
-            {
-              instanceId: 'inst_2',
-              hostname: '',
-              gwPubKeyHex: '22'.repeat(32),
-              activePopId: null,
-              activePopRegion: null,
-              activePopHealthy: false,
-              deviceCount: 0,
-            },
-          ],
-          busy: false,
-        },
-      }),
-      actions: makeBaseActions(),
-    }),
-  );
-  assert.match(signedInListHtml, /data-testid="cloud-instance-inst_1"/);
-  assert.match(signedInListHtml, /home-mac/);
-  assert.match(signedInListHtml, /inst_2/);
-
   const cloudPanelHtml = renderToStaticMarkup(
     React.createElement(GatewaySettingsPanel, {
       snapshot: makeBaseSnapshot({

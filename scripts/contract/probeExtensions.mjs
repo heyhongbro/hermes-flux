@@ -125,7 +125,7 @@ export function buildInteractiveProbeModule({ profile, ctx }) {
       {
         method: 'mcp.servers.oauth.poll',
         params: () => ({ profile, name: 'probe-mcp', session_id: 'probe' }),
-        skip: () => 'MCP OAuth 轮询依赖在途 oauth.start 返回的 session_id；离线探针显式跳过，由 McpOAuthInlinePanel 与服务单测守护',
+        skip: () => 'MCP OAuth 轮询依赖在途 oauth.start 返回的 session_id；离线探针显式跳过，由 createMcpOAuthActions 服务单测守护',
       },
       {
         method: 'mcp.servers.oauth.cancel',

@@ -715,45 +715,45 @@ export function MobileSettingsPage({
         <BrandSwiftMark variant="icon" motion="static" size={52} className="shrink-0" decorative />
         <div className="m-settings-about-hero__name">Hermes Flux</div>
       </div>
-      <div className="m-settings-card">
-        <div className="m-settings-kv-row">
-          <span className="m-settings-kv-row__label">{t('mobile.settings.version')}</span>
-          <span className="m-settings-kv-row__val">{snapshot.appVersion || t('settings.aboutVersionUnknown')}</span>
+      <div className="divide-y divide-border-subtle overflow-hidden rounded-panel border border-border-subtle bg-card">
+        <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-3">
+          <span className="text-body text-foreground">{t('mobile.settings.version')}</span>
+          <span className="text-aux tabular-nums text-muted-foreground">{snapshot.appVersion || t('settings.aboutVersionUnknown')}</span>
         </div>
-        <div className="m-settings-kv-row">
-          <span className="m-settings-kv-row__label">{t('mobile.settings.platform')}</span>
-          <span className="m-settings-kv-row__val">{snapshot.platform}</span>
+        <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-3">
+          <span className="text-body text-foreground">{t('mobile.settings.platform')}</span>
+          <span className="text-aux tabular-nums text-muted-foreground">{snapshot.platform}</span>
         </div>
-        <div className="m-settings-kv-row">
-          <span className="m-settings-kv-row__label">{t('mobile.settings.protocol')}</span>
-          <span className="m-settings-kv-row__val">JSON-RPC 2.0</span>
+        <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-3">
+          <span className="text-body text-foreground">{t('mobile.settings.protocol')}</span>
+          <span className="text-aux tabular-nums text-muted-foreground">JSON-RPC 2.0</span>
         </div>
         {snapshot.gateway.status === 'connected' ? (
-          <div className="m-settings-kv-row">
-            <span className="m-settings-kv-row__label">{t('mobile.settings.latency')}</span>
-            <span className="m-settings-kv-row__val">{snapshot.gateway.latencyMs} ms</span>
+          <div className="flex min-h-11 items-center justify-between gap-3 px-4 py-3">
+            <span className="text-body text-foreground">{t('mobile.settings.latency')}</span>
+            <span className="text-aux tabular-nums text-muted-foreground">{snapshot.gateway.latencyMs} ms</span>
           </div>
         ) : null}
         <button
           type="button"
-          className="m-settings-kv-row m-settings-kv-row--btn"
+          className="hf-press flex min-h-11 w-full items-center justify-between gap-3 border-0 bg-transparent px-4 py-3 text-left text-body text-foreground transition-colors hover:bg-card-hover active:bg-card-active"
           data-testid="mobile-about-website"
           onClick={() => settingsActions.onOpenExternalUrl?.('https://www.hermesflux.com')}
         >
-          <span className="m-settings-kv-row__label">{t('settings.aboutWebsite')}</span>
-          <span className="m-settings-kv-row__val m-settings-kv-row__link-val">
+          <span className="text-body text-foreground">{t('settings.aboutWebsite')}</span>
+          <span className="inline-flex items-center gap-1 text-aux tabular-nums text-muted-foreground">
             <span>www.hermesflux.com</span>
             <ExternalLink size={13} strokeWidth={1.85} aria-hidden="true" />
           </span>
         </button>
         <button
           type="button"
-          className="m-settings-kv-row m-settings-kv-row--btn"
+          className="hf-press flex min-h-11 w-full items-center justify-between gap-3 border-0 bg-transparent px-4 py-3 text-left text-body text-foreground transition-colors hover:bg-card-hover active:bg-card-active"
           data-testid="mobile-about-github"
           onClick={() => settingsActions.onOpenExternalUrl?.('https://github.com/heyhongbro/hermes-flux')}
         >
-          <span className="m-settings-kv-row__label">{t('settings.aboutGithub')}</span>
-          <span className="m-settings-kv-row__val m-settings-kv-row__link-val">
+          <span className="text-body text-foreground">{t('settings.aboutGithub')}</span>
+          <span className="inline-flex items-center gap-1 text-aux tabular-nums text-muted-foreground">
             <span>heyhongbro/hermes-flux</span>
             <ExternalLink size={13} strokeWidth={1.85} aria-hidden="true" />
           </span>

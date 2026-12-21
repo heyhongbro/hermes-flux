@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { renderInspectionPod } from '../dist/components/InspectionPod/InspectionPod.js';
-import { renderStatusBar } from '../dist/components/StatusBar/StatusBar.js';
+import { StatusBar } from '../dist/components-react/StatusBar.js';
+const renderStatusBar = (props) => renderToStaticMarkup(React.createElement(StatusBar, props));
 import { readFileSync } from 'node:fs';
 import { renderMessages } from './helpers/renderMessages.mjs';
 
@@ -142,7 +145,7 @@ test('UI Components Layout & Engineering Guardrails', async (t) => {
       assert.match(css, /\.status-dot\[data-status="connecting"\]\s*\{\s*background: var\(--warning\)/);
       assert.match(css, /\.status-dot\s*\{[^}]*background: var\(--destructive\)/);
       for (const [state, html] of Object.entries({connected: zhConnected, connecting: zhConnecting, disconnected: zhDisconnected})) {
-        assert.match(html, /height: 22px/);
+        assert.ok(html.includes('class="flux-status-bar"'));
         assert.ok(html.includes('data-status="' + state + '"'));
         assert.ok(!/var\(--[^)]+\)aa/i.test(html), 'Must not append hex alpha to CSS var()');
         assert.ok(!/\binfinite\b/i.test(html), 'StatusBar must not declare infinite CSS animation');

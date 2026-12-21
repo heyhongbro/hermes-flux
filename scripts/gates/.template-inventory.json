@@ -50,9 +50,6 @@
     "packages/ui/src/components/SettingsModal/SettingsModal.ts": [
       "renderSettingsModal"
     ],
-    "packages/ui/src/components/StatusBar/StatusBar.ts": [
-      "renderStatusBar"
-    ],
     "packages/ui/src/components/TaskModal/NewTaskModal.ts": [
       "renderNewTaskModal"
     ]

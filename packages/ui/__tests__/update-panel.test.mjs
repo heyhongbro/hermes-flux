@@ -421,21 +421,19 @@ test('Desktop & Mobile About pages render clickable Official Website and GitHub 
   );
   assert.equal(mobileButtons.length, 2);
   for (const btn of mobileButtons) {
-    assert.ok(
-      typeof btn.props.className === 'string' && btn.props.className.split(/\s+/).includes('m-settings-kv-row--btn'),
-      `About external link button ${btn.props['data-testid']} must include m-settings-kv-row--btn to remove native border`,
-    );
+    const classes = typeof btn.props.className === 'string' ? btn.props.className.split(/\s+/) : [];
+    for (const token of ['border-0', 'bg-transparent', 'min-h-11']) {
+      assert.ok(
+        classes.includes(token),
+        `About external link button ${btn.props['data-testid']} must include ${token} for borderless mobile row`,
+      );
+    }
     btn.props.onClick();
   }
   assert.deepEqual(opened, [
     'https://www.hermesflux.com',
     'https://github.com/heyhongbro/hermes-flux',
   ]);
-
-  // Verify CSS rule strips native button border and background on .m-settings-kv-row--btn
-  const mobileCss = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'src', 'styles', 'mobile-shell.css'), 'utf8');
-  assert.match(mobileCss, /\.m-settings-kv-row--btn\s*\{[^}]*border:\s*none/s);
-  assert.match(mobileCss, /\.m-settings-kv-row--btn\s*\{[^}]*background:\s*transparent/s);
 });
 
 test('hasPendingAppUpdate classifies actionable update statuses across all states', () => {

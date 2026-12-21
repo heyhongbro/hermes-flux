@@ -147,14 +147,21 @@ test('connection feedback follows the active locale, including an already open l
 });
 
 test('retired templates cannot ship beside their React replacements', () => {
-  const files = ["Group/GroupRoomView","Group/GroupPromotionDialog","Bot/BotProfileCard","MiddlePod/BtwCapsule","MiddlePod/WorkerDelegationCard","InspectionPod/SubagentTerminalView","TaskModal/NewTaskModal","Project/ProjectTreeViewer"];
-  const embed = fs.readFileSync(path.join(root, 'packages/ui/src/components/StatusBar/StatusBar.ts'), 'utf8');
-  assert.match(embed, /createElement\(StatusIndicator/);
-  assert.match(embed, /height: 22px/);
+  const files = ["Group/GroupRoomView","Group/GroupPromotionDialog","Bot/BotProfileCard","MiddlePod/BtwCapsule","MiddlePod/WorkerDelegationCard","InspectionPod/SubagentTerminalView","TaskModal/NewTaskModal","Project/ProjectTreeViewer","StatusBar/StatusBar"];
   const entry = fs.readFileSync(path.join(root, 'packages/ui/src/index.ts'), 'utf8');
   for (const file of files) {
     assert.ok(!entry.includes('components/' + file + '.js'), file);
     assert.ok(!fs.existsSync(path.join(root, 'packages/ui/src/components', file + '.ts')), file);
+  }
+  const retiredSettings = ['BotHeroCarousel.tsx', 'CloudSettingsPanel.tsx', 'CloudInstanceRoutesEditor.tsx', 'McpOAuthInlinePanel.tsx'];
+  const settingsEntry = fs.readFileSync(path.join(root, 'packages/ui/src/components-react/settings/index.ts'), 'utf8');
+  for (const file of retiredSettings) {
+    assert.equal(fs.existsSync(path.join(root, 'packages/ui/src/components-react/settings', file)), false, file);
+    assert.ok(!settingsEntry.includes(file.replace(/\.tsx$/, '.js')), file);
+  }
+  const mobileCss = fs.readFileSync(path.join(root, 'packages/ui/src/styles/mobile-shell.css'), 'utf8');
+  for (const cls of ['m-settings-card', 'm-settings-kv-row', 'm-settings-field', 'm-settings-seg-btn', 'm-settings-seg-row', 'm-settings-status-pill', 'm-settings-test-msg']) {
+    assert.equal(mobileCss.includes('.' + cls), false, `retired CSS selector .${cls} must be removed from mobile-shell.css`);
   }
   assert.equal(fs.existsSync(path.join(root, 'packages/desktop/src/renderer/events/onboardingController.ts')), false);
 });

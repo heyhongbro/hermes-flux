@@ -403,14 +403,6 @@ const perfRules = {
 /** 已知的「实现偏离规范」登记簿。每条都必须写清实际值与待修原因。 */
 const KNOWN_LAYOUT_DEVIATIONS = [
   {
-    id: 'statusbar-height',
-    file: 'packages/ui/src/components/StatusBar/StatusBar.ts',
-    spec: 22,
-    specSource: 'AGENTS.md 六-2 / docs/design-system/04-tokens-and-design-system-spec.md',
-    actualPattern: /height:\s*(\d+)px/,
-    reason: '规范要求 22px，实现为 28px。待修正实现或修订规范，二者必须择一对齐。',
-  },
-  {
     id: 'inspector-right-width',
     file: 'packages/ui/src/components/InspectionPod/InspectionPod.ts',
     spec: 410,

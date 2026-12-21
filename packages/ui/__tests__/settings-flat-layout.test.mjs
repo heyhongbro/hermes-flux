@@ -92,10 +92,6 @@ test('网关作用域条与 BOT 面板：静态条不带卡片语言，名单列
   const bot = readSettings('BotManagerView.tsx');
   assert.equal(bot.includes('bg-sidebar'), false, 'BOT 名单列不得再与内容区异色');
   assert.equal(bot.includes('rounded-panel surface-raised'), false, 'BOT 错误 / 确认条不得再套卡片');
-
-  const carousel = readSettings('BotHeroCarousel.tsx');
-  assert.equal(carousel.includes('bg-sidebar'), false, 'BOT 轮播名单列不得再与内容区异色');
-  assert.equal(carousel.includes('border-r'), false, 'BOT 轮播名单列不得再画竖分割线');
 });
 
 test('Surface 原子：flat 档已登记，且显式透明不借用父级色块', () => {

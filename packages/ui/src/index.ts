@@ -91,7 +91,6 @@ export {
   type ArtifactsCategoryFilter,
   type ArtifactsViewMode,
 } from './lib/inspectorViewHelpers.js';
-export * from './components/StatusBar/StatusBar.js';
 export * from './components/Modal/ConfirmModal.js';
 export * from './components/ContextMenu/ContextMenu.js';
 export * from './lib/globalTooltip.js';

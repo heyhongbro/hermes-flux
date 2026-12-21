@@ -13,14 +13,6 @@ export {
 } from './CreateProjectDialog.js';
 export { BotManagerView } from './BotManagerView.js';
 export { McpAddDialog, type McpAddDialogProps } from './McpAddDialog.js';
-export {
-  McpOAuthInlinePanel,
-  startMcpOauthFlow,
-  triggerMcpReload,
-  type McpOauthFlowView,
-  type McpOauthInlineState,
-  type McpReloadConfirmState,
-} from './McpOAuthInlinePanel.js';
 export { McpRemoveConfirmDialog, type McpRemoveConfirmDialogProps } from './McpRemoveConfirmDialog.js';
 export {
   GroupedModelSelect,
@@ -126,7 +118,6 @@ export {
   type RelayLoginDraft,
   type RelayUsageView,
 } from './settingsModel.js';
-export { CloudSettingsPanel } from './CloudSettingsPanel.js';
 export { GatewayCloudAccountCard } from './GatewayCloudAccountCard.js';
 export { GatewayDirectSubpage } from './GatewayDirectSubpage.js';
 export { GatewayManageSubpage } from './GatewayManageSubpage.js';
