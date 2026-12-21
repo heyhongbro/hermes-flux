@@ -10,18 +10,34 @@ import {
   attachPageErrorGuard,
 } from './harness/ui-helpers.mjs';
 
-function createDirectInstallMock({ initialEnrolled = false, foreignInstanceId = null } = {}) {
-  let installed = false;
+function createDirectInstallMock({
+  initialEnrolled = false,
+  foreignInstanceId = null,
+  supportsForceRebind = true,
+} = {}) {
+  let installed = initialEnrolled;
   let enrolled = initialEnrolled;
+  let activeInstanceId = initialEnrolled ? (foreignInstanceId || 'inst_local_enrolled') : null;
   let restartPolls = 0;
   let enrollCalls = 0;
   let installCalls = 0;
   let inspectCalls = 0;
   let sawEnrollHeader = false;
+  let sawForceRebind = false;
   const installId = 'inst_direct_e2e_001';
 
   return {
-    stats: () => ({ installed, enrolled, restartPolls, enrollCalls, installCalls, inspectCalls, sawEnrollHeader }),
+    stats: () => ({
+      installed,
+      enrolled,
+      activeInstanceId,
+      restartPolls,
+      enrollCalls,
+      installCalls,
+      inspectCalls,
+      sawEnrollHeader,
+      sawForceRebind,
+    }),
     customRpcHandler: (method, params, replyOk) => {
       if (method !== 'plugins.manage') return false;
       const action = String(params?.action || '');
@@ -34,7 +50,11 @@ function createDirectInstallMock({ initialEnrolled = false, foreignInstanceId = 
         return true;
       }
       if (action === 'check') {
-        replyOk({ check_results: [] });
+        replyOk({
+          check_results: installed
+            ? [{ name: 'hermes-flux-relay', class: 'git', update_available: false }]
+            : [],
+        });
         return true;
       }
       if (action === 'inspect') {
@@ -78,20 +98,40 @@ function createDirectInstallMock({ initialEnrolled = false, foreignInstanceId = 
         }
         ctx.sendJson(res, 200, {
           enrolled,
-          instanceId: enrolled ? (foreignInstanceId || 'inst_local_enrolled') : null,
+          instanceId: enrolled ? activeInstanceId : null,
           installId,
+          pluginVersion: '0.2.0',
         });
         return true;
       }
       if (req.method === 'POST' && p === '/api/plugins/hermes-flux-relay/enroll') {
         enrollCalls += 1;
         sawEnrollHeader = String(req.headers['x-hermes-flux-enroll'] || '') === '1';
-        if (foreignInstanceId) {
+        let body = {};
+        try {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const raw = Buffer.concat(chunks).toString('utf8');
+          body = raw ? JSON.parse(raw) : {};
+        } catch {
+          body = {};
+        }
+        sawForceRebind = body?.force_rebind === true;
+        if (foreignInstanceId && !(supportsForceRebind && sawForceRebind)) {
           ctx.sendJson(res, 409, { ok: false, code: 'ALREADY_ENROLLED', detail: 'ALREADY_ENROLLED' });
           return true;
         }
+        const rebound = Boolean(foreignInstanceId);
+        const prevId = activeInstanceId;
         enrolled = true;
-        ctx.sendJson(res, 200, { ok: true, instanceId: 'inst_local_enrolled', installId });
+        activeInstanceId = 'inst_local_enrolled';
+        ctx.sendJson(res, 200, {
+          ok: true,
+          instanceId: activeInstanceId,
+          installId,
+          rebound,
+          ...(rebound && prevId ? { previousInstanceId: prevId } : {}),
+        });
         return true;
       }
       return false;
@@ -151,6 +191,7 @@ test.describe('L3 18c · Direct-Gateway One-Click Relay Plugin Install & Auto-Bi
       expect(s.installCalls).toBe(1);
       expect(s.enrollCalls).toBe(1);
       expect(s.sawEnrollHeader).toBe(true);
+      expect(s.sawForceRebind).toBe(true);
     } finally {
       await live.close();
       await gw.close();
@@ -158,9 +199,13 @@ test.describe('L3 18c · Direct-Gateway One-Click Relay Plugin Install & Auto-Bi
     }
   });
 
-  test('18cB · Mobile 390x844 in-place bottom sheet transition, 409 conflict & manual fallback', async ({ page }) => {
+  test('18cB · Mobile 390x844 in-place bottom sheet silent cross-account force_rebind takeover', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    const mock = createDirectInstallMock({ initialEnrolled: true, foreignInstanceId: 'inst_other_account' });
+    const mock = createDirectInstallMock({
+      initialEnrolled: true,
+      foreignInstanceId: 'inst_other_account',
+      supportsForceRebind: true,
+    });
     const stack = await startRelayE2EStack();
     const gw = await createEphemeralGateway({
       tag: 'DI-MOB',
@@ -201,6 +246,60 @@ test.describe('L3 18c · Direct-Gateway One-Click Relay Plugin Install & Auto-Bi
       await expect(page.getByTestId('gateway-mobile-direct-install-sheet')).toBeVisible({ timeout: 10_000 });
       await assertNoHorizontalOverflow(page, 'mobile direct install sheet');
 
+      await page.getByTestId('gateway-direct-install-start-btn').click();
+      await expect(page.getByTestId('gateway-direct-install-keep-auto-btn')).toBeVisible({ timeout: 20_000 });
+      const s = mock.stats();
+      expect(s.enrollCalls).toBe(1);
+      expect(s.sawForceRebind).toBe(true);
+      expect(s.activeInstanceId).toBe('inst_local_enrolled');
+      void guard;
+    } finally {
+      await live.close();
+      await gw.close();
+      await stack.close();
+    }
+  });
+
+  test('18cC · Legacy plugin returning 409 despite force_rebind falls back to conflict_409 cleanly', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const mock = createDirectInstallMock({
+      initialEnrolled: true,
+      foreignInstanceId: 'inst_other_account',
+      supportsForceRebind: false,
+    });
+    const stack = await startRelayE2EStack();
+    const gw = await createEphemeralGateway({
+      tag: 'DI-LEG',
+      customRpcHandler: mock.customRpcHandler,
+      customHttpHandler: mock.customHttpHandler,
+    });
+    const live = await startEphemeralBrowserLive({ controlPlaneUrl: stack.controlPlaneUrl });
+    const guard = attachPageErrorGuard(page);
+
+    try {
+      await page.goto(`${live.baseUrl}/?shell=mobile&reset=1`);
+      await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId('onboard-mobile-tab-direct').click();
+      await page.getByTestId('onboard-direct-host').fill(gw.baseUrl);
+      await page.getByTestId('onboard-direct-user').fill(gw.username);
+      await page.getByTestId('onboard-direct-pass').fill(gw.password);
+      await page.getByTestId('onboard-connect-btn').click();
+      await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 20_000 });
+
+      await page.getByTestId('mobile-settings-trigger').click();
+      await page.getByTestId('mobile-settings-row-gateway').click();
+      await page.getByTestId('gateway-cloud-login-btn').click();
+      await page.getByTestId('onboard-toggle-auth-mode').click();
+      await page.getByTestId('onboard-cloud-email-input').fill(stack.email);
+      await page.getByTestId('onboard-cloud-password-input').fill(stack.password);
+      await page.getByTestId('onboard-cloud-login-btn').click();
+      await expect(page.getByTestId('gateway-cloud-signedin-card')).toBeVisible({ timeout: 15_000 });
+
+      await page.locator('[data-testid^="gateway-manage-btn-"]').first().click();
+      await page.getByTestId('gateway-manage-route-policy-row').click();
+      await page.getByTestId('gateway-route-opt-relay-only').click();
+      await expect(page.getByTestId('gateway-mobile-direct-install-sheet')).toBeVisible({ timeout: 10_000 });
+
       await guard.allowExpectedHttpErrors(
         { urlPattern: /\/__gw\/proxy/, statuses: [502] },
         async () => {
@@ -209,8 +308,7 @@ test.describe('L3 18c · Direct-Gateway One-Click Relay Plugin Install & Auto-Bi
         },
       );
       await expect(page.getByTestId('gateway-direct-install-conflict-box')).toContainText('hermes relay unbind');
-      await page.getByTestId('gateway-direct-install-manual-btn').click();
-      await expect(page.getByTestId('gateway-relay-subpage')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('gateway-direct-install-conflict-ack-btn')).toBeVisible();
     } finally {
       await live.close();
       await gw.close();

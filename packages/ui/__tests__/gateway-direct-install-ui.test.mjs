@@ -394,3 +394,49 @@ test('bind-only target uses the same caption-sized status badges on desktop and 
     assert.match(html, /直连在线/);
   }
 });
+
+test('bind_only renders full 3-step stepper when live Step 1 activates install or restart', () => {
+  setLocale('zh-CN');
+  const html = renderToStaticMarkup(React.createElement(GatewayDirectInstallModal, {
+    open: true,
+    presentation: 'modal',
+    density: 'desktop',
+    gateway: {
+      ...directGw,
+      pluginUpdate: { ...directGw.pluginUpdate, installed: true, pluginStatus: 'enabled', currentVersion: '0.1.11' },
+      relayInstall: {
+        targetKey: 'install:hw',
+        gatewayId: 'gw_local',
+        mode: 'bind_only',
+        phase: 'installing',
+        steps: { install: 'active', restart: 'pending', enroll: 'pending' },
+        updatedAtMs: 0,
+      },
+    },
+    actions: {},
+    onClose: () => {},
+    onSwitchToManualInstall: () => {},
+    onSwitchPolicy: () => {},
+  }));
+  assert.match(html, /1\. 安装并启用中继插件/);
+  assert.match(html, /2\. 恢复网关连接/);
+  assert.match(html, /3\. 绑定云账号并启动中继/);
+});
+
+test('directInstallSecurityNotice reflects auto-update and silent rebind without forbidden words', () => {
+  setLocale('zh-CN');
+  const html = renderToStaticMarkup(React.createElement(GatewayDirectInstallModal, {
+    open: true,
+    presentation: 'modal',
+    density: 'desktop',
+    gateway: directGw,
+    actions: {},
+    onClose: () => {},
+    onSwitchToManualInstall: () => {},
+    onSwitchPolicy: () => {},
+  }));
+  assert.equal(html.includes('原有'), false);
+  assert.equal(html.includes('现有'), false);
+  assert.match(html, /自动升级/);
+  assert.match(html, /自动切换至当前云账号/);
+});

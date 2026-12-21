@@ -217,13 +217,14 @@ export function GatewayDirectInstallModal({
     '',
   );
 
+  const showFullStepper = !isBindOnly || steps.install !== 'skipped' || steps.restart !== 'skipped';
   const stepItems: Array<{
     key: string;
     num: number;
     titleKey: I18nKey;
     subKey: I18nKey;
     status: GatewayRelayInstallStepStatus;
-  }> = isBindOnly
+  }> = !showFullStepper
     ? [
         {
           key: 'enroll',

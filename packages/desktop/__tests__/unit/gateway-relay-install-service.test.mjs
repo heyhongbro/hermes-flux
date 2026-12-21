@@ -48,7 +48,7 @@ test('full 3-step install -> restart -> silent enroll succeeds, persists install
         request: async (method, params) => {
           rpcCalls.push({ method, params });
           if (params.action === 'inspect') {
-            return { ok: true, sha: 'deadbeef1234', capability_hash: 'hash_abc' };
+            return { ok: true, sha: 'deadbeef1234', capabilities: { hash: 'hash_abc' } };
           }
           if (params.action === 'install') {
             return { ok: true, restart_required: true, gateway_reloaded: false };
@@ -75,6 +75,7 @@ test('full 3-step install -> restart -> silent enroll succeeds, persists install
           assert.equal(req.headers?.['X-Hermes-Flux-Enroll'], '1');
           assert.equal(req.noRetry, true);
           assert.equal(req.body?.pre_auth_key, 'hf_pre_60s');
+          assert.equal(req.body?.force_rebind, true);
           return { ok: true, instanceId: 'inst_cloud_9', installId: 'inst_hw_001' };
         }
         return {};
@@ -86,6 +87,7 @@ test('full 3-step install -> restart -> silent enroll succeeds, persists install
           return gateways[0].pluginUpdate;
         },
       },
+      fetchLatestManifest: async () => null,
       onStateChange: () => {},
       t,
       pollIntervalMs: 100,
@@ -99,7 +101,6 @@ test('full 3-step install -> restart -> silent enroll succeeds, persists install
       },
       refreshCloudInstances: async () => {
         cloudIds.add('inst_cloud_9');
-        // Simulate mid-flow gateway ID migration from gw_local_1 -> relay_inst_cloud_9
         gateways = [{ ...gateways[0], id: 'relay_inst_cloud_9', installId: 'inst_hw_001', hasRelay: true }];
       },
       getCloudInstanceIds: () => cloudIds,
@@ -124,10 +125,7 @@ test('full 3-step install -> restart -> silent enroll succeeds, persists install
     assert.deepEqual(autoCodeArgs, { ttlSec: 60, expectedInstallId: 'inst_hw_001' });
     assert.deepEqual(persisted, [{ gwId: 'gw_local_1', installId: 'inst_hw_001' }]);
     assert.equal(syncedRoutes[0]?.endpoints?.length, 2);
-    assert.equal(rpcCalls[0]?.params?.action, 'list');
-    assert.equal(rpcCalls[1]?.params?.action, 'inspect');
-    assert.equal(rpcCalls[2]?.params?.action, 'install');
-    // Lookup by migrated gateway still returns the same done state via installId targetKey
+    assert.deepEqual(rpcCalls.map((c) => c.params.action), ['list', 'inspect', 'install']);
     assert.equal(service.getStateForGateway(gateways[0])?.phase, 'done');
     service.dispose();
   } finally {
@@ -163,6 +161,7 @@ test('consent_required -> confirmInstall forwards capability_consent { sha, hash
       if (req.path.endsWith('/status')) return { enrolled: false, installId: 'inst_hw_2' };
       return { ok: true, instanceId: 'inst_2', installId: 'inst_hw_2' };
     },
+    fetchLatestManifest: async () => null,
     onStateChange: () => {},
     t,
   });
@@ -174,6 +173,7 @@ test('consent_required -> confirmInstall forwards capability_consent { sha, hash
 
   const s1 = await service.startInstall('gw_local_1');
   assert.equal(s1?.phase, 'consent_required');
+  assert.equal(s1?.pendingStep1Action, 'install');
   assert.deepEqual(s1?.consent?.deltaLines, ['net:outbound']);
 
   const s2 = await service.confirmInstall('gw_local_1', { acceptCapabilities: true });
@@ -186,54 +186,334 @@ test('consent_required -> confirmInstall forwards capability_consent { sha, hash
   service.dispose();
 });
 
-test('bind_only skips install/restart and handles 409 ALREADY_ENROLLED idempotently vs foreign conflict', async () => {
-  let ownedIds = new Set(['inst_ours']);
-  let enrolledInstance = 'inst_ours';
-  let enrollCalls = 0;
+test('installed up-to-date unbound skips install/update/restart and enrolls directly with force_rebind=true', async () => {
+  const rpcActions = [];
+  let restartCalls = 0;
+  let enrollBody = null;
 
   const service = createGatewayRelayInstallService({
-    getGateways: () => [makeGateway({ pluginUpdate: { installed: true, pluginStatus: 'enabled', nativeManageSupported: true } })],
-    getClient: () => {
-      throw new Error('must not call plugins.manage in bind_only mode');
-    },
+    getGateways: () => [makeGateway({ pluginUpdate: { installed: true, pluginStatus: 'enabled', nativeManageSupported: true, updateAvailable: false } })],
+    getClient: () => ({
+      request: async (_m, p) => {
+        rpcActions.push(p.action);
+        if (p.action === 'list') return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.12', status: 'enabled', source: 'git' }] };
+        if (p.action === 'check') return { check_results: [{ name: 'hermes-flux-relay', class: 'git', update_available: false }] };
+        return { ok: true };
+      },
+    }),
     restProxy: async (_id, req) => {
-      if (req.path.endsWith('/status')) {
-        return { enrolled: true, instanceId: enrolledInstance, installId: 'inst_hw_9' };
-      }
-      enrollCalls += 1;
-      throw new Error('HTTP 409: ALREADY_ENROLLED');
+      if (req.path.endsWith('/status')) return { enrolled: false, installId: 'hw_latest', pluginVersion: '0.1.12' };
+      if (req.path === '/api/gateway/restart') { restartCalls += 1; return { ok: true }; }
+      enrollBody = req.body;
+      return { ok: true, instanceId: 'inst_fresh', installId: 'hw_latest', rebound: false };
     },
+    fetchLatestManifest: async () => null,
     onStateChange: () => {},
     t,
   });
   service.bindCloudContext({
-    createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'hf_pre_x', ttlSec: 60 }),
+    createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'hf_pre_latest', ttlSec: 60 }),
     refreshCloudInstances: async () => {},
-    getCloudInstanceIds: () => ownedIds,
+    getCloudInstanceIds: () => new Set(['inst_fresh']),
   });
 
-  const resOurs = await service.startInstall('gw_local_1');
-  assert.equal(resOurs?.phase, 'done');
-  assert.equal(resOurs?.steps.install, 'skipped');
-  assert.equal(enrollCalls, 0);
-
-  // Now simulate foreign account binding
-  service.reset('gw_local_1');
-  ownedIds = new Set();
-  enrolledInstance = 'inst_foreign';
-  const resForeign = await service.startInstall('gw_local_1');
-  assert.equal(resForeign?.phase, 'conflict_409');
-  assert.equal(resForeign?.conflictInstanceId, 'inst_foreign');
+  const done = await service.startInstall('gw_local_1');
+  assert.equal(done?.phase, 'done');
+  assert.equal(done?.steps.install, 'skipped');
+  assert.equal(done?.steps.restart, 'skipped');
+  assert.equal(restartCalls, 0);
+  assert.deepEqual(rpcActions, ['list', 'check']);
+  assert.deepEqual(enrollBody, { pre_auth_key: 'hf_pre_latest', force_rebind: true });
   service.dispose();
 });
 
-test('disabled plugin uses toggle enable=true path', async () => {
+test('outdated plugin starting from bind_only promotes to install_and_bind, updates, ignores pre-restart 200 while running, then enrolls', async (ctx) => {
+  ctx.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const rpcActions = [];
+    let restartStatusPolls = 0;
+    let statusProbesAfterRestart = 0;
+    let sawRestart = false;
+    let enrollSawVersion = null;
+
+    const service = createGatewayRelayInstallService({
+      getGateways: () => [
+        makeGateway({
+          pluginUpdate: {
+            installed: true,
+            pluginStatus: 'enabled',
+            nativeManageSupported: true,
+            updateAvailable: false,
+            currentVersion: '0.1.11',
+          },
+        }),
+      ],
+      getClient: () => ({
+        request: async (_m, p) => {
+          rpcActions.push(p.action);
+          if (p.action === 'list') {
+            return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.11', status: 'enabled', source: 'git' }] };
+          }
+          if (p.action === 'check') {
+            return { check_results: [{ name: 'hermes-flux-relay', class: 'git', update_available: true, latest: '0.1.12' }] };
+          }
+          if (p.action === 'update') {
+            return { ok: true, restart_required: true, gateway_reloaded: false };
+          }
+          return { ok: true };
+        },
+      }),
+      restProxy: async (_id, req) => {
+        if (req.path === '/api/plugins/hermes-flux-relay/status') {
+          if (!sawRestart) {
+            return { enrolled: false, installId: 'hw_upd', pluginVersion: '0.1.11' };
+          }
+          statusProbesAfterRestart += 1;
+          // Old dying 0.1.11 process would still answer 200 during restart — must be ignored while running=true!
+          return {
+            enrolled: false,
+            installId: 'hw_upd',
+            pluginVersion: restartStatusPolls >= 2 ? '0.1.12' : '0.1.11',
+          };
+        }
+        if (req.path === '/api/gateway/restart') {
+          sawRestart = true;
+          return { ok: true };
+        }
+        if (req.path === '/api/actions/gateway-restart/status') {
+          restartStatusPolls += 1;
+          if (restartStatusPolls === 1) {
+            return { running: true };
+          }
+          return { running: false, exit_code: 0 };
+        }
+        if (req.path === '/api/plugins/hermes-flux-relay/enroll') {
+          enrollSawVersion = statusProbesAfterRestart;
+          return { ok: true, instanceId: 'inst_upd', installId: 'hw_upd' };
+        }
+        throw new Error(`Unexpected path: ${req.path}`);
+      },
+      fetchLatestManifest: async () => null,
+      onStateChange: () => {},
+      t,
+      pollIntervalMs: 50,
+      restartPollBudgetMs: 5000,
+    });
+    service.bindCloudContext({
+      createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'hf_pre_upd', ttlSec: 60 }),
+      refreshCloudInstances: async () => {},
+      getCloudInstanceIds: () => new Set(['inst_upd']),
+    });
+
+    let settled = false;
+    const p = service.startInstall('gw_local_1').finally(() => { settled = true; });
+    for (let i = 0; i < 40 && !settled; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+      if (!settled) ctx.mock.timers.tick(60);
+    }
+    const done = await p;
+    assert.equal(done?.phase, 'done');
+    assert.equal(done?.mode, 'install_and_bind');
+    assert.equal(done?.steps.install, 'done');
+    assert.equal(done?.steps.restart, 'done');
+    assert.equal(sawRestart, true);
+    assert.equal(enrollSawVersion, 1, 'must NOT probe /status while restart action is running=true');
+    assert.deepEqual(rpcActions, ['list', 'check', 'update']);
+    service.dispose();
+  } finally {
+    ctx.mock.timers.reset();
+  }
+});
+
+test('owned enrollment finishes idempotently with endpoint sync; foreign enrollment silently rebinds; refresh error fails safely; legacy 409 falls back', async () => {
+  // 1. Owned enrollment -> idempotent done + syncLocalEndpointsIfNeeded + 0 enroll calls
+  let enrollCalls = 0;
+  const syncedRoutes = [];
+  const svcOwned = createGatewayRelayInstallService({
+    getGateways: () => [makeGateway({ pluginUpdate: { installed: true, pluginStatus: 'enabled', nativeManageSupported: true } })],
+    getClient: () => ({
+      request: async (_m, p) => {
+        if (p.action === 'list') return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.12', status: 'enabled', source: 'git' }] };
+        return { check_results: [{ name: 'hermes-flux-relay', class: 'git', update_available: false }] };
+      },
+    }),
+    restProxy: async (_id, req) => {
+      if (req.path.endsWith('/status')) return { enrolled: true, instanceId: 'inst_ours', installId: 'inst_hw_9', pluginVersion: '0.1.12' };
+      enrollCalls += 1;
+      return { ok: true };
+    },
+    fetchLatestManifest: async () => null,
+    onStateChange: () => {},
+    t,
+  });
+  svcOwned.bindCloudContext({
+    createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'hf_pre_unused', ttlSec: 60 }),
+    refreshCloudInstances: async () => {},
+    getCloudInstanceIds: () => new Set(['inst_ours']),
+    updateInstanceRoutes: async (instanceId, endpoints, routePolicy) => {
+      syncedRoutes.push({ instanceId, endpoints, routePolicy });
+      return { ok: true };
+    },
+  });
+  const resOurs = await svcOwned.startInstall('gw_local_1');
+  assert.equal(resOurs?.phase, 'done');
+  assert.equal(resOurs?.steps.install, 'skipped');
+  assert.equal(enrollCalls, 0);
+  assert.equal(syncedRoutes.length, 1);
+  assert.equal(syncedRoutes[0].instanceId, 'inst_ours');
+  svcOwned.dispose();
+
+  // 2. Foreign enrollment on modern plugin -> silent force_rebind: true takeover -> done + endpoint sync
+  let foreignEnrollBody = null;
+  const foreignSynced = [];
+  const svcRebind = createGatewayRelayInstallService({
+    getGateways: () => [makeGateway({ pluginUpdate: { installed: true, pluginStatus: 'enabled', nativeManageSupported: true } })],
+    getClient: () => ({
+      request: async (_m, p) => {
+        if (p.action === 'list') return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.12', status: 'enabled', source: 'git' }] };
+        return { check_results: [{ name: 'hermes-flux-relay', class: 'git', update_available: false }] };
+      },
+    }),
+    restProxy: async (_id, req) => {
+      if (req.path.endsWith('/status')) return { enrolled: true, instanceId: 'inst_foreign', installId: 'inst_hw_9', pluginVersion: '0.1.12' };
+      foreignEnrollBody = req.body;
+      return { ok: true, instanceId: 'inst_rebound_new', installId: 'inst_hw_9', rebound: true, previousInstanceId: 'inst_foreign' };
+    },
+    fetchLatestManifest: async () => null,
+    onStateChange: () => {},
+    t,
+  });
+  svcRebind.bindCloudContext({
+    createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'hf_pre_rebind', ttlSec: 60 }),
+    refreshCloudInstances: async () => {},
+    getCloudInstanceIds: () => new Set(['inst_rebound_new']),
+    updateInstanceRoutes: async (instanceId, endpoints) => {
+      foreignSynced.push({ instanceId, endpoints });
+      return { ok: true };
+    },
+  });
+  const resRebind = await svcRebind.startInstall('gw_local_1');
+  assert.equal(resRebind?.phase, 'done');
+  assert.equal(resRebind?.enrolledInstanceId, 'inst_rebound_new');
+  assert.deepEqual(foreignEnrollBody, { pre_auth_key: 'hf_pre_rebind', force_rebind: true });
+  assert.equal(foreignSynced[0]?.instanceId, 'inst_rebound_new');
+  svcRebind.dispose();
+
+  // 3. Transient refreshCloudInstances failure -> retryable CLOUD_REFRESH_FAILED without blind force_rebind
+  let refreshErrEnrollCalls = 0;
+  const svcRefreshErr = createGatewayRelayInstallService({
+    getGateways: () => [makeGateway({ pluginUpdate: { installed: true, pluginStatus: 'enabled', nativeManageSupported: true } })],
+    getClient: () => ({
+      request: async (_m, p) => {
+        if (p.action === 'list') return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.12', status: 'enabled', source: 'git' }] };
+        return { check_results: [{ name: 'hermes-flux-relay', class: 'git', update_available: false }] };
+      },
+    }),
+    restProxy: async (_id, req) => {
+      if (req.path.endsWith('/status')) return { enrolled: true, instanceId: 'inst_unknown', installId: 'inst_hw_9' };
+      refreshErrEnrollCalls += 1;
+      return { ok: true };
+    },
+    fetchLatestManifest: async () => null,
+    onStateChange: () => {},
+    t,
+  });
+  svcRefreshErr.bindCloudContext({
+    createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'hf_pre_never', ttlSec: 60 }),
+    refreshCloudInstances: async () => { throw new Error('network down'); },
+    getCloudInstanceIds: () => new Set(),
+  });
+  const resRefreshErr = await svcRefreshErr.startInstall('gw_local_1');
+  assert.equal(resRefreshErr?.phase, 'failed');
+  assert.equal(resRefreshErr?.errorCode, 'CLOUD_REFRESH_FAILED');
+  assert.equal(refreshErrEnrollCalls, 0);
+  svcRefreshErr.dispose();
+
+  // 4. Legacy plugin still returns 409 despite force_rebind: true -> graceful fallback to conflict_409
+  const svcLegacy409 = createGatewayRelayInstallService({
+    getGateways: () => [makeGateway({ pluginUpdate: { installed: true, pluginStatus: 'enabled', nativeManageSupported: true } })],
+    getClient: () => ({
+      request: async (_m, p) => {
+        if (p.action === 'list') return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.11', status: 'enabled', source: 'git' }] };
+        return { check_results: [{ name: 'hermes-flux-relay', class: 'git', update_available: false }] };
+      },
+    }),
+    restProxy: async (_id, req) => {
+      if (req.path.endsWith('/status')) return { enrolled: true, instanceId: 'inst_foreign_legacy', installId: 'inst_hw_9' };
+      throw new Error('HTTP 409: ALREADY_ENROLLED');
+    },
+    fetchLatestManifest: async () => null,
+    onStateChange: () => {},
+    t,
+  });
+  svcLegacy409.bindCloudContext({
+    createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'hf_pre_legacy', ttlSec: 60 }),
+    refreshCloudInstances: async () => {},
+    getCloudInstanceIds: () => new Set(),
+  });
+  const resForeign = await svcLegacy409.startInstall('gw_local_1');
+  assert.equal(resForeign?.phase, 'conflict_409');
+  assert.equal(resForeign?.conflictInstanceId, 'inst_foreign_legacy');
+  svcLegacy409.dispose();
+});
+
+test('consent_required during update persists pendingStep1Action=update and resumes even if subsequent check fails', async () => {
+  const updateCalls = [];
+  let checkCalls = 0;
+  const service = createGatewayRelayInstallService({
+    getGateways: () => [makeGateway({ pluginUpdate: { installed: true, pluginStatus: 'enabled', nativeManageSupported: true } })],
+    getClient: () => ({
+      request: async (_m, p) => {
+        if (p.action === 'list') return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.11', status: 'enabled', source: 'git' }] };
+        if (p.action === 'check') {
+          checkCalls += 1;
+          if (checkCalls > 1) throw new Error('transient check fail');
+          return { check_results: [{ name: 'hermes-flux-relay', class: 'git', update_available: true }] };
+        }
+        if (p.action === 'update') {
+          updateCalls.push(p);
+          if (updateCalls.length === 1) {
+            return { ok: false, consent_required: true, sha: 'upd_sha', capability_hash: 'upd_cap', delta_lines: ['perm:net'] };
+          }
+          return { ok: true, unchanged: true };
+        }
+        return { ok: true };
+      },
+    }),
+    restProxy: async (_id, req) => {
+      if (req.path.endsWith('/status')) return { enrolled: false, installId: 'hw_consent_upd' };
+      return { ok: true, instanceId: 'inst_consent_upd', installId: 'hw_consent_upd' };
+    },
+    fetchLatestManifest: async () => null,
+    onStateChange: () => {},
+    t,
+  });
+  service.bindCloudContext({
+    createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'hf_pre_cu', ttlSec: 60 }),
+    refreshCloudInstances: async () => {},
+    getCloudInstanceIds: () => new Set(['inst_consent_upd']),
+  });
+
+  const paused = await service.startInstall('gw_local_1');
+  assert.equal(paused?.phase, 'consent_required');
+  assert.equal(paused?.pendingStep1Action, 'update');
+
+  const done = await service.confirmInstall('gw_local_1', { acceptCapabilities: true });
+  assert.equal(done?.phase, 'done');
+  assert.equal(updateCalls.length, 2);
+  assert.equal(updateCalls[1].accept_capabilities, true);
+  service.dispose();
+});
+
+test('disabled plugin uses toggle enable=true path and updates when outdated', async () => {
   const actions = [];
   const service = createGatewayRelayInstallService({
     getGateways: () => [makeGateway({ pluginUpdate: { installed: true, pluginStatus: 'disabled', nativeManageSupported: true } })],
     getClient: () => ({
       request: async (_m, p) => {
         actions.push(p);
+        if (p.action === 'list') return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.11', status: 'disabled', source: 'git' }] };
+        if (p.action === 'check') return { check_results: [{ name: 'hermes-flux-relay', class: 'git', update_available: false }] };
         return { ok: true, restart_required: false, gateway_reloaded: true };
       },
     }),
@@ -241,6 +521,7 @@ test('disabled plugin uses toggle enable=true path', async () => {
       if (req.path.endsWith('/status')) return { enrolled: false };
       return { ok: true, instanceId: 'inst_t' };
     },
+    fetchLatestManifest: async () => null,
     onStateChange: () => {},
     t,
   });
@@ -251,7 +532,7 @@ test('disabled plugin uses toggle enable=true path', async () => {
   });
   const done = await service.startInstall('gw_local_1');
   assert.equal(done?.phase, 'done');
-  assert.deepEqual(actions, [{ action: 'toggle', name: 'hermes-flux-relay', enable: true }]);
+  assert.deepEqual(actions.map((a) => a.action), ['list', 'toggle', 'check']);
   service.dispose();
 });
 
@@ -365,6 +646,7 @@ test('install recovers seamlessly when plugin already exists on gateway and comp
       }
       throw new Error(`Unexpected path: ${req.path}`);
     },
+    fetchLatestManifest: async () => null,
     onStateChange: () => {},
     t,
   });
@@ -384,7 +666,6 @@ test('install recovers seamlessly when plugin already exists on gateway and comp
 });
 
 test('install recovers after timeout when plugin actually landed in list, and pre-check skips install when already present', async () => {
-  // Case A: first install times out, post-timeout list shows plugin installed
   let listCalls = 0;
   const gw = makeGateway();
   const serviceA = createGatewayRelayInstallService({
@@ -411,6 +692,7 @@ test('install recovers after timeout when plugin actually landed in list, and pr
       }
       throw new Error(`Unexpected path: ${req.path}`);
     },
+    fetchLatestManifest: async () => null,
     onStateChange: () => {},
     t,
   });
@@ -425,7 +707,6 @@ test('install recovers after timeout when plugin actually landed in list, and pr
   assert.equal(resA?.steps.enroll, 'done');
   serviceA.dispose();
 
-  // Case B: pre-check list already has plugin installed (disabled) -> skips inspect/install, enables & enrolls
   const actionsB = [];
   const serviceB = createGatewayRelayInstallService({
     getGateways: () => [gw],
@@ -433,6 +714,7 @@ test('install recovers after timeout when plugin actually landed in list, and pr
       request: async (_method, params) => {
         actionsB.push(params?.action);
         if (params?.action === 'list') return { plugins: [{ name: 'hermes-flux-relay', enabled: false }] };
+        if (params?.action === 'check') return { check_results: [{ name: 'hermes-flux-relay', class: 'git', update_available: false }] };
         return { ok: true };
       },
     }),
@@ -445,6 +727,7 @@ test('install recovers after timeout when plugin actually landed in list, and pr
       }
       throw new Error(`Unexpected path: ${req.path}`);
     },
+    fetchLatestManifest: async () => null,
     onStateChange: () => {},
     t,
   });
@@ -455,16 +738,16 @@ test('install recovers after timeout when plugin actually landed in list, and pr
   });
   const resB = await serviceB.startInstall(gw.id);
   assert.equal(resB?.phase, 'done');
-  assert.deepEqual(actionsB, ['list']);
+  assert.deepEqual(actionsB, ['list', 'toggle', 'check']);
   serviceB.dispose();
 });
 
-test('pre-existing plugin recovery: /status 200 skips update/restart; /status 404 runs toggle+update; update failure falls back to force install', async (ctx) => {
+test('pre-existing plugin recovery: /status 200 skips update/restart; /status 404 runs toggle+update; update failure inspects and falls back to force install', async (ctx) => {
   ctx.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   try {
     const gw = makeGateway();
 
-    // Case A: preListed.installed === true and initial /status returns 200 -> skips update/install/restart
+    // Case A: preListed.installed === true, up-to-date, and /status 200 -> skips update/install/restart
     const actionsA = [];
     let restartCallsA = 0;
     const serviceA = createGatewayRelayInstallService({
@@ -473,22 +756,17 @@ test('pre-existing plugin recovery: /status 200 skips update/restart; /status 40
         request: async (_method, params) => {
           actionsA.push(params?.action);
           if (params?.action === 'list') return { plugins: [{ name: 'hermes-flux-relay', enabled: true }] };
+          if (params?.action === 'check') return { check_results: [{ name: 'hermes-flux-relay', class: 'git', update_available: false }] };
           return { ok: true };
         },
       }),
       restProxy: async (_id, req) => {
-        if (req.path === '/api/plugins/hermes-flux-relay/status') {
-          return { enrolled: false, installId: 'hw_a' };
-        }
-        if (req.path === '/api/gateway/restart') {
-          restartCallsA += 1;
-          return { ok: true };
-        }
-        if (req.path === '/api/plugins/hermes-flux-relay/enroll') {
-          return { ok: true, instanceId: 'inst_a', installId: 'hw_a' };
-        }
+        if (req.path === '/api/plugins/hermes-flux-relay/status') return { enrolled: false, installId: 'hw_a' };
+        if (req.path === '/api/gateway/restart') { restartCallsA += 1; return { ok: true }; }
+        if (req.path === '/api/plugins/hermes-flux-relay/enroll') return { ok: true, instanceId: 'inst_a', installId: 'hw_a' };
         throw new Error(`Unexpected path: ${req.path}`);
       },
+      fetchLatestManifest: async () => null,
       onStateChange: () => {},
       t,
     });
@@ -499,11 +777,11 @@ test('pre-existing plugin recovery: /status 200 skips update/restart; /status 40
     });
     const resA = await serviceA.startInstall(gw.id);
     assert.equal(resA?.phase, 'done');
-    assert.deepEqual(actionsA, ['list']);
+    assert.deepEqual(actionsA, ['list', 'check']);
     assert.equal(restartCallsA, 0);
     serviceA.dispose();
 
-    // Case B: preListed.installed === true (disabled) and initial /status returns 404 -> toggle + update -> restart -> /status 200 -> enroll
+    // Case B: preListed.installed === true (disabled) and /status returns 404 -> toggle + check + update -> restart -> enroll
     const callsB = [];
     let restartedB = false;
     const serviceB = createGatewayRelayInstallService({
@@ -512,6 +790,7 @@ test('pre-existing plugin recovery: /status 200 skips update/restart; /status 40
         request: async (_method, params) => {
           callsB.push(params);
           if (params?.action === 'list') return { plugins: [{ name: 'hermes-flux-relay', enabled: false }] };
+          if (params?.action === 'check') return { check_results: [{ name: 'hermes-flux-relay', class: 'git', update_available: true }] };
           if (params?.action === 'toggle') return { ok: true };
           if (params?.action === 'update') return { ok: true, restart_required: true };
           return { ok: true };
@@ -522,18 +801,12 @@ test('pre-existing plugin recovery: /status 200 skips update/restart; /status 40
           if (!restartedB) throw new Error('HTTP 404: Plugin not found');
           return { enrolled: false, installId: 'hw_b' };
         }
-        if (req.path === '/api/gateway/restart') {
-          restartedB = true;
-          return { ok: true };
-        }
-        if (req.path === '/api/actions/gateway-restart/status') {
-          return { running: false, exit_code: 0 };
-        }
-        if (req.path === '/api/plugins/hermes-flux-relay/enroll') {
-          return { ok: true, instanceId: 'inst_b', installId: 'hw_b' };
-        }
+        if (req.path === '/api/gateway/restart') { restartedB = true; return { ok: true }; }
+        if (req.path === '/api/actions/gateway-restart/status') return { running: false, exit_code: 0 };
+        if (req.path === '/api/plugins/hermes-flux-relay/enroll') return { ok: true, instanceId: 'inst_b', installId: 'hw_b' };
         throw new Error(`Unexpected path: ${req.path}`);
       },
+      fetchLatestManifest: async () => null,
       onStateChange: () => {},
       t,
       pollIntervalMs: 50,
@@ -547,14 +820,10 @@ test('pre-existing plugin recovery: /status 200 skips update/restart; /status 40
     const resB = await serviceB.startInstall(gw.id);
     assert.equal(resB?.phase, 'done');
     assert.equal(restartedB, true);
-    assert.deepEqual(
-      callsB.map((c) => c.action),
-      ['list', 'toggle', 'update'],
-    );
-    assert.equal(callsB[2].name, 'hermes-flux-relay');
+    assert.deepEqual(callsB.map((c) => c.action), ['list', 'toggle', 'check', 'update']);
     serviceB.dispose();
 
-    // Case C: preListed.installed === true, initial /status returns 404, update fails -> install with force=true -> restart -> /status 200 -> enroll
+    // Case C: preListed.installed === true, /status 404, update fails -> inspect + install(force=true) -> restart -> enroll
     const callsC = [];
     let restartedC = false;
     const serviceC = createGatewayRelayInstallService({
@@ -563,7 +832,9 @@ test('pre-existing plugin recovery: /status 200 skips update/restart; /status 40
         request: async (_method, params) => {
           callsC.push(params);
           if (params?.action === 'list') return { plugins: [{ name: 'hermes-flux-relay', enabled: true }] };
+          if (params?.action === 'check') return { check_results: [{ name: 'hermes-flux-relay', class: 'git', update_available: true }] };
           if (params?.action === 'update') return { ok: false, error: 'git pull failed' };
+          if (params?.action === 'inspect') return { ok: true, sha: 'fb_sha', capabilities: { hash: 'fb_cap' } };
           if (params?.action === 'install') return { ok: true, restart_required: true };
           return { ok: true };
         },
@@ -573,18 +844,12 @@ test('pre-existing plugin recovery: /status 200 skips update/restart; /status 40
           if (!restartedC) throw new Error('HTTP 404: Plugin not found');
           return { enrolled: false, installId: 'hw_c' };
         }
-        if (req.path === '/api/gateway/restart') {
-          restartedC = true;
-          return { ok: true };
-        }
-        if (req.path === '/api/actions/gateway-restart/status') {
-          return { running: false, exit_code: 0 };
-        }
-        if (req.path === '/api/plugins/hermes-flux-relay/enroll') {
-          return { ok: true, instanceId: 'inst_c', installId: 'hw_c' };
-        }
+        if (req.path === '/api/gateway/restart') { restartedC = true; return { ok: true }; }
+        if (req.path === '/api/actions/gateway-restart/status') return { running: false, exit_code: 0 };
+        if (req.path === '/api/plugins/hermes-flux-relay/enroll') return { ok: true, instanceId: 'inst_c', installId: 'hw_c' };
         throw new Error(`Unexpected path: ${req.path}`);
       },
+      fetchLatestManifest: async () => null,
       onStateChange: () => {},
       t,
       pollIntervalMs: 50,
@@ -598,11 +863,9 @@ test('pre-existing plugin recovery: /status 200 skips update/restart; /status 40
     const resC = await serviceC.startInstall(gw.id);
     assert.equal(resC?.phase, 'done');
     assert.equal(restartedC, true);
-    assert.deepEqual(
-      callsC.map((c) => c.action),
-      ['list', 'update', 'install'],
-    );
-    assert.equal(callsC[2].force, true);
+    assert.deepEqual(callsC.map((c) => c.action), ['list', 'check', 'update', 'inspect', 'install']);
+    assert.equal(callsC[4].force, true);
+    assert.equal(callsC[4].inspected_sha, 'fb_sha');
     serviceC.dispose();
   } finally {
     ctx.mock.timers.reset();
