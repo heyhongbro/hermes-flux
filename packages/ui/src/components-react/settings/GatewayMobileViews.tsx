@@ -1080,9 +1080,11 @@ export function MobileGatewayManageView({
                   <p
                     key={notice.testId}
                     data-testid={notice.testId}
-                    className="flex items-start gap-2 text-caption font-normal leading-relaxed text-secondary-foreground"
+                    className="flex items-start gap-2 text-caption font-normal leading-5 text-secondary-foreground"
                   >
-                    <Info size={14} className="shrink-0 text-info" aria-hidden="true" />
+                    <span className="inline-flex h-5 shrink-0 items-center text-info" aria-hidden="true">
+                      <Info size={14} />
+                    </span>
                     <span>{notice.text}</span>
                   </p>
                 ))}
