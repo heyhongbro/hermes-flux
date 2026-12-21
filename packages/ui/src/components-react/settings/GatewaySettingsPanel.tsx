@@ -1146,7 +1146,7 @@ export function GatewaySettingsPanel({
           ) : (
             <div className="flex flex-col gap-3" data-testid="gateway-empty-list">
               <p className="text-aux text-muted-foreground">{t('settings.gatewayEmptyListHint')}</p>
-              <SettingInset className="flex flex-col gap-4">
+              <SettingInset className={cn('flex flex-col gap-4', isMobileShell && 'rounded-panel border border-border-subtle bg-card p-4')}>
                 <SettingField
                   label={t('settings.gatewayUrl')}
                   htmlFor="settings-gateway-url"

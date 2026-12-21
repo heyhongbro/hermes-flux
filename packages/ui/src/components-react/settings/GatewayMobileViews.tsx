@@ -867,7 +867,7 @@ export function MobileGatewayManageView({
 
           {showDefaultOption && actions.onSetDefaultGateway ? (
             <div
-              className="flex items-center justify-between gap-3 rounded-panel border border-border-subtle bg-card px-4 py-3"
+              className="flex items-center justify-between gap-3 rounded-panel border border-border-subtle bg-secondary/40 px-4 py-3"
               data-testid="gateway-manage-default-row"
             >
               <div className="flex min-w-0 flex-1 flex-col gap-1">

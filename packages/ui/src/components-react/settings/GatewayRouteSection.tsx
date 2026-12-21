@@ -238,7 +238,7 @@ export function GatewayRouteSection({
             <Button
               density={density}
               type="button"
-              variant="ghost"
+              variant="outline"
               size="xs"
               className="hf-press"
               disabled={busy}
@@ -356,7 +356,7 @@ export function GatewayRouteSection({
             })}
           </div>
         ) : (
-          <p className="text-caption text-muted-foreground">{t('settings.gatewayMobileDirectUnavailHint')}</p>
+          <p className="text-caption text-muted-foreground">{t('settings.gatewayAddressesEmptyHint')}</p>
         )}
       </section>
     </>

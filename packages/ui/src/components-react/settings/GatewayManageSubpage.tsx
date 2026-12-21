@@ -1001,7 +1001,7 @@ export function GatewayManageSubpage({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 border-t border-border-subtle pt-3 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 border-y border-border-subtle py-3 sm:grid-cols-4">
           <div className="flex flex-col gap-1">
             <span className="text-micro text-muted-foreground">{t('settings.gatewayTelemetryRoute')}</span>
             <span className="truncate text-caption font-medium text-foreground">
@@ -1021,9 +1021,13 @@ export function GatewayManageSubpage({
             <span className="truncate font-code text-caption font-medium text-foreground">{formattedVersion}</span>
           </div>
           <div className="flex flex-col gap-1">
-            <span className="text-micro text-muted-foreground">{t('settings.gatewayTelemetryProtocol')}</span>
+            <span className="text-micro text-muted-foreground">{t('settings.gatewayMobilePluginRow')}</span>
             <span className="truncate font-code text-caption font-medium text-foreground">
-              {gateway.protocolMode ?? '—'}
+              {pluginSummary
+                ? hasRelay
+                  ? pluginSummary.currentLabel
+                  : `${pluginSummary.currentLabel} · ${t('settings.gatewayMobilePluginUnbound')}`
+                : t('settings.gatewayMobilePluginNotInstalled')}
             </span>
           </div>
         </div>

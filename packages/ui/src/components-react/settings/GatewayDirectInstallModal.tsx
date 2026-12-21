@@ -7,6 +7,7 @@ import {
   Copy,
   Info,
   Loader2,
+  Shield,
   ShieldAlert,
   Terminal,
   XCircle,
@@ -383,11 +384,36 @@ export function GatewayDirectInstallModal({
       data-install-phase={phase}
     >
       <div className="flex items-center justify-between gap-2 rounded-card border border-border-subtle bg-secondary/40 px-3 py-2 text-caption">
-        <span className="truncate font-medium text-foreground">{gateway.name}</span>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate font-medium text-foreground">{gateway.name}</span>
+          {phase === 'done' && canSwitchRelay ? (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full badge-tint-cloud px-2 py-0 text-micro font-medium">
+              <span className="size-1 rounded-full bg-success" aria-hidden="true" />
+              <span>{t('settings.directInstallRelayOnlineBadge')}</span>
+            </span>
+          ) : gateway.status === 'connected' ? (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-secondary px-2 py-0 text-micro font-medium text-secondary-foreground">
+              <span className="size-1 rounded-full bg-success" aria-hidden="true" />
+              <span>{t('settings.directInstallDirectOnlineBadge')}</span>
+            </span>
+          ) : null}
+        </div>
         <span className="truncate font-code text-muted-foreground">
           {gateway.activeEndpointUrl || gateway.url}
         </span>
       </div>
+
+      {phase === 'ready' || phase === 'bind_only' ? (
+        <p
+          className="flex items-start gap-2 rounded-card border border-border-subtle bg-secondary/60 px-3 py-2 text-caption font-normal leading-5 text-secondary-foreground"
+          data-testid="gateway-direct-install-security-notice"
+        >
+          <span className="inline-flex h-5 shrink-0 items-center text-info" aria-hidden="true">
+            <Shield size={14} />
+          </span>
+          <span className="min-w-0 break-words">{t('settings.directInstallSecurityNotice')}</span>
+        </p>
+      ) : null}
 
       {phase === 'consent_required' && installState?.consent ? (
         <ul
@@ -395,7 +421,7 @@ export function GatewayDirectInstallModal({
           data-testid="gateway-direct-install-consent-list"
         >
           {installState.consent.deltaLines.map((line) => (
-            <li key={line} className="rounded-card border border-border-subtle bg-card px-3 py-2">
+            <li key={line} className="rounded-card border border-border-subtle bg-secondary/40 px-3 py-2">
               {line}
             </li>
           ))}
@@ -410,7 +436,7 @@ export function GatewayDirectInstallModal({
           {(installState?.scanFindings ?? []).map((finding, idx) => (
             <li
               key={`${finding.code ?? 'finding'}-${idx}`}
-              className="rounded-card border border-border-subtle bg-card px-3 py-2"
+              className="rounded-card border border-border-subtle bg-secondary/40 px-3 py-2"
             >
               <div className="flex items-center gap-1 font-semibold">
                 {phase === 'scan_blocked' ? (
