@@ -57,9 +57,8 @@ const iconCls = 'ctx-item-icon';
 const primaryIconCls = 'ctx-item-icon ctx-item-icon--primary';
 const dangerIconCls = 'ctx-item-icon ctx-item-icon--danger';
 
-function renderIcon(node: React.ReactNode): React.ReactNode {
-  return node;
-}
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
 
 function buildFolderMenuItems(ctx: ContextMenuProps): ContextMenuItemSpec[] {
   const projects = ctx.projects || [];
@@ -71,14 +70,14 @@ function buildFolderMenuItems(ctx: ContextMenuProps): ContextMenuItemSpec[] {
       return {
         action: `move-folder:${containerId}`,
         label: proj.name,
-        icon: renderIcon(<FolderGit2 size={14} className={iconCls} aria-hidden="true" />),
+        icon: <FolderGit2 size={14} className={iconCls} aria-hidden="true" />,
         isActive: ctx.currentContainerId === containerId,
       };
     }),
     ...folders.map((folder) => ({
       action: `move-folder:${folder.id}`,
       label: folder.name,
-      icon: renderIcon(<Folder size={14} className={iconCls} aria-hidden="true" />),
+      icon: <Folder size={14} className={iconCls} aria-hidden="true" />,
       isActive: ctx.currentContainerId === folder.id,
     })),
   ];
@@ -86,13 +85,13 @@ function buildFolderMenuItems(ctx: ContextMenuProps): ContextMenuItemSpec[] {
     items.push({
       action: 'move-folder:__unassign__',
       label: t('ctx.removeFromFolder'),
-      icon: renderIcon(<RotateCcw size={14} className={iconCls} aria-hidden="true" />),
+      icon: <RotateCcw size={14} className={iconCls} aria-hidden="true" />,
     });
   }
   items.push({
     action: 'new-folder-and-move',
     label: t('ctx.newFolder'),
-    icon: renderIcon(<FolderPlus size={14} className={iconCls} aria-hidden="true" />),
+    icon: <FolderPlus size={14} className={iconCls} aria-hidden="true" />,
     dividerAfter: true,
   });
   return items;
@@ -246,7 +245,7 @@ export function ContextMenu({
 }: ContextMenuViewProps): React.ReactElement | null {
   const menuRef = React.useRef<HTMLDivElement | null>(null);
 
-  React.useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!menu) return;
     const menuEl = menuRef.current;
     if (!menuEl) return;

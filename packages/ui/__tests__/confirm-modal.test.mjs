@@ -216,6 +216,7 @@ test('ConfirmModal auto-focuses input/cancel and traps Tab/Shift+Tab', () => {
     const cardEl = {
       contains: (el) => items.includes(el),
       querySelectorAll: () => items,
+      querySelector: (sel) => (sel === '#btn-confirm-modal-cancel' ? cancelEl : null),
     };
     const mockDoc = { activeElement: null };
     globalThis.document = mockDoc;
@@ -251,8 +252,30 @@ test('ConfirmModal auto-focuses input/cancel and traps Tab/Shift+Tab', () => {
     cardNode.props.onKeyDown({ key: 'a', shiftKey: false, preventDefault: () => { prevented = true; } });
     assert.equal(prevented, false);
 
-    // Verify selectedCount stays >= 0 (auto-select runs when real DOM attaches ref before effect)
-    assert.equal(typeof selectedCount, 'number');
+    // Verify auto-focus & auto-select run when refs are attached before effect flush
+    const effectFns = [];
+    const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+    const prevH = internals.H;
+    let refCall = 0;
+    internals.H = {
+      useState: (v) => [typeof v === 'function' ? v() : v, () => {}],
+      useRef: () => ({ current: refCall++ === 0 ? cardEl : inputEl }),
+      useEffect: (eff) => effectFns.push(eff),
+      useLayoutEffect: () => {},
+      useCallback: (cb) => cb,
+      useMemo: (f) => f(),
+      useContext: (c) => c?._currentValue,
+      useId: () => 'cm-focus-id',
+    };
+    try {
+      mockDoc.activeElement = null;
+      ConfirmModal({ isOpen: true, title: 'Rename', message: 'Name', inputDefaultValue: 'hello' });
+      for (const eff of effectFns) eff();
+      assert.equal(selectedCount, 1, '打开输入弹窗时必须自动选中默认文本');
+      assert.equal(mockDoc.activeElement, inputEl, '打开输入弹窗时必须自动聚焦输入框');
+    } finally {
+      internals.H = prevH;
+    }
     assert.equal(focusLog.includes('ok'), true);
     assert.equal(focusLog.includes('input'), true);
   } finally {

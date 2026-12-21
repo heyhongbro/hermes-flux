@@ -79,6 +79,23 @@ test('ConversationCanvas and MiddlePod honor all 8 branch priorities and preserv
   const onboarding = renderConversationCanvasHtml({ gatewayConnected: false, messages: [] });
   assert.ok(onboarding.includes('id="react-onboarding-host"'));
 
+  const allHidden = renderConversationCanvasHtml({
+    gatewayConnected: true,
+    messages: [{ id: 'h1', role: 'user', content: 'hidden', displayKind: 'hidden', timestamp: '' }],
+  });
+  assert.ok(allHidden.includes('flux-welcome-lowerWing'));
+
+  const normalConnected = renderConversationCanvasHtml({
+    gatewayConnected: true,
+    messages: [{ id: 'm2', role: 'assistant', content: 'hello', timestamp: '' }],
+  });
+  assert.ok(normalConnected.includes('id="react-message-list-host"'));
+
+  // Loading and loaded branches must share the same outer Fragment element type to preserve #react-message-list-host
+  const loadingTree = ConversationCanvas({ gatewayConnected: true, messages: [], messagesPhase: 'loading' });
+  const loadedTree = ConversationCanvas({ gatewayConnected: true, messages: [{ id: 'm3', role: 'user', content: 'hi', timestamp: '' }] });
+  assert.equal(loadingTree.props.children[1].type, loadedTree.props.children[1].type);
+
   const podHtml = renderMiddlePodHtml({ gatewayConnected: true, messages: [], dockHtml: '<div class="input-dock-container"></div>' });
   assert.ok(podHtml.indexOf('id="conversation-stream"') < podHtml.indexOf('id="react-conv-presence-host"'));
   assert.ok(podHtml.includes('id="react-conv-connection-host"'));

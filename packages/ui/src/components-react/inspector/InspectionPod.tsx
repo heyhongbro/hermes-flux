@@ -197,7 +197,7 @@ export function InspectorFilesPane(props: InspectionPodProps): React.ReactElemen
     }
   }, [searchQuery, props.searchOpen]);
 
-  if (activeTab === 'automation' || (props.collapsed && !props.innerOnly)) {
+  if (props.collapsed || activeTab === 'automation') {
     return null;
   }
 

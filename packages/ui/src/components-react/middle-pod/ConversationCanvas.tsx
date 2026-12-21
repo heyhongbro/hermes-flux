@@ -64,7 +64,11 @@ export function ConversationCanvas(props: MiddlePodProps): React.ReactElement {
 
   let body: React.ReactNode;
   if (props.messagesPhase === 'loading' && props.messages.length === 0) {
-    body = <div key="react-message-list-host" id="react-message-list-host" style={{ display: 'contents' }} />;
+    body = (
+      <React.Fragment>
+        <div key="react-message-list-host" id="react-message-list-host" style={{ display: 'contents' }} />
+      </React.Fragment>
+    );
   } else if (props.preserveStage && props.messages.length > 0 && !allHidden) {
     body = renderMessageHost();
   } else if (props.preserveStage && !props.gatewayConnected) {

@@ -96,10 +96,12 @@ export function ConfirmModal({
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
     const isComposing = e.nativeEvent?.isComposing || e.keyCode === 229;
-    if (e.key === 'Enter' && !isComposing) {
-      e.preventDefault();
+    if (e.key === 'Enter') {
       e.stopPropagation();
-      onConfirm?.(inputVal);
+      if (!isComposing) {
+        e.preventDefault();
+        onConfirm?.(inputVal);
+      }
     }
   };
 

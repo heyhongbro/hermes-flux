@@ -208,16 +208,30 @@ test('ContextMenu handles item click, viewport clamping, auto-focus, and Arrow/H
       targetId: 's-1',
       targetName: 'S1',
     };
-    const mounted = driver.mount(() =>
-      React.createElement(ContextMenu, {
+    const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+    const prevH = internals.H;
+    internals.H = {
+      useState: (v) => [typeof v === 'function' ? v() : v, () => {}],
+      useRef: () => ({ current: menuEl }),
+      useEffect: () => {},
+      useLayoutEffect: () => {},
+      useCallback: (cb) => cb,
+      useMemo: (f) => f(),
+      useContext: (c) => c?._currentValue,
+      useId: () => 'ctx-nav-id',
+    };
+    let tree;
+    try {
+      tree = ContextMenu({
         menu,
         onSelectAction: (a) => actions.push(a),
         onClose: () => { closed += 1; },
-      }),
-    );
-    const refObj = mounted.tree.props?.ref ?? mounted.tree.ref;
-    if (refObj) refObj.current = menuEl;
-
+      });
+    } finally {
+      internals.H = prevH;
+    }
+    const mounted = { tree };
+    assert.ok(driver);
     // Direct test of item click and keyboard navigation using mounted tree
     const byAction = collectByAction(mounted.tree);
     let stopped = 0;

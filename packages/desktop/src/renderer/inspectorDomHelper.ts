@@ -107,14 +107,25 @@ export function renderInspectionPodShellHtml(props: InspectionPodProps): string 
   `;
 }
 
+let nextObjId = 1;
+const objIds = new WeakMap<object, number>();
+function refId(value: object | undefined | null): number {
+  if (!value) return 0;
+  let id = objIds.get(value);
+  if (!id) {
+    id = nextObjId++;
+    objIds.set(value, id);
+  }
+  return id;
+}
+
 function buildFilesPaneFingerprint(props: InspectionPodProps): string {
   const filesKey = (props.openFiles ?? [])
-    .map((f) => `${f.tabKey || f.path}:${f.content?.length ?? 0}:${f.isLoading ? 1 : 0}:${f.isBinary ? 1 : 0}:${f.isTooLarge ? 1 : 0}:${f.isDiff ? 1 : 0}:${f.isVideo ? 1 : 0}:${f.preview?.revision ?? 0}:${f.preview?.frameUrl ? 1 : 0}:${f.preview?.inlinedHtml ? 1 : 0}`)
+    .map((f) => `${refId(f)}:${f.tabKey || f.path}:${f.language || ''}:${f.content?.length ?? 0}:${f.isLoading ? 1 : 0}:${f.isBinary ? 1 : 0}:${f.isTooLarge ? 1 : 0}:${f.isDiff ? 1 : 0}:${f.isVideo ? 1 : 0}:${refId(f.preview)}:${f.preview?.revision ?? 0}:${f.preview?.frameUrl ? 1 : 0}:${f.preview?.inlinedHtml ? 1 : 0}`)
     .join('|');
-  const treeKey = props.fileTreeState?.status === 'ready'
-    ? `ready:${props.fileTreeState.rootPath}:${props.fileTreeState.nodes?.length ?? 0}`
-    : props.fileTreeState?.status ?? 'idle';
+  const treeKey = `${refId(props.fileTreeState)}:${props.fileTreeState?.status ?? 'idle'}`;
   return [
+    props.gatewayConnected ? 1 : 0,
     props.activeTab || 'preview',
     props.podMode || 'files',
     props.canReturnToStatus ? 1 : 0,
@@ -128,10 +139,14 @@ function buildFilesPaneFingerprint(props: InspectionPodProps): string {
     props.searchQuery || '',
     props.fileTreeCollapsed ? 1 : 0,
     props.fileTreeFilterQuery || '',
+    refId(props.fileTreeExpandedPaths),
     (props.fileTreeExpandedPaths ?? []).join(','),
     props.workspaceRoot || '',
     props.workspaceRootName || '',
+    refId(props.deliverables),
     (props.deliverables ?? []).length,
+    refId(props.artifacts),
+    refId(props.previewFile),
     treeKey,
     filesKey,
   ].join('::');
@@ -161,7 +176,7 @@ export function setInspectorPodModeAttr(el: HTMLElement, mode: string): void {
   el.setAttribute?.('data-pod-mode', mode);
 }
 
-/** 构造传入 `renderInspectionPod` 的完整只读视图 Props。 */
+/** 构造传入 `InspectorFilesPane` / `renderInspectionPodShellHtml` 的完整只读视图 Props。 */
 export function buildInspectorProps(
   state: AppState,
   collapsed: boolean,

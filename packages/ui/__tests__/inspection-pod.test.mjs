@@ -54,6 +54,16 @@ test('InspectionPod renders collapsed rail, expanded floating window, search Inp
   );
   assert.equal(autoHtml, '');
 
+  const collapsedInnerHtml = renderToStaticMarkup(
+    React.createElement(InspectorFilesPane, {
+      collapsed: true,
+      innerOnly: true,
+      gatewayConnected: true,
+      openFiles: [{ path: 'src/app.ts', content: 'x' }],
+    }),
+  );
+  assert.equal(collapsedInnerHtml, '', 'collapsed=true 且 innerOnly=true 时必须卸载文件面板返回空');
+
   const emptyArtifactsHtml = renderToStaticMarkup(
     React.createElement(InspectorFilesPane, {
       collapsed: false,
