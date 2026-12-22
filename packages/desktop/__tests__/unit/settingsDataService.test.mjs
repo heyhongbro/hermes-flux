@@ -1418,6 +1418,7 @@ test('settingsDataService: onPresenceLayoutChange 正确切换 stage/dock 并将
 
 test('settingsDataService: pluginUpdateService 与 pendingGatewayFocus 透传及 check 动作覆盖', async () => {
   const checkedGateways = [];
+  const checkAllOpts = [];
   let checkedAll = 0;
   let pendingFocus = { gatewayId: 'gw-1', anchorId: 'gateway-plugin-update', seq: 7 };
   const pluginState = {
@@ -1457,8 +1458,9 @@ test('settingsDataService: pluginUpdateService 与 pendingGatewayFocus 透传及
         checkedGateways.push(id);
         return pluginState;
       },
-      checkAllConnected: async () => {
+      checkAllConnected: async (opts) => {
         checkedAll += 1;
+        checkAllOpts.push(opts);
       },
       startUpdate: async () => pluginState,
       restartGateway: async () => pluginState,
@@ -1477,7 +1479,10 @@ test('settingsDataService: pluginUpdateService 与 pendingGatewayFocus 透传及
   assert.equal(snap.gateways?.[0]?.pluginUpdate?.updateTarget, 'def5678');
 
   service.ensureSettingsSectionData('gateway', true);
-  assert.equal(checkedAll, 1);
+  service.ensureSettingsSectionData('cloud', true);
+  assert.equal(checkedAll, 2);
+  assert.equal(Boolean(checkAllOpts[0]?.force), false);
+  assert.equal(Boolean(checkAllOpts[1]?.force), false);
 
   const actions = service.createSettingsActions();
   await actions.onCheckGatewayPluginUpdate?.('gw-1');
