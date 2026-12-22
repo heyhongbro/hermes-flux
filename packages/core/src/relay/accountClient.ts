@@ -1,6 +1,7 @@
 import type { GatewayEndpointConfig, GatewayRoutePolicy } from '../gateway/types.js';
 
-export const DEFAULT_RELAY_CONTROL_PLANE_URL = 'https://cloud.hermesflux.com';
+export const DEFAULT_RELAY_CONTROL_PLANE_URL = 'https://broker.hermesflux.com';
+export const LEGACY_RELAY_CONTROL_PLANE_URL = 'https://cloud.hermesflux.com';
 
 export interface RelayAccountUser {
   readonly userId: string;
@@ -360,6 +361,13 @@ export function normalizeControlPlaneUrl(raw?: string): string {
     throw new Error(`Relay control plane URL must use http:// or https://: "${candidate}"`);
   }
   return parsed.toString().replace(/\/+$/, '');
+}
+
+export function migrateLegacyControlPlaneUrl(raw?: string): string {
+  const normalized = normalizeControlPlaneUrl(raw);
+  return normalized === LEGACY_RELAY_CONTROL_PLANE_URL
+    ? DEFAULT_RELAY_CONTROL_PLANE_URL
+    : normalized;
 }
 
 export function bytesToHex(bytes: Uint8Array): string {

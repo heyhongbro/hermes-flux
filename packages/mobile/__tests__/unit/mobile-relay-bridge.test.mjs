@@ -288,6 +288,7 @@ test('parseDeepLinkCallback accepts custom scheme & App Links and rejects foreig
     parseDeepLinkCallback('https://cloud.hermesflux.com/app-callback?code=c_789&state=s_3'),
     { code: 'c_789', state: 's_3', source: 'universal_link' },
   );
+  assert.deepEqual(parseDeepLinkCallback('https://broker.hermesflux.com/app-callback?code=c_901&state=s_4'), { code: 'c_901', state: 's_4', source: 'universal_link' });
   assert.equal(parseDeepLinkCallback(''), null);
   assert.equal(parseDeepLinkCallback('not a valid url'), null);
   assert.equal(parseDeepLinkCallback('https://evil.example.com/app-callback?code=x'), null);

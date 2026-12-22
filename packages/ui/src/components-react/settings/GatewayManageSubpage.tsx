@@ -38,7 +38,11 @@ import { GatewayPluginUpdateDialogs, MobileGatewayManageView } from './GatewayMo
 import { MobileDirectAddressesPage, MobileDirectAddressFormPage } from './GatewayMobileSubpages.js';
 import { isDirectRelayInstallEligible } from '@hermes-flux/core';
 import { GatewayRouteSection } from './GatewayRouteSection.js';
-import { GatewayPluginSection } from './GatewayPluginSection.js';
+import {
+  GatewayPluginMissingSection,
+  GatewayPluginSection,
+  resolveMissingPluginLabel,
+} from './GatewayPluginSection.js';
 import { GatewayDirectInstallModal } from './GatewayDirectInstallModal.js';
 import { settingsStack, SettingField, SettingTwoColumn } from './SettingRow.js';
 import {
@@ -680,9 +684,8 @@ export function GatewayManageSubpage({
             ? 'hf-gw-squircle hf-gw-squircle--error'
             : 'hf-gw-squircle';
 
-  const missingLabel = gateway.pluginUpdate?.installed === false
-    ? t('settings.gatewayMobilePluginNotInstalled')
-    : t('settings.gatewayPluginUnknown');
+  const pluginInitialChecking = !gateway.pluginUpdate?.installed && gateway.pluginUpdate?.phase === 'checking';
+  const missingLabel = resolveMissingPluginLabel(gateway.pluginUpdate);
   const pluginSummary = (() => {
     const pu = gateway.pluginUpdate;
     if (!pu?.installed) return null;
@@ -899,7 +902,7 @@ export function GatewayManageSubpage({
           pluginSummaryLabel={pluginSummary?.currentLabel ?? missingLabel}
           pluginInlineSlot={pluginSummary?.mobileInlineSlot ?? null}
           pluginSheetStatusBadge={pluginSummary?.mobileBadge ?? null}
-          pluginChecking={Boolean(pluginSummary?.pluginBusy)}
+          pluginChecking={Boolean(pluginSummary?.pluginBusy || pluginInitialChecking)}
           onRenameOpenChange={setRenameOpen}
           onNameDraftChange={handleNameChange}
           onSaveName={() => handleSaveName()}
@@ -1209,60 +1212,18 @@ export function GatewayManageSubpage({
             : canOpenDirectInstall ? 'settings.gatewayDesktopPluginHintUnbound' : 'settings.pluginUpdateHint'}
         />
       ) : (
-        <GatewayPluginSection
+        <GatewayPluginMissingSection
           hideBackHeader={hideBackHeader}
-          compactSingleRow
-          titleKey="settings.gatewayMobilePluginRow"
-          hintKey={
-            !cloudSignedIn
-              ? 'settings.gatewayDesktopPluginHintSignedOut'
-              : canOpenDirectInstall
-                ? 'settings.gatewayDesktopPluginHintDirectOnline'
-                : 'settings.gatewayDesktopPluginHintOffline'
-          }
-          summary={{
-            currentLabel: null,
-            versionHint: missingLabel,
-            badgeVariant: 'outline',
-            statusText: missingLabel,
-            pluginBusy: false,
-            actionButtons: (
-              <div className="flex flex-wrap items-center gap-2">
-                {!cloudSignedIn && onOpenCloudLogin ? (
-                  <Button
-                    density={density}
-                    type="button"
-                    variant="outline"
-                    size="xs"
-                    className="hf-press"
-                    data-testid="gateway-plugin-login-btn"
-                    onClick={() => setInstallView('login')}
-                  >
-                    <span>{t('settings.gatewayMobileRelayGuideStep2Cta')}</span>
-                  </Button>
-                ) : (
-                  <Button
-                    density={density}
-                    type="button"
-                    variant={canOpenDirectInstall ? 'default' : 'outline'}
-                    size="xs"
-                    className="hf-press"
-                    data-testid="gateway-plugin-install-btn"
-                    onClick={handleTriggerBindRelay}
-                  >
-                    <span>
-                      {canOpenDirectInstall
-                        ? t('settings.gatewayDesktopPluginCtaDirectInstall')
-                        : t('settings.directInstallManualBtn')}
-                    </span>
-                  </Button>
-                )}
-              </div>
-            ),
-            stripNode: null,
-            mobileBadge: null,
-            mobileInlineSlot: null,
-          }}
+          density={density}
+          gatewayId={gateway.id}
+          connected={connected}
+          hasRelay={hasRelay}
+          cloudSignedIn={cloudSignedIn}
+          canOpenDirectInstall={canOpenDirectInstall}
+          pluginUpdate={gateway.pluginUpdate}
+          onCheck={actions.onCheckGatewayPluginUpdate}
+          onOpenLogin={onOpenCloudLogin ? () => setInstallView('login') : undefined}
+          onInstall={handleTriggerBindRelay}
         />
       )}
 

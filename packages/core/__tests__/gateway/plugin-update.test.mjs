@@ -381,4 +381,39 @@ test('evaluatePluginUpdateFromGatewayData lets newer latestManifest override sta
   assert.equal(capturedInit?.cache, 'no-store');
 });
 
+test('plugin check timeout and initial/failed/confirmed-not-installed helpers', async () => {
+  const mod = await import('../../dist/gateway/pluginUpdate.js');
+  assert.equal(mod.PLUGIN_CHECK_TIMEOUT_MS, 12_000);
+
+  const checking = mod.createCheckingPluginUpdateState('gw_chk');
+  assert.equal(checking.gatewayId, 'gw_chk');
+  assert.equal(checking.installed, false);
+  assert.equal(checking.checkedAtMs, 0);
+  assert.equal(checking.phase, 'checking');
+  assert.equal(checking.errorMessage, null);
+
+  const checkingCustom = mod.createCheckingPluginUpdateState('gw_chk2', 55);
+  assert.equal(checkingCustom.checkedAtMs, 55);
+
+  const failed = mod.createCheckFailedPluginUpdateState('gw_fail');
+  assert.equal(failed.gatewayId, 'gw_fail');
+  assert.equal(failed.installed, false);
+  assert.equal(failed.checkedAtMs, 0);
+  assert.equal(failed.phase, 'failed');
+  assert.equal(failed.errorMessage, null);
+
+  const failedMsg = mod.createCheckFailedPluginUpdateState('gw_fail2', 0, 'timeout');
+  assert.equal(failedMsg.errorMessage, 'timeout');
+
+  assert.equal(mod.isPluginConfirmedNotInstalled(undefined), false);
+  assert.equal(mod.isPluginConfirmedNotInstalled(null), false);
+  assert.equal(mod.isPluginConfirmedNotInstalled(checking), false);
+  assert.equal(mod.isPluginConfirmedNotInstalled(failed), false);
+  assert.equal(mod.isPluginConfirmedNotInstalled(mod.createNotInstalledPluginUpdateState('gw_none')), true);
+  assert.equal(
+    mod.isPluginConfirmedNotInstalled({ ...mod.createNotInstalledPluginUpdateState('gw_inst'), installed: true }),
+    false,
+  );
+});
+
 

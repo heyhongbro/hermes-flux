@@ -582,3 +582,122 @@ test('directInstallSecurityNotice reflects auto-update and silent rebind without
   assert.match(html, /自动升级/);
   assert.match(html, /自动切换至当前云账号/);
 });
+
+test('desktop and mobile plugin sections surface checking, failed, and relay-unchecked states with check/retry buttons', () => {
+  setLocale('zh-CN');
+  const checkCalls = [];
+  const baseActions = {
+    onCheckGatewayPluginUpdate: (id, opts) => { checkCalls.push([id, opts]); },
+    onStartDirectRelayInstall: () => {},
+  };
+
+  // Desktop checking state
+  const deskChecking = renderToStaticMarkup(React.createElement(GatewayManageSubpage, {
+    gateway: { ...directGw, hasRelay: true, relayOnline: true, pluginUpdate: { installed: false, phase: 'checking', checkedAtMs: 0 } },
+    cloudSignedIn: true,
+    actions: baseActions,
+  }));
+  assert.match(deskChecking, /data-testid="gateway-plugin-status-badge"[^>]*>检查中…/);
+  assert.match(deskChecking, /正在通过当前网关连接检测中继插件状态与版本/);
+  assert.match(deskChecking, /<button[^>]*disabled=""[^>]*data-testid="gateway-plugin-check-btn"|<button[^>]*data-testid="gateway-plugin-check-btn"[^>]*disabled/);
+  assert.doesNotMatch(deskChecking, /gateway-plugin-install-btn|手动安装插件/);
+
+  // Desktop failed state
+  const deskFailed = renderToStaticMarkup(React.createElement(GatewayManageSubpage, {
+    gateway: { ...directGw, hasRelay: true, relayOnline: true, pluginUpdate: { installed: false, phase: 'failed', checkedAtMs: 0, errorMessage: 'RPC timeout' } },
+    cloudSignedIn: true,
+    actions: baseActions,
+  }));
+  assert.match(deskFailed, /data-testid="gateway-plugin-status-badge"[^>]*>检测失败/);
+  assert.match(deskFailed, /title="RPC timeout"/);
+  assert.match(deskFailed, /未能通过当前网关检测到中继插件状态/);
+  assert.match(deskFailed, /重新检测/);
+  assert.doesNotMatch(deskFailed, /gateway-plugin-install-btn/);
+
+  // Desktop relay unchecked state (no misleading offline/manual install button)
+  const deskRelayUnchecked = renderToStaticMarkup(React.createElement(GatewayManageSubpage, {
+    gateway: { ...directGw, hasRelay: true, relayOnline: true, pluginUpdate: undefined },
+    cloudSignedIn: true,
+    actions: baseActions,
+  }));
+  assert.match(deskRelayUnchecked, /data-testid="gateway-plugin-status-badge"[^>]*>未检测/);
+  assert.match(deskRelayUnchecked, /该网关已接入云端中继/);
+  assert.match(deskRelayUnchecked, /检测插件/);
+  assert.doesNotMatch(deskRelayUnchecked, /gateway-plugin-install-btn|手动安装插件/);
+
+  // Desktop direct connected unchecked shows both Check and Install buttons
+  const deskDirectUnchecked = renderToStaticMarkup(React.createElement(GatewayManageSubpage, {
+    gateway: { ...directGw, hasRelay: false, pluginUpdate: undefined },
+    cloudSignedIn: true,
+    actions: baseActions,
+  }));
+  assert.match(deskDirectUnchecked, /gateway-plugin-check-btn/);
+  assert.match(deskDirectUnchecked, /gateway-plugin-install-btn/);
+
+  // Desktop clicking Check button calls onCheckGatewayPluginUpdate(id, { force: true })
+  const deskDriver = createHookDriver({}, { shallowComponents: [Switch] });
+  const deskView = deskDriver.mount(() => React.createElement(GatewayManageSubpage, {
+    gateway: { ...directGw, hasRelay: true, relayOnline: true, pluginUpdate: { installed: false, phase: 'failed', checkedAtMs: 0 } },
+    cloudSignedIn: true,
+    actions: baseActions,
+  }));
+  try {
+    findByTestId(deskView.tree, 'gateway-plugin-check-btn').props.onClick();
+    assert.deepEqual(checkCalls, [[directGw.id, { force: true }]]);
+  } finally {
+    deskView.unmount();
+  }
+
+  // Mobile plugin sheet: unchecked, checking, failed on relay gateway, and confirmed-missing on direct gateway
+  const renderMobileSheet = (gateway) => {
+    const driver = createHookDriver({}, { shallowComponents: [Switch] });
+    const view = driver.mount(() => React.createElement(GatewayManageSubpage, {
+      gateway,
+      cloudSignedIn: true,
+      mobileSheet: true,
+      actions: baseActions,
+      onBindRelay: () => {},
+    }));
+    try {
+      findByTestId(view.tree, 'gateway-mobile-plugin-row').props.onClick();
+      view.rerender();
+      return renderToStaticMarkup(findByTestId(view.tree, 'gateway-mobile-plugin-sheet'));
+    } finally {
+      view.unmount();
+    }
+  };
+
+  const mobRelayUnchecked = renderMobileSheet({ ...directGw, hasRelay: true, relayOnline: true, pluginUpdate: undefined });
+  assert.match(mobRelayUnchecked, /data-testid="gateway-plugin-status-badge"[^>]*>未检测/);
+  assert.match(mobRelayUnchecked, /data-testid="gateway-plugin-check-btn"/);
+  assert.match(mobRelayUnchecked, /该网关已接入云端中继/);
+  assert.doesNotMatch(mobRelayUnchecked, /未绑定/);
+
+  const mobRelayChecking = renderMobileSheet({
+    ...directGw,
+    hasRelay: true,
+    relayOnline: true,
+    pluginUpdate: { installed: false, phase: 'checking', checkedAtMs: 0 },
+  });
+  assert.match(mobRelayChecking, /data-testid="gateway-plugin-status-badge"[^>]*>检查中…/);
+  assert.match(mobRelayChecking, /<button[^>]*disabled=""[^>]*data-testid="gateway-plugin-check-btn"|<button[^>]*data-testid="gateway-plugin-check-btn"[^>]*disabled/);
+  assert.match(mobRelayChecking, /正在通过当前网关连接检测中继插件状态与版本/);
+
+  const mobRelayFailed = renderMobileSheet({
+    ...directGw,
+    hasRelay: true,
+    relayOnline: true,
+    pluginUpdate: { installed: false, phase: 'failed', checkedAtMs: 0 },
+  });
+  assert.match(mobRelayFailed, /data-testid="gateway-plugin-status-badge"[^>]*>检测失败/);
+  assert.match(mobRelayFailed, /重新检测/);
+  assert.match(mobRelayFailed, /未能通过当前网关检测到中继插件状态/);
+
+  const mobConfirmedMissing = renderMobileSheet({
+    ...directGw,
+    hasRelay: false,
+    pluginUpdate: { installed: false, phase: 'up_to_date', checkedAtMs: 1_000 },
+  });
+  assert.doesNotMatch(mobConfirmedMissing, /gateway-plugin-check-btn/);
+  assert.match(mobConfirmedMissing, /gateway-manage-bind-relay-btn/);
+});

@@ -14,6 +14,7 @@ import {
   generateX25519KeyPairRaw,
   hexToBytes,
   isValidStoredRelayIdentity,
+  migrateLegacyControlPlaneUrl,
   normalizeControlPlaneUrl,
   parseOtpChallengeError,
   parseOtpRateLimitRetryAfter,
@@ -268,7 +269,12 @@ export function createDesktopRelayAccountService(deps: {
 
   async function readStoredSession(): Promise<StoredAccountSession | null> {
     const store = deps.getSecretStore();
-    return parseJsonSafe<StoredAccountSession>(await store.getSecret(RELAY_SESSION_SECRET_KEY));
+    const parsed = parseJsonSafe<StoredAccountSession>(await store.getSecret(RELAY_SESSION_SECRET_KEY));
+    if (!parsed) return null;
+    return {
+      ...parsed,
+      controlPlaneUrl: migrateLegacyControlPlaneUrl(parsed.controlPlaneUrl),
+    };
   }
 
   async function readStoredAccountCache(): Promise<StoredRelayAccountCache | null> {

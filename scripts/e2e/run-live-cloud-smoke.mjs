@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
 
-const CLOUD_URL = (process.env.LIVE_CLOUD_URL || 'https://cloud.hermesflux.com').trim().replace(/\/+$/, '');
+const CLOUD_URL = (process.env.LIVE_CLOUD_URL || 'https://broker.hermesflux.com').trim().replace(/\/+$/, '');
 const EMAIL = (process.env.LIVE_CLOUD_EMAIL || '').trim();
 const PASSWORD = process.env.LIVE_CLOUD_PASSWORD || '';
 const GATEWAY_URL = (process.env.E2E_REAL_GATEWAY_URL || 'http://127.0.0.1:9119').trim().replace(/\/+$/, '');

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { isRelayDeviceIdentityError } from '@hermes-flux/core';
+import { DEFAULT_RELAY_CONTROL_PLANE_URL, isRelayDeviceIdentityError } from '@hermes-flux/core';
 import {
   Check,
   ChevronLeft,
@@ -65,7 +65,7 @@ export function OnboardingCloudAuthStep({
   const [emailTouched, setEmailTouched] = React.useState(false);
   const [password, setPassword] = React.useState('');
   const [showPassword, setShowPassword] = React.useState(false);
-  const controlPlaneUrl = relay?.controlPlaneUrl || 'https://cloud.hermesflux.com';
+  const controlPlaneUrl = relay?.controlPlaneUrl || DEFAULT_RELAY_CONTROL_PLANE_URL;
   const [otpDigits, setOtpDigits] = React.useState<string[]>(() => Array.from({ length: OTP_LENGTH }, () => ''));
   const [resendLeftSec, setResendLeftSec] = React.useState(0);
   const [authBusy, setAuthBusy] = React.useState(false);

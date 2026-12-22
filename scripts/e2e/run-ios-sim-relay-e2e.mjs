@@ -198,7 +198,7 @@ async function installHooks(bridge, localControlPlaneUrl) {
     const cpUrl = ${JSON.stringify(localControlPlaneUrl)};
     const rewriteInput = (input) => {
       if (!input || typeof input !== 'object') return input;
-      if (!input.controlPlaneUrl || input.controlPlaneUrl === 'https://cloud.hermesflux.com') {
+      if (!input.controlPlaneUrl || input.controlPlaneUrl === 'https://cloud.hermesflux.com' || input.controlPlaneUrl === 'https://broker.hermesflux.com') {
         return { ...input, controlPlaneUrl: cpUrl };
       }
       return input;

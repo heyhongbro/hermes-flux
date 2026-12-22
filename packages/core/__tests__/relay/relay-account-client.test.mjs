@@ -10,6 +10,8 @@ import {
   DEFAULT_RELAY_CONTROL_PLANE_URL,
   detectWebsocketScheme,
   hexToBytes,
+  LEGACY_RELAY_CONTROL_PLANE_URL,
+  migrateLegacyControlPlaneUrl,
   normalizeControlPlaneUrl,
   parseOtpChallengeCallbackUrl,
   parseOtpChallengeError,
@@ -18,8 +20,13 @@ import {
 } from '../../dist/index.js';
 
 test('normalizeControlPlaneUrl, binary hex/base64, and gateway URL helpers', () => {
+  assert.equal(DEFAULT_RELAY_CONTROL_PLANE_URL, 'https://broker.hermesflux.com');
   assert.equal(normalizeControlPlaneUrl(), DEFAULT_RELAY_CONTROL_PLANE_URL);
   assert.equal(normalizeControlPlaneUrl('https://cloud.hermesflux.com///'), 'https://cloud.hermesflux.com');
+  assert.equal(migrateLegacyControlPlaneUrl(LEGACY_RELAY_CONTROL_PLANE_URL), 'https://broker.hermesflux.com');
+  assert.equal(migrateLegacyControlPlaneUrl('https://cloud.hermesflux.com///'), 'https://broker.hermesflux.com');
+  assert.equal(migrateLegacyControlPlaneUrl('http://23.136.188.209:18787/'), 'http://23.136.188.209:18787');
+  assert.equal(migrateLegacyControlPlaneUrl(), 'https://broker.hermesflux.com');
   assert.equal(normalizeControlPlaneUrl('http://23.136.188.209:18787/'), 'http://23.136.188.209:18787');
   assert.throws(() => normalizeControlPlaneUrl('ftp://invalid.example'));
   assert.throws(() => normalizeControlPlaneUrl('not a url'));

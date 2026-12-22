@@ -1,11 +1,15 @@
 import {
+  PLUGIN_CHECK_TIMEOUT_MS,
   PLUGIN_MANAGE_TIMEOUT_MS,
   PLUGIN_UPDATE_CHECK_TTL_MS,
   RELAY_PLUGIN_NAME,
+  createCheckFailedPluginUpdateState,
+  createCheckingPluginUpdateState,
   createNotInstalledPluginUpdateState,
   evaluatePluginUpdateFromGatewayData,
   fetchLatestPluginManifest,
   formatPluginVersionOrRef,
+  isCommitSha,
   normalizeScanFindings,
   resolveManualPluginUpdateCommand,
   summarizeGatewayPluginUpdates,
@@ -108,6 +112,18 @@ function isMethodNotFoundError(err: unknown): boolean {
   return /-32601|Method not found|Unknown method/i.test(extractErrorText(err));
 }
 
+function isTimeoutError(err: unknown): boolean {
+  return /\btimed?\s*out\b|etimedout|timeout/i.test(extractErrorText(err));
+}
+
+function normalizePluginRowVersion(row: AgentPluginRow | null): AgentPluginRow | null {
+  if (!row) return null;
+  if (typeof row.version === 'string' && row.version.trim() === '?') {
+    return { ...row, version: '' };
+  }
+  return row;
+}
+
 function isMidRpcDisconnectError(err: unknown): boolean {
   return /401[12]|closed|disconnect|GATEWAY_MIGRATED|GATEWAY_OFFLINE|socket|tunnel|timeout/i.test(
     extractErrorText(err),
@@ -127,6 +143,9 @@ function isManualRestartCondition(err: unknown): boolean {
   return /401|403|Unauthorized|Forbidden|linger/i.test(extractErrorText(err));
 }
 
+const MANIFEST_CACHE_TTL_MS = 60_000;
+const PLUGIN_STATUS_PROBE_TIMEOUT_MS = 4_000;
+
 export function createGatewayPluginUpdateService(
   deps: GatewayPluginUpdateServiceDeps,
 ): GatewayPluginUpdateService {
@@ -138,8 +157,9 @@ export function createGatewayPluginUpdateService(
   const states = new Map<string, GatewayPluginUpdateState>();
   const inFlightChecks = new Map<string, Promise<GatewayPluginUpdateState | undefined>>();
   const inFlightUpdates = new Map<string, Promise<GatewayPluginUpdateState | undefined>>();
-  const toastedUpdateKeys = new Set<string>();
   const activeTimers = new Map<ReturnType<typeof setTimeout>, () => void>();
+  let cachedManifest: { value: PluginLatestManifestInfo; fetchedAtMs: number } | null = null;
+  let inFlightManifest: Promise<PluginLatestManifestInfo | null> | null = null;
   let disposed = false;
 
   const setStateAndNotify = (gatewayId: string, next: GatewayPluginUpdateState): void => {
@@ -164,36 +184,122 @@ export function createGatewayPluginUpdateService(
     });
   };
 
-  const fetchPluginRow = async (
-    client: PluginUpdateRpcClient,
-  ): Promise<{ row: AgentPluginRow | null; legacyDetected: boolean }> => {
+  const raceWithTimeout = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> => {
+    if (ms <= 0 || disposed) return Promise.resolve(fallback);
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const timeoutPromise = new Promise<T>((resolve) => {
+      timerId = setTimeout(() => {
+        if (timerId !== null) activeTimers.delete(timerId);
+        resolve(fallback);
+      }, ms);
+      activeTimers.set(timerId, () => resolve(fallback));
+    });
+    return Promise.race([promise, timeoutPromise]).finally(() => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        activeTimers.delete(timerId);
+      }
+    });
+  };
+
+  const probePluginDashboardStatus = async (gatewayId: string): Promise<AgentPluginRow | null> => {
     try {
-      const listRes = await client.request<PluginsManagePayload>('plugins.manage', { action: 'list' });
-      return { row: extractRelayPluginRow(listRes?.plugins), legacyDetected: false };
-    } catch (err) {
-      if (!isMethodNotFoundError(err)) throw err;
-      const legacyRes = await client.request<PluginsManagePayload>('plugins.list', {});
-      return { row: extractRelayPluginRow(legacyRes?.plugins), legacyDetected: true };
+      const res = await raceWithTimeout(
+        deps.restProxy(gatewayId, {
+          method: 'GET',
+          path: `/api/plugins/${RELAY_PLUGIN_NAME}/status`,
+          noRetry: true,
+        }),
+        PLUGIN_STATUS_PROBE_TIMEOUT_MS,
+        null,
+      );
+      if (!res || typeof res !== 'object') return null;
+      const payload = res as { installed?: unknown; pluginVersion?: unknown };
+      if (payload.installed !== true) return null;
+      const ver = typeof payload.pluginVersion === 'string' ? payload.pluginVersion.trim() : '';
+      if (!ver) return null;
+      return {
+        name: RELAY_PLUGIN_NAME,
+        key: RELAY_PLUGIN_NAME,
+        version: ver,
+        description: '',
+        source: 'git',
+        status: 'enabled',
+        portable: false,
+        install_dir: '',
+        has_desktop_half: false,
+        servers: [],
+      };
+    // gate-degrade: 404/未挂载/旧版插件不支持 /status 时静默降级至 RPC 探测
+    } catch {
+      return null;
     }
   };
 
-  const maybeNotifyAvailable = (
-    gw: PluginUpdateGatewayDescriptor,
-    next: GatewayPluginUpdateState,
-    forceNotify = false,
-  ): void => {
-    if (!next.updateAvailable || !deps.showToast) return;
-    const targetRef = next.updateTarget || next.latestVersion || next.latestSha;
-    if (!targetRef) return;
-    const dedupeKey = `${gw.id}::${targetRef}`;
-    if (!forceNotify && toastedUpdateKeys.has(dedupeKey)) return;
-    toastedUpdateKeys.add(dedupeKey);
-    const formatted = formatPluginVersionOrRef(targetRef);
-    deps.showToast(
-      deps.t('settings.pluginUpdateToastAvailable', { name: gw.name, version: formatted }),
-      3600,
-      'info',
-    );
+  const fetchPluginRow = async (
+    client: PluginUpdateRpcClient,
+    gatewayId: string,
+  ): Promise<{ row: AgentPluginRow | null; legacyDetected: boolean }> => {
+    try {
+      const listRes = await client.request<PluginsManagePayload>(
+        'plugins.manage',
+        { action: 'list' },
+        PLUGIN_CHECK_TIMEOUT_MS,
+      );
+      return { row: extractRelayPluginRow(listRes?.plugins), legacyDetected: false };
+    } catch (err) {
+      if (isMethodNotFoundError(err)) {
+        const legacyRes = await client.request<PluginsManagePayload>(
+          'plugins.list',
+          {},
+          PLUGIN_CHECK_TIMEOUT_MS,
+        );
+        return {
+          row: normalizePluginRowVersion(extractRelayPluginRow(legacyRes?.plugins)),
+          legacyDetected: true,
+        };
+      }
+      if (isTimeoutError(err)) {
+        const statusRow = await probePluginDashboardStatus(gatewayId);
+        if (statusRow) {
+          return { row: statusRow, legacyDetected: false };
+        }
+        const fallbackRes = await client.request<PluginsManagePayload>(
+          'plugins.list',
+          {},
+          PLUGIN_CHECK_TIMEOUT_MS,
+        );
+        return {
+          row: normalizePluginRowVersion(extractRelayPluginRow(fallbackRes?.plugins)),
+          legacyDetected: false,
+        };
+      }
+      throw err;
+    }
+  };
+
+  const getLatestManifest = (force: boolean): Promise<PluginLatestManifestInfo | null> => {
+    if (!force && cachedManifest && nowFn() - cachedManifest.fetchedAtMs < MANIFEST_CACHE_TTL_MS) {
+      return Promise.resolve(cachedManifest.value);
+    }
+    if (!force && inFlightManifest) {
+      return inFlightManifest;
+    }
+    // gate-degrade: 官网 latest.json 兜底失败时返回 null，不影响原生 RPC 检测结果
+    const promise = Promise.resolve()
+      .then(() => fetchManifestFn())
+      .then((val) => {
+        if (!disposed && val) {
+          cachedManifest = { value: val, fetchedAtMs: nowFn() };
+        }
+        return val ?? null;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (inFlightManifest === promise) inFlightManifest = null;
+      });
+    inFlightManifest = promise;
+    return promise;
   };
 
   const checkGateway = async (
@@ -215,6 +321,9 @@ export function createGatewayPluginUpdateService(
       existing.phase !== 'updating' &&
       existing.phase !== 'reconnecting' &&
       existing.phase !== 'restarting' &&
+      existing.phase !== 'failed' &&
+      existing.phase !== 'checking' &&
+      existing.checkedAtMs > 0 &&
       nowFn() - existing.checkedAtMs < PLUGIN_UPDATE_CHECK_TTL_MS
     ) {
       return existing;
@@ -227,9 +336,13 @@ export function createGatewayPluginUpdateService(
     task = (async (): Promise<GatewayPluginUpdateState | undefined> => {
       if (existing && existing.installed) {
         setStateAndNotify(gatewayId, { ...existing, phase: 'checking', errorMessage: null });
+      } else {
+        setStateAndNotify(gatewayId, createCheckingPluginUpdateState(gatewayId));
       }
       try {
-        const { row, legacyDetected } = await fetchPluginRow(client);
+        // 并行发起本地 list 读取与 CDN latest.json；超时时再降级至 /status 与内存 plugins.list
+        const manifestPromise = getLatestManifest(Boolean(opts?.force));
+        const { row, legacyDetected } = await fetchPluginRow(client, gatewayId);
         if (disposed || inFlightUpdates.has(gatewayId)) return states.get(gatewayId);
         if (!row) {
           const empty = createNotInstalledPluginUpdateState(gatewayId, nowFn(), {
@@ -239,13 +352,36 @@ export function createGatewayPluginUpdateService(
           return empty;
         }
 
+        if (!existing?.installed) {
+          const interim = evaluatePluginUpdateFromGatewayData({
+            gatewayId,
+            row,
+            checkRow: null,
+            legacyDetected,
+            latestManifest: null,
+            nowMs: 0,
+          });
+          setStateAndNotify(gatewayId, { ...interim, phase: 'checking', checkedAtMs: 0 });
+        }
+
+        const latestManifest = await manifestPromise;
+        if (disposed || inFlightUpdates.has(gatewayId)) return states.get(gatewayId);
+
+        const canSkipRemoteCheck =
+          !legacyDetected &&
+          Boolean(latestManifest?.version) &&
+          Boolean(row.version && !isCommitSha(row.version)) &&
+          row.source === 'git' &&
+          !row.pinned_sha &&
+          !row.installed_sha;
+
         let checkRow: PluginCheckRow | null = null;
-        if (!legacyDetected) {
+        if (!legacyDetected && !canSkipRemoteCheck) {
           try {
             const checkRes = await client.request<PluginsManagePayload>(
               'plugins.manage',
               { action: 'check' },
-              PLUGIN_MANAGE_TIMEOUT_MS,
+              PLUGIN_CHECK_TIMEOUT_MS,
             );
             checkRow =
               checkRes?.check_results?.find((entry) => entry.name === RELAY_PLUGIN_NAME) ?? null;
@@ -254,16 +390,6 @@ export function createGatewayPluginUpdateService(
             checkRow = null;
           }
         }
-
-        const needsManifestFallback =
-          Boolean(opts?.force) ||
-          legacyDetected ||
-          !checkRow ||
-          checkRow.class === 'manual' ||
-          checkRow.class === 'self_cloned' ||
-          row.source === 'user' ||
-          Boolean(checkRow.needs_fixing);
-        const latestManifest = needsManifestFallback ? await fetchManifestFn() : null;
         if (disposed || inFlightUpdates.has(gatewayId)) return states.get(gatewayId);
 
         const evaluated = evaluatePluginUpdateFromGatewayData({
@@ -275,26 +401,15 @@ export function createGatewayPluginUpdateService(
           nowMs: nowFn(),
         });
         setStateAndNotify(gatewayId, evaluated);
-        maybeNotifyAvailable(gw, evaluated, Boolean(opts?.force));
-        if (opts?.force && !evaluated.updateAvailable && evaluated.installed && deps.showToast) {
-          const version = formatPluginVersionOrRef(evaluated.currentVersion ?? evaluated.currentSha);
-          deps.showToast(
-            deps.t('settings.pluginUpdateToastUpToDate', { name: gw.name, version }),
-            3000,
-            'info',
-          );
-        }
         return evaluated;
-      // gate-degrade: 检查失败保留现有或 idle 状态，不阻塞主对话
-      } catch {
+      // gate-degrade: 检查失败保留现有状态或记录可重试的 failed 状态，不阻塞主对话
+      } catch (err) {
         if (existing && existing.installed && states.get(gatewayId)?.phase === 'checking') {
           setStateAndNotify(gatewayId, existing);
-        }
-        if (opts?.force && deps.showToast) {
-          deps.showToast(
-            deps.t('settings.pluginUpdateToastCheckFailed', { name: gw.name }),
-            3600,
-            'error',
+        } else if ((!existing || !existing.installed) && !inFlightUpdates.has(gatewayId)) {
+          setStateAndNotify(
+            gatewayId,
+            createCheckFailedPluginUpdateState(gatewayId, 0, extractErrorText(err) || null),
           );
         }
         return states.get(gatewayId);
@@ -328,7 +443,7 @@ export function createGatewayPluginUpdateService(
 
     if (client) {
       try {
-        const { row } = await fetchPluginRow(client);
+        const { row } = await fetchPluginRow(client, gatewayId);
         if (disposed) return undefined;
         if (row) {
           currentVersion = row.version ?? currentVersion;
@@ -718,6 +833,8 @@ export function createGatewayPluginUpdateService(
     activeTimers.clear();
     inFlightChecks.clear();
     inFlightUpdates.clear();
+    cachedManifest = null;
+    inFlightManifest = null;
   };
 
   return {
