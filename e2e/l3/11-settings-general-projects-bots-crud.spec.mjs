@@ -181,13 +181,11 @@ test.describe('L3 11 · Settings Search, General, Appearance, Projects & Bots/MC
 
       // === Bots Manager CRUD ===
       await dialog.locator('[data-settings-section="agents"]').click();
-      await expect(dialog.locator('[data-bot-view="gallery"]')).toBeVisible({ timeout: 10_000 });
-      await dialog.locator('[data-bot-view="gallery"] [data-bot-card="default"]').click();
       await expect(dialog.locator('#bot-description')).toBeVisible({ timeout: 10_000 });
 
-      // Edit description -> dirty save dock floats + dirty-guard exit prompt test
+      // Edit description -> dirty save footer appears + dirty-guard exit prompt test
       await dialog.locator('#bot-description').fill('Updated primary engineer description');
-      const saveDock = dialog.locator('[data-bot-save-dock="true"]');
+      const saveDock = dialog.getByTestId('bot-unsaved-footer');
       await expect(saveDock.getByRole('button', { name: /Save|保存/i })).toBeEnabled();
 
       // Try switching settings section while dirty -> exit confirm dialog appears -> Cancel stays on Bots
@@ -196,7 +194,7 @@ test.describe('L3 11 · Settings Search, General, Appearance, Projects & Bots/MC
       await dialog.getByRole('button', { name: /^Cancel$|^取消$/i }).last().click();
       await expect(dialog.locator('#bot-description')).toBeVisible();
 
-      // SOUL tab edit + template + Save
+      // SOUL tab edit + Save
       await dialog.locator('[data-bot-tab="soul"]').click();
       await expect(dialog.locator('#bot-soul')).toBeVisible();
       await dialog.locator('#bot-soul').fill('# Updated SOUL\nAlways verify before merge.');
@@ -216,13 +214,13 @@ test.describe('L3 11 · Settings Search, General, Appearance, Projects & Bots/MC
 
       // Skills tab: inspect secondary subpage + install from hub
       await dialog.locator('[data-bot-tab="skills"]').click();
-      await dialog.locator('[data-bot-tabpanel="skills"] [data-bot-capability-row="set-bot-skill"] button').first().click();
-      const skillSubpage = dialog.locator('[data-bot-subpage="skill"]');
+      await dialog.locator('[data-bot-tabpanel="skills"] [data-entry="set-bot-skill"]').click();
+      const skillSubpage = dialog.locator('[data-bot-subpage="skills"]');
       await expect(skillSubpage).toBeVisible({ timeout: 10_000 });
       await expect(skillSubpage).toContainText('set-bot-skill');
-      await skillSubpage.locator('[data-bot-subpage-back="true"]').click();
+      await dialog.locator('[data-bot-subpage-back="true"]').click();
 
-      await dialog.locator('[data-bot-install-skill="true"]').click();
+      await dialog.getByTestId('bot-skill-install-btn').click();
       const skillHubDlg = dialog.locator('[data-skill-install-dialog="true"]');
       await expect(skillHubDlg).toBeVisible();
       await skillHubDlg.getByRole('textbox').fill('git');
@@ -230,36 +228,37 @@ test.describe('L3 11 · Settings Search, General, Appearance, Projects & Bots/MC
       await expect(skillHubDlg).toContainText('git-changelog');
       await skillHubDlg.getByRole('button', { name: /Install|安装/i }).first().click();
       await expect(skillHubDlg).toContainText(/Installed|已安装/i, { timeout: 10_000 });
-      await skillHubDlg.getByRole('button', { name: /Close|关闭/i }).first().click();
+      await dialog.locator('[data-bot-subpage-back="true"]').click();
 
       // MCP tab: test, add from catalog & remove
       await dialog.locator('[data-bot-tab="mcp"]').click();
+      await dialog.locator('[data-bot-tabpanel="mcp"] [data-entry="set-bot-mcp"]').click();
       await dialog.locator('[data-mcp-test="set-bot-mcp"]').click();
-      await dialog.locator('[data-bot-add-mcp="true"]').click();
+      await dialog.locator('[data-bot-subpage-back="true"]').click();
+      await dialog.getByTestId('bot-mcp-add-btn').click();
       const mcpAddDlg = dialog.locator('[data-mcp-add-dialog="true"]');
       await expect(mcpAddDlg).toBeVisible();
       await expect(mcpAddDlg).toContainText('github');
       await mcpAddDlg.getByRole('button', { name: /Add|添加/i }).first().click();
       await expect(mcpAddDlg).toHaveCount(0, { timeout: 10_000 });
 
-      await expect(dialog.locator('[data-mcp-remove="github"]')).toBeVisible({ timeout: 10_000 });
+      await expect(dialog.locator('[data-bot-capability-row="github"]')).toBeVisible({ timeout: 10_000 });
+      await dialog.locator('[data-bot-tabpanel="mcp"] [data-entry="github"]').click();
       await dialog.locator('[data-mcp-remove="github"]').click();
       const mcpRmDlg = dialog.locator('[data-mcp-remove-dialog="true"]');
       await expect(mcpRmDlg).toBeVisible();
-      await mcpRmDlg.getByRole('button', { name: /Remove|移除|Delete|删除/i }).last().click();
-      await expect(dialog.locator('[data-mcp-remove="github"]')).toHaveCount(0, { timeout: 10_000 });
+      await mcpRmDlg.locator('[data-mcp-remove-confirm="true"]').click();
+      await expect(dialog.locator('[data-bot-capability-row="github"]')).toHaveCount(0, { timeout: 10_000 });
 
-      // Memory tab: load star map, switch to list view, inspect read-only subpage & return
+      // Memory tab: read-only list + inspect subpage & return
       await dialog.locator('[data-bot-tab="constellation"]').click();
-      await expect(dialog.locator('[data-bot-memory-panel="true"]')).toBeVisible({ timeout: 10_000 });
-      await expect(page.getByTestId('desktop-constellation-node-skill:deploy-check')).toBeVisible({ timeout: 10_000 });
-      await dialog.locator('[data-memory-view="list"]').click();
-      await dialog.locator('[data-memory-list-row="skill:deploy-check"]').click();
+      await expect(dialog.locator('[data-bot-memory-workbench="true"]')).toBeVisible({ timeout: 10_000 });
+      await dialog.locator('[data-bot-memory-workbench="true"] [data-entry="skill:deploy-check"]').click();
       const memorySubpage = dialog.locator('[data-bot-subpage="memory"]');
       await expect(memorySubpage).toBeVisible({ timeout: 10_000 });
       await expect(memorySubpage.locator('textarea, input')).toHaveCount(0);
-      await memorySubpage.locator('[data-bot-subpage-back="true"]').click();
-      await expect(dialog.locator('[data-bot-memory-panel="true"]')).toBeVisible({ timeout: 10_000 });
+      await dialog.locator('[data-bot-subpage-back="true"]').click();
+      await expect(dialog.locator('[data-bot-memory-workbench="true"]')).toBeVisible({ timeout: 10_000 });
 
       guard.assertClean();
     } finally {

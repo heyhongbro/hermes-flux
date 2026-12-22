@@ -400,23 +400,15 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await expect(mobWiz).toHaveCount(0);
 
       // 3b. Bot Skills -> Seeded e2e-echo-skill Detail + Install Hub Full-Page
-      await page.locator('[data-bot-card="default"]').click();
       await page.getByTestId('mobile-bot-row-skills').click();
       const echoRow = page.locator('[data-bot-capability-row="e2e-echo-skill"]');
       await expect(echoRow).toBeVisible({ timeout: 15_000 });
-      await echoRow.locator('.m-bot-cap-row__main').click();
-      const realSkillDetail = page.locator('[data-skill-detail-dialog="true"]');
+      await echoRow.locator('[data-entry="e2e-echo-skill"]').click();
+      const realSkillDetail = page.locator('[data-bot-subpage="skills"]');
       await expect(realSkillDetail).toBeVisible({ timeout: 15_000 });
-      await expect(realSkillDetail).toHaveAttribute('data-presentation', 'page');
       await expect(page.locator('.m-bot-subpage [role="dialog"]')).toHaveCount(0);
       await expect(realSkillDetail.locator('.surface-raised')).toHaveCount(0);
       const realDetailBox = await realSkillDetail.boundingBox();
-      const realDetailStyle = await realSkillDetail.evaluate((el) => ({
-        translate: getComputedStyle(el).translate,
-        maxHeight: getComputedStyle(el).maxHeight,
-      }));
-      expect(realDetailStyle.translate).toBe('none');
-      expect(realDetailStyle.maxHeight).toBe('none');
       expect(realDetailBox && realDetailBox.x >= 0 && realDetailBox.x + realDetailBox.width <= 390).toBe(true);
       await expect(realSkillDetail).toContainText('SKILL_MARKER_E2E_ECHO_9421', { timeout: 15_000 });
       await expect(realSkillDetail.locator('.surface-raised')).toHaveCount(0);
@@ -424,7 +416,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await page.getByTestId('mobile-bot-subpage-back').click();
       await expect(realSkillDetail).toHaveCount(0);
 
-      await page.getByTestId('mobile-bot-cap-action').click();
+      await page.getByTestId('bot-skill-install-btn').click();
       const realSkillInstall = page.locator('[data-skill-install-dialog="true"]');
       await expect(realSkillInstall).toBeVisible({ timeout: 10_000 });
       await expect(realSkillInstall).toHaveAttribute('data-presentation', 'page');
@@ -439,7 +431,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       // 3c. Bot MCP -> Custom stdio add & remove full-page clean teardown
       const realMcpName = `real-mob-mcp-${runTag}`;
       await page.getByTestId('mobile-bot-row-mcp').click();
-      await page.getByTestId('mobile-bot-cap-action').click();
+      await page.getByTestId('bot-mcp-add-btn').click();
       const realMcpAdd = page.locator('[data-mcp-add-dialog="true"]');
       await expect(realMcpAdd).toBeVisible({ timeout: 10_000 });
       await expect(realMcpAdd).toHaveAttribute('data-presentation', 'page');
@@ -457,15 +449,15 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
 
       const createdRealMcpRow = page.locator(`[data-bot-capability-row="${realMcpName}"]`);
       await expect(createdRealMcpRow).toBeVisible({ timeout: 15_000 });
-      await page.getByTestId(`mobile-mcp-detail-${realMcpName}`).click();
-      await expect(page.getByTestId('mobile-mcp-service')).toBeVisible();
-      await createdRealMcpRow.locator('button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="Remove"]').click();
+      await createdRealMcpRow.locator(`[data-entry="${realMcpName}"]`).click();
+      await expect(page.locator('[data-bot-subpage="mcp"]')).toBeVisible({ timeout: 10_000 });
+      await page.locator(`[data-mcp-remove="${realMcpName}"]`).click();
       const realMcpRemove = page.locator('[data-mcp-remove-dialog="true"]');
       await expect(realMcpRemove).toBeVisible({ timeout: 10_000 });
       await expect(realMcpRemove).toHaveAttribute('data-presentation', 'page');
       await expect(page.locator('.m-bot-subpage [role="dialog"]')).toHaveCount(0);
       await expect(realMcpRemove.locator('.surface-raised')).toHaveCount(0);
-      await realMcpRemove.locator('button').nth(1).click();
+      await realMcpRemove.locator('[data-mcp-remove-confirm="true"]').click();
       await expect(realMcpRemove).toHaveCount(0, { timeout: 15_000 });
       await expect(createdRealMcpRow).toHaveCount(0, { timeout: 15_000 });
 

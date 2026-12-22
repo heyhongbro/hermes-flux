@@ -447,9 +447,10 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await page.getByTestId('mobile-bot-wizard-submit').click();
       await expect(wiz).toHaveCount(0, { timeout: 15_000 });
       expect(gw.getRequestCounts().rpcCalls.filter((m) => m === 'profiles.create').length).toBeGreaterThanOrEqual(1);
-      const mobPill = page.locator('[data-bot-id="ops-mob"]');
-      await expect(mobPill).toBeVisible({ timeout: 10_000 });
-      await mobPill.click();
+      await page.getByTestId('mobile-bot-list-trigger').click();
+      const mobCard = page.locator('[data-bot-card="ops-mob"]');
+      await expect(mobCard).toBeVisible({ timeout: 10_000 });
+      await mobCard.click();
       await expect(page.getByTestId('mobile-bot-hub')).toContainText(/Ops Mobile|ops-mob/i, { timeout: 10_000 });
 
       // 3. 克隆创建 ops-clone
@@ -460,9 +461,10 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await page.getByTestId('mobile-bot-wizard-submit').click();
       await expect(wiz).toHaveCount(0, { timeout: 15_000 });
       expect(gw.getRequestCounts().rpcCalls.filter((m) => m === 'profiles.create').length).toBeGreaterThanOrEqual(2);
-      const clonePill = page.locator('[data-bot-id="ops-clone"]');
-      await expect(clonePill).toBeVisible({ timeout: 10_000 });
-      await clonePill.click();
+      await page.getByTestId('mobile-bot-list-trigger').click();
+      const cloneCard = page.locator('[data-bot-card="ops-clone"]');
+      await expect(cloneCard).toBeVisible({ timeout: 10_000 });
+      await cloneCard.click();
       await expect(page.getByTestId('mobile-bot-hub')).toContainText(/Ops Clone|ops-clone/i, { timeout: 10_000 });
 
       guard.assertClean();
@@ -487,7 +489,6 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
     try {
       await connectMobileDirect(page, live.baseUrl, gw);
       await openMobileBotHub(page);
-      await page.locator('[data-bot-card="default"]').click();
 
       // 1. Skills 子页制造脏草稿，先正断言 SaveBar 可见
       await page.getByTestId('mobile-bot-row-skills').click();
@@ -498,26 +499,20 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await expect(saveBar).toHaveCount(1);
       await expect(saveBar).toBeVisible();
 
-      // 1a. SkillDetailDialog 全屏页
-      await skillRow.locator('.m-bot-cap-row__main').click();
-      const skillDetail = page.locator('[data-skill-detail-dialog="true"]');
-      await assertFullPageNoNestedDialog(page, skillDetail, '.m-bot-subpage');
-      await expect(saveBar).toHaveCount(0);
-      await expect(page.getByTestId('mobile-bot-cap-action')).toHaveCount(0);
-      const sdMetrics = await skillDetail.evaluate((el) => ({
-        translate: getComputedStyle(el).translate,
-        maxHeight: getComputedStyle(el).maxHeight,
-      }));
-      expect(sdMetrics.translate).toBe('none');
-      expect(sdMetrics.maxHeight).toBe('none');
-      await assertMobileSurfaceCards(page, '[data-skill-detail-dialog="true"]', '.m-bot-subpage__scroll');
+      // 1a. Skill 详情全屏页（DS 2.0 保留 SaveBar）
+      await skillRow.locator('[data-entry="set-bot-skill"]').click();
+      const skillDetail = page.locator('[data-bot-subpage="skills"]');
+      await expect(skillDetail).toBeVisible({ timeout: 15_000 });
+      await expect(page.locator('.m-bot-subpage [role="dialog"]')).toHaveCount(0);
+      await expect(saveBar).toHaveCount(1);
+      await expect(page.getByTestId('bot-skill-install-btn')).toHaveCount(0);
       await assertGeometryAcrossMobileViewports(page, '.m-bot-subpage__scroll', skillDetail);
 
       await skillDetail.locator('[data-segmented-value="raw"]').click();
       await expect(skillDetail).toContainText(/Built-in skill documentation/i);
       await skillDetail.locator('[data-segmented-value="rendered"]').click();
 
-      // hermes-mobile-back 返回列表并恢复 SaveBar
+      // hermes-mobile-back 返回列表并保持 SaveBar
       await page.evaluate(() => {
         window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true }));
       });
@@ -525,18 +520,18 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await expect(saveBar).toHaveCount(1);
 
       // 1b. SkillInstallDialog 全屏页
-      await page.getByTestId('mobile-bot-cap-action').click();
+      await page.getByTestId('bot-skill-install-btn').click();
       const skillInstall = page.locator('[data-skill-install-dialog="true"]');
       await assertFullPageNoNestedDialog(page, skillInstall, '.m-bot-subpage');
       await expect(saveBar).toHaveCount(0);
       await expect(skillInstall).toContainText('git-changelog', { timeout: 10_000 });
-      await assertMobileSurfaceCards(page, '[data-skill-install-dialog="true"]', '.m-bot-subpage__scroll');
+      await assertMobileSurfaceCards(page, '[data-skill-install-dialog="true"]', '.m-bot-subpage__scroll .flux-bot-padded');
       await assertGeometryAcrossMobileViewports(page, '.m-bot-subpage__scroll', skillInstall);
 
       await skillInstall.locator('form input').fill('__no_such_skill_18b__');
       await skillInstall.locator('form button[type="submit"]').click();
       await expect(skillInstall.locator('[data-pattern="empty-state"]')).toBeVisible({ timeout: 10_000 });
-      await assertMobileSurfaceCards(page, '[data-skill-install-dialog="true"]', '.m-bot-subpage__scroll');
+      await assertMobileSurfaceCards(page, '[data-skill-install-dialog="true"]', '.m-bot-subpage__scroll .flux-bot-padded');
 
       await skillInstall.locator('form input').fill('git');
       await skillInstall.locator('form button[type="submit"]').click();
@@ -558,27 +553,27 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await expect(saveBar).toBeVisible();
 
       // 2a. McpAddDialog 全屏页
-      await page.getByTestId('mobile-bot-cap-action').click();
+      await page.getByTestId('bot-mcp-add-btn').click();
       const mcpAdd = page.locator('[data-mcp-add-dialog="true"]');
       await assertFullPageNoNestedDialog(page, mcpAdd, '.m-bot-subpage');
       await expect(saveBar).toHaveCount(0);
       await expect(mcpAdd).toContainText('github', { timeout: 10_000 });
-      await assertMobileSurfaceCards(page, '[data-mcp-add-dialog="true"]', '.m-bot-subpage__scroll');
+      await assertMobileSurfaceCards(page, '[data-mcp-add-dialog="true"]', '.m-bot-subpage__scroll .flux-bot-padded');
       await mcpAdd.locator('[data-atom="surface"] > div', { hasText: 'postgres' }).getByRole('button', { name: /^(添加|Add)$/i }).click();
       await expect(mcpAdd.locator('#mcp-preset-alias')).toBeVisible();
-      await assertMobileSurfaceCards(page, '[data-mcp-add-dialog="true"]', '.m-bot-subpage__scroll');
+      await assertMobileSurfaceCards(page, '[data-mcp-add-dialog="true"]', '.m-bot-subpage__scroll .flux-bot-padded');
       await assertGeometryAcrossMobileViewports(page, '.m-bot-subpage__scroll', mcpAdd);
 
       // 自定义模式空表单提交触发校验告警留页 -> 切回预设校验空态搜索并安装 github
       await mcpAdd.locator('[data-segmented-value="custom"]').click();
-      await assertMobileSurfaceCards(page, '[data-mcp-add-dialog="true"]', '.m-bot-subpage__scroll');
+      await assertMobileSurfaceCards(page, '[data-mcp-add-dialog="true"]', '.m-bot-subpage__scroll .flux-bot-padded');
       await mcpAdd.getByRole('button', { name: /添加|Add/i }).last().click();
       await expect(mcpAdd.locator('[role="alert"]')).toBeVisible();
-      await assertMobileSurfaceCards(page, '[data-mcp-add-dialog="true"]', '.m-bot-subpage__scroll');
+      await assertMobileSurfaceCards(page, '[data-mcp-add-dialog="true"]', '.m-bot-subpage__scroll .flux-bot-padded');
       await mcpAdd.locator('[data-segmented-value="preset"]').click();
       await mcpAdd.locator('input').first().fill('__no_such_mcp_18b__');
       await expect(mcpAdd.locator('[data-pattern="empty-state"]')).toBeVisible();
-      await assertMobileSurfaceCards(page, '[data-mcp-add-dialog="true"]', '.m-bot-subpage__scroll');
+      await assertMobileSurfaceCards(page, '[data-mcp-add-dialog="true"]', '.m-bot-subpage__scroll .flux-bot-padded');
       await mcpAdd.locator('input').first().fill('github');
       await mcpAdd.locator('[data-atom="surface"] > div', { hasText: 'github' }).getByRole('button', { name: /^(添加|Add)$/i }).click();
       await expect(mcpAdd).toHaveCount(0, { timeout: 10_000 });
@@ -586,28 +581,24 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await expect(addedGhRow).toBeVisible({ timeout: 10_000 });
       await expect(saveBar).toHaveCount(1);
 
-      // 2b. McpRemoveConfirmDialog 全屏确认页 -> Cancel 保留 -> Confirm 删除
-      await page.getByTestId('mobile-mcp-detail-github').click();
-      await expect(page.getByTestId('mobile-mcp-service')).toBeVisible();
-      await addedGhRow.locator('button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="Remove"]').click();
+      // 重置草稿后进入 github 详情 -> 移除确认全屏页 -> Cancel 保留 -> Confirm 删除
+      await saveBar.getByTestId('mobile-bot-save-reset').click();
+      await expect(saveBar).toHaveCount(0);
+      await addedGhRow.locator('[data-entry="github"]').click();
+      await expect(page.locator('[data-bot-subpage="mcp"]')).toBeVisible();
+      await page.locator('[data-mcp-remove="github"]').click();
       const mcpRemove = page.locator('[data-mcp-remove-dialog="true"]');
       await assertFullPageNoNestedDialog(page, mcpRemove, '.m-bot-subpage');
       await expect(saveBar).toHaveCount(0);
-      await assertMobileSurfaceCards(page, '[data-mcp-remove-dialog="true"]', '.m-bot-subpage__scroll');
       await assertGeometryAcrossMobileViewports(page, '.m-bot-subpage__scroll', mcpRemove);
 
-      await mcpRemove.locator('button').first().click();
+      await mcpRemove.locator('[data-mcp-remove-cancel="true"]').click();
       await expect(mcpRemove).toHaveCount(0);
-      await expect(page.getByTestId('mobile-mcp-service')).toBeVisible();
-      await page.getByTestId('mobile-bot-subpage-back').click();
-      await expect(addedGhRow).toBeVisible();
-      await expect(saveBar).toHaveCount(1);
+      await expect(page.locator('[data-bot-subpage="mcp"]')).toBeVisible();
 
-      await page.getByTestId('mobile-mcp-detail-github').click();
-      await expect(page.getByTestId('mobile-mcp-service')).toBeVisible();
-      await addedGhRow.locator('button[aria-label*="移除"], button[aria-label*="删除"], button[aria-label*="Remove"]').click();
+      await page.locator('[data-mcp-remove="github"]').click();
       await expect(mcpRemove).toBeVisible();
-      await mcpRemove.locator('button').nth(1).click();
+      await mcpRemove.locator('[data-mcp-remove-confirm="true"]').click();
       await expect(mcpRemove).toHaveCount(0, { timeout: 10_000 });
       await expect(addedGhRow).toHaveCount(0, { timeout: 10_000 });
       expect(gw.getRequestCounts().rpcCalls.includes('mcp.servers.remove')).toBe(true);
@@ -633,73 +624,28 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
     try {
       await connectMobileDirect(page, live.baseUrl, gw);
       await openMobileBotHub(page);
-      await page.locator('[data-bot-card="default"]').click();
 
-      // 先在 skills 子页改一个开关制造脏草稿，再切去 memory 并先正断言 SaveBar 存在
-      await page.getByTestId('mobile-bot-row-skills').click();
-      const firstSkillSwitch = page.locator('[data-bot-capability-row] [role="switch"]').first();
-      await expect(firstSkillSwitch).toBeVisible({ timeout: 10_000 });
-      await firstSkillSwitch.click();
-      await expect(saveBar).toHaveCount(1);
-      await page.getByTestId('mobile-bot-subpage-back').click();
-
+      // 进入记忆子页（DS 2.0 列表 + 只读详情页，不提供编辑/删除）
       await page.getByTestId('mobile-bot-row-memory').click();
       await expect(subpageShell).toBeVisible({ timeout: 15_000 });
-      await expect(saveBar).toHaveCount(1);
-      await expect(page.getByTestId('mobile-bot-memory-open-chat')).toBeVisible();
+      await expect(page.locator('[data-bot-memory-workbench="true"]')).toBeVisible({ timeout: 15_000 });
 
-      // 1. 从星图技能列表点击 skill:deploy-check 打开全屏详情页
-      const skillItem = page.getByTestId('mobile-constellation-skill-item-skill:deploy-check');
+      const skillItem = page.locator('[data-bot-memory-workbench="true"] [data-entry="skill:deploy-check"]');
       await expect(skillItem).toBeVisible({ timeout: 15_000 });
       await skillItem.click();
 
-      const cPage = page.locator('[data-constellation-detail-dialog="true"][data-variant="mobile"]');
-      await assertFullPageNoNestedDialog(page, cPage, '.m-bot-subpage');
-      await expect(page.getByTestId('mobile-constellation-detail-back')).toHaveCount(0);
-      await expect(page.getByTestId('mobile-bot-memory-open-chat')).toHaveCount(0);
-      await expect(saveBar).toHaveCount(0);
-      const metrics = await cPage.evaluate((el) => ({
-        translate: getComputedStyle(el).translate,
-        maxHeight: getComputedStyle(el).maxHeight,
-      }));
-      expect(metrics.translate).toBe('none');
-      expect(metrics.maxHeight).toBe('none');
-      await assertMobileSurfaceCards(page, '[data-constellation-detail-dialog="true"][data-variant="mobile"]', '.m-bot-subpage__scroll');
-      await assertGeometryAcrossMobileViewports(page, '.m-bot-subpage__scroll', cPage);
+      const memDetail = page.locator('[data-bot-subpage="memory"]');
+      await expect(memDetail).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('.m-bot-subpage [role="dialog"]')).toHaveCount(0);
+      await expect(memDetail.locator('textarea, input:not([type="hidden"])')).toHaveCount(0);
+      await assertGeometryAcrossMobileViewports(page, '.m-bot-subpage__scroll', memDetail);
 
-      // raw / rendered 切换与编辑保存持久化
-      await cPage.locator('[data-segmented-value="raw"]').click();
-      await cPage.locator('[data-segmented-value="rendered"]').click();
-      await page.getByTestId('mobile-constellation-edit').click();
-      const updatedBody = '# Deploy Check Edited 18B\nVerified mobile fullpage edit.';
-      await cPage.locator('textarea').fill(updatedBody);
-      await page.getByTestId('mobile-constellation-save').click();
-      await expect(cPage.locator('textarea')).toHaveCount(0, { timeout: 10_000 });
-      await expect(page.getByTestId('mobile-bot-subpage-back')).toBeEnabled({ timeout: 10_000 });
-      await expect(cPage).toContainText('Deploy Check Edited 18B', { timeout: 10_000 });
-
-      // hermes-mobile-back 返回星图并恢复 SaveBar 与锁定说明卡
+      // hermes-mobile-back 返回记忆列表
       await page.evaluate(() => {
         window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true }));
       });
-      await expect(cPage).toHaveCount(0);
-      await expect(saveBar).toHaveCount(1);
-      await expect(page.getByTestId('mobile-bot-memory-open-chat')).toBeVisible();
-
-      // 2. 切过滤至仅 memory 后经画布预览条 open-detail 打开并执行两步删除
-      await page.getByTestId('mobile-constellation-filter-memory').click();
-      await page.getByTestId('mobile-constellation-open-detail').click();
-      await assertFullPageNoNestedDialog(page, cPage, '.m-bot-subpage');
-      await page.getByTestId('mobile-constellation-delete').click();
-      await expect(page.getByTestId('mobile-constellation-delete-confirm')).toBeVisible();
-      await assertMobileSurfaceCards(page, '[data-constellation-detail-dialog="true"][data-variant="mobile"]', '.m-bot-subpage__scroll');
-      await page.getByTestId('mobile-constellation-delete-confirm').click();
-      await expect(cPage).toHaveCount(0, { timeout: 10_000 });
-      await expect(page.getByTestId('mobile-bot-memory-open-chat')).toBeVisible();
-      await expect(page.getByTestId('mobile-constellation-filter-memory')).toContainText('(0)');
-      expect(
-        gw.getRequestCounts().httpRequests.some((r) => r.method === 'DELETE' && String(r.path || '').startsWith('/api/learning/node')),
-      ).toBe(true);
+      await expect(memDetail).toHaveCount(0);
+      await expect(page.locator('[data-bot-memory-workbench="true"]')).toBeVisible();
 
       guard.assertClean();
     } finally {

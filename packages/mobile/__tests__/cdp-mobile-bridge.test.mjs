@@ -692,16 +692,19 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
       const createBtn = document.querySelector('[data-testid="mobile-bot-create-trigger"]');
       const rCreate = createBtn?.getBoundingClientRect();
       const zh = document.documentElement.lang === 'zh-CN';
-      const emptyText = zh ? '暂无智能体配置' : 'No bots available';
-      const offlineText = zh ? '连接网关后可编辑并同步智能体配置' : 'Connect gateway to edit and sync agent settings';
-      const offlineBanner = [...(hub?.querySelectorAll('button') ?? [])].find(b => b.innerText.trim() === offlineText);
+      const emptyText = zh ? '暂无配置的 BOT' : 'No BOTs configured yet';
+      const offlineBanner = hub?.querySelector('.m-home__offline-banner');
+      const emptyState = hub?.querySelector('[data-pattern="empty-state"]');
+      const emptyCta = emptyState?.querySelector('button');
       return {
         hasHub: Boolean(hub),
         hasCreateBtn: Boolean(createBtn),
         createW: rCreate?.width ?? 0,
         createH: rCreate?.height ?? 0,
-        hasEmpty: hub?.innerText.split('\\n').some(line => line.trim() === emptyText) && !hub.querySelector('[data-bot-card]'),
-        hasOfflineBanner: (offlineBanner?.getBoundingClientRect().height ?? 0) >= 44,
+        hasEmpty: Boolean(emptyState && hub?.innerText.includes(emptyText) && !hub.querySelector('[data-bot-card]')),
+        hasOfflineBanner:
+          (offlineBanner?.getBoundingClientRect().height ?? 0) >= 44 ||
+          (emptyCta?.getBoundingClientRect().height ?? 0) >= 44,
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
       };
@@ -1161,20 +1164,22 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   const expectBotList = async () => {
     const rows = await pollCdpValue(
       `(() => {
-        const hub = document.querySelector('[data-testid="mobile-bot-hub"]');
-        if (!hub || hub.querySelector('[data-testid="mobile-bot-current"]')) return null;
-        return [...hub.querySelectorAll('[data-bot-card]')].map(row => {
+        const list = document.querySelector('[data-testid="mobile-bot-all-screen"]');
+        if (!list) return null;
+        return [...list.querySelectorAll('[data-bot-card]')].map(row => {
           const rect = row.getBoundingClientRect();
-          return { id: row.dataset.botCard, title: row.getAttribute('aria-label'),
+          return { id: row.dataset.botCard, title: row.getAttribute('aria-label') || '',
             fits: rect.height >= 44 && rect.width >= 44 && rect.left >= 0 && rect.right <= innerWidth };
         });
       })()`,
       value => value?.length === 3,
-      'Returning to the bot list must show all three profiles',
+      'All BOTs screen must show all three profiles',
     );
     assert.deepEqual(rows.map(row => row.id).sort(), ['arch', 'default', 'ops']);
-    assert.deepEqual(Object.fromEntries(rows.map(row => [row.id, row.title])),
-      { default: 'Default Hub', arch: 'Architect', ops: 'Ops Guard' });
+    for (const [id, name] of [['default', 'Default Hub'], ['arch', 'Architect'], ['ops', 'Ops Guard']]) {
+      const hit = rows.find(r => r.id === id);
+      assert.ok(hit && hit.title.startsWith(name), JSON.stringify(rows));
+    }
     assert.ok(rows.every(row => row.fits), JSON.stringify(rows));
   };
   const tapHubControl = async selector => {
@@ -1191,19 +1196,19 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
     await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
     await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   };
-  await expectBotList();
   for (const [id, name] of [['arch', 'Architect'], ['default', 'Default Hub']]) {
-    await tapHubControl(`[data-testid="mobile-bot-hub"] [data-bot-card="${id}"]`);
+    await tapHubControl('[data-testid="mobile-bot-list-trigger"]');
+    await expectBotList();
+    await tapHubControl(`[data-testid="mobile-bot-all-screen"] [data-bot-card="${id}"]`);
     await pollCdpValue(
       `(() => {
-        const hub = document.querySelector('[data-testid="mobile-bot-hub"]');
-        return hub?.querySelector('[data-testid="mobile-bot-open-chat"]')?.getBoundingClientRect().height >= 44
-          && hub.querySelector('h2')?.innerText.trim();
+        const deck = document.querySelector('[data-testid="mobile-bot-avatar-deck"]');
+        const row = document.querySelector('[data-testid="mobile-bot-row-identity"]');
+        return row?.getBoundingClientRect().height >= 44
+          && deck?.querySelector('.flux-bot-name strong')?.innerText.trim();
       })()`,
-      value => value === name, 'Expected bot detail for ' + name,
+      value => value === name, 'Expected bot home deck for ' + name,
     );
-    await tapHubControl('[data-testid="mobile-bots-back-btn"]');
-    await expectBotList();
   }
 
   // 切回 Chats 并点首个普通会话进入舞台 -> 实测模型选择器位于视口内、可选、标签更新且向网关真实发送 config.set

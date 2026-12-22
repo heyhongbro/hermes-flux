@@ -406,26 +406,29 @@ async function verifyAllSevenDomains(page, cfg) {
     await expect(dialog).toContainText(fixB.endpointName, { timeout: 15_000 });
     await expect(dialog).not.toContainText(fixA.endpointName);
 
-    // 6. Agents / BOTs (BotGalleryView multi-gateway scope + Studio SOUL isolation)
+    // 6. Agents / BOTs (Switch BOT popover multi-gateway scope + SOUL isolation)
     await dialog.locator('[data-settings-section="agents"]').click();
-    const botScope = dialog.locator('[data-bot-gateway-scope="true"]');
+    await dialog.getByTestId('bot-switch-trigger').click();
+    const botPicker = dialog.getByTestId('bot-switcher-popover');
+    await expect(botPicker).toBeVisible({ timeout: 10_000 });
+    const botScope = botPicker.locator('[data-bot-gateway-scope="true"]');
     await expect(botScope).toBeVisible({ timeout: 10_000 });
     await botScope.getByRole('radio', { name: gwANamePattern }).click();
-    await expect(dialog.locator('[data-bot-view="gallery"]')).toContainText(fixA.botDisplayName, { timeout: 15_000 });
-    await expect(dialog.locator('[data-bot-view="gallery"]')).not.toContainText(fixB.botDisplayName);
-    await dialog.locator('[data-bot-view="gallery"] [data-bot-card]').first().click();
+    await expect(botPicker).toContainText(fixA.botDisplayName, { timeout: 15_000 });
+    await expect(botPicker).not.toContainText(fixB.botDisplayName);
+    await botPicker.locator('[data-bot-card="default"]').first().click();
     await dialog.locator('[data-bot-tab="soul"]').click();
     await expect(dialog.locator('#bot-soul')).toHaveValue(
       new RegExp(fixA.soulMarker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
       { timeout: 15_000 },
     );
-    await dialog.locator('[data-bot-back="true"]').click();
 
-    await expect(botScope).toBeVisible({ timeout: 10_000 });
+    await dialog.getByTestId('bot-switch-trigger').click();
+    await expect(botPicker).toBeVisible({ timeout: 10_000 });
     await botScope.getByRole('radio', { name: gwBNamePattern }).click();
-    await expect(dialog.locator('[data-bot-view="gallery"]')).toContainText(fixB.botDisplayName, { timeout: 15_000 });
-    await expect(dialog.locator('[data-bot-view="gallery"]')).not.toContainText(fixA.botDisplayName);
-    await dialog.locator('[data-bot-view="gallery"] [data-bot-card]').first().click();
+    await expect(botPicker).toContainText(fixB.botDisplayName, { timeout: 15_000 });
+    await expect(botPicker).not.toContainText(fixA.botDisplayName);
+    await botPicker.locator('[data-bot-card="default"]').first().click();
     await dialog.locator('[data-bot-tab="soul"]').click();
     await expect(dialog.locator('#bot-soul')).toHaveValue(
       new RegExp(fixB.soulMarker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),

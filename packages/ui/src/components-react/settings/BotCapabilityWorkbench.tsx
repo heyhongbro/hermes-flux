@@ -1025,7 +1025,7 @@ export function BotCapabilityWorkbench({
             size="action"
             variant="outline"
             data-testid="bot-skill-install-btn"
-            disabled={locked || dirty || !hasSkillAddHandler}
+            disabled={locked || !hasSkillAddHandler}
             onClick={() => onSubviewChange({ kind: 'add' })}
           >
             <Plus size={14} aria-hidden="true" />
@@ -1039,7 +1039,7 @@ export function BotCapabilityWorkbench({
             size="action"
             variant="outline"
             data-testid="bot-mcp-add-btn"
-            disabled={locked || dirty || !hasMcpAddHandler}
+            disabled={locked || !hasMcpAddHandler}
             onClick={() => onSubviewChange({ kind: 'add' })}
           >
             <Plus size={14} aria-hidden="true" />
@@ -1047,10 +1047,6 @@ export function BotCapabilityWorkbench({
           </Button>
         ) : null}
       </div>
-
-      {dirty && (kind === 'skills' || kind === 'mcp') ? (
-        <span className="flux-bot-cap">{t('bot.capDirtyAddHint')}</span>
-      ) : null}
 
       {!capList.authoritative ? (
         <p className="text-caption text-warning">{t('bot.capabilityReadonly')}</p>
