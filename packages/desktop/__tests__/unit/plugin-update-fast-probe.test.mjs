@@ -39,89 +39,9 @@ function createBaseService(overrides = {}) {
   };
 }
 
-test('fast path: /status returns installed+version -> resolves available with zero plugins.manage calls', async () => {
-  const ctx = createBaseService({
-    onRest: async (_gwId, req) => {
-      if (req.path === '/api/plugins/hermes-flux-relay/status') {
-        return { installed: true, enrolled: true, pluginVersion: '0.1.12' };
-      }
-      return {};
-    },
-  });
-  try {
-    const res = await ctx.service.checkGateway('gw_1');
-    assert.equal(res?.installed, true);
-    assert.equal(res?.currentVersion, '0.1.12');
-    assert.equal(res?.latestVersion, '0.1.13');
-    assert.equal(res?.updateAvailable, true);
-    assert.equal(res?.autoUpdateSupported, true);
-    assert.equal(res?.phase, 'available');
-    assert.equal(ctx.rpcCalls.length, 0);
-    assert.equal(ctx.restCalls.length, 1);
-    assert.equal(ctx.restCalls[0].req.method, 'GET');
-    assert.equal(ctx.restCalls[0].req.path, '/api/plugins/hermes-flux-relay/status');
-    assert.equal(ctx.restCalls[0].req.noRetry, true);
-  } finally {
-    ctx.service.dispose();
-  }
-});
-
-test('fast path: /status matches latest.json -> resolves up_to_date with zero plugins.manage calls', async () => {
+test('fast list succeeds -> zero /status REST calls (avoids spurious 404/502)', async () => {
   const ctx = createBaseService({
     manifest: { version: '0.1.12', tag: 'v0.1.12' },
-    onRest: async () => ({ installed: true, pluginVersion: '0.1.12' }),
-  });
-  try {
-    const res = await ctx.service.checkGateway('gw_1');
-    assert.equal(res?.installed, true);
-    assert.equal(res?.currentVersion, '0.1.12');
-    assert.equal(res?.updateAvailable, false);
-    assert.equal(res?.phase, 'up_to_date');
-    assert.equal(ctx.rpcCalls.length, 0);
-  } finally {
-    ctx.service.dispose();
-  }
-});
-
-test('fallback: /status 404 or invalid payloads fall back to plugins.manage list', async () => {
-  const cases = [
-    async () => {
-      throw new Error('HTTP 404 Not Found');
-    },
-    async () => ({ installed: false, pluginVersion: '0.1.12' }),
-    async () => ({ installed: true, pluginVersion: '   ' }),
-    async () => 'not-an-object',
-  ];
-  for (const onRest of cases) {
-    const ctx = createBaseService({
-      manifest: { version: '0.1.12', tag: 'v0.1.12' },
-      onRest,
-      onRpc: async (method, params) => {
-        if (method === 'plugins.manage' && params?.action === 'list') {
-          return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.12', source: 'git', status: 'enabled' }] };
-        }
-        return {};
-      },
-    });
-    try {
-      const res = await ctx.service.checkGateway('gw_1', { force: true });
-      assert.equal(res?.installed, true);
-      assert.equal(res?.phase, 'up_to_date');
-      assert.deepEqual(
-        ctx.rpcCalls.map((c) => [c.method, c.params?.action]),
-        [['plugins.manage', 'list']],
-      );
-    } finally {
-      ctx.service.dispose();
-    }
-  }
-});
-
-test('fallback: /status hanging past 4s falls back cleanly to plugins.manage list via virtual timer', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const ctx = createBaseService({
-    manifest: { version: '0.1.12', tag: 'v0.1.12' },
-    onRest: () => new Promise(() => {}),
     onRpc: async (method, params) => {
       if (method === 'plugins.manage' && params?.action === 'list') {
         return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.12', source: 'git', status: 'enabled' }] };
@@ -130,63 +50,126 @@ test('fallback: /status hanging past 4s falls back cleanly to plugins.manage lis
     },
   });
   try {
-    const pending = ctx.service.checkGateway('gw_1');
-    for (let i = 0; i < 10; i += 1) await Promise.resolve();
-    assert.equal(ctx.rpcCalls.length, 0);
-    t.mock.timers.tick(4_000);
-    const res = await pending;
+    const res = await ctx.service.checkGateway('gw_1');
     assert.equal(res?.installed, true);
+    assert.equal(res?.currentVersion, '0.1.12');
     assert.equal(res?.phase, 'up_to_date');
+    assert.equal(ctx.restCalls.length, 0);
     assert.deepEqual(
       ctx.rpcCalls.map((c) => [c.method, c.params?.action]),
       [['plugins.manage', 'list']],
     );
   } finally {
     ctx.service.dispose();
-    t.mock.timers.reset();
   }
 });
 
-test('timeout fallback: plugins.manage list timeout falls back to in-memory plugins.list and normalizes "?" version', async () => {
-  // 1. Installed with version '?' -> normalized to null, nativeManageSupported: true
-  const ctx1 = createBaseService({
-    manifest: { version: '0.1.12', tag: 'v0.1.12' },
-    onRest: async () => {
-      throw new Error('HTTP 404');
-    },
+test('timeout fallback: plugins.manage list timeout falls back to /status first and resolves available/up_to_date', async () => {
+  const ctxAvail = createBaseService({
+    manifest: { version: '0.1.13', tag: 'v0.1.13' },
     onRpc: async (method, params) => {
       if (method === 'plugins.manage' && params?.action === 'list') {
-        throw new Error("RPC request 'plugins.manage' with id 7 timed out after 12000ms");
+        throw new Error("RPC request 'plugins.manage' with id 3 timed out after 12000ms");
       }
-      if (method === 'plugins.list') {
-        return { plugins: [{ name: 'hermes-flux-relay', version: '?', enabled: true }] };
-      }
-      if (method === 'plugins.manage' && params?.action === 'check') {
-        throw new Error('check unreachable');
+      return {};
+    },
+    onRest: async (_gwId, req) => {
+      if (req.path === '/api/plugins/hermes-flux-relay/status') {
+        return { installed: true, enrolled: true, pluginVersion: '0.1.12' };
       }
       return {};
     },
   });
   try {
-    const res = await ctx1.service.checkGateway('gw_1');
+    const res = await ctxAvail.service.checkGateway('gw_1');
     assert.equal(res?.installed, true);
-    assert.equal(res?.currentVersion, null);
-    assert.equal(res?.nativeManageSupported, true);
-    assert.equal(res?.phase, 'up_to_date');
+    assert.equal(res?.currentVersion, '0.1.12');
+    assert.equal(res?.latestVersion, '0.1.13');
+    assert.equal(res?.updateAvailable, true);
+    assert.equal(res?.autoUpdateSupported, true);
+    assert.equal(res?.phase, 'available');
+    assert.equal(ctxAvail.restCalls.length, 1);
+    assert.equal(ctxAvail.restCalls[0].req.method, 'GET');
+    assert.equal(ctxAvail.restCalls[0].req.path, '/api/plugins/hermes-flux-relay/status');
+    assert.equal(ctxAvail.restCalls[0].req.noRetry, true);
     assert.deepEqual(
-      ctx1.rpcCalls.map((c) => [c.method, c.params?.action ?? null]),
-      [
-        ['plugins.manage', 'list'],
-        ['plugins.list', null],
-        ['plugins.manage', 'check'],
-      ],
+      ctxAvail.rpcCalls.map((c) => [c.method, c.params?.action]),
+      [['plugins.manage', 'list']],
     );
   } finally {
-    ctx1.service.dispose();
+    ctxAvail.service.dispose();
   }
 
-  // 2. Empty plugins.list -> confirmed not installed (not failed)
-  const ctx2 = createBaseService({
+  const ctxUpToDate = createBaseService({
+    manifest: { version: '0.1.12', tag: 'v0.1.12' },
+    onRpc: async (method, params) => {
+      if (method === 'plugins.manage' && params?.action === 'list') {
+        throw new Error("RPC request 'plugins.manage' timed out after 12000ms");
+      }
+      return {};
+    },
+    onRest: async () => ({ installed: true, pluginVersion: '0.1.12' }),
+  });
+  try {
+    const res = await ctxUpToDate.service.checkGateway('gw_1');
+    assert.equal(res?.installed, true);
+    assert.equal(res?.phase, 'up_to_date');
+    assert.deepEqual(
+      ctxUpToDate.rpcCalls.map((c) => [c.method, c.params?.action]),
+      [['plugins.manage', 'list']],
+    );
+  } finally {
+    ctxUpToDate.service.dispose();
+  }
+});
+
+test('timeout fallback: list timeout + /status 404 or invalid payloads fall back to plugins.list and normalize "?"', async () => {
+  const badRestCases = [
+    async () => {
+      throw new Error('HTTP 404 Not Found');
+    },
+    async () => ({ installed: false, pluginVersion: '0.1.12' }),
+    async () => ({ installed: true, pluginVersion: '   ' }),
+    async () => 'not-an-object',
+  ];
+  for (const onRest of badRestCases) {
+    const ctx = createBaseService({
+      manifest: { version: '0.1.12', tag: 'v0.1.12' },
+      onRest,
+      onRpc: async (method, params) => {
+        if (method === 'plugins.manage' && params?.action === 'list') {
+          throw new Error("RPC request 'plugins.manage' with id 7 timed out after 12000ms");
+        }
+        if (method === 'plugins.list') {
+          return { plugins: [{ name: 'hermes-flux-relay', version: '?', enabled: true }] };
+        }
+        if (method === 'plugins.manage' && params?.action === 'check') {
+          throw new Error('check unreachable');
+        }
+        return {};
+      },
+    });
+    try {
+      const res = await ctx.service.checkGateway('gw_1', { force: true });
+      assert.equal(res?.installed, true);
+      assert.equal(res?.currentVersion, null);
+      assert.equal(res?.nativeManageSupported, true);
+      assert.equal(res?.phase, 'up_to_date');
+      assert.deepEqual(
+        ctx.rpcCalls.map((c) => [c.method, c.params?.action ?? null]),
+        [
+          ['plugins.manage', 'list'],
+          ['plugins.list', null],
+          ['plugins.manage', 'check'],
+        ],
+      );
+    } finally {
+      ctx.service.dispose();
+    }
+  }
+
+  // Empty plugins.list -> confirmed not installed (not failed)
+  const ctxEmpty = createBaseService({
     onRest: async () => null,
     onRpc: async (method, params) => {
       if (method === 'plugins.manage' && params?.action === 'list') {
@@ -197,16 +180,16 @@ test('timeout fallback: plugins.manage list timeout falls back to in-memory plug
     },
   });
   try {
-    const res = await ctx2.service.checkGateway('gw_1');
+    const res = await ctxEmpty.service.checkGateway('gw_1');
     assert.equal(res?.installed, false);
     assert.equal(res?.phase, 'up_to_date');
     assert.equal(res?.nativeManageSupported, true);
   } finally {
-    ctx2.service.dispose();
+    ctxEmpty.service.dispose();
   }
 
-  // 3. plugins.list also throws -> failed with error message
-  const ctx3 = createBaseService({
+  // plugins.list also throws -> failed with error message
+  const ctxErr = createBaseService({
     onRest: async () => null,
     onRpc: async (method, params) => {
       if (method === 'plugins.manage' && params?.action === 'list') {
@@ -217,41 +200,134 @@ test('timeout fallback: plugins.manage list timeout falls back to in-memory plug
     },
   });
   try {
-    const res = await ctx3.service.checkGateway('gw_1');
+    const res = await ctxErr.service.checkGateway('gw_1');
     assert.equal(res?.installed, false);
     assert.equal(res?.phase, 'failed');
     assert.equal(res?.errorMessage, 'plugins.list crashed');
   } finally {
-    ctx3.service.dispose();
+    ctxErr.service.dispose();
   }
 });
 
-test('finalizeUpdatedState prefers /status fast path and skips plugins.manage list after update', async () => {
-  let installedVersion = '0.1.12';
+test('timeout fallback: /status hanging past 4s falls back cleanly to plugins.list via virtual timer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const ctx = createBaseService({
-    manifest: { version: '0.1.13', tag: 'v0.1.13' },
-    onRest: async (_gwId, req) => {
-      if (req.path === '/api/plugins/hermes-flux-relay/status') {
-        return { installed: true, pluginVersion: installedVersion };
+    manifest: { version: '0.1.12', tag: 'v0.1.12' },
+    onRest: () => new Promise(() => {}),
+    onRpc: async (method, params) => {
+      if (method === 'plugins.manage' && params?.action === 'list') {
+        throw new Error("RPC request 'plugins.manage' timed out after 12000ms");
+      }
+      if (method === 'plugins.list') {
+        return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.12', enabled: true }] };
       }
       return {};
     },
+  });
+  try {
+    const pending = ctx.service.checkGateway('gw_1');
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    assert.equal(ctx.rpcCalls.length, 1);
+    assert.equal(ctx.restCalls.length, 1);
+    t.mock.timers.tick(4_000);
+    const res = await pending;
+    assert.equal(res?.installed, true);
+    assert.equal(res?.currentVersion, '0.1.12');
+    assert.equal(res?.phase, 'up_to_date');
+    assert.deepEqual(
+      ctx.rpcCalls.map((c) => [c.method, c.params?.action ?? null]),
+      [
+        ['plugins.manage', 'list'],
+        ['plugins.list', null],
+        ['plugins.manage', 'check'],
+      ],
+    );
+  } finally {
+    ctx.service.dispose();
+    t.mock.timers.reset();
+  }
+});
+
+test('self_cloned provenance: git row with installed_sha still calls plugins.manage check', async () => {
+  const ctx = createBaseService({
+    manifest: { version: '0.1.10', tag: 'v0.1.10' },
     onRpc: async (method, params) => {
+      if (method === 'plugins.manage' && params?.action === 'list') {
+        return {
+          plugins: [{
+            name: 'hermes-flux-relay',
+            version: '0.1.9',
+            source: 'git',
+            installed_sha: '1111111111111111111111111111111111111111',
+          }],
+        };
+      }
+      if (method === 'plugins.manage' && params?.action === 'check') {
+        return {
+          check_results: [{
+            name: 'hermes-flux-relay',
+            class: 'self_cloned',
+            current: '1111111111111111111111111111111111111111',
+            latest: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
+            update_available: true,
+            reason: 'Editable install linked to /opt/dev/hermes-flux-relay-plugin',
+          }],
+        };
+      }
+      return {};
+    },
+  });
+  try {
+    const res = await ctx.service.checkGateway('gw_1');
+    assert.equal(res?.provenanceClass, 'self_cloned');
+    assert.equal(res?.phase, 'manual_required');
+    assert.equal(res?.reason, 'Editable install linked to /opt/dev/hermes-flux-relay-plugin');
+    assert.equal(ctx.restCalls.length, 0);
+    assert.deepEqual(
+      ctx.rpcCalls.map((c) => [c.method, c.params?.action]),
+      [
+        ['plugins.manage', 'list'],
+        ['plugins.manage', 'check'],
+      ],
+    );
+  } finally {
+    ctx.service.dispose();
+  }
+});
+
+test('finalizeUpdatedState falls back to /status when post-update plugins.manage list times out', async () => {
+  let updated = false;
+  const ctx = createBaseService({
+    manifest: { version: '0.1.13', tag: 'v0.1.13' },
+    onRpc: async (method, params) => {
+      if (method === 'plugins.manage' && params?.action === 'list') {
+        if (!updated) {
+          return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.12', source: 'git', status: 'enabled' }] };
+        }
+        throw new Error("RPC request 'plugins.manage' timed out after 12000ms");
+      }
       if (method === 'plugins.manage' && params?.action === 'update') {
-        installedVersion = '0.1.13';
+        updated = true;
         return { ok: true, restart_required: false };
+      }
+      return {};
+    },
+    onRest: async (_gwId, req) => {
+      if (req.path === '/api/plugins/hermes-flux-relay/status') {
+        return { installed: true, pluginVersion: '0.1.13' };
       }
       return {};
     },
   });
   try {
     await ctx.service.checkGateway('gw_1');
-    const updated = await ctx.service.startUpdate('gw_1');
-    assert.equal(updated?.phase, 'updated');
-    assert.equal(updated?.currentVersion, '0.1.13');
+    assert.equal(ctx.restCalls.length, 0);
+    const res = await ctx.service.startUpdate('gw_1');
+    assert.equal(res?.phase, 'updated');
+    assert.equal(res?.currentVersion, '0.1.13');
     assert.equal(
-      ctx.rpcCalls.some((c) => c.method === 'plugins.manage' && c.params?.action === 'list'),
-      false,
+      ctx.restCalls.filter((c) => c.req.path === '/api/plugins/hermes-flux-relay/status').length,
+      1,
     );
   } finally {
     ctx.service.dispose();

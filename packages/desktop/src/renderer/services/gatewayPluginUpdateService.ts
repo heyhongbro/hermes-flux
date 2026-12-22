@@ -238,6 +238,7 @@ export function createGatewayPluginUpdateService(
 
   const fetchPluginRow = async (
     client: PluginUpdateRpcClient,
+    gatewayId: string,
   ): Promise<{ row: AgentPluginRow | null; legacyDetected: boolean }> => {
     try {
       const listRes = await client.request<PluginsManagePayload>(
@@ -259,6 +260,10 @@ export function createGatewayPluginUpdateService(
         };
       }
       if (isTimeoutError(err)) {
+        const statusRow = await probePluginDashboardStatus(gatewayId);
+        if (statusRow) {
+          return { row: statusRow, legacyDetected: false };
+        }
         const fallbackRes = await client.request<PluginsManagePayload>(
           'plugins.list',
           {},
@@ -335,13 +340,9 @@ export function createGatewayPluginUpdateService(
         setStateAndNotify(gatewayId, createCheckingPluginUpdateState(gatewayId));
       }
       try {
-        // 并行发起本地 /status 快速探活与 CDN latest.json，避免同步拉取远端插件目录超时
+        // 并行发起本地 list 读取与 CDN latest.json；超时时再降级至 /status 与内存 plugins.list
         const manifestPromise = getLatestManifest(Boolean(opts?.force));
-        const statusRow = await probePluginDashboardStatus(gatewayId);
-        if (disposed || inFlightUpdates.has(gatewayId)) return states.get(gatewayId);
-        const { row, legacyDetected } = statusRow
-          ? { row: statusRow, legacyDetected: false }
-          : await fetchPluginRow(client);
+        const { row, legacyDetected } = await fetchPluginRow(client, gatewayId);
         if (disposed || inFlightUpdates.has(gatewayId)) return states.get(gatewayId);
         if (!row) {
           const empty = createNotInstalledPluginUpdateState(gatewayId, nowFn(), {
@@ -370,8 +371,9 @@ export function createGatewayPluginUpdateService(
           !legacyDetected &&
           Boolean(latestManifest?.version) &&
           Boolean(row.version && !isCommitSha(row.version)) &&
-          row.source !== 'catalog' &&
-          !row.pinned_sha;
+          row.source === 'git' &&
+          !row.pinned_sha &&
+          !row.installed_sha;
 
         let checkRow: PluginCheckRow | null = null;
         if (!legacyDetected && !canSkipRemoteCheck) {
@@ -441,8 +443,7 @@ export function createGatewayPluginUpdateService(
 
     if (client) {
       try {
-        const statusRow = await probePluginDashboardStatus(gatewayId);
-        const row = statusRow ?? (await fetchPluginRow(client)).row;
+        const { row } = await fetchPluginRow(client, gatewayId);
         if (disposed) return undefined;
         if (row) {
           currentVersion = row.version ?? currentVersion;
