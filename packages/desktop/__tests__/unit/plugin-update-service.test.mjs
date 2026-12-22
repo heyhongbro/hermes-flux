@@ -90,13 +90,13 @@ test('gatewayPluginUpdateService skips check when plugin not installed on Direct
     assert.equal(s1.updateAvailable, true);
     assert.equal(s2.updateAvailable, true);
     assert.equal(rpcCalls.filter((c) => c.gwId === 'gw_plugin_direct' && c.params?.action === 'check').length, 1);
-    assert.equal(toasts.length, 1, 'discovery toast fires once per (gatewayId, targetRef)');
+    assert.equal(toasts.length, 0, 'check results must not emit floating toast popups');
 
-    // Second check within 30m TTL uses cache without calling check again or repeating toast
+    // Second check within 30m TTL uses cache without calling check again
     now += 60_000;
     await service.checkGateway('gw_plugin_direct');
     assert.equal(rpcCalls.filter((c) => c.gwId === 'gw_plugin_direct' && c.params?.action === 'check').length, 1);
-    assert.equal(toasts.length, 1);
+    assert.equal(toasts.length, 0);
   } finally {
     service.dispose();
   }
@@ -1126,10 +1126,11 @@ test('gatewayPluginUpdateService handles plain JsonRpcError objects (-32601 fall
   }
 });
 
-test('force checkGateway emits checking phase, consults latestManifest for git rows, and toasts available/up-to-date/failed', async () => {
+test('force checkGateway emits checking phase, uses fast-path latestManifest without remote check, and emits zero toasts', async () => {
   const observedPhases = [];
   const toasts = [];
   let manifestFetches = 0;
+  let remoteCheckCalls = 0;
   let pluginVersion = '0.1.11';
   let manifestVersion = '0.1.12';
   let throwOnList = false;
@@ -1144,6 +1145,7 @@ test('force checkGateway emits checking phase, consults latestManifest for git r
           return { plugins: [{ name: 'hermes-flux-relay', version: pluginVersion, source: 'git' }] };
         }
         if (method === 'plugins.manage' && params.action === 'check') {
+          remoteCheckCalls += 1;
           return {
             check_results: [{
               name: 'hermes-flux-relay',
@@ -1175,43 +1177,34 @@ test('force checkGateway emits checking phase, consults latestManifest for git r
     // Seed initial installed state (0.1.11)
     const initial = await service.checkGateway('gw_h2');
     assert.equal(initial.installed, true);
+    assert.equal(remoteCheckCalls, 0, 'fast path must skip slow plugins.manage check when latest.json succeeds');
     observedPhases.length = 0;
     toasts.length = 0;
 
-    // 1. Force check on git row with stale check=0.1.11 must emit 'checking', fetch manifest, find 0.1.12, and toast available
+    // 1. Force check on git row emits 'checking', fetches latest.json, skips remote check, emits zero toasts
     const forced = await service.checkGateway('gw_h2', { force: true });
     assert.equal(observedPhases[0], 'checking', 'force check must immediately transition to checking phase');
-    assert.ok(manifestFetches >= 1, 'must fetch latest.json even for git rows during force check');
+    assert.ok(manifestFetches >= 2, 'force check must bypass manifest cache and refetch latest.json');
+    assert.equal(remoteCheckCalls, 0);
     assert.equal(forced.updateAvailable, true);
     assert.equal(forced.latestVersion, '0.1.12');
     assert.equal(forced.updateTarget, '0.1.12');
-    assert.ok(toasts.some((item) => item.msg.startsWith('settings.pluginUpdateToastAvailable:')));
+    assert.equal(toasts.length, 0, 'available check result must not emit toast');
 
-    // Repeat force check must still toast available (not suppressed by dedupeKey)
-    toasts.length = 0;
-    await service.checkGateway('gw_h2', { force: true });
-    assert.ok(toasts.some((item) => item.msg.startsWith('settings.pluginUpdateToastAvailable:')));
-
-    // 2. Force check when up-to-date must emit info toast
+    // 2. Force check when up-to-date must emit zero toasts
     pluginVersion = '0.1.12';
     manifestVersion = '0.1.12';
     toasts.length = 0;
     const upToDate = await service.checkGateway('gw_h2', { force: true });
     assert.equal(upToDate.updateAvailable, false);
-    assert.ok(
-      toasts.some((item) => item.tone === 'info' && item.msg.startsWith('settings.pluginUpdateToastUpToDate:')),
-      'must show up-to-date toast on manual force check',
-    );
+    assert.equal(toasts.length, 0, 'up-to-date check result must not emit toast');
 
-    // 3. Force check failure must restore prior state (not stuck in checking) and emit error toast
+    // 3. Force check failure must restore prior state (not stuck in checking) and emit zero toasts
     throwOnList = true;
     toasts.length = 0;
     const afterErr = await service.checkGateway('gw_h2', { force: true });
     assert.equal(afterErr.phase, 'up_to_date', 'must restore previous phase after check error');
-    assert.ok(
-      toasts.some((item) => item.tone === 'error' && item.msg.startsWith('settings.pluginUpdateToastCheckFailed:')),
-      'must show error toast when manual force check fails',
-    );
+    assert.equal(toasts.length, 0, 'failed check result must not emit toast');
   } finally {
     service.dispose();
   }
@@ -1275,21 +1268,29 @@ test('createRendererPluginServices prefers hermesDesktop.fetchRelayPluginLatestM
   }
 });
 
-test('first check emits checking immediately, hydrates version after list before check settles, uses 12s timeout, runs manifest in parallel, and marks failures retryable', async () => {
+test('first check runs list+manifest in parallel, skips remote check on fast path, caches manifest across gateways, and falls back to 12s check', async () => {
   const snapshots = [];
   const timeoutLog = [];
+  const toasts = [];
   let resolveList;
+  let resolveManifest;
   let resolveCheck;
   let failList = false;
   let legacyFallback = false;
   let manifestStarts = 0;
-  let manifestCallsBeforeCheckResolved = 0;
-  let checkSettled = false;
+  let listResolved = false;
+  let manifestStartedWhileListPending = false;
   let rejectManifest = false;
+  let rowSource = 'git';
+  let rowPinnedSha = null;
+  let nowMs = 50_000;
 
   let service;
   service = createGatewayPluginUpdateService({
-    getGateways: () => [{ id: 'gw_first', name: 'First GW', enabled: true, hasRelay: true, status: 'connected' }],
+    getGateways: () => [
+      { id: 'gw_first', name: 'First GW', enabled: true, hasRelay: true, status: 'connected' },
+      { id: 'gw_second', name: 'Second GW', enabled: true, hasRelay: true, status: 'connected' },
+    ],
     getClient: () => ({
       async request(method, params, timeoutMs) {
         timeoutLog.push({ method, action: params?.action ?? null, timeoutMs });
@@ -1300,6 +1301,16 @@ test('first check emits checking immediately, hydrates version after list before
             err.code = -32601;
             throw err;
           }
+          if (resolveList === 'auto') {
+            return {
+              plugins: [{
+                name: 'hermes-flux-relay',
+                version: '0.1.12',
+                source: rowSource,
+                ...(rowPinnedSha ? { pinned_sha: rowPinnedSha } : {}),
+              }],
+            };
+          }
           return await new Promise((resolve) => { resolveList = resolve; });
         }
         if (method === 'plugins.list') {
@@ -1307,7 +1318,6 @@ test('first check emits checking immediately, hydrates version after list before
         }
         if (method === 'plugins.manage' && params?.action === 'check') {
           const res = await new Promise((resolve) => { resolveCheck = resolve; });
-          checkSettled = true;
           return res;
         }
         return {};
@@ -1317,53 +1327,92 @@ test('first check emits checking immediately, hydrates version after list before
     waitForGatewayReady: async () => true,
     fetchLatestManifest: async () => {
       manifestStarts += 1;
-      if (!checkSettled) manifestCallsBeforeCheckResolved += 1;
+      if (!listResolved) manifestStartedWhileListPending = true;
       if (rejectManifest) throw new Error('manifest offline');
-      return { version: '0.1.13', tag: 'v0.1.13' };
+      if (resolveManifest === 'auto') {
+        return { version: '0.1.13', tag: 'v0.1.13' };
+      }
+      return await new Promise((resolve) => { resolveManifest = resolve; });
     },
+    now: () => nowMs,
     onStateChange: () => {
       const st = service?.getState('gw_first');
       if (st) snapshots.push(st);
     },
+    showToast: (msg, _d, tone) => toasts.push({ msg, tone }),
     t: (k) => k,
   });
 
   try {
-    // 1. Progressive first check with force=true starts manifest in parallel with check
-    const checkPromise = service.checkGateway('gw_first', { force: true });
+    // 1. Fast path: list & manifest start in parallel, interim version hydrates while manifest is pending, remote check is SKIPPED
+    const checkPromise = service.checkGateway('gw_first');
     assert.equal(snapshots[0]?.phase, 'checking', 'first check must immediately emit checking');
     assert.equal(snapshots[0]?.installed, false);
     assert.equal(timeoutLog[0]?.timeoutMs, 12_000, 'list must use 12s check timeout');
 
-    // Wait one microtask tick so list promise is registered
-    while (!resolveList) await Promise.resolve();
-    resolveList({ plugins: [{ name: 'hermes-flux-relay', version: '0.1.12', source: 'git' }] });
+    for (let i = 0; i < 30 && (!resolveList || !resolveManifest); i += 1) await Promise.resolve();
+    assert.equal(manifestStartedWhileListPending, true, 'latest.json must start in parallel with list');
 
-    while (!resolveCheck) await Promise.resolve();
-    await Promise.resolve();
+    listResolved = true;
+    resolveList({ plugins: [{ name: 'hermes-flux-relay', version: '0.1.12', source: 'git' }] });
+    for (let i = 0; i < 20 && !snapshots.some((s) => s.installed); i += 1) await Promise.resolve();
     const interim = snapshots.at(-1);
     assert.equal(interim?.installed, true, 'must hydrate installed=true immediately after list');
-    assert.equal(interim?.currentVersion, '0.1.12', 'must hydrate currentVersion before check finishes');
+    assert.equal(interim?.currentVersion, '0.1.12', 'must hydrate currentVersion before manifest resolves');
     assert.equal(interim?.phase, 'checking');
     assert.equal(interim?.checkedAtMs, 0);
-    assert.equal(timeoutLog[1]?.action, 'check');
-    assert.equal(timeoutLog[1]?.timeoutMs, 12_000, 'check must use 12s check timeout');
-    assert.equal(manifestCallsBeforeCheckResolved, 1, 'force check must start latest.json in parallel with check');
 
-    resolveCheck({
-      check_results: [{ name: 'hermes-flux-relay', class: 'git', current: '0.1.12', latest: '0.1.12', update_available: false }],
-    });
+    resolveManifest({ version: '0.1.13', tag: 'v0.1.13' });
     const finalState = await checkPromise;
     assert.equal(finalState?.installed, true);
     assert.equal(finalState?.updateAvailable, true);
     assert.equal(finalState?.latestVersion, '0.1.13');
-    assert.ok(manifestStarts >= 1);
+    assert.equal(timeoutLog.filter((e) => e.action === 'check').length, 0, 'fast path must skip plugins.manage check');
+    assert.equal(toasts.length, 0);
 
-    // 2. Fresh service where first list fails -> explicit failed state, checkedAtMs=0, non-force retry bypasses TTL
+    // 2. 60s manifest cache reuses value across gateways (and concurrent calls share inFlightManifest)
+    resolveList = 'auto';
+    resolveManifest = 'auto';
+    nowMs += 30_000;
+    const secondState = await service.checkGateway('gw_second');
+    assert.equal(secondState?.latestVersion, '0.1.13');
+    assert.equal(manifestStarts, 1, 'second gateway within 60s must reuse cached manifest');
+
+    // Force bypasses manifest cache
+    await service.checkGateway('gw_second', { force: true });
+    assert.equal(manifestStarts, 2, 'force check must refetch latest.json');
+
+    // 3. Fallback path: catalog / pinned_sha / manifest offline still calls remote check with 12s timeout
+    rowSource = 'catalog';
+    resolveCheck = null;
+    timeoutLog.length = 0;
+    const catalogPromise = service.checkGateway('gw_first', { force: true });
+    for (let i = 0; i < 30 && !resolveCheck; i += 1) await Promise.resolve();
+    assert.equal(timeoutLog.find((e) => e.action === 'check')?.timeoutMs, 12_000, 'catalog must fall back to 12s check');
+    resolveCheck({
+      check_results: [{ name: 'hermes-flux-relay', class: 'catalog', current: '0.1.12', latest: '0.1.13', update_available: true }],
+    });
+    const catalogState = await catalogPromise;
+    assert.equal(catalogState?.provenanceClass, 'catalog');
+
+    rowSource = 'git';
+    rowPinnedSha = '1111111111111111111111111111111111111111';
+    resolveCheck = null;
+    timeoutLog.length = 0;
+    const pinnedPromise = service.checkGateway('gw_first', { force: true });
+    for (let i = 0; i < 30 && !resolveCheck; i += 1) await Promise.resolve();
+    assert.equal(timeoutLog.find((e) => e.action === 'check')?.timeoutMs, 12_000, 'pinned_sha must fall back to 12s check');
+    resolveCheck({
+      check_results: [{ name: 'hermes-flux-relay', class: 'pinned', current: '0.1.12', latest: '0.1.13', update_available: true }],
+    });
+    await pinnedPromise;
+    rowPinnedSha = null;
+
+    // 4. Fresh service where first list fails -> explicit failed state, checkedAtMs=0, non-force retry bypasses TTL, manifest offline triggers check
     const failSnaps = [];
     const failTimeouts = [];
     let shouldFail = true;
-    let manifestFallbackThrow = true;
+    const failToasts = [];
     let failSvc;
     failSvc = createGatewayPluginUpdateService({
       getGateways: () => [{ id: 'gw_retry', name: 'Retry GW', enabled: true, hasRelay: true, status: 'connected' }],
@@ -1383,13 +1432,13 @@ test('first check emits checking immediately, hydrates version after list before
       restProxy: async () => ({}),
       waitForGatewayReady: async () => true,
       fetchLatestManifest: async () => {
-        if (manifestFallbackThrow) throw new Error('site down');
-        return { version: '0.1.12' };
+        throw new Error('site down');
       },
       onStateChange: () => {
         const st = failSvc?.getState('gw_retry');
         if (st) failSnaps.push(st);
       },
+      showToast: (msg, _d, tone) => failToasts.push({ msg, tone }),
       t: (k) => k,
     });
     try {
@@ -1399,8 +1448,9 @@ test('first check emits checking immediately, hydrates version after list before
       assert.equal(failed?.checkedAtMs, 0);
       assert.equal(failed?.errorMessage, 'network dropped');
       assert.equal(failSnaps[0]?.phase, 'checking');
+      assert.equal(failToasts.length, 0);
 
-      // Subsequent non-force check bypasses TTL because phase === 'failed' & checkedAtMs === 0
+      // Subsequent non-force check bypasses TTL; manifest throws -> falls back to check (12s)
       shouldFail = false;
       const recovered = await failSvc.checkGateway('gw_retry');
       assert.equal(recovered?.installed, true);
@@ -1408,12 +1458,12 @@ test('first check emits checking immediately, hydrates version after list before
       assert.equal(recovered?.phase, 'up_to_date');
       assert.equal(failTimeouts.at(-1)?.action, 'check');
       assert.equal(failTimeouts.at(-1)?.timeoutMs, 12_000);
-      manifestFallbackThrow = false;
+      assert.equal(failToasts.length, 0);
     } finally {
       failSvc.dispose();
     }
 
-    // 3. Legacy fallback plugins.list also passes 12s timeout
+    // 5. Legacy fallback plugins.list also passes 12s timeout and skips check
     legacyFallback = true;
     rejectManifest = true;
     timeoutLog.length = 0;
@@ -1423,6 +1473,21 @@ test('first check emits checking immediately, hydrates version after list before
       timeoutLog.map((entry) => [entry.method, entry.timeoutMs]),
       [['plugins.manage', 12_000], ['plugins.list', 12_000]],
     );
+
+    // 6. Concurrent checks on two gateways share a single in-flight manifest request
+    legacyFallback = false;
+    rejectManifest = false;
+    resolveManifest = null;
+    resolveList = 'auto';
+    manifestStarts = 0;
+    nowMs += 31 * 60_000;
+    const p1 = service.checkGateway('gw_first');
+    const p2 = service.checkGateway('gw_second');
+    for (let i = 0; i < 30 && !resolveManifest; i += 1) await Promise.resolve();
+    assert.ok(resolveManifest, 'manifest fetch must start after 30m TTL expires');
+    resolveManifest({ version: '0.1.14', tag: 'v0.1.14' });
+    await Promise.all([p1, p2]);
+    assert.equal(manifestStarts, 1, 'concurrent gateway checks must deduplicate in-flight manifest fetch');
   } finally {
     service.dispose();
   }

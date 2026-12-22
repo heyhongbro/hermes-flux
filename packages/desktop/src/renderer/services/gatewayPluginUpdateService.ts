@@ -9,6 +9,7 @@ import {
   evaluatePluginUpdateFromGatewayData,
   fetchLatestPluginManifest,
   formatPluginVersionOrRef,
+  isCommitSha,
   normalizeScanFindings,
   resolveManualPluginUpdateCommand,
   summarizeGatewayPluginUpdates,
@@ -130,6 +131,8 @@ function isManualRestartCondition(err: unknown): boolean {
   return /401|403|Unauthorized|Forbidden|linger/i.test(extractErrorText(err));
 }
 
+const MANIFEST_CACHE_TTL_MS = 60_000;
+
 export function createGatewayPluginUpdateService(
   deps: GatewayPluginUpdateServiceDeps,
 ): GatewayPluginUpdateService {
@@ -141,8 +144,9 @@ export function createGatewayPluginUpdateService(
   const states = new Map<string, GatewayPluginUpdateState>();
   const inFlightChecks = new Map<string, Promise<GatewayPluginUpdateState | undefined>>();
   const inFlightUpdates = new Map<string, Promise<GatewayPluginUpdateState | undefined>>();
-  const toastedUpdateKeys = new Set<string>();
   const activeTimers = new Map<ReturnType<typeof setTimeout>, () => void>();
+  let cachedManifest: { value: PluginLatestManifestInfo; fetchedAtMs: number } | null = null;
+  let inFlightManifest: Promise<PluginLatestManifestInfo | null> | null = null;
   let disposed = false;
 
   const setStateAndNotify = (gatewayId: string, next: GatewayPluginUpdateState): void => {
@@ -188,23 +192,28 @@ export function createGatewayPluginUpdateService(
     }
   };
 
-  const maybeNotifyAvailable = (
-    gw: PluginUpdateGatewayDescriptor,
-    next: GatewayPluginUpdateState,
-    forceNotify = false,
-  ): void => {
-    if (!next.updateAvailable || !deps.showToast) return;
-    const targetRef = next.updateTarget || next.latestVersion || next.latestSha;
-    if (!targetRef) return;
-    const dedupeKey = `${gw.id}::${targetRef}`;
-    if (!forceNotify && toastedUpdateKeys.has(dedupeKey)) return;
-    toastedUpdateKeys.add(dedupeKey);
-    const formatted = formatPluginVersionOrRef(targetRef);
-    deps.showToast(
-      deps.t('settings.pluginUpdateToastAvailable', { name: gw.name, version: formatted }),
-      3600,
-      'info',
-    );
+  const getLatestManifest = (force: boolean): Promise<PluginLatestManifestInfo | null> => {
+    if (!force && cachedManifest && nowFn() - cachedManifest.fetchedAtMs < MANIFEST_CACHE_TTL_MS) {
+      return Promise.resolve(cachedManifest.value);
+    }
+    if (!force && inFlightManifest) {
+      return inFlightManifest;
+    }
+    // gate-degrade: 官网 latest.json 兜底失败时返回 null，不影响原生 RPC 检测结果
+    const promise = Promise.resolve()
+      .then(() => fetchManifestFn())
+      .then((val) => {
+        if (!disposed && val) {
+          cachedManifest = { value: val, fetchedAtMs: nowFn() };
+        }
+        return val ?? null;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (inFlightManifest === promise) inFlightManifest = null;
+      });
+    inFlightManifest = promise;
+    return promise;
   };
 
   const checkGateway = async (
@@ -245,6 +254,8 @@ export function createGatewayPluginUpdateService(
         setStateAndNotify(gatewayId, createCheckingPluginUpdateState(gatewayId));
       }
       try {
+        // 并行发起本地 list 读取与 CDN latest.json，避免串行等待
+        const manifestPromise = getLatestManifest(Boolean(opts?.force));
         const { row, legacyDetected } = await fetchPluginRow(client);
         if (disposed || inFlightUpdates.has(gatewayId)) return states.get(gatewayId);
         if (!row) {
@@ -267,14 +278,18 @@ export function createGatewayPluginUpdateService(
           setStateAndNotify(gatewayId, { ...interim, phase: 'checking', checkedAtMs: 0 });
         }
 
-        const eagerManifest = Boolean(opts?.force) || legacyDetected || row.source === 'user';
-        // gate-degrade: 官网 latest.json 兜底失败时返回 null，不影响原生 RPC 检测结果
-        const manifestPromise = eagerManifest
-          ? Promise.resolve().then(() => fetchManifestFn()).catch(() => null)
-          : null;
+        const latestManifest = await manifestPromise;
+        if (disposed || inFlightUpdates.has(gatewayId)) return states.get(gatewayId);
+
+        const canSkipRemoteCheck =
+          !legacyDetected &&
+          Boolean(latestManifest?.version) &&
+          Boolean(row.version && !isCommitSha(row.version)) &&
+          row.source !== 'catalog' &&
+          !row.pinned_sha;
 
         let checkRow: PluginCheckRow | null = null;
-        if (!legacyDetected) {
+        if (!legacyDetected && !canSkipRemoteCheck) {
           try {
             const checkRes = await client.request<PluginsManagePayload>(
               'plugins.manage',
@@ -288,18 +303,6 @@ export function createGatewayPluginUpdateService(
             checkRow = null;
           }
         }
-
-        const needsManifestFallback =
-          !checkRow ||
-          checkRow.class === 'manual' ||
-          checkRow.class === 'self_cloned' ||
-          Boolean(checkRow.needs_fixing);
-        const latestManifest = manifestPromise
-          ? await manifestPromise
-          : needsManifestFallback
-            // gate-degrade: 官网 latest.json 兜底失败时返回 null，不影响原生 RPC 检测结果
-            ? await Promise.resolve().then(() => fetchManifestFn()).catch(() => null)
-            : null;
         if (disposed || inFlightUpdates.has(gatewayId)) return states.get(gatewayId);
 
         const evaluated = evaluatePluginUpdateFromGatewayData({
@@ -311,15 +314,6 @@ export function createGatewayPluginUpdateService(
           nowMs: nowFn(),
         });
         setStateAndNotify(gatewayId, evaluated);
-        maybeNotifyAvailable(gw, evaluated, Boolean(opts?.force));
-        if (opts?.force && !evaluated.updateAvailable && evaluated.installed && deps.showToast) {
-          const version = formatPluginVersionOrRef(evaluated.currentVersion ?? evaluated.currentSha);
-          deps.showToast(
-            deps.t('settings.pluginUpdateToastUpToDate', { name: gw.name, version }),
-            3000,
-            'info',
-          );
-        }
         return evaluated;
       // gate-degrade: 检查失败保留现有状态或记录可重试的 failed 状态，不阻塞主对话
       } catch (err) {
@@ -329,13 +323,6 @@ export function createGatewayPluginUpdateService(
           setStateAndNotify(
             gatewayId,
             createCheckFailedPluginUpdateState(gatewayId, 0, extractErrorText(err) || null),
-          );
-        }
-        if (opts?.force && deps.showToast) {
-          deps.showToast(
-            deps.t('settings.pluginUpdateToastCheckFailed', { name: gw.name }),
-            3600,
-            'error',
           );
         }
         return states.get(gatewayId);
@@ -759,6 +746,8 @@ export function createGatewayPluginUpdateService(
     activeTimers.clear();
     inFlightChecks.clear();
     inFlightUpdates.clear();
+    cachedManifest = null;
+    inFlightManifest = null;
   };
 
   return {
