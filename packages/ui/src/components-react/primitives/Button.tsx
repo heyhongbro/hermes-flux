@@ -4,7 +4,7 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils.js';
 
 /**
- * 场景与尺寸见 docs/design-system/buttons.md。常规操作使用 action，
+ * 手机文字按钮默认行内显示。只有独占整行的操作传 fullWidth，详见 docs/design-system/buttons.md。
  * outline 在两端均使用 card 底色，避免继承页面或工具栏的背景色。
  */
 const buttonVariants = cva('box-border inline-flex items-center justify-center gap-2 rounded-card border border-transparent text-body font-medium tracking-wide transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50', {
@@ -23,12 +23,11 @@ const buttonVariants = cva('box-border inline-flex items-center justify-center g
      *   这类场景的按钮与 11~12px 的说明文字同排，用 sm 的 32px 高度 + 13px 字号会把
      *   一整条说明压成三行大字，用户的评价是"按钮太大、字体太大、太丑"。
      * 【约束与规则 (Rules)】xs 是桌面端下限：h-7 = 28px，恰好等于审查规范的
-     *   桌面触控热区下限 28px，禁止再往下开档；移动端使用 density="mobile"（min-h-11 = 44px）。
+     *   桌面触控热区下限 28px，禁止再往下开档；移动端触控范围至少 44px。
      */
     size: {
       default: 'h-9 px-4 py-2',
       action: 'h-8 px-3',
-      toolbar: 'h-8 px-3 text-aux',
       sm: 'h-8 px-3',
       xs: 'h-7 px-2 text-aux',
       lg: 'h-10 px-6',
@@ -36,34 +35,40 @@ const buttonVariants = cva('box-border inline-flex items-center justify-center g
       'icon-sm': 'size-8',
       'icon-xs': 'size-7',
     },
+    fullWidth: { true: 'w-full' },
     density: {
       desktop: '',
       mobile: 'min-h-11 min-w-11',
     },
   },
   compoundVariants: [
-    // 行内工具和离线恢复压缩可见高度，其他移动尺寸沿用 44px 下限。
     {
       density: 'mobile',
-      size: 'toolbar',
-      className: 'relative min-h-8 gap-1 after:absolute after:-inset-y-2 after:inset-x-0 after:content-[""]',
+      size: ['default', 'sm', 'xs', 'lg', 'action'],
+      fullWidth: false,
+      className: 'relative h-fit min-h-8 gap-1 px-3 py-0 text-aux after:absolute after:-inset-y-2 after:inset-x-0 after:content-[""]',
     },
     {
       density: 'mobile',
       size: 'action',
+      className: 'text-action',
+    },
+    {
+      density: 'mobile',
+      fullWidth: true,
       className: 'h-auto px-4 py-2 text-action',
     },
   ],
-  defaultVariants: { variant: 'default', size: 'default', density: 'desktop' },
+  defaultVariants: { variant: 'default', size: 'default', density: 'desktop', fullWidth: false },
 });
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> { asChild?: boolean }
 
-export function Button({ className, variant, size, density, asChild = false, ...props }: ButtonProps): React.ReactElement {
+export function Button({ className, variant, size, density, fullWidth, asChild = false, ...props }: ButtonProps): React.ReactElement {
   const Component = asChild ? Slot : 'button';
   return (
     <Component
-      className={cn(buttonVariants({ variant, size, density }), className)}
+      className={cn(buttonVariants({ variant, size, density, fullWidth }), className)}
       data-variant={variant ?? 'default'}
       data-action-size={size === 'action' ? 'true' : undefined}
       data-density={density ?? 'desktop'}

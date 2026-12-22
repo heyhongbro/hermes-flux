@@ -158,7 +158,7 @@ export function BlueprintLaunchForm({
     <Button
       type="button"
       variant="outline"
-      size={mobile ? 'toolbar' : 'action'}
+      size={mobile ? 'sm' : 'action'}
       density={density}
       data-testid="bp-launch-prefill-btn"
       onClick={handlePrefillChat}
@@ -303,7 +303,7 @@ export function BlueprintLaunchForm({
           type="button"
           variant="ghost"
           density={density}
-          size={mobile ? 'toolbar' : 'xs'}
+          size={mobile ? 'sm' : 'xs'}
           data-testid="bp-launch-preview-btn"
           aria-expanded={previewOpen}
           onClick={() => setPreviewOpen((v) => !v)}

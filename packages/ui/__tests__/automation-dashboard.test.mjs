@@ -673,7 +673,8 @@ test('Desktop InspectionPod right-rail, MobileHomeScreen ❖ hub menu, MobileBot
       assert.match(tag, /after:-inset-y-2/, id);
     } else {
       assert.match(tag, /\btext-action\b/, id);
-      assert.match(tag, /\bmin-h-11\b/, id);
+      assert.match(tag, /\bmin-h-8\b/, id);
+      assert.match(tag, /after:-inset-y-2/, id);
     }
   }
 

@@ -233,7 +233,7 @@ export function GatewayScopeGuard({
   }
 
   const iconSize = density === 'mobile' ? 14 : 13;
-  const inlineSize = density === 'mobile' ? 'toolbar' : 'action';
+  const inlineSize = density === 'mobile' ? 'sm' : 'action';
   const inlineActions = cn('flex flex-wrap items-center gap-2', density === 'mobile' && 'gap-y-4');
   if (selected.status === 'disabled') {
     return (

@@ -468,6 +468,7 @@ export function AddProviderDialog({
                     <Button
                       size="sm"
                       density={controlDensity}
+                      fullWidth={controlDensity === 'mobile'}
                       type="button"
                       data-testid={`provider-sub-login-${row.id}`}
                       disabled={loginInFlight || busy}

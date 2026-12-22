@@ -1273,7 +1273,8 @@ export function GatewayManageSubpage({
             type="button"
             variant="destructive"
             size="sm"
-            className="hf-press w-full justify-center sm:w-auto"
+            fullWidth
+            className={density === 'mobile' ? 'hf-press' : 'hf-press sm:w-auto'}
             data-testid="gateway-manage-remove-btn"
             onClick={onOpenRemoveConfirm}
           >

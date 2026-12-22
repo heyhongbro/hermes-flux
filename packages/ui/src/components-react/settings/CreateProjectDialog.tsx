@@ -179,7 +179,7 @@ export function CreateProjectDialog({
             variant="ghost"
             size="action"
             density="mobile"
-            className="w-full justify-center"
+            fullWidth
             disabled={creating}
             onClick={onClose}
           >
@@ -189,7 +189,7 @@ export function CreateProjectDialog({
             type="submit"
             size="action"
             density="mobile"
-            className="w-full justify-center"
+            fullWidth
             disabled={!isConnected || creating || !nameDraft.trim() || !pathDraft.trim()}
             data-testid={submitTestId}
           >

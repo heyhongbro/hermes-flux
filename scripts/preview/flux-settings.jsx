@@ -57,6 +57,19 @@ function ProjectSettings() {
     onClose={noop} onSelectSubpage={noop} onSetAppearancePreference={noop}
   />;
 }
+function DesktopPreferences() {
+  const [prefs, setPrefs] = React.useState({
+    locale: locale === 'zh-CN' ? 'zh' : 'en', presenceLayout: 'stage', followUpMode: 'steer',
+    fontPrefs: { sizeScale, uiFont: 'inter', monoFont: 'jetbrains-mono' }, conversationWidth: 'wide',
+  });
+  const set = key => value => setPrefs(prev => ({ ...prev, [key]: value }));
+  return <SettingsModal snapshot={{ ...prefs, section: screen, isOpen: true, theme, gateway, gateways: [gateway] }} actions={{
+    onClose: noop, onSelectSection: noop, onLocaleChange: set('locale'),
+    onPresenceLayoutChange: set('presenceLayout'), onFollowUpModeChange: set('followUpMode'),
+    onFontPrefsChange: set('fontPrefs'), onConversationWidthChange: set('conversationWidth'),
+  }} />;
+}
+
 function GatewayDetail() {
   const [current, update] = React.useState({
     ...gateway, name: 'Studio Mac', version: '0.22.5', isDefault: false,
@@ -325,6 +338,8 @@ if (screen?.startsWith('automation-')) {
     }
   }
   createRoot(slot).render(<BotPreview mode={screen === 'bot-desktop' ? 'desktop' : 'mobile'} />);
+} else if (screen === 'general' || screen === 'appearance') {
+  createRoot(slot).render(<DesktopPreferences />);
 } else if (['projects', 'offline', 'gateways'].includes(screen)) {
   createRoot(slot).render(<ProjectSettings />);
 } else {

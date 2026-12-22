@@ -350,7 +350,7 @@ export function SkillInstallDialog({
           density={controlDensity}
           disabled={Boolean(installingId)}
           onClick={onClose}
-          className="w-full"
+          fullWidth
         >
           {t('settings.close')}
         </Button>

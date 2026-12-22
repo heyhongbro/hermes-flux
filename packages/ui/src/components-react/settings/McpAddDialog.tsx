@@ -563,7 +563,7 @@ export function McpAddDialog({
             density={controlDensity}
             disabled={submitting}
             onClick={onClose}
-            className="w-full"
+            fullWidth
           >
             {t('settings.cancel')}
           </Button>
@@ -575,7 +575,7 @@ export function McpAddDialog({
               onClick={() => {
                 void submitDraft(draft);
               }}
-              className="w-full"
+              fullWidth
             >
               {submitting ? t('bot.mcpAdding') : t('bot.mcpAddSubmit')}
             </Button>

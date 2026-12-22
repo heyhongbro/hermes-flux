@@ -62,7 +62,7 @@ export function CronJobDetailPanel({
 }: CronJobDetailPanelProps): React.ReactElement {
   const isMobile = variant === 'mobile';
   const density = isMobile ? 'mobile' : 'desktop';
-  const toolSize = isMobile ? 'toolbar' : 'xs';
+  const toolSize = isMobile ? 'sm' : 'xs';
   const toolIconSize = isMobile ? 14 : 13;
   const sectionPadX = isMobile ? 'px-0' : variant === 'docked' ? 'px-3' : 'px-4';
   const profileLabel = profileOption?.displayName || job.profile;

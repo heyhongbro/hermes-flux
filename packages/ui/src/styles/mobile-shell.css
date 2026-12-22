@@ -409,7 +409,6 @@
   align-items: center;
   justify-content: center;
   min-width: 44px;
-  min-height: 44px;
   border: none;
   background: transparent;
   color: var(--muted-foreground);
@@ -3277,18 +3276,18 @@
 }
 
 .m-settings-embedded-panel button:not([role="switch"]):not([data-density="mobile"]):not([role="radio"]):not(.m-menu-row):not([data-card-option="true"]):not(.hf-gw-row-body):not(.hf-onboard-pass-eye),
-.m-dir-picker--mobile button:not([role="switch"]),
-.m-settings-page [role="dialog"] button:not([role="switch"]):not([data-action-size]):not([data-card-option="true"]):not(.hf-onboard-pass-eye),
-.m-bot-subpage [role="dialog"] button:not([role="switch"]):not([data-action-size]):not([data-card-option="true"]):not(.hf-onboard-pass-eye) {
+.m-dir-picker--mobile button:not([role="switch"]):not([data-variant][data-density="mobile"]),
+.m-settings-page [role="dialog"] button:not([role="switch"]):not([data-variant][data-density="mobile"]):not([data-action-size]):not([data-card-option="true"]):not(.hf-onboard-pass-eye),
+.m-bot-subpage [role="dialog"] button:not([role="switch"]):not([data-variant][data-density="mobile"]):not([data-action-size]):not([data-card-option="true"]):not(.hf-onboard-pass-eye) {
   position: relative;
   min-height: 32px;
   min-width: 32px;
 }
 
 .m-settings-embedded-panel button:not([role="switch"]):not([data-density="mobile"]):not([role="radio"]):not(.m-menu-row):not([data-card-option="true"]):not(.hf-gw-row-body):not(.hf-onboard-pass-eye)::after,
-.m-dir-picker--mobile button:not([role="switch"])::after,
-.m-settings-page [role="dialog"] button:not([role="switch"]):not([data-action-size]):not([data-card-option="true"]):not(.hf-onboard-pass-eye)::after,
-.m-bot-subpage [role="dialog"] button:not([role="switch"]):not([data-action-size]):not([data-card-option="true"]):not(.hf-onboard-pass-eye)::after {
+.m-dir-picker--mobile button:not([role="switch"]):not([data-variant][data-density="mobile"])::after,
+.m-settings-page [role="dialog"] button:not([role="switch"]):not([data-variant][data-density="mobile"]):not([data-action-size]):not([data-card-option="true"]):not(.hf-onboard-pass-eye)::after,
+.m-bot-subpage [role="dialog"] button:not([role="switch"]):not([data-variant][data-density="mobile"]):not([data-action-size]):not([data-card-option="true"]):not(.hf-onboard-pass-eye)::after {
   content: '';
   position: absolute;
   inset: -6px;

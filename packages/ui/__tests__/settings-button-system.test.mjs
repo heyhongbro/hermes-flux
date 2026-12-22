@@ -482,23 +482,25 @@ test('BotManagerView: sm outline install/add CTAs and sm save footer buttons', (
   assert.ok(saveMatch?.[0].includes('data-variant="default"') && saveMatch?.[0].includes('h-8'));
 });
 
-test('mobile toolbar actions opt into 32px visuals without shrinking other mobile targets', () => {
-  for (const size of ['sm', 'xs', 'icon-sm', 'icon-xs', 'action', 'toolbar']) {
-    const html = renderToStaticMarkup(React.createElement(Button, { density: 'mobile', size }, 'Edit'));
-    const classes = html.match(/class="([^"]+)"/)[1].split(' ');
-    assert.ok(classes.includes('min-w-11'), size);
-    assert.ok(classes.includes(size === 'toolbar' ? 'gap-1' : 'gap-2'), size);
-    if (size === 'toolbar') {
-      assert.ok(classes.includes('h-8') && classes.includes('min-h-8'));
-      assert.ok(classes.includes('after:-inset-y-2'));
-      assert.ok(!classes.includes('min-h-11'));
-    } else {
-      assert.ok(classes.includes('min-h-11'), size);
-      assert.ok(!classes.includes('after:-inset-y-2'), size);
+test('mobile text actions reserve 44px height for full-width buttons and extend compact touch targets', () => {
+  for (const size of ['default', 'action', 'sm', 'xs', 'lg']) {
+    for (const fullWidth of [false, true]) {
+      const html = renderToStaticMarkup(React.createElement(Button, { density: 'mobile', size, fullWidth }, 'Edit'));
+      const classes = html.match(/class="([^"]+)"/)[1].split(' ');
+      assert.ok(classes.includes('min-w-11'), size);
+      assert.equal(classes.includes('w-full'), fullWidth);
+      assert.equal(classes.includes('min-h-11'), fullWidth);
+      assert.equal(classes.includes('min-h-8'), !fullWidth);
+      assert.equal(classes.includes('after:-inset-y-2'), !fullWidth);
+      assert.equal(classes.includes('text-action'), fullWidth || size === 'action');
     }
   }
-  const desktop = renderToStaticMarkup(React.createElement(Button, { density: 'desktop', size: 'toolbar' }, 'Edit'));
-  assert.match(desktop, /\bgap-2\b/);
+  for (const size of ['icon', 'icon-sm', 'icon-xs']) {
+    const html = renderToStaticMarkup(React.createElement(Button, { density: 'mobile', size, 'aria-label': 'Edit' }));
+    assert.match(html, /min-h-11/);
+    assert.match(html, /min-w-11/);
+    assert.doesNotMatch(html, /after:-inset/);
+  }
 });
 
 test('outline uses the theme card surface on both platforms, preserving hover and press feedback', () => {
@@ -509,6 +511,6 @@ test('outline uses the theme card surface on both platforms, preserving hover an
       assert.ok(classes.includes(token), density + ' missing ' + token);
     }
     assert.ok(!classes.includes('bg-transparent'));
-    assert.ok(classes.includes(density === 'mobile' ? 'min-h-11' : 'h-8'));
+    assert.ok(classes.includes(density === 'mobile' ? 'min-h-8' : 'h-8'));
   }
 });

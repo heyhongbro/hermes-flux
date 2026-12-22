@@ -374,7 +374,7 @@ export function MobileRoutePickerSheet({
             type="button"
             variant="ghost"
             size="action"
-            className="w-full justify-center"
+            fullWidth
             data-testid="gateway-route-picker-close-btn"
             onClick={closeAndResetIfTerminal}
           >
@@ -406,6 +406,7 @@ export function MobileRoutePickerSheet({
                 {onOpenCloudLogin ? (
                   <Button
                     density="mobile"
+                    fullWidth
                     type="button"
                     variant="default"
                     size="action"
@@ -440,6 +441,7 @@ export function MobileRoutePickerSheet({
             {cloudSignedIn ? (
               <Button
                 density="mobile"
+                fullWidth
                 type="button"
                 variant="default"
                 size="action"

@@ -469,7 +469,7 @@ export function ProviderRow({
             <span className="inline-flex">
               <Button
                 density={density}
-                variant="outline" className="w-full justify-between" size="lg" type="button" data-testid={`provider-row-models-${view.id}`}
+                variant="outline" fullWidth className="justify-between" size="lg" type="button" data-testid={`provider-row-models-${view.id}`}
                 aria-haspopup={modelsOpensDialog ? 'dialog' : undefined}
                 disabled={busy || pending || view.models.length === 0}
                 onClick={onViewModels}
@@ -481,7 +481,7 @@ export function ProviderRow({
           {!isSubscription && (
               <Button
                 density={density}
-                variant="outline" className="w-full justify-between" size="lg" type="button" data-testid={`provider-row-edit-${view.id}`}
+                variant="outline" fullWidth className="justify-between" size="lg" type="button" data-testid={`provider-row-edit-${view.id}`}
                 disabled={busy || pending}
                 onClick={onEdit}
               >
@@ -994,7 +994,7 @@ export function ProvidersAdminPanel({
                 </div>
               ) : <p className="mt-1 truncate text-aux text-muted-foreground">{selectedGateway?.name}</p>}
             </div>
-            <Button density="mobile" variant="outline" size="toolbar" type="button" data-testid="provider-add-btn" onClick={openAdd}>
+            <Button density="mobile" variant="outline" size="sm" type="button" data-testid="provider-add-btn" onClick={openAdd}>
               <Plus size={14} aria-hidden="true" />{t('mobile.botHub.addProvider')}
             </Button>
           </div>

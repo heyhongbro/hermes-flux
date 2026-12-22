@@ -58,7 +58,7 @@ export function McpRemoveConfirmDialog({
             type="button"
             disabled={busy}
             onClick={onCancel}
-            className="w-full"
+            fullWidth
           >
             {t('settings.cancel')}
           </Button>
@@ -69,7 +69,7 @@ export function McpRemoveConfirmDialog({
             type="button"
             disabled={busy}
             onClick={onConfirm}
-            className="w-full"
+            fullWidth
           >
             {busy ? t('bot.mcpRemoving') : t('bot.mcpRemoveBtn')}
           </Button>

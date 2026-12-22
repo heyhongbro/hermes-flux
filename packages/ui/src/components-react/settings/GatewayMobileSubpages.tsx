@@ -302,7 +302,8 @@ export function MobileCloudBindPage({
             type="button"
             variant="default"
             size="action"
-            className="hf-press w-full"
+            fullWidth
+            className="hf-press"
             disabled={codeUnavailable}
             data-testid="cloud-copy-agent-prompt-btn"
             onClick={() => onCopy('agent-prompt', agentPromptText)}
@@ -855,7 +856,8 @@ export function MobileDirectAddressFormPage({
             type="button"
             variant="outline"
             size="action"
-            className="hf-press w-full"
+            fullWidth
+            className="hf-press"
             disabled={busy || !addrUrl.trim()}
             data-testid="gateway-add-addr-save-offline-btn"
             onClick={onSaveOffline}
@@ -868,7 +870,8 @@ export function MobileDirectAddressFormPage({
           type="submit"
           variant="default"
           size="action"
-          className="hf-press w-full"
+          fullWidth
+          className="hf-press"
           disabled={busy || !addrUrl.trim()}
           data-testid="gateway-add-addr-submit-btn"
         >

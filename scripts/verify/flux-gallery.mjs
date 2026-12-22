@@ -121,7 +121,17 @@ try {
       assert.ok(await variants.last().isDisabled());
       for (const button of await variants.all()) {
         const box = await button.boundingBox();
-        assert.ok(touch ? box.height >= 44 && box.width >= 44 : box.height === 32);
+        assert.equal(box.height, 32);
+        if (touch) {
+          assert.ok(box.width >= 44);
+          if (await button.isEnabled()) {
+            await button.scrollIntoViewIfNeeded();
+            assert.ok(await button.evaluate(el => {
+              const r = el.getBoundingClientRect();
+              return [r.top - 5, r.bottom + 5].every(y => el.contains(document.elementFromPoint(r.x + r.width / 2, y)));
+            }), 'Mobile button must own the full touch area');
+          }
+        }
       }
       await capture('kit');
       const filter = p.getByRole('textbox',{name:'搜索智能体'});

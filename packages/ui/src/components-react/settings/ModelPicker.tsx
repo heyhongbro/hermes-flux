@@ -434,7 +434,7 @@ export function ModelPickerDialog({
             size="default"
             density={pageDensity}
             type="button"
-            className="w-full justify-center"
+            fullWidth
             disabled={busy || pending}
             onClick={() => { void pick(pendingModel, true); }}
           >

@@ -57,7 +57,7 @@ export function MobileSubagentSheet({
             density="mobile"
             size="action"
             data-testid="mobile-subagent-interrupt-btn"
-            className="w-full"
+            fullWidth
             onClick={onInterruptTurn}
           >
             <Square size={12} fill="currentColor" aria-hidden="true" />

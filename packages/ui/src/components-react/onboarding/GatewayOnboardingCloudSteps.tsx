@@ -277,7 +277,7 @@ export function OnboardingCloudAuthStep({
           type="button"
           variant="default"
           size={actionSize}
-          className="w-full"
+          fullWidth
           disabled={busy || joined.length < OTP_LENGTH}
           data-testid="onboard-verify-otp-btn"
           onClick={() => void submitOtpCode(joined)}
@@ -382,7 +382,7 @@ export function OnboardingCloudAuthStep({
               type="submit"
               variant="default"
               size={actionSize}
-              className="w-full"
+              fullWidth
               disabled={busy || !email.trim()}
               data-testid="onboard-send-otp-btn"
             >
@@ -393,7 +393,7 @@ export function OnboardingCloudAuthStep({
               type="button"
               variant="outline"
               size={actionSize}
-              className="w-full"
+              fullWidth
               data-testid="onboard-toggle-auth-mode"
               onClick={() => {
                 setAuthMode('password');
@@ -454,7 +454,7 @@ export function OnboardingCloudAuthStep({
               type="submit"
               variant="default"
               size={actionSize}
-              className="w-full"
+              fullWidth
               disabled={busy || !email.trim() || !password}
               data-testid="onboard-cloud-login-btn"
             >
@@ -465,7 +465,7 @@ export function OnboardingCloudAuthStep({
               type="button"
               variant="outline"
               size={actionSize}
-              className="w-full"
+              fullWidth
               data-testid="onboard-toggle-auth-mode"
               onClick={() => {
                 setAuthMode('otp');
@@ -916,6 +916,7 @@ export function OnboardingGatewayLoginStep({
             type="button"
             variant="default"
             density={isMobile ? 'mobile' : 'desktop'}
+            fullWidth={isMobile}
             disabled={busy || Boolean(relay?.busy)}
             data-testid="relay-reauthorize-device-btn"
             onClick={() => void reauthorizeDevice()}
@@ -961,6 +962,7 @@ export function OnboardingGatewayLoginStep({
           {errorMsg ? <p className="text-caption text-destructive">{errorMsg}</p> : null}
           <Button
             density={density}
+            fullWidth={isMobile}
             type="button"
             variant="default"
             disabled={busy}
@@ -971,6 +973,7 @@ export function OnboardingGatewayLoginStep({
           </Button>
           <Button
             density={density}
+            fullWidth={isMobile}
             type="button"
             variant="ghost"
             size={isMobile ? 'default' : 'sm'}

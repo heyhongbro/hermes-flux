@@ -9,16 +9,28 @@ import { BotDetailSubpage } from '../../dist/components-react/settings/BotDetail
 import { BotGalleryView, useBotGalleryState } from '../../dist/components-react/settings/BotGalleryView.js';
 import { createHookDriver, findAll } from '../helpers/reactHookDriver.mjs';
 
-test('default compact segments retain their check before slider measurement', () => {
-  const options = ['auto', 'direct-only', 'relay-only'].map(value => ({ value, label: value }));
-  for (const { value } of options) {
-    const markup = render(h(SegmentedControl, { value, options, ariaLabel: 'Route', onChange() {} }));
-    const buttons = markup.match(/<button\b.*?<\/button>/g);
-    const checked = buttons.filter(button => button.includes('lucide-check'));
-    assert.equal(checked.length, 1);
-    assert.match(checked[0], /aria-pressed="true"/);
-    assert.ok(checked[0].includes('data-segmented-value="' + value + '"'));
-    assert.match(checked[0], /text-info/);
+test('desktop segments use the same accent without checkmarks at either width, including locked options', () => {
+  const options = [
+    { value: 'auto', label: 'Auto' },
+    { value: 'direct', label: 'Direct' },
+    { value: 'relay', label: 'Relay', disabled: true, icon: h('i', { 'data-lock': true }) },
+  ];
+  for (const fullWidth of [false, true]) {
+    for (const variant of ['compact', 'tabs']) {
+      for (const value of ['auto', 'direct']) {
+        const markup = render(h(SegmentedControl, { value, options, fullWidth, variant, ariaLabel: 'Route', onChange() {} }));
+        const buttons = markup.match(/<button\b.*?<\/button>/g);
+        const active = buttons.filter(b => /aria-(pressed|selected)="true"/.test(b));
+        assert.equal(active.length, 1);
+        assert.ok(active[0].includes('data-segmented-value="' + value + '"'));
+        assert.doesNotMatch(markup, /lucide-check/);
+        for (const token of ['bg-info/15', 'border-info/75', 'font-semibold', 'text-info']) {
+          assert.ok(active[0].includes(token), token);
+        }
+        assert.match(buttons[2], /data-lock/);
+        assert.match(buttons[2], /aria-disabled="true"/);
+      }
+    }
   }
 });
 
