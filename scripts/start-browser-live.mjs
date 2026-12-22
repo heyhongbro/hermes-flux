@@ -48,7 +48,10 @@ const IS_BROWSER_LIVE_E2E_ENV =
   Boolean(process.env.CI) ||
   Boolean(LOOPBACK_TELEMETRY_ENDPOINT) ||
   Object.keys(process.env).some((k) => k.startsWith('FLUX_E2E_')) ||
-  (process.env.FLUX_NO_OPEN_BROWSER === '1' && process.env.FLUX_BROWSER_LIVE_PERSIST_IDENTITY !== '1');
+  process.env.FLUX_BROWSER_LIVE_PERSIST_IDENTITY === '0' ||
+  (process.env.FLUX_NO_OPEN_BROWSER === '1' &&
+    PORT !== 9120 &&
+    process.env.FLUX_BROWSER_LIVE_PERSIST_IDENTITY !== '1');
 const BROWSER_LIVE_IDENTITY_FILE = path.join(os.homedir(), '.hermes-flux', `browser-live-identity-${PORT}.json`);
 
 function createBrowserLiveSecretStore() {
