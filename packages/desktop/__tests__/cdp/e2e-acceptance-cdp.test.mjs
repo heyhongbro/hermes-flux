@@ -158,15 +158,20 @@ test('Hermes Flux Core Delivery - Real Headless Browser CDP Physical Acceptance 
   await t.test('2. CDP 物理验证: 工具执行卡片命令实时高亮与杜绝 [object Object]', async () => {
     const res = await cdpCall('Runtime.evaluate', {
       expression: `(() => {
-        const card = document.querySelector('.conv-package');
-        const cmdBadge = document.querySelector('.conv-package__cmd');
-        const allText = card ? card.innerText : '';
+        const card = document.querySelector('details.conv-package[data-status="running"]');
+        const summary = card?.querySelector('summary');
+        const cmdBadge = summary?.querySelector('.conv-package__cmd');
+        const allText = card?.textContent ?? '';
+        const initiallyOpen = card?.open;
+        summary?.click();
+        const manuallyOpened = card?.open;
+        summary?.click();
         return {
           hasCard: Boolean(card),
           hasCmdBadge: Boolean(cmdBadge),
           cmdText: cmdBadge ? cmdBadge.textContent.trim() : '',
           hasObjectObject: allText.includes('[object Object]'),
-          isOpen: card ? card.hasAttribute('open') : false
+          initiallyOpen, manuallyOpened, closedAgain: card?.open === false
         };
       })()`,
       returnByValue: true,
@@ -177,7 +182,9 @@ test('Hermes Flux Core Delivery - Real Headless Browser CDP Physical Acceptance 
     assert.equal(info.hasCmdBadge, true, '正在执行时头部必须渲染活动命令 Badge');
     assert.ok(info.cmdText.includes('npm test'), '活动命令必须展示具体命令字符串');
     assert.equal(info.hasObjectObject, false, '严禁泄露 [object Object] 裸字符');
-    assert.equal(info.isOpen, true, '存在运行中工具时卡片必须自动 open 展开');
+    assert.equal(info.initiallyOpen, false, '工具运行中只更新摘要，卡片应默认折叠');
+    assert.equal(info.manuallyOpened, true, '点击摘要可以展开运行中的工具');
+    assert.equal(info.closedAgain, true, '再次点击摘要可以收起工具');
   });
 
   await t.test('3. CDP 物理验证: 群聊原地行内重命名 (inline rename)', async () => {

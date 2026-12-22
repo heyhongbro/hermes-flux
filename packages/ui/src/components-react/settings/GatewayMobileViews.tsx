@@ -219,8 +219,8 @@ export function MobileGatewayListCard({
                     <Button
                       density="mobile"
                       type="button"
-                      variant="secondary"
-                      size="xs"
+                      variant="outline"
+                      size="action"
                       className="hf-press"
                       onClick={() => onSelectGateway(item.id)}
                       data-testid={`gateway-plugin-list-update-btn-${item.id}`}
@@ -355,7 +355,7 @@ export interface MobileGatewayManageViewProps {
   formattedVersion: string;
   isEnabled: boolean;
   probing: boolean;
-  probeNotice: boolean;
+  probeNotice: string | null;
   busy: boolean;
   nameDraft: string;
   savingName: boolean;
@@ -609,7 +609,7 @@ export function MobileGatewayManageView({
         ) : null}
 
         {probeNotice ? (
-          <p className="text-caption text-success">{t('settings.gatewayProbeDone')}</p>
+          <p className="text-caption text-success">{probeNotice}</p>
         ) : null}
       </section>
 

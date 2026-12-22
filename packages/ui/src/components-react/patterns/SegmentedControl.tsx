@@ -181,8 +181,9 @@ export function SegmentedControl<T extends string>({
             className={cn(
               'relative z-10 inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-card border border-transparent bg-transparent transition-colors motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-60',
               isMobile ? mobileSegment : 'h-7 text-caption',
-              fullWidth && 'flex-1',
-              !isMobile && !option.icon && !fullWidth ? 'px-4' : 'px-3',
+              fullWidth && 'min-w-0 flex-1',
+              // Equal-width segments need identical insets even when one label has a lock.
+              fullWidth && !isMobile ? 'px-1' : !isMobile && !option.icon ? 'px-4' : 'px-3',
               active
                 ? [!glider && selectedSurface, 'font-semibold text-info']
                 : interactiveLocked

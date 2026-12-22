@@ -28,6 +28,7 @@ const buttonVariants = cva('box-border inline-flex items-center justify-center g
     size: {
       default: 'h-9 px-4 py-2',
       action: 'h-8 px-3',
+      toolbar: 'h-8 px-3 text-aux',
       sm: 'h-8 px-3',
       xs: 'h-7 px-2 text-aux',
       lg: 'h-10 px-6',
@@ -41,6 +42,12 @@ const buttonVariants = cva('box-border inline-flex items-center justify-center g
     },
   },
   compoundVariants: [
+    // 仅列表工具和离线恢复压缩可见高度，其他移动尺寸沿用 44px 下限。
+    {
+      density: 'mobile',
+      size: 'toolbar',
+      className: 'relative min-h-8 after:absolute after:-inset-y-2 after:inset-x-0 after:content-[""]',
+    },
     {
       density: 'mobile',
       size: 'action',

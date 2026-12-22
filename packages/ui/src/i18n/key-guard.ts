@@ -15,6 +15,7 @@
 import type { I18nKey } from './index.js';
 import type { zhChrome } from './messages/chrome.js';
 import type { zhSettings } from './messages/settings.js';
+import type { zhGatewayDetails } from './messages/gatewayDetails.js';
 import type { zhSlash } from './messages/slash.js';
 import type { zhBot } from './messages/bot.js';
 import type { zhConversation } from './messages/conversation.js';
@@ -32,6 +33,7 @@ export type I18nKeyLiteralGuard = AssertTrue<IsLiteralUnion<I18nKey>>;
 
 export type ChromeKeysLiteral = AssertTrue<IsLiteralUnion<keyof typeof zhChrome>>;
 export type SettingsKeysLiteral = AssertTrue<IsLiteralUnion<keyof typeof zhSettings>>;
+export type GatewayDetailsKeysLiteral = AssertTrue<IsLiteralUnion<keyof typeof zhGatewayDetails>>;
 export type SlashKeysLiteral = AssertTrue<IsLiteralUnion<keyof typeof zhSlash>>;
 export type BotKeysLiteral = AssertTrue<IsLiteralUnion<keyof typeof zhBot>>;
 export type ConversationKeysLiteral = AssertTrue<IsLiteralUnion<keyof typeof zhConversation>>;

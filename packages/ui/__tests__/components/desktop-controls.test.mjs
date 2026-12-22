@@ -9,7 +9,7 @@ import { BotDetailSubpage } from '../../dist/components-react/settings/BotDetail
 import { BotGalleryView, useBotGalleryState } from '../../dist/components-react/settings/BotGalleryView.js';
 import { createHookDriver, findAll } from '../helpers/reactHookDriver.mjs';
 
-test('route segments distinguish the active policy before slider measurement', () => {
+test('default compact segments retain their check before slider measurement', () => {
   const options = ['auto', 'direct-only', 'relay-only'].map(value => ({ value, label: value }));
   for (const { value } of options) {
     const markup = render(h(SegmentedControl, { value, options, ariaLabel: 'Route', onChange() {} }));

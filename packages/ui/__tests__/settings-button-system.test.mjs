@@ -292,7 +292,7 @@ function matchButton(html, testId) {
   return m ? m[0] : '';
 }
 
-test('GatewaySettingsPanel: primary add CTA, ghost form cancel, and xs inline remove confirm', () => {
+test('GatewaySettingsPanel: compact inline tools, regular navigation and removal dialog actions', () => {
   setLocale('zh-CN');
   const gateway = { draft: { url: '', username: '', password: '', profileName: 'default' }, onDraftChange() {}, testedDraft: null, onTested() {} };
   const actions = { ...noopActions, onAddGateway: async () => ({ ok: true }), onRemoveGateway: async () => ({ ok: true }) };
@@ -318,7 +318,12 @@ test('GatewaySettingsPanel: primary add CTA, ghost form cancel, and xs inline re
 
   mounted.findAll((n) => n.props?.['data-testid'] === 'gateway-manage-btn-gw-1')[0].props.onClick();
   mounted.rerender();
-  mounted.findAll((n) => n.props?.['data-testid'] === 'gateway-manage-remove-btn')[0].props.onClick();
+  const action = id => mounted.findAll(n => n.props?.['data-testid'] === id)[0];
+  assert.match(action('gateway-manage-credentials-btn').props.className, /\bh-7\b/);
+  assert.match(action('gateway-subpage-back-btn').props.className, /\bh-8\b/);
+  const remove = action('gateway-manage-remove-btn');
+  assert.match(remove.props.className, /\bh-8\b/);
+  remove.props.onClick();
   mounted.rerender();
   const removeDialog = mounted.findAll((n) => n.props?.['data-testid'] === 'gateway-remove-dialog')[0];
   const barBtns = [];
@@ -330,9 +335,9 @@ test('GatewaySettingsPanel: primary add CTA, ghost form cancel, and xs inline re
   })(removeDialog);
   assert.equal(barBtns.length, 2);
   assert.equal(barBtns[0].props['data-variant'], 'ghost');
-  assert.ok(String(barBtns[0].props.className).includes('h-7'));
+  assert.match(barBtns[0].props.className, /\bh-8\b/);
   assert.equal(barBtns[1].props['data-variant'], 'destructive');
-  assert.ok(String(barBtns[1].props.className).includes('h-7'));
+  assert.match(barBtns[1].props.className, /\bh-8\b/);
 });
 
 test('ProvidersAdminPanel & ProjectsPanel: unified primary header CTA and clean ghost row buttons', () => {
@@ -475,6 +480,22 @@ test('BotManagerView: sm primary install/add CTAs and sm save dock buttons', () 
   const saveMatch = dockSlice.match(new RegExp(`<button[^>]*>${t('bot.saveBtn')}</button>`));
   assert.ok(resetMatch?.[0].includes('data-variant="ghost"') && resetMatch?.[0].includes('h-8'));
   assert.ok(saveMatch?.[0].includes('data-variant="default"') && saveMatch?.[0].includes('h-8'));
+});
+
+test('mobile toolbar actions opt into 32px visuals without shrinking other mobile targets', () => {
+  for (const size of ['sm', 'xs', 'icon-sm', 'icon-xs', 'action', 'toolbar']) {
+    const html = renderToStaticMarkup(React.createElement(Button, { density: 'mobile', size }, 'Edit'));
+    const classes = html.match(/class="([^"]+)"/)[1].split(' ');
+    assert.ok(classes.includes('min-w-11'), size);
+    if (size === 'toolbar') {
+      assert.ok(classes.includes('h-8') && classes.includes('min-h-8'));
+      assert.ok(classes.includes('after:-inset-y-2'));
+      assert.ok(!classes.includes('min-h-11'));
+    } else {
+      assert.ok(classes.includes('min-h-11'), size);
+      assert.ok(!classes.includes('after:-inset-y-2'), size);
+    }
+  }
 });
 
 test('outline uses the theme card surface on both platforms, preserving hover and press feedback', () => {

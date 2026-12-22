@@ -610,7 +610,7 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await expect(page.getByTestId('gateway-mobile-relay-unavail-hint')).toContainText(/已检测到中继插件，但尚未绑定到当前云账号|Relay plugin detected, but this gateway is not paired/);
       await page.getByTestId('gateway-route-opt-relay-only').click();
       await expect(page.getByTestId('gateway-mobile-direct-install-sheet')).toBeVisible({ timeout: 10_000 });
-      await expect(page.getByTestId('gateway-direct-install-start-btn')).toContainText(/一键绑定并开启|One-click pair & enable/);
+      await expect(page.getByTestId('gateway-direct-install-start-btn')).toHaveText(/^(一键绑定并开启|One-click pair & enable)$/);
       await expect(page.getByTestId('gateway-direct-install-manual-btn')).toContainText(/手动安装插件|Install manually/);
 
       guard.assertClean();

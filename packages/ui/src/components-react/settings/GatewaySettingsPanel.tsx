@@ -784,7 +784,7 @@ export function GatewaySettingsPanel({
                 density={density}
                 type="button"
                 variant="outline"
-                size="xs"
+                size={isMobileShell ? 'toolbar' : 'xs'}
                 className="hf-press"
                 onClick={handleOpenAdd}
                 data-testid="gateway-add-btn"
@@ -817,7 +817,7 @@ export function GatewaySettingsPanel({
                         density="mobile"
                         type="button"
                         variant="outline"
-                        size="sm"
+                        size="toolbar"
                         className="hf-press"
                         disabled={Boolean(relayAccount?.busy)}
                         onClick={() => void actions.onRelayReauthorizeDevice?.()}
@@ -837,12 +837,12 @@ export function GatewaySettingsPanel({
                       density="mobile"
                       type="button"
                       variant="outline"
-                      size="sm"
+                      size="toolbar"
                       className="hf-press"
                       onClick={() => setReauthTarget(item)}
                       data-testid={`gateway-reauth-btn-${item.id}`}
                     >
-                      <KeyRound size={12} aria-hidden="true" />
+                      <KeyRound size={14} aria-hidden="true" />
                       <span>{t('settings.gatewayEnterCredentials')}</span>
                     </Button>
                   );
@@ -853,7 +853,7 @@ export function GatewaySettingsPanel({
                       density="mobile"
                       type="button"
                       variant="outline"
-                      size="sm"
+                      size="toolbar"
                       className="hf-press"
                       disabled={isReconnecting}
                       aria-busy={isReconnecting || undefined}

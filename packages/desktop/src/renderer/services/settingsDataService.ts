@@ -85,6 +85,7 @@ export interface SettingsDataDeps {
   readonly getHealthSummary?: () => GatewayPoolHealthSummary | undefined;
   readonly getGatewayConfigs?: () => GatewayInstanceConfig[];
   readonly saveGatewayConfigs?: (configs: readonly GatewayInstanceConfig[]) => StorageWriteFailure;
+  readonly reprobeGateway?: (gatewayId: string) => Promise<boolean>;
   readonly syncConfiguredGateways?: (options?: { configs?: readonly GatewayInstanceConfig[]; connectIds?: readonly string[]; disconnectIds?: readonly string[]; }) => Promise<void>;
   readonly connectGatewayInstance?: (gatewayId: string) => Promise<boolean>;
   readonly disconnectGatewayInstance?: (gatewayId: string) => boolean;
@@ -1374,6 +1375,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         return gw ? deps.learningService.deleteLearningNode(id, profile, gw) : deps.learningService.deleteLearningNode(id, profile);
       },
       ...gatewayController.actions,
+      onReprobeGatewayRoutes: deps.reprobeGateway,
       ...relayController.actions,
       ...createGatewayPluginUpdateSettingsActions(deps.pluginUpdateService, deps.relayInstallService),
       onCheckForUpdates: () => {

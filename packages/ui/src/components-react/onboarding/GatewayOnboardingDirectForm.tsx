@@ -168,7 +168,7 @@ export function GatewayOnboardingDirectForm({
               <Button
                 type="button"
                 variant="secondary"
-                size="xs"
+                size={compact ? 'action' : 'xs'}
                 density={density}
                 data-testid="onboard-convert-ws-btn"
                 onClick={handleConvertWs}

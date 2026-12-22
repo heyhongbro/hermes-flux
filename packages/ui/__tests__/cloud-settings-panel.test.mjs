@@ -999,10 +999,13 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
   await findAll(manageDefaultView.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-set-default-btn')[0].props.onClick();
   await Promise.resolve();
   assert.deepEqual(setDefaultCalls, ['gw_office_2']);
+  findAll(manageDefaultView.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-name-edit-btn')[0].props.onClick();
+  manageDefaultView.rerender();
   const nameInput = findAll(manageDefaultView.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-name-input')[0];
   nameInput.props.onChange({ target: { value: 'Office Renamed' } });
   manageDefaultView.rerender();
-  await findAll(manageDefaultView.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-name-input')[0].props.onBlur();
+  assert.equal(nameInput.props.onBlur, undefined);
+  await findAll(manageDefaultView.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-name-save-btn')[0].props.onClick();
   await Promise.resolve();
   assert.deepEqual(renameCalls, [['gw_office_2', 'Office Renamed']]);
   manageDefaultView.unmount();

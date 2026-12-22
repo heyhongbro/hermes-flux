@@ -427,7 +427,7 @@ export function MobileSettingsPage({
   };
 
   const wrapScope = (node: React.ReactNode, options?: { hideSwitcher?: boolean }): React.ReactElement => (
-    <div className="flex flex-col gap-4">
+    <div className="flux-settings flex flex-col gap-4">
       {options?.hideSwitcher ? null : (
         <GatewaySwitcher
           gateways={snapshot.gateways}
@@ -482,18 +482,18 @@ export function MobileSettingsPage({
         <section className="m-settings-group">
           <div className="m-settings-group__header">
             <h2 className="m-settings-group__title">{t('mobile.settings.projectsGroup')}</h2>
-            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 gap-y-4">
               {settingsActions.onRefreshProjects ? (
                 <Button
                   type="button"
                   variant="outline"
-                  size="action"
+                  size="toolbar"
                   density="mobile"
                   disabled={snapshot.busy || !isConnected}
                   data-testid="mobile-projects-refresh-btn"
                   onClick={settingsActions.onRefreshProjects}
                 >
-                  <RefreshCw size={16} aria-hidden="true" />
+                  <RefreshCw size={14} aria-hidden="true" />
                   <span>{t('mobile.settings.refreshBtn')}</span>
                 </Button>
               ) : null}
@@ -501,13 +501,13 @@ export function MobileSettingsPage({
                 <Button
                   type="button"
                   variant="outline"
-                  size="action"
+                  size="toolbar"
                   density="mobile"
                   disabled={snapshot.busy || !isConnected}
                   data-testid="mobile-projects-open-create-btn"
                   onClick={() => setCreateProjectOpen(true)}
                 >
-                  <Plus size={16} aria-hidden="true" />
+                  <Plus size={14} aria-hidden="true" />
                   <span>{t('settings.projectsCreateTitle')}</span>
                 </Button>
               ) : null}

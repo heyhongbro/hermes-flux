@@ -666,7 +666,11 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
   assert.equal(viewModelsBtn.props['aria-haspopup'], undefined, '移动端查看模型按钮不得声明 aria-haspopup=dialog');
 
   // 1. 添加提供商 -> 全屏页面
-  findByTestId(view.tree, 'provider-add-btn').props.onClick();
+  const addProvider = findByTestId(view.tree, 'provider-add-btn');
+  assert.equal(addProvider.props['data-density'], 'mobile');
+  assert.match(addProvider.props.className, /\bh-8\b/);
+  assert.match(addProvider.props.className, /after:-inset-y-2/);
+  addProvider.props.onClick();
   view.rerender();
   const addPage = findByTestId(view.tree, 'provider-add-dialog');
   assert.ok(addPage, '点击添加提供商应进入全屏页面');
@@ -878,7 +882,7 @@ test('MobileFloatingBackBar restores pointer-events: auto inside pointer-events:
   view.unmount();
 });
 
-test('mobile project refresh and create are matching full-sized outline actions', () => {
+test('mobile project refresh and create are matching compact outline actions with extended hit targets', () => {
   for (const locale of ['zh-CN', 'en-US']) {
     setLocale(locale);
     const html = renderToStaticMarkup(React.createElement(MobileSettingsPage, {
@@ -891,9 +895,10 @@ test('mobile project refresh and create are matching full-sized outline actions'
       const button = buttons.find(item => item.includes('>' + label + '<'));
       assert.ok(button, label);
       assert.match(button, /data-variant="outline"/);
-      assert.match(button, /data-action-size="true"/);
+      assert.match(button, /\bh-8\b/);
+      assert.match(button, /text-aux/);
       assert.match(button, /data-density="mobile"/);
-      assert.doesNotMatch(button, /after:-inset/);
+      assert.match(button, /after:-inset-y-2/);
     }
   }
   setLocale('zh-CN');

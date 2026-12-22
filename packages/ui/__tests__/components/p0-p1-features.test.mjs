@@ -153,7 +153,7 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
     assert.ok(!sess1Chunk.includes('activity-unread-badge'), '已读会话严禁包含未读小圆点徽标');
   });
 
-  await t.test('3. 工具执行卡片: 单工具直通不打包、运行态自动展开、失败汇总与纯完成折叠', () => {
+  await t.test('3. 工具执行卡片: 单工具直通、运行态默认折叠并显示当前命令、失败汇总与完成折叠', () => {
     // 3.1 极限边界：单个工具时必须直通，严禁渲染外层打包卡片
     const singleToolHtml = renderMessages([
         {
@@ -188,7 +188,7 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
       ]);
     assert.match(runningToolsHtml, /class="flux-turn-trace"[^>]*>[\s\S]*?data-status="running"/);
     assert.ok(runningToolsHtml.includes('conv-package'), '多工具必须渲染打包卡片');
-    assert.ok(runningToolsHtml.includes('open'), '有正在执行的工具时卡片必须自动 open 展开');
+    assert.doesNotMatch(runningToolsHtml, /<details\b[^>]*\sopen\b/, '工具运行只更新摘要，不自动展开');
     assert.ok(runningToolsHtml.includes('执行中'), '包含运行中工具时必须显示正在执行状态');
     assert.ok(runningToolsHtml.includes('npm test'), '卡片头部必须实时渲染当前正在执行的命令');
     assert.ok(!runningToolsHtml.includes('[object Object]'), '严禁泄露 [object Object] 裸文本');

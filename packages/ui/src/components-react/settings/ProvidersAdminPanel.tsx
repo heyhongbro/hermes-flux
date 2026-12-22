@@ -994,7 +994,7 @@ export function ProvidersAdminPanel({
                 </div>
               ) : <p className="mt-1 truncate text-aux text-muted-foreground">{selectedGateway?.name}</p>}
             </div>
-            <Button density="mobile" variant="outline" size="xs" type="button" data-testid="provider-add-btn" onClick={openAdd}>
+            <Button density="mobile" variant="outline" size="toolbar" type="button" data-testid="provider-add-btn" onClick={openAdd}>
               <Plus size={14} aria-hidden="true" />{t('mobile.botHub.addProvider')}
             </Button>
           </div>

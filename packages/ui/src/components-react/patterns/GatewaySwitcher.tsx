@@ -82,7 +82,7 @@ function GatewayTriggerContent({ gateway }: { gateway: GatewaySwitcherItem }): R
   );
 }
 
-function GatewayOptionContent({ gateway }: { gateway: GatewaySwitcherItem }): React.ReactElement {
+function GatewayOptionContent({ gateway, mobile }: { gateway: GatewaySwitcherItem; mobile: boolean }): React.ReactElement {
   const meta = resolveGatewayStatusVisual(gateway.status);
   const host = gateway.url ? formatGatewayHost(gateway.url) : '';
   return (
@@ -91,11 +91,11 @@ function GatewayOptionContent({ gateway }: { gateway: GatewaySwitcherItem }): Re
         <span className={cn('size-2 shrink-0 rounded-full', meta.dotClass,
           gateway.status === 'offline' && 'bg-muted-foreground',
           gateway.status === 'disabled' && 'bg-muted-foreground opacity-50')} aria-hidden="true" />
-        <span className="truncate text-aux font-medium text-foreground">{gateway.name}</span>
-        <span className="shrink-0 font-code text-micro text-muted-foreground">{t(meta.labelKey)}</span>
+        <span className={cn('truncate font-medium text-foreground', mobile ? 'text-body' : 'text-aux')}>{gateway.name}</span>
+        <span className={cn('shrink-0 text-muted-foreground', mobile ? 'text-caption' : 'font-code text-micro')}>{t(meta.labelKey)}</span>
       </span>
       {host ? (
-        <span className="truncate pl-4 font-code text-micro text-muted-foreground">{host}</span>
+        <span className={cn('truncate pl-4 font-code text-muted-foreground', mobile ? 'text-aux' : 'text-micro')}>{host}</span>
       ) : null}
     </span>
   );
@@ -139,7 +139,8 @@ export function GatewaySwitcher({
       data-testid={dataTestId}
       variant="ghost"
       size={isSheet && variant !== 'toolbar' ? 'sm' : 'xs'}
-      density={strictSelection ? density : 'desktop'}
+      density={density}
+      sheetPortal={variant !== 'bar'}
       indicator="chevrons"
       align="end"
       presentation={isSheet ? 'sheet' : 'menu'}
@@ -156,7 +157,7 @@ export function GatewaySwitcher({
       }}
       renderOption={(option) => {
         const gw = byId.get(option.value);
-        return gw ? <GatewayOptionContent gateway={gw} /> : <span>{option.label}</span>;
+        return gw ? <GatewayOptionContent gateway={gw} mobile={isSheet} /> : <span>{option.label}</span>;
       }}
     />
   );
@@ -231,6 +232,9 @@ export function GatewayScopeGuard({
     return <>{children}</>;
   }
 
+  const iconSize = density === 'mobile' ? 14 : 13;
+  const inlineSize = density === 'mobile' ? 'toolbar' : 'action';
+  const inlineActions = cn('flex flex-wrap items-center gap-2', density === 'mobile' && 'gap-y-4');
   if (selected.status === 'disabled') {
     return (
       <div className={fillHeight ? 'p-4' : 'py-2'} data-testid="settings-gateway-disabled-guard">
@@ -244,11 +248,11 @@ export function GatewayScopeGuard({
               <span className="text-caption text-muted-foreground">{t('settings.gatewayDisabledGuardDesc')}</span>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className={inlineActions}>
             {onToggleGatewayEnabled ? (
               <Button
                 type="button"
-                size="action"
+                size={inlineSize}
                 density={density}
                 data-testid="settings-scope-enable-btn"
                 onClick={() => {
@@ -261,11 +265,11 @@ export function GatewayScopeGuard({
             <Button
               type="button"
               variant="outline"
-              size="action"
+              size={inlineSize}
               density={density}
               onClick={() => onOpenGatewaySettings(selected.id)}
             >
-              <Settings2 size={13} aria-hidden="true" />
+              <Settings2 size={iconSize} aria-hidden="true" />
               {t('settings.gatewayOpenSettingsBtn')}
             </Button>
           </div>
@@ -297,13 +301,13 @@ export function GatewayScopeGuard({
             ) : null}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={inlineActions}>
           {selected.status === 'auth_error' && isRelayDeviceIdentityError(selected.error) ? (
             onRelayReauthorizeDevice ? (
               <Button
                 type="button"
                 variant="outline"
-                size="action"
+                size={inlineSize}
                 density={density}
                 data-testid="relay-reauthorize-device-btn"
                 disabled={Boolean(relayBusy)}
@@ -315,7 +319,7 @@ export function GatewayScopeGuard({
                   }
                 }}
               >
-                <KeyRound size={13} aria-hidden="true" />
+                <KeyRound size={iconSize} aria-hidden="true" />
                 {relayBusy ? t('settings.cloudDeviceReauthorizingBtn') : t('settings.cloudDeviceReauthorizeBtn')}
               </Button>
             ) : null
@@ -323,7 +327,7 @@ export function GatewayScopeGuard({
             <Button
               type="button"
               variant="outline"
-              size="action"
+              size={inlineSize}
               density={density}
               data-testid="settings-scope-reconnect-btn"
               disabled={selected.status === 'connecting'}
@@ -331,18 +335,18 @@ export function GatewayScopeGuard({
                 void onConnectGateway(selected.id);
               }}
             >
-              <RefreshCw size={13} className={selected.status === 'connecting' ? 'animate-spin' : undefined} aria-hidden="true" />
+              <RefreshCw size={iconSize} className={selected.status === 'connecting' ? 'animate-spin' : undefined} aria-hidden="true" />
               {selected.status === 'connecting' ? t('settings.gatewayConnecting') : t('settings.gatewayReconnectBtn')}
             </Button>
           ) : null}
           <Button
             type="button"
             variant="outline"
-            size="action"
+            size={inlineSize}
             density={density}
             onClick={() => onOpenGatewaySettings(selected.id)}
           >
-            <Settings2 size={13} aria-hidden="true" />
+            <Settings2 size={iconSize} aria-hidden="true" />
             {t('settings.gatewayOpenSettingsBtn')}
           </Button>
         </div>

@@ -643,13 +643,17 @@ test('GatewayManageSubpage covers directEndpoints fallback, persist error/throw,
       }),
     );
     try {
-      // Rename fails on onUpdateGateway (line 255)
+      // Failed save keeps the draft available for retry.
+      findByTestId(dMount.tree, 'gateway-manage-name-edit-btn').props.onClick();
+      dMount.rerender();
       findByTestId(dMount.tree, 'gateway-manage-name-input').props.onChange({ target: { value: 'New Name' } });
       dMount.rerender();
       findByTestId(dMount.tree, 'gateway-manage-name-save-btn').props.onClick();
       await flushMicrotasks();
       dMount.rerender();
 
+      assert.equal(findByTestId(dMount.tree, 'gateway-manage-name-input').props.value, 'New Name');
+      assert.ok(findByTestId(dMount.tree, 'gateway-manage-name-error'));
       // Remove when directEndpoints.length <= 1 && !hasRelay -> early return (line 420)
       findByTestId(dMount.tree, 'gateway-manage-del-addr-ep_primary').props.onClick();
 

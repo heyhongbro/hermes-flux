@@ -11,6 +11,7 @@
 
 import { zhChrome, enChrome } from './messages/chrome.js';
 import { zhSettings, enSettings } from './messages/settings.js';
+import { zhGatewayDetails, enGatewayDetails } from './messages/gatewayDetails.js';
 import { zhSlash, enSlash } from './messages/slash.js';
 import { zhBot, enBot } from './messages/bot.js';
 import { zhConversation, enConversation } from './messages/conversation.js';
@@ -26,6 +27,7 @@ import { zhAutomation, enAutomation } from './messages/automation.js';
 export const zhDict = {
   ...zhChrome,
   ...zhSettings,
+  ...zhGatewayDetails,
   ...zhSlash,
   ...zhBot,
   ...zhConversation,
@@ -44,6 +46,7 @@ export type I18nKey = keyof typeof zhDict;
 export const enDict: Record<I18nKey, string> = {
   ...enChrome,
   ...enSettings,
+  ...enGatewayDetails,
   ...enSlash,
   ...enBot,
   ...enConversation,

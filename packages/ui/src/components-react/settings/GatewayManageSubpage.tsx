@@ -13,6 +13,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Star,
   Trash2,
   Wifi,
   X,
@@ -121,7 +122,7 @@ export function GatewayManageSubpage({
   const [savingName, setSavingName] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [probing, setProbing] = React.useState(false);
-  const [probeNotice, setProbeNotice] = React.useState(false);
+  const [probeNotice, setProbeNotice] = React.useState<'settings.gatewayProbeDone' | 'settings.gatewayProbeUnchanged' | null>(null);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [savedNotice, setSavedNotice] = React.useState(false);
 
@@ -146,6 +147,8 @@ export function GatewayManageSubpage({
 
   const [addressesOpen, setAddressesOpen] = React.useState(false);
   const [renameOpen, setRenameOpen] = React.useState(false);
+  const [nameError, setNameError] = React.useState<string | null>(null);
+  const nameRowRef = React.useRef<HTMLDivElement>(null);
   const savedNameRef = React.useRef(gateway.name);
   const undoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyCmdTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -182,6 +185,12 @@ export function GatewayManageSubpage({
     savedNameRef.current = gateway.name;
     setNameDraft(gateway.name);
   }, [gateway.id, gateway.name]);
+
+  const wasEditing = React.useRef(false);
+  React.useEffect(() => {
+    if (wasEditing.current && !renameOpen) nameRowRef.current?.querySelector('button')?.focus();
+    wasEditing.current = !mobileSheet && renameOpen;
+  }, [mobileSheet, renameOpen]);
 
   React.useEffect(() => {
     setAddrUser(gateway.username ?? '');
@@ -322,7 +331,7 @@ export function GatewayManageSubpage({
       if (actions.onUpdateGateway) {
         const res = await actions.onUpdateGateway(gateway.id, {
           id: gateway.id,
-          name: nameDraft.trim() || gateway.name,
+          name: gateway.name,
           url: nextPrimaryUrl,
           username: effectiveUsername,
           password: effectivePassword,
@@ -366,11 +375,26 @@ export function GatewayManageSubpage({
     }
   };
 
-  const handleSaveName = async (candidateName = nameDraft): Promise<void> => {
-    const trimmed = candidateName.trim();
-    if (!trimmed || trimmed === savedNameRef.current || savingName) return;
+  const closeRename = (): void => {
+    setRenameOpen(false);
+    setNameError(null);
+    setNameDraft(savedNameRef.current);
+  };
+
+  const handleSaveName = async (): Promise<void> => {
+    if (savingName) return;
+    const trimmed = nameDraft.trim();
+    if (!trimmed) {
+      if (!mobileSheet) setNameError(t('settings.gatewayNameRequired'));
+      return;
+    }
+    if (trimmed === savedNameRef.current) {
+      if (!mobileSheet) closeRename();
+      return;
+    }
+    const reportError = mobileSheet ? setErrorMsg : setNameError;
     setSavingName(true);
-    setErrorMsg(null);
+    reportError(null);
     setSavedNotice(false);
     try {
       if (actions.onUpdateGateway) {
@@ -387,18 +411,21 @@ export function GatewayManageSubpage({
           routePolicy: gateway.routePolicy ?? 'auto',
         });
         if (!res.ok) {
-          setErrorMsg(res.message || t('settings.saveFailed'));
+          reportError(res.message || t('settings.saveFailed'));
           return;
         }
       } else if (cloudInstanceId && actions.onRelayRenameInstance) {
         const res = await actions.onRelayRenameInstance(cloudInstanceId, trimmed);
         if (!res.ok) {
-          setErrorMsg(res.message || t('settings.cloudActionFailed'));
+          reportError(res.message || t('settings.cloudActionFailed'));
           return;
         }
       }
       savedNameRef.current = trimmed;
-      setSavedNotice(true);
+      if (mobileSheet) setSavedNotice(true);
+      else closeRename();
+    } catch (err) {
+      reportError(err instanceof Error ? err.message : t('settings.saveFailed'));
     } finally {
       setSavingName(false);
     }
@@ -406,6 +433,7 @@ export function GatewayManageSubpage({
 
   const handleNameChange = (nextVal: string): void => {
     setNameDraft(nextVal);
+    setNameError(null);
     setSavedNotice(false);
   };
 
@@ -591,20 +619,27 @@ export function GatewayManageSubpage({
   const handleReprobe = async (): Promise<void> => {
     if (!actions.onReprobeGatewayRoutes || probing) return;
     setProbing(true);
-    setProbeNotice(false);
+    setProbeNotice(null);
     setErrorMsg(null);
     try {
-      await actions.onReprobeGatewayRoutes(gateway.id);
-      setProbeNotice(true);
+      const switched = await actions.onReprobeGatewayRoutes(gateway.id);
+      setProbeNotice(switched === false ? 'settings.gatewayProbeUnchanged' : 'settings.gatewayProbeDone');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : t('settings.loadFailed'));
     } finally {
       setProbing(false);
     }
   };
 
-  const isNameDirty = Boolean(nameDraft.trim() && nameDraft.trim() !== savedNameRef.current);
+  const canRename = Boolean(actions.onUpdateGateway || (cloudInstanceId && actions.onRelayRenameInstance));
+  const canSetDefault = showDefaultOption && Boolean(actions.onSetDefaultGateway);
+  const isEnabled = gateway.enabled !== false;
+  const connected = isEnabled && gateway.status === 'connected';
+  React.useEffect(() => {
+    if (!connected) setProbeNotice(null);
+  }, [connected]);
   const activeRouteInfo = resolveActiveRouteInfo(gateway);
   const activeRouteLabel = activeRouteInfo.customLabel ?? t(activeRouteInfo.labelKey);
-  const isEnabled = gateway.enabled !== false;
   const effectiveStatus = isEnabled ? gateway.status : 'disabled';
   const statusVisual = resolveGatewayStatusVisual(effectiveStatus);
   const statusText = !isEnabled
@@ -793,14 +828,14 @@ export function GatewayManageSubpage({
             type="button"
             variant="ghost"
             size="sm"
-            className="hf-press sm:-ml-2"
+            className="hf-press shrink-0 whitespace-nowrap sm:-ml-2"
             data-testid="gateway-subpage-back-btn"
             onClick={onBack}
           >
             <ChevronLeft size={14} aria-hidden="true" />
             <span>{t('settings.gatewayBackToList')}</span>
           </Button>
-          <span className="min-w-0 break-all text-aux font-medium text-foreground">/ {gateway.name}</span>
+          <span className="min-w-0 truncate text-aux font-medium text-foreground" title={gateway.name}>/ {gateway.name}</span>
         </div>
       )}
 
@@ -854,7 +889,7 @@ export function GatewayManageSubpage({
           formattedVersion={formattedVersion}
           isEnabled={isEnabled}
           probing={probing}
-          probeNotice={probeNotice}
+          probeNotice={probeNotice && t(probeNotice)}
           busy={busy}
           nameDraft={nameDraft}
           savingName={savingName}
@@ -888,10 +923,10 @@ export function GatewayManageSubpage({
       {/* Telemetry Summary Hero Card */}
       <section
         data-testid={`gateway-manage-telemetry-${gateway.id}`}
-        className="flex flex-col gap-3"
+        className="flex flex-col gap-4"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 flex-1 basis-56 items-center gap-3">
             <span className={squircleCls}>
               <RouteTypeIcon kind={activeRouteInfo.iconKind} />
               <span
@@ -901,11 +936,81 @@ export function GatewayManageSubpage({
                 aria-hidden="true"
               />
             </span>
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <span className="break-words text-section font-semibold text-foreground">{gateway.name}</span>
+            <div className="flex min-w-0 flex-1 flex-col" ref={nameRowRef}>
+              {renameOpen ? (
+                <div
+                  data-gateway-name-editor=""
+                  className="flex min-w-0 items-center gap-1"
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Escape' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (!savingName) closeRename();
+                  }}
+                >
+                  <Input
+                    density={density}
+                    size="xs"
+                    autoFocus
+                    autoComplete="off"
+                    aria-label={t('settings.gatewayRenameLabel')}
+                    aria-invalid={Boolean(nameError)}
+                    aria-describedby={nameError ? 'gateway-manage-name-error' : undefined}
+                    data-testid="gateway-manage-name-input"
+                    value={nameDraft}
+                    readOnly={savingName}
+                    onFocus={(event) => event.currentTarget.select()}
+                    onChange={(event) => handleNameChange(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                      event.preventDefault();
+                      void handleSaveName();
+                    }}
+                    className="min-w-0 max-w-56"
+                  />
+                  <Button
+                    density={density} type="button" variant="ghost" size="icon-xs" className="shrink-0"
+                    aria-label={t(savingName ? 'settings.gatewaySavingNameBtn' : 'settings.gatewaySaveNameBtn')}
+                    title={t('settings.gatewaySaveNameBtn')}
+                    data-testid="gateway-manage-name-save-btn"
+                    disabled={savingName} onClick={handleSaveName}
+                  >
+                    <Check size={14} aria-hidden="true" />
+                  </Button>
+                  <Button
+                    density={density} type="button" variant="ghost" size="icon-xs" className="shrink-0"
+                    aria-label={t('settings.cancel')} title={t('settings.cancel')}
+                    data-testid="gateway-manage-name-cancel-btn"
+                    disabled={savingName} onClick={closeRename}
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex min-w-0 items-center gap-1">
+                  <h2 className="truncate text-title font-semibold text-foreground" data-testid="gateway-manage-name" title={gateway.name}>
+                    {gateway.name}
+                  </h2>
+                  {canRename && (
+                    <Button
+                      density={density} type="button" variant="ghost" size="icon-xs" className="shrink-0"
+                      aria-label={t('settings.gatewayRenameAction')} title={t('settings.gatewayRenameAction')}
+                      data-testid="gateway-manage-name-edit-btn"
+                      onClick={() => setRenameOpen(true)}
+                    >
+                      <Pencil size={14} aria-hidden="true" />
+                    </Button>
+                  )}
+                </div>
+              )}
+              {nameError && (
+                <span role="alert" id="gateway-manage-name-error" data-testid="gateway-manage-name-error" className="break-words text-aux text-destructive">
+                  {nameError}
+                </span>
+              )}
               <span
-                className={`text-caption ${
-                  gateway.status === 'connected' && isEnabled
+                className={`text-aux ${
+                  connected
                     ? 'font-medium text-success'
                     : gateway.status === 'auth_error' && isEnabled
                       ? 'font-medium text-destructive'
@@ -913,28 +1018,96 @@ export function GatewayManageSubpage({
                 }`}
               >
                 {statusText}
-                {gateway.activePopRegion && activeRouteInfo.isRelay ? ` (${gateway.activePopRegion})` : ''}
+                {connected && gateway.activePopRegion && activeRouteInfo.isRelay ? ` (${gateway.activePopRegion})` : ''}
               </span>
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center gap-4">
+            {canSetDefault && (
+              <div data-testid="gateway-manage-default-row" title={t('settings.gatewayDefaultHint')}>
+                {gateway.isDefault ? (
+                  <Badge variant="info" data-testid="gateway-manage-is-default">
+                    <Star size={13} fill="currentColor" aria-hidden="true" />
+                    {t('settings.gatewayDefaultLabel')}
+                  </Badge>
+                ) : (
+                  <Button
+                    density={density} type="button" variant="outline" size="xs"
+                    disabled={busy} data-testid="gateway-manage-set-default-btn"
+                    onClick={handleSetDefault}
+                  >
+                    <Star size={14} aria-hidden="true" />
+                    {t('settings.gatewaySetDefaultBtn')}
+                  </Button>
+                )}
+              </div>
+            )}
+            {actions.onToggleGatewayEnabled && (
+              <div className="flex items-center gap-2" data-testid="gateway-manage-enable-row">
+                {canSetDefault && <span aria-hidden="true" className="mr-2 h-4 border-l border-border" />}
+                <span className="text-body text-foreground">{t('settings.gatewayEnabledLabel')}</span>
+                <Switch
+                  density={density}
+                  checked={isEnabled}
+                  disabled={gateway.status === 'connecting'}
+                  aria-label={`${t('settings.gatewayEnabledLabel')} ${gateway.name}`}
+                  data-testid="gateway-manage-enable-switch"
+                  onCheckedChange={(checked) => actions.onToggleGatewayEnabled?.(gateway.id, checked)}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 border-y border-border-subtle py-4" data-testid="gateway-manage-metrics">
+          <div className="grid min-w-0 flex-1 basis-96 grid-cols-4 gap-3">
+            <div className="flex min-w-0 flex-col gap-1">
+              <span className="text-caption text-muted-foreground">{t('settings.gatewayTelemetryRoute')}</span>
+              <span className="truncate text-aux font-medium text-foreground">
+                {connected ? activeRouteLabel : '—'}
+              </span>
+            </div>
+            <div className="flex min-w-0 flex-col gap-1">
+              <span className="text-caption text-muted-foreground">{t('settings.gatewayTelemetryLatency')}</span>
+              <span className="font-code text-aux font-medium tabular-nums text-foreground">
+                {connected && typeof gateway.latencyMs === 'number'
+                  ? `${gateway.latencyMs} ms`
+                  : '—'}
+              </span>
+            </div>
+            <div className="flex min-w-0 flex-col gap-1">
+              <span className="text-caption text-muted-foreground">{t('settings.gatewayTelemetryVersion')}</span>
+              <span className="truncate font-code text-aux font-medium text-foreground">{connected ? formattedVersion : '—'}</span>
+            </div>
+            <div className="flex min-w-0 flex-col gap-1">
+              <span className="text-caption text-muted-foreground">{t('settings.gatewayMobilePluginRow')}</span>
+              <span className="truncate font-code text-aux font-medium text-foreground">
+                {pluginSummary
+                  ? hasRelay
+                    ? pluginSummary.currentLabel
+                    : `${pluginSummary.currentLabel} · ${t('settings.gatewayMobilePluginUnbound')}`
+                  : missingLabel}
+              </span>
+            </div>
+          </div>
           <div className="flex flex-wrap items-center gap-2">
-            {actions.onReprobeGatewayRoutes && isEnabled ? (
+            {actions.onReprobeGatewayRoutes ? (
               <Button
                 density={density}
                 type="button"
                 variant="outline"
                 size="xs"
                 className="hf-press"
-                disabled={probing}
+                disabled={probing || !connected}
                 data-testid="gateway-manage-reprobe-btn"
-                onClick={() => void handleReprobe()}
+                onClick={handleReprobe}
               >
                 <RefreshCw size={12} className={probing ? 'animate-spin' : undefined} aria-hidden="true" />
                 <span>{t('settings.gatewayProbeBtn')}</span>
               </Button>
             ) : null}
-            {isEnabled && gateway.status === 'connected' && actions.onDisconnectGatewayInstance ? (
+            {connected && actions.onDisconnectGatewayInstance ? (
               <Button
                 density={density}
                 type="button"
@@ -978,14 +1151,14 @@ export function GatewayManageSubpage({
                   {t('settings.gatewayEnterCredentials')}
                 </Button>
               )
-            ) : isEnabled && gateway.status !== 'connected' && actions.onConnectGatewayInstance ? (
+            ) : !connected && actions.onConnectGatewayInstance ? (
               <Button
                 density={density}
                 type="button"
-                variant="default"
+                variant="outline"
                 size="xs"
                 className="hf-press"
-                disabled={gateway.status === 'connecting'}
+                disabled={!isEnabled || gateway.status === 'connecting'}
                 data-testid="gateway-manage-reconnect-btn"
                 onClick={() => void actions.onConnectGatewayInstance?.(gateway.id)}
               >
@@ -995,39 +1168,8 @@ export function GatewayManageSubpage({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 border-y border-border-subtle py-3 sm:grid-cols-4">
-          <div className="flex flex-col gap-1">
-            <span className="text-caption text-muted-foreground">{t('settings.gatewayTelemetryRoute')}</span>
-            <span className="truncate text-aux font-medium text-foreground">
-              {gateway.status === 'connected' && isEnabled ? activeRouteLabel : '—'}
-            </span>
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-caption text-muted-foreground">{t('settings.gatewayTelemetryLatency')}</span>
-            <span className="font-code text-aux font-medium tabular-nums text-foreground">
-              {gateway.status === 'connected' && isEnabled && typeof gateway.latencyMs === 'number'
-                ? `${gateway.latencyMs} ms`
-                : '—'}
-            </span>
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-caption text-muted-foreground">{t('settings.gatewayTelemetryVersion')}</span>
-            <span className="truncate font-code text-aux font-medium text-foreground">{formattedVersion}</span>
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-caption text-muted-foreground">{t('settings.gatewayMobilePluginRow')}</span>
-            <span className="truncate font-code text-aux font-medium text-foreground">
-              {pluginSummary
-                ? hasRelay
-                  ? pluginSummary.currentLabel
-                  : `${pluginSummary.currentLabel} · ${t('settings.gatewayMobilePluginUnbound')}`
-                : missingLabel}
-            </span>
-          </div>
-        </div>
-
-        {probeNotice ? (
-          <p className="text-micro text-success">{t('settings.gatewayProbeDone')}</p>
+        {connected && probeNotice ? (
+          <p role="status" data-testid="gateway-manage-probe-notice" className="text-aux text-muted-foreground">{t(probeNotice)}</p>
         ) : null}
       </section>
 
@@ -1124,108 +1266,6 @@ export function GatewayManageSubpage({
         />
       )}
 
-      {/* General: Explicit Name Save, Enable Switch & Default Gateway */}
-      <section className="flex flex-col gap-4 border-t border-border-subtle pt-4">
-        <div className="flex items-center justify-between gap-4">
-          <label htmlFor="gateway-manage-name" className="shrink-0 text-body font-medium text-foreground">
-            {t('settings.gatewayRenameLabel')}
-          </label>
-          <div className="flex min-w-0 flex-1 items-center justify-end gap-2 sm:max-w-72">
-            <Input
-              density={density}
-              id="gateway-manage-name"
-              value={nameDraft}
-              disabled={savingName}
-              data-testid="gateway-manage-name-input"
-              onChange={(e) => handleNameChange(e.target.value)}
-              onBlur={() => void handleSaveName()}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  void handleSaveName();
-                }
-              }}
-              className="flex-1"
-            />
-            {isNameDirty ? (
-              <Button
-                density={density}
-                type="button"
-                variant="outline"
-                size="sm"
-                className="hf-press shrink-0"
-                disabled={savingName}
-                data-testid="gateway-manage-name-save-btn"
-                onClick={() => void handleSaveName()}
-              >
-                {savingName ? t('settings.gatewaySavingNameBtn') : t('settings.gatewaySaveNameBtn')}
-              </Button>
-            ) : savedNotice ? (
-              <span className="shrink-0 text-caption text-success">{t('settings.gatewayRenameSaved')}</span>
-            ) : null}
-          </div>
-        </div>
-
-        <div
-          className="flex items-center justify-between gap-3"
-          data-testid="gateway-manage-enable-row"
-        >
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="text-body font-medium text-foreground">
-              {t('settings.gatewayEnabledLabel')}
-            </span>
-            <span className="text-caption text-muted-foreground">{statusText}</span>
-          </div>
-          {actions.onToggleGatewayEnabled ? (
-            <Switch
-              density={density}
-              checked={gateway.enabled}
-              disabled={gateway.status === 'connecting'}
-              aria-label={`${t('settings.gatewayEnabledLabel')} ${gateway.name}`}
-              data-testid="gateway-manage-enable-switch"
-              onCheckedChange={(checked) => void actions.onToggleGatewayEnabled?.(gateway.id, checked)}
-            />
-          ) : null}
-        </div>
-
-        {showDefaultOption && actions.onSetDefaultGateway ? (
-          <div
-            className="flex items-center justify-between gap-3"
-            data-testid="gateway-manage-default-row"
-          >
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <span className="text-body font-medium text-foreground">
-                {t('settings.gatewayDefaultLabel')}
-              </span>
-              <span className="text-caption text-muted-foreground">
-                {t('settings.gatewayDefaultHint')}
-              </span>
-            </div>
-            {gateway.isDefault ? (
-              <span
-                data-testid="gateway-manage-is-default"
-                className="shrink-0 text-caption font-medium text-muted-foreground"
-              >
-                {t('settings.gatewayIsDefaultLabel')}
-              </span>
-            ) : (
-              <Button
-                density={density}
-                type="button"
-                variant="outline"
-                size="sm"
-                className="hf-press shrink-0"
-                disabled={busy}
-                data-testid="gateway-manage-set-default-btn"
-                onClick={() => void handleSetDefault()}
-              >
-                {t('settings.gatewaySetDefaultBtn')}
-              </Button>
-            )}
-          </div>
-        ) : null}
-      </section>
-
       {/* Credentials */}
       <section className="flex flex-col gap-3 border-t border-border-subtle pt-4">
         <div className="flex flex-col gap-1">
@@ -1253,7 +1293,7 @@ export function GatewayManageSubpage({
               density={density}
               type="button"
               variant="outline"
-              size="sm"
+              size="xs"
               className="hf-press shrink-0"
               data-testid="gateway-manage-credentials-btn"
               onClick={onOpenCredentials}

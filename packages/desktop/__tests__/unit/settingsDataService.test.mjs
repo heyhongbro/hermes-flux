@@ -93,6 +93,16 @@ function createMockSettingsDeps(overrides = {}) {
   };
 }
 
+test('settings route probe targets the open gateway and returns whether its route switched', async () => {
+  const ids = [];
+  const service = createSettingsDataService({
+    ...createMockSettingsDeps(),
+    reprobeGateway: async id => { ids.push(id); return false; },
+  });
+  assert.equal(await service.createSettingsActions().onReprobeGatewayRoutes('gw-alt'), false);
+  assert.deepEqual(ids, ['gw-alt']);
+});
+
 test('settingsDataService: botRoster and scopedProfileName derivation', () => {
   const deps = createMockSettingsDeps();
   const service = createSettingsDataService(deps);

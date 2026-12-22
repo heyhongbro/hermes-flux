@@ -26,6 +26,7 @@ import {
 } from '../dist/index.js';
 import { createHookDriver, findAll, findByTestId } from './helpers/reactHookDriver.mjs';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../dist/components-react/primitives/Dialog.js';
+import { MenuSelectionIndicator } from '../dist/components-react/primitives/Menu.js';
 import { ModelSearchBar } from '../dist/components-react/patterns/ModelSelector.js';
 import { Gallery } from '../dist/components-react/gallery/Gallery.js';
 
@@ -262,6 +263,29 @@ test('GatewaySwitcher, GatewayScopeGuard & BotSelector handle single, filter, mu
   assert.match(toolbarHtml, /bg-transparent/);
   assert.match(toolbarHtml, /lucide-server/);
   assert.match(toolbarHtml, /lucide-chevrons-up-down/);
+
+  const sheetDriver = createHookDriver({}, { shallowComponents: [Dialog, DialogContent, DialogTitle, DialogDescription] });
+  const sheet = sheetDriver.mount(() => React.createElement(GatewaySwitcher, {
+    gateways: GATEWAYS, selectedGatewayId: 'gw-1', variant: 'bar', density: 'mobile', onSelectGateway() {},
+  }));
+  const trigger = findByTestId(sheet.tree, 'settings-gateway-select');
+  assert.match(trigger.props.className, /min-h-11/);
+  trigger.props.onClick();
+  sheet.rerender();
+  const content = findAll(sheet.tree, node => node.type === DialogContent)[0];
+  assert.equal(content.props.portal, false);
+  let restored = false;
+  trigger.props.ref.current = { focus(options) { restored = options.preventScroll; } };
+  content.props.onCloseAutoFocus({ preventDefault() {} });
+  assert.equal(restored, true);
+  const rows = findAll(sheet.tree, node => node.props?.['data-card-option'] === 'true');
+  assert.equal(rows.length, GATEWAYS.length);
+  assert.deepEqual(rows.map(row => row.props['aria-pressed']), [true, false, false, false, false]);
+  assert.match(renderToStaticMarkup(rows[0]), /gw1\.local/);
+  assert.match(renderToStaticMarkup(rows[0]), /lucide-check/);
+  assert.doesNotMatch(renderToStaticMarkup(rows[1]), /lucide-check/);
+  assert.match(renderToStaticMarkup(React.createElement(MenuSelectionIndicator)), /size-3 text-primary/);
+  sheet.unmount();
 
   // Disabled & offline & auth_error & connecting guards
   const guardCalls = [];

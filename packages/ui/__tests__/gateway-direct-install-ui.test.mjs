@@ -231,7 +231,7 @@ test('GatewaySettingsPanel returns straight to manage + direct install sheet aft
   }
 });
 
-test('gateway recovery and installation actions use real mobile targets, desktop retains regular size', () => {
+test('inline gateway recovery uses compact mobile controls with extended targets and regular desktop sizing', () => {
   for (const density of ['desktop', 'mobile']) {
     for (const status of ['offline', 'disabled', 'auth_error']) {
       const html = renderToStaticMarkup(React.createElement(GatewayScopeGuard, {
@@ -241,23 +241,139 @@ test('gateway recovery and installation actions use real mobile targets, desktop
       const buttons = html.match(/<button[^>]*>/g);
       assert.equal(buttons.length, 2);
       for (const button of buttons) {
-        assert.match(button, density === 'mobile' ? /min-h-11/ : /h-8/);
-        if (density === 'mobile') assert.match(button, /text-action/);
-        assert.doesNotMatch(button, /after:-inset/);
+        assert.match(button, /\bh-8\b/);
+        if (density === 'mobile') {
+          assert.match(button, /text-aux/);
+          assert.match(button, /after:-inset-y-2/);
+        } else assert.doesNotMatch(button, /after:-inset/);
       }
     }
   }
 });
 
-test('gateway overview leads with routes, addresses and plugin before general controls', () => {
+test('desktop gateway summary groups identity controls before metrics and connection actions', () => {
   const render = gateway => renderToStaticMarkup(React.createElement(GatewayManageSubpage, {
-    gateway, cloudSignedIn: true, actions: { onStartDirectRelayInstall() {} },
+    gateway, cloudSignedIn: true, showDefaultOption: true,
+    actions: {
+      onStartDirectRelayInstall() {}, onUpdateGateway() {}, onSetDefaultGateway() {},
+      onToggleGatewayEnabled() {}, onReprobeGatewayRoutes() {}, onDisconnectGatewayInstance() {},
+    },
   }));
   const html = render({...directGw,pluginUpdate:{...directGw.pluginUpdate,installed:true,currentVersion:'0.3.2'}});
-  const order = ['gateway-desktop-route-section','gateway-desktop-addresses-section','gateway-plugin-bind-btn','gateway-manage-name-input'];
+  assert.doesNotMatch(html, /gateway-manage-name-input/);
+  const order = ['gateway-manage-name-edit-btn', 'gateway-manage-set-default-btn', 'gateway-manage-enable-switch',
+    'gateway-manage-metrics', 'gateway-manage-reprobe-btn', 'gateway-manage-disconnect-btn',
+    'gateway-desktop-route-section', 'gateway-desktop-addresses-section', 'gateway-plugin-bind-btn',
+    'gateway-manage-credentials-btn'];
+  const disabled = render({ ...directGw, enabled: false, isDefault: true, version: '1.2.3' });
+  assert.match(disabled, /gateway-manage-is-default/);
+  assert.doesNotMatch(disabled, /gateway-manage-set-default-btn|gateway-manage-disconnect-btn|v1\.2\.3/);
+  assert.match(disabled, /已停用/);
   assert.ok(order.every((id,i)=>html.includes(id) && (!i || html.indexOf(id)>html.indexOf(order[i-1]))));
   assert.doesNotMatch(html, /gateway-plugin-check-btn/);
   assert.match(render({...directGw,status:'offline',pluginUpdate:undefined}),/未检测/);
+});
+
+test('desktop gateway rename rejects blanks, respects IME, cancels and retries errors without losing the draft', async () => {
+  setLocale('zh-CN');
+  const calls = [];
+  let gateway = directGw;
+  const view = createHookDriver({}, { shallowComponents: [Switch] }).mount(() =>
+    React.createElement(GatewayManageSubpage, {
+      gateway, cloudSignedIn: true,
+      actions: {
+        onUpdateGateway: async (id, draft) => {
+          calls.push([id, draft.name]);
+          if (calls.length === 1) throw new Error('offline');
+          gateway = { ...gateway, name: draft.name };
+          return { ok: true };
+        },
+        onToggleGatewayEnabled: async (id, enabled) => {
+          assert.equal(id, directGw.id);
+          gateway = { ...gateway, enabled };
+        },
+        onConnectGatewayInstance() {}, onReprobeGatewayRoutes() {}, onSetDefaultGateway() {},
+      },
+    }));
+  const get = name => findByTestId(view.tree, 'gateway-manage-' + name);
+  const click = async name => {
+    await get('name-' + name + '-btn').props.onClick();
+    view.rerender();
+  };
+  const type = value => {
+    get('name-input').props.onChange({ target: { value } });
+    view.rerender();
+  };
+  try {
+    assert.equal(get('set-default-btn'), null, 'only one gateway');
+    await click('edit');
+    type('   ');
+    await click('save');
+    assert.equal(get('name-error').props.children, '请输入网关名称');
+    type('Other');
+    get('name-input').props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing: true } });
+    assert.deepEqual(calls, []);
+    await click('cancel');
+    await click('edit');
+    assert.equal(get('name-input').props.value, directGw.name);
+    await click('save');
+    assert.equal(get('name-input'), null);
+    await click('edit');
+    type('  Studio  ');
+    await click('save');
+    assert.equal(get('name-error').props.children, 'offline');
+    assert.equal(get('name-input').props.value, '  Studio  ');
+    await click('save');
+    assert.deepEqual(calls, [[directGw.id, 'Studio'], [directGw.id, 'Studio']]);
+    assert.equal(get('name-input'), null);
+    assert.equal(get('name').props.children, 'Studio');
+    await get('enable-switch').props.onCheckedChange(false);
+    view.rerender();
+    assert.equal(get('enable-switch').props.checked, false);
+    assert.equal(get('reprobe-btn').props.disabled, true);
+    assert.equal(get('reconnect-btn').props.disabled, true);
+  } finally { view.unmount(); }
+});
+
+test('changing routes does not commit an unfinished gateway name and an unchanged probe reports no switch', async () => {
+  setLocale('zh-CN');
+  const saved = [];
+  let probeFailed = false;
+  const view = createHookDriver().mount(() => React.createElement(GatewayManageSubpage, {
+    gateway: directGw, cloudSignedIn: true,
+    actions: {
+      onReprobeGatewayRoutes: async () => {
+        if (probeFailed) throw new Error('Probe failed');
+        return false;
+      },
+      onUpdateGateway: async (_, draft) => { saved.push(draft.name); return { ok: true }; },
+    },
+  }));
+  const get = key => findByTestId(view.tree, key);
+  try {
+    get('gateway-manage-name-edit-btn').props.onClick();
+    view.rerender();
+    get('gateway-manage-name-input').props.onChange({ target: { value: 'draft' } });
+    view.rerender();
+    await get('gateway-desktop-route-opt-direct-only').props.onClick();
+    assert.deepEqual(saved, [directGw.name]);
+    view.rerender();
+    const editor = findAll(view.tree, n => n.props?.['data-gateway-name-editor'] !== undefined)[0];
+    editor.props.onKeyDown({ key: 'Escape', nativeEvent: { isComposing: true } });
+    view.rerender();
+    assert.equal(get('gateway-manage-name-input').props.value, 'draft');
+    editor.props.onKeyDown({ key: 'Escape', nativeEvent: {}, preventDefault() {}, stopPropagation() {} });
+    view.rerender();
+    assert.equal(get('gateway-manage-name-input'), null);
+    await get('gateway-manage-reprobe-btn').props.onClick();
+    view.rerender();
+    assert.equal(get('gateway-manage-probe-notice').props.children, '当前线路未变');
+    probeFailed = true;
+    await get('gateway-manage-reprobe-btn').props.onClick();
+    view.rerender();
+    assert.equal(get('gateway-manage-probe-notice'), null);
+    assert.match(renderToStaticMarkup(view.tree), /Probe failed/);
+  } finally { view.unmount(); }
 });
 
 test('desktop relay section shows the installed version alongside the current plugin state', () => {
@@ -281,7 +397,7 @@ test('desktop relay section shows the installed version alongside the current pl
   }
 });
 
-test('desktop routing uses the blue checked selection for the active policy', () => {
+test('desktop routing keeps labels centered with a blue text-only selection', () => {
   for (const routePolicy of ['auto', 'direct-only', 'relay-only']) {
     const html = renderToStaticMarkup(React.createElement(GatewayManageSubpage, {
       gateway: { ...directGw, hasRelay: true, relayOnline: true, routePolicy },
@@ -293,7 +409,33 @@ test('desktop routing uses the blue checked selection for the active policy', ()
     assert.equal(selected.length, 1);
     assert.ok(selected[0].includes('data-segmented-value="' + routePolicy + '"'));
     assert.match(selected[0], /bg-info\/15/);
-    assert.match(selected[0], /lucide-check/);
+    assert.match(selected[0], /aria-pressed="true"/);
+    assert.match(selected[0], /font-semibold/);
+    assert.match(selected[0], /border-info\/75/);
+    for (const button of options) {
+      assert.doesNotMatch(button, /lucide-check/);
+      assert.match(button, /flex-1/);
+      assert.match(button, /justify-center/);
+    }
+  }
+});
+
+test('locked cloud routing keeps the lock and fits the localized equal-width track', () => {
+  try {
+    for (const [locale, width] of [['zh-CN', 'w-64'], ['en-US', 'w-76']]) {
+      setLocale(locale);
+      const html = renderToStaticMarkup(React.createElement(GatewayManageSubpage, {
+        gateway: directGw, cloudSignedIn: true, actions: { onStartDirectRelayInstall() {} },
+      }));
+      const group = html.match(/<div role="group"[^>]+>/)?.[0];
+      assert.ok(group?.includes(width), locale);
+      const locked = html.match(/<button[^>]*data-testid="gateway-desktop-route-opt-relay-only"[^>]*>.*?<\/button>/)?.[0];
+      assert.match(locked, /aria-disabled="true"/);
+      assert.match(locked, /lucide-lock/);
+      assert.doesNotMatch(locked, /lucide-check/);
+    }
+  } finally {
+    setLocale('zh-CN');
   }
 });
 

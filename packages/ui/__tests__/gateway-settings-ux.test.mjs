@@ -809,10 +809,13 @@ test('Branch coverage: DirectSubpage validation/authError/ws-convert, ManageSubp
   findAll(mm.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-set-default-btn')[0].props.onClick();
   await flushMicrotasks();
   mm.rerender();
+  findAll(mm.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-name-edit-btn')[0].props.onClick();
+  mm.rerender();
   findAll(mm.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-name-input')[0].props.onChange({ target: { value: 'Cloud Renamed' } });
   mm.rerender();
   findAll(mm.tree, (n) => n.props?.['data-testid'] === 'gateway-manage-name-input')[0].props.onKeyDown({
     key: 'Enter',
+    nativeEvent: { isComposing: false },
     preventDefault: () => {},
   });
   await flushMicrotasks();

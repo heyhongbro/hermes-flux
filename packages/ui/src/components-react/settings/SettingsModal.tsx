@@ -782,6 +782,11 @@ export function SettingsModal({
             event.preventDefault();
             return;
           }
+          // Radix 在捕获阶段处理 Esc，网关行内编辑需要先自行取消。
+          if (event.target instanceof Element && event.target.closest('[data-gateway-name-editor]')) {
+            event.preventDefault();
+            return;
+          }
           // 展开的分组模型选择器或 Bot 二级详情页按 Esc 只收敛自身，严禁穿透关闭设置弹窗。
           if (
             dialogRef.current?.querySelector('[data-grouped-model-popover="true"]') ||
