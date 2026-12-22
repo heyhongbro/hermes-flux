@@ -153,13 +153,14 @@ async function main() {
         await page.getByTestId('provider-sub-login-elec-sub').click();
         await expect(page.getByTestId('provider-login-dismiss')).toBeVisible({ timeout: 15_000 });
         await page.getByTestId('provider-login-dismiss').click();
-        await page.getByTestId('provider-step-back').click();
-        await page.getByTestId('provider-step-back').click();
+        await page.getByTestId('provider-page-back').click();
+        await page.getByTestId('provider-page-back').click();
 
         const oauthRow = settingsDlg.locator('[data-provider-key="subscription:elec-sub"]');
         await expect(oauthRow).toBeVisible({ timeout: 10_000 });
         await page.getByTestId('provider-manage-elec-sub').click();
         await page.getByTestId('provider-row-logout-elec-sub').click();
+        await page.getByTestId('provider-disconnect-default').click();
         await expect(page.locator('#flux-confirm-modal-overlay')).toBeVisible();
         await page.locator('#btn-confirm-modal-ok').click();
         await expect(oauthRow).toHaveCount(0, { timeout: 10_000 });
@@ -177,9 +178,7 @@ async function main() {
       await page.getByTestId('provider-next-bots').click();
       await expect(page.getByTestId('provider-save-btn')).toBeEnabled({ timeout: 10_000 });
       const makeDefault = page.getByTestId('custom-endpoint-make-default-switch');
-      if ((await makeDefault.getAttribute('aria-checked')) === 'true') {
-        await makeDefault.click();
-      }
+      await expect(makeDefault).toHaveAttribute('aria-checked', 'false');
       await page.getByTestId('provider-save-btn').click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveCount(0, { timeout: 15_000 });
 
