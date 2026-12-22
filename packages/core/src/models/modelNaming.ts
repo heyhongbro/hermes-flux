@@ -484,6 +484,8 @@ export function resolveProviderVendorId(providerSlug: string, providerName = '')
     // 才真正携带「我在转发」的语义。
     if (parts.some((token) => FORWARDING_TOKENS.has(token))) continue;
     for (const token of parts) {
+      // Gemini 提供方有独立图标，模型名的厂商归属仍为 Google。
+      if (token === 'gemini') return token;
       const identity = VENDOR_PREFIXES[token];
       if (identity) return identity.id;
     }

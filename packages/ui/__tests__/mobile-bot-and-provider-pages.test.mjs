@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import React from 'react';
+import { ProviderDirectory } from '../dist/components-react/settings/ProviderDirectory.js';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   CognitiveStarMapPanel,
@@ -193,14 +194,16 @@ test('TC-L2-PRV-01 · SwitchDefaultProviderDialog page 模式全分支、嵌套�
   let currentSubpage = 'providers';
   let latestNestedBack = null;
   const toggleAgentCheckbox = (mounted, profile = 'default') => {
-    const row = findAll(mounted.tree, n => n.props?.['data-testid']?.startsWith('provider-manage-'))[0];
+    const row = findByTestId(mounted.tree, `provider-manage-${fullViews[0].id}`);
     if (row) {
       row.props.onClick();
       mounted.rerender();
     }
     const tree = mounted.tree;
     const labelNode = findAll(tree, (n) => n.props?.['data-agent-profile'] === profile)[0];
-    findAll(labelNode, (n) => n.type === 'input')[0].props.onChange();
+    const control = findAll(labelNode, n => n.props?.role === 'switch')[0];
+    assert.equal(control.props['aria-checked'],true);
+    control.props.onClick({ stopPropagation() {}, isPropagationStopped: () => false });
   };
   const prvSnap = makeSettingsSnapshot({ providerViewsData: fullViews });
   const prvActions = makeSettingsActions({
@@ -233,7 +236,7 @@ test('TC-L2-PRV-01 · SwitchDefaultProviderDialog page 模式全分支、嵌套�
   const scrollBox = findAll(pageView.tree, (n) => String(n.props?.className ?? '').includes('m-settings-page__scroll'))[0];
   scrollBox.props.ref.current.scrollTop = 180;
   assert.ok(findByTestId(pageView.tree, 'mobile-provider-heading'));
-  assert.ok(textContent(pageView.tree).includes(t('mobile.botHub.providerScope')));
+  assert.ok(findByTestId(pageView.tree, 'directory-models'));
   toggleAgentCheckbox(pageView, 'default');
   pageView.rerender();
 
@@ -1412,4 +1415,80 @@ test('constellation.css 静态守卫：全屏页豁免 -50% / 100dvh 规则且�
       css.includes('min-height: 44px;'),
     '移动端 44px 按钮热区规则必须同时继续生效于独立弹窗与全屏子页',
   );
+});
+
+test('provider access opens login for the requested BOT and only offers that BOT’s models', () => withDomGlobals(async () => {
+  const bots = [{profile:'default',displayName:'Atlas'},{profile:'qa-bot',displayName:'Pixel'}];
+  const rows = bots.map((bot,index)=>({profile:bot.profile,row:{
+    id:'codex',name:'ChatGPT',flow:'device_code',loggedIn:index===0,
+  }}));
+  const view = {
+    id:'codex',key:'subscription:codex',kind:'subscription',name:'ChatGPT',detail:'Plus',
+    models:['gpt','other-bot-only'],availability:'ready',logoutProfiles:['default'],
+    agents:bots.map((bot,i)=>({...bot,state:i?'absent':'ready',models:i?[]:['gpt'],subscription:rows[i].row})),
+  };
+  const snapshot = makeSettingsSnapshot({
+    bots, providerViewsData:[view], subscriptionCatalog:{status:'ready',data:[{...rows[0].row,targets:rows}]},
+  });
+  const events=[];
+  const actions = makeSettingsActions({
+    bindSubscription:(target,id)=>{
+      events.push([target,id]);
+      return {
+        onStartLogin:async()=>({ok:false,message:'offline'}),
+        onReloadProviders:()=>{},onCancelLogin:async()=>{},onPollLogin:async()=>({status:'failed'}),
+      };
+    },
+    onActivateProvider:async(...args)=>{events.push(args);return {ok:true}},
+    onLogoutProvider:async(...args)=>{events.push(args);return {ok:true}},
+  });
+  const page = mountWithRefs(()=>React.createElement(ProvidersAdminPanel,{snapshot,actions}));
+  const click = async key=>{
+    const node = findByTestId(page.tree,key);
+    assert.ok(node,key);
+    node.props.onClick();
+    page.rerender();
+    await flushMicrotasks();
+    page.rerender();
+  };
+  await click('provider-manage-codex');
+  await click('provider-login-qa-bot');
+  assert.deepEqual(events,[[{gatewayId:'gw-a',profile:'qa-bot'},'codex']]);
+  assert.match(textContent(page.tree),/Pixel/);
+  assert.match(textContent(page.tree),/offline/);
+  await click('provider-login-dismiss');
+  await click('provider-select-default');
+  const models = findAll(page.tree,node=>node.props?.['data-model-id']);
+  assert.deepEqual(models.map(node=>node.props['data-model-id']),['gpt']);
+  models[0].props.onClick();
+  page.rerender();
+  assert.equal(events.length,1);
+  await click('provider-confirm-model');
+  assert.deepEqual(events[1],['codex','gpt',false,{gatewayId:'gw-a',profile:'default'}]);
+  await click('provider-row-logout-codex');
+  await click('provider-disconnect-default');
+  assert.deepEqual(events[2],['codex',{gatewayId:'gw-a',profile:'default'}]);
+  await click('provider-page-back');
+  view.logoutProfiles.push('qa-bot');
+  view.agents[1].state='ready';
+  page.rerender();
+  await click('provider-row-logout-codex');
+  const owners = findAll(page.tree,n=>n.type==='button' && textContent(n).includes(t('settings.providerLogout')));
+  assert.equal(owners.length,2);
+  owners[1].props.onClick();
+  assert.deepEqual(events[3],['codex',{gatewayId:'gw-a',profile:'qa-bot'}]);
+  page.unmount();
+}));
+
+test('directory matches a model display name, raw ID and provider and handles an empty model list',()=>{
+  const views = makeProviderViews();
+  const render = (tab,query) => renderToStaticMarkup(React.createElement(ProviderDirectory,
+    {tab,query,views,density:'desktop',open:()=>{}}));
+  assert.match(render('providers','alpha-1'),/provider-manage-fn/);
+  assert.match(render('models','Flux Node'),/provider-model-fn-alpha-1/);
+  assert.doesNotMatch(render('models','alt-1'),/provider-model-fn-alpha-1/);
+  assert.match(render('models','missing-model'),/empty-state/);
+  views.length = 1;
+  views[0].models=[];
+  assert.match(render('models',''),/empty-state/);
 });

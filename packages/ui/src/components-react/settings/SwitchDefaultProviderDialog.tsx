@@ -41,6 +41,7 @@ export function SwitchDefaultProviderDialog({
   open,
   presentation = 'dialog',
   pageDensity = 'mobile',
+  pageQuery,
   onClose,
   onBusyChange,
   botProfile,
@@ -54,6 +55,7 @@ export function SwitchDefaultProviderDialog({
   open: boolean;
   presentation?: 'dialog' | 'page';
   pageDensity?: 'desktop' | 'mobile';
+  pageQuery?: string;
   onClose: () => void;
   onBusyChange?: (busy: boolean) => void;
   botProfile: string;
@@ -119,7 +121,7 @@ export function SwitchDefaultProviderDialog({
   if (!open || !providerView) return null;
 
   const totalCandidates = groups.reduce((sum, group) => sum + group.models.length, 0);
-  const needle = query.trim().toLowerCase();
+  const needle = (pageQuery ?? query).trim().toLowerCase();
   const effectiveProviderFilter =
     !needle && activeProviderFilter && groups.some((g) => g.providerId === activeProviderFilter)
       ? activeProviderFilter
@@ -316,9 +318,9 @@ export function SwitchDefaultProviderDialog({
     <div className="flex flex-col gap-3">
       {noticeBanner}
       <Surface level="card" padding="none" bordered className="flex flex-col overflow-hidden">
-        {showSearch || showTabs ? (
+        {(pageQuery === undefined && showSearch) || showTabs ? (
           <div className="flex flex-col border-b border-border-subtle">
-            {showSearch ? (
+            {pageQuery === undefined && showSearch ? (
               <div className={cn('px-3 pt-3', !showTabs && 'pb-3')}>
                 <ModelSearchBar
                   value={query}

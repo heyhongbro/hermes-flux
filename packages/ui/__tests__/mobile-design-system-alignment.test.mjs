@@ -288,7 +288,11 @@ test('TC-L2-DS-01b · 全量 7 个移动端 full-page 组件多分支（正常 /
   addMount.rerender();
   findByTestId(addMount.tree, 'provider-tab-custom').props.onClick();
   addMount.rerender();
-  assertL1SurfaceTree(addMount.tree, 'AddProviderDialog(page custom)');
+  // 连接步骤直接在页面排版，只有探测报错才显示 L1 卡片。
+  assert.equal(findByTestId(addMount.tree, 'provider-add-dialog').props['data-step'], 'connection');
+  assert.equal(findAll(addMount.tree, (n) => n.props?.['data-atom'] === 'surface').length, 0);
+  assert.equal(findAll(addMount.tree, (n) => String(n.props?.className ?? '').includes('surface-raised')).length, 0);
+  assert.equal(findByTestId(addMount.tree, 'provider-next-model').props.disabled, true);
   const urlInp = findAll(addMount.tree, (n) => n.props?.id === 'provider-endpoint-url')[0];
   const keyInp = findAll(addMount.tree, (n) => n.props?.id === 'provider-endpoint-key')[0];
   urlInp.props.onChange({ target: { value: 'https://probe.example.com/v1' } });

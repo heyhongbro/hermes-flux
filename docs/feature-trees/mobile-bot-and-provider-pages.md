@@ -100,3 +100,14 @@
 | :--- | :--- | :---: | :---: | :---: | :--- |
 | `FT-BOT-NAV-01` | `reduceMobileBackAction` 与按钮返回栈优先级：`homeTab === 'bots' && botSubpage != null` 时，`botNestedBack: true` 返回 `{ handled: true, effect: 'botNestedBack' }`（优先于 `botBackToRoot`）；`botNestedBack: false` 返回 `botBackToRoot`；若 `settingsOpen: true` 或 `botWizardOpen: true` 等更高层栈存在则继续遵循全栈优先顺序；`MobileWorkspaceShell` 消费 `botNestedBack`（并按 `wizard.busy` 守卫 `closeBotWizard`）且把 `onNestedBackStateChange` 注入 `MobileBotSubpagePanel`；点击 `mobile-bot-subpage-back` 时同样先调 `activeNestedNav.onBack()` 再调 `onBack()` | P0 | N/A | ✅ 已测 | 单测 + 真实浏览器 `hermes-mobile-back` |
 | `FT-BOT-NAV-02` | 切换重置、在途清洗与滚动复位：在 `MobileBotSubpagePanel` 中切换 `subpage`、切换 `activeId` 或关闭子页（`subpage === null`）时，清理 `mcpAddOpen`、`skillHubOpen`、`inspectingSkill`、`confirmRemoveMcp`、`constellationNestedNav`、全部在途 busy Ref（使慢响应到达时不再锁死或弹出旧界面）并清空 `onNestedBackStateChange(null)`；切换 `subpage`/`activeId` 或进入/退出嵌套页时 `.m-bot-subpage__scroll.scrollTop` 自动复位至 `0` | P1 | N/A | ✅ 已测 | 单测 Hook 驱动 + 真实浏览器 |
+
+## 设置 → 模型与提供方（Design 2.0）
+
+本节更新上文提供方页面的交互约定。桌面端沿用设置面板的导航层级，移动端使用全屏子页。
+
+| 路径 | 行为 | 验证 |
+| --- | --- | --- |
+| 提供方 / 模型 | 订阅与自定义端点分组。未知品牌用名称首字或通用图标。按名称、ID 与模型展示名过滤。移动端点放大镜展开搜索，系统返回先退出搜索。 | mobile-settings-subpages、flux-settings |
+| 提供方 → BOT 访问权限 | 各 BOT 按网关结果展示登录、继承、未登录或失败状态。登录会话绑定网关和 BOT。外部登录提供手动指引。 | providerSubscriptionTargets、providers-oauth-login、L3 12A / 12D / 12E |
+| 选择模型 / 管理登录 | 目录合并模型，选择和替换仅使用目标 BOT 的清单。显式设为默认，高价模型再次确认。退出仅作用于所选凭据持有者。网关只提供继承标记时不推断来源，提示可能受影响的 BOT。使用中的默认提供方须先更换。 | providerViews、mobile-bot-and-provider-pages、L3 12C / 12E |
+| 添加 / 编辑自定义端点 | 连接、模型、BOT 三步。编辑保留原有成员。独立页面默认保留现有模型，用户主动选择才更改。连接步骤使用评审稿的平铺表单，订阅列表保留 L1 卡片。 | L3 06 / 12B / 12F / 18bA、flux-settings |

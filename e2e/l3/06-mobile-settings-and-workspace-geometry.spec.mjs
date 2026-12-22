@@ -214,8 +214,8 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
 
       await assertLayoutIntegrity(page, '.m-settings-page__scroll', {
         minTextWidthSelectors: [
-          { selector: '[data-provider-key] .min-w-0.flex-1', minWidth: 200 },
-          { selector: '[data-provider-key="subscription:xai-oauth"] .text-body', minWidth: 200 },
+          { selector: '[data-provider-key] .min-w-0.flex-1', minWidth: 176 },
+          { selector: '[data-provider-key="subscription:xai-oauth"] strong', minWidth: 176 },
         ],
         noOverlapGroupSelectors: ['[data-testid="mobile-settings-providers"] .flex.flex-col.gap-2'],
       });
@@ -248,7 +248,7 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
         for (const [i,row] of bounds.entries()) {
           expect(row.height).toBeGreaterThanOrEqual(44);
           expect(Math.abs(row.width-row.parent)).toBeLessThanOrEqual(2);
-          expect(row.avatar).toBeGreaterThanOrEqual(35);
+          expect(row.avatar).toBe(32);
           if(i) expect(row.top).toBeGreaterThanOrEqual(bounds[i-1].bottom);
         }
         await assertLayoutIntegrity(page,'.m-settings-page__scroll');

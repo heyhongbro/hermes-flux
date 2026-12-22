@@ -52,6 +52,9 @@ export interface AgentBinding {
   profile: string;
   displayName: string;
   state: AgentBindingState;
+  /** 仅该 BOT 实测可用的模型。空目录不能回退到其他 BOT。 */
+  models?: string[];
+  subscription?: OauthProviderRowLike;
   /** `error` 时是原始原因；`active` 时是正在使用的主模型。 */
   detail?: string;
 }
@@ -259,16 +262,7 @@ function stateForProfile(option: ProfileModelOption | undefined, slug: string): 
   return hit.isCurrent ? 'active' : 'ready';
 }
 
-/**
- * 订阅槽位：登录一次默认对所有 Agent 生效。
- *
- * 【为什么与自定义端点不同】订阅是账号级来源，登录态落在共享 auth（`share_auth` 回落），
- *   其他 profile 只读共享，不各自持有一份可写的端点记录。因此“未登录该订阅”不等于
- *   “该 Agent 没有这个来源”：只要订阅已登录，所有 Agent 默认可用。
- *   这里只在 `model.options` 读取失败时标 error；主模型指向它时标 active；其余 ready。
- *
- * 【规则】读取失败绝不能被渲染成“未配置”（Failure Is Not Empty）。
- */
+/** 仅独立持有凭据的 BOT 可执行自动退出，外部登录遵循网关的手动提示。 */
 function resolveSubscriptionDisconnect(sub: OauthProviderRowLike): {
   disconnectable: boolean;
   disconnectHint?: string;
@@ -415,8 +409,8 @@ export function mergeProviderViews(input: ProviderSourceInput): ProviderView[] {
         continue;
       }
       seed.set(id, {
-        // 不同 profile 可能装不同版本的同一 provider，模型列表取更全的那份。
-        models: prev.models.length >= row.models.length ? prev.models : [...row.models],
+        // 目录展示所有 BOT 的可用模型，写入和替换仍只用目标 BOT 的清单。
+        models: [...new Set([...prev.models, ...row.models])],
         userDefined: prev.userDefined || row.userDefined,
         apiUrl: prev.apiUrl || row.apiUrl || '',
         currentModel: prev.currentModel || row.currentModel,
@@ -451,7 +445,7 @@ export function mergeProviderViews(input: ProviderSourceInput): ProviderView[] {
         ? subByProfile.get(ref.profile)
         : undefined;
       const state = kind === 'subscription'
-        ? subscriptionStateForProfile(option, id, profSub)
+        ? input.subscriptionsByProfile && !profSub ? 'error' : subscriptionStateForProfile(option, id, profSub)
         : stateForProfile(option, id);
       // `active` 的 detail 必须是正在使用的模型：模型选择器靠它标「当前模型」。
       // 缺失时用户只能看到"使用中"却不知道是哪个模型，等于把主模型信息丢了。
@@ -463,7 +457,14 @@ export function mergeProviderViews(input: ProviderSourceInput): ProviderView[] {
       const currentModel = state === 'active'
         ? activeRow?.currentModel || option?.currentModel
         : undefined;
-      return bindingFor(ref, state, currentModel);
+      const binding = bindingFor(ref, state, currentModel);
+      if (input.subscriptionsByProfile) {
+        binding.models = option?.rows.find(row => normalizeEndpointId(row.slug) === id)?.models ?? [];
+        const auth = profSub?.rowsById.get(id);
+        if (auth) binding.subscription = auth;
+        if (state === 'error') binding.detail = option?.error || profSub?.error;
+      }
+      return binding;
     });
 
     if (kind === 'subscription') {
@@ -471,7 +472,7 @@ export function mergeProviderViews(input: ProviderSourceInput): ProviderView[] {
         ? roster
             .filter((ref) => {
               const row = subByProfile.get(ref.profile)?.rowsById.get(id);
-              return Boolean(row && row.loggedIn && row.inherited !== true && row.disconnectable !== false);
+              return Boolean(row && row.loggedIn && !row.inherited && resolveSubscriptionDisconnect(row).disconnectable);
             })
             .map((ref) => ref.profile)
         : undefined;
@@ -651,7 +652,7 @@ export function collectReplacementModels(
 
     const seen = new Set<string>();
     const models: string[] = [];
-    for (const raw of view.models) {
+    for (const raw of agent.models ?? view.models) {
       const model = raw.trim();
       if (!model || seen.has(model)) continue;
       seen.add(model);

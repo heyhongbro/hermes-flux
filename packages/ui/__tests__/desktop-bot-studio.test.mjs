@@ -301,7 +301,9 @@ test('UT-DBOT-06 & 07: Skill sub-page (no modal) & Memory unified list + read-on
     assert.ok(skillSubpage, '应进入技能二级详情页');
 
     // Back to skills via SettingsModal single header back button
-    findByAttr(tree, 'data-bot-subpage-back', 'true')[0].props.onClick();
+    const backButtons = findByAttr(tree, 'data-bot-subpage-back', true);
+    assert.equal(backButtons.length, 1, '技能详情页应仅有一个 BOT 返回按钮');
+    backButtons[0].props.onClick();
     tree = mounted.rerender();
     assert.equal(findByAttr(tree, 'data-bot-subpage', 'skills').length, 0);
 

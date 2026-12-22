@@ -90,6 +90,7 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
       await page.getByTestId('provider-page-back').click();
       await page.getByTestId('provider-manage-anthropic').click();
       await page.getByTestId('provider-row-logout-anthropic').click();
+      await page.getByTestId('provider-disconnect-default').click();
       await expect(confirmOverlay).toBeVisible();
       await expect(confirmOverlay).not.toContainText('hermes auth add anthropic');
       await page.locator('#btn-confirm-modal-ok').click();
@@ -219,10 +220,11 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
       await page.getByTestId('provider-manage-xai-oauth').click();
       await expect(xaiRow.locator('[data-agent-state="absent"] [data-agent-profile="default"]')).toBeVisible();
       await expect(xaiRow.locator('[data-agent-state="ready"] [data-agent-profile="researcher"]')).toBeVisible();
-      await expect(xaiRow.locator('[data-agent-profile="default"]')).toBeDisabled();
-      await expect(xaiRow.locator('[data-agent-profile="researcher"]')).toBeDisabled();
+      await expect(xaiRow.getByTestId('provider-login-default')).toBeEnabled();
+      await expect(xaiRow.getByTestId('provider-select-researcher')).toBeEnabled();
 
       await page.getByTestId('provider-row-logout-xai-oauth').click();
+      await page.getByTestId('provider-disconnect-researcher').click();
       await page.locator('#btn-confirm-modal-ok').click();
       await expect(xaiRow).toHaveCount(0, { timeout: 10_000 });
       expect(
@@ -236,6 +238,7 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
       await expect(mmRow.locator('[data-agent-state="ready"] [data-agent-profile="default"]')).toBeVisible();
       await expect(mmRow.locator('[data-agent-state="ready"] [data-agent-profile="researcher"]')).toBeVisible();
       await page.getByTestId('provider-row-logout-minimax-oauth').click();
+      await page.getByTestId('provider-disconnect-default').click();
       await page.locator('#btn-confirm-modal-ok').click();
       await expect(mmRow).toHaveCount(0, { timeout: 10_000 });
 
@@ -274,8 +277,8 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
         timeout: 10_000,
       });
       await page.getByTestId('provider-login-dismiss').click();
-      await page.getByTestId('provider-step-back').click();
-      await page.getByTestId('provider-step-back').click();
+      await page.getByTestId('provider-page-back').click();
+      await page.getByTestId('provider-page-back').click();
       await expect(settingsDialog.locator('[data-provider-key="subscription:plugin-pkce"]')).toBeVisible({
         timeout: 10_000,
       });
@@ -394,8 +397,8 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
           await expect(retryBtn).toBeVisible({ timeout: 10_000 });
           await retryBtn.click();
           await expect(addDialog).toContainText(/没有可登录的订阅|No subscription/i, { timeout: 10_000 });
-          await page.getByTestId('provider-step-back').click();
-          await page.getByTestId('provider-step-back').click();
+          await page.getByTestId('provider-page-back').click();
+          await page.getByTestId('provider-page-back').click();
           await expect(addDialog).toHaveCount(0);
 
         },
@@ -407,7 +410,8 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
       await expect(settingsDialog.locator('[role="alert"]').first()).toContainText(/Broken Bot|broken-bot/i);
       await page.getByTestId('provider-manage-fn').click();
       await expect(fnRow.locator('[data-agent-state="error"] [data-agent-profile="broken-bot"]')).toBeVisible();
-      await expect(fnRow.locator('[data-agent-profile="broken-bot"]')).toBeDisabled();
+      await expect(fnRow.locator('[data-agent-profile="broken-bot"]').getByRole('switch')).toHaveCount(0);
+      await expect(fnRow.locator('[data-agent-profile="broken-bot"]').getByRole('button')).toBeEnabled();
 
       // 3. Ready bot detach (researcher on alpha-alt) -> reload shows absent -> delete cancel keeps row
       await page.getByTestId('provider-page-back').click();
@@ -415,7 +419,7 @@ test.describe('L3 12B · Settings Model Providers Exhaustive Bug Matrix & Featur
       await expect(alphaAltRow).toBeVisible();
       await page.getByTestId('provider-manage-alpha-alt').click();
       await alphaAltRow.locator('[data-agent-profile="researcher"]').click();
-      await expect(alphaAltRow.locator('[data-agent-profile="researcher"] input')).not.toBeChecked({ timeout: 10_000 });
+      await expect(alphaAltRow.locator('[data-agent-profile="researcher"] [role="switch"]')).not.toBeChecked({ timeout: 10_000 });
 
       // 4. ModelPickerDialog >6 search & no-match empty state
       await page.getByTestId('provider-page-back').click();
@@ -490,7 +494,7 @@ await page.getByTestId('provider-next-bots').click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveCount(0);
 
       // 7. Multi-gateway ScopeBar: switch to GW-B shows GW-B Endpoint and hides GW-A's fn
-      const scopeBar = settingsDialog.getByTestId('settings-gateway-scope-bar');
+      const scopeBar = settingsDialog.locator('header').filter({has:page.getByTestId('settings-gateway-select')});
       await expect(scopeBar).toBeVisible();
       await scopeBar.getByTestId('settings-gateway-select').click();
       await page.locator('[role="menuitemradio"]', { hasText: /GW-B/i }).first().click();
@@ -505,6 +509,7 @@ await page.getByTestId('provider-next-bots').click();
       await page.getByTestId('switch-default-cancel-btn').click();
       await expect(switchDialog).toHaveCount(0);
 
+      await page.getByTestId('provider-page-back').click();
       // Test delete Cancel + delete actual gwb-ep on GW-B? Switch back to GW-A and test delete Cancel on alpha-alt
       await scopeBar.getByTestId('settings-gateway-select').click();
       await page.locator('[role="menuitemradio"]', { hasText: /127\.0\.0\.1|PROV-A|Default/i }).first().click();

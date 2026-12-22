@@ -347,7 +347,7 @@ test('ProvidersAdminPanel & ProjectsPanel: unified primary header CTA and clean 
   );
   const addProviderMatch = providersHtml.match(new RegExp(`<button[^>]*>[\\s\\S]*?${t('settings.providerAdd')}</button>`));
   assert.ok(addProviderMatch?.[0].includes('data-variant="outline"'), '添加提供商按钮应为克制轮廓态 outline');
-  assert.ok(addProviderMatch?.[0].includes('h-7'), '添加提供商按钮应为紧凑 xs (h-7)');
+  assert.ok(addProviderMatch?.[0].includes('h-8'), '添加提供方使用 32px 工具栏按钮');
   assert.equal(providersHtml.includes('font-normal tracking-normal'), false, '提供商行内 ghost 按钮不应重复写 font-normal tracking-normal');
 
   const projectsHtml = renderToStaticMarkup(
