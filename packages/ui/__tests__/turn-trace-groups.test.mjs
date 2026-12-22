@@ -11,6 +11,17 @@ const render = (messages, props) => renderToStaticMarkup(React.createElement(Tur
   messages, mode: 'scratchpad', isLastTurn: true, isStreaming: false, ...props,
 }));
 
+test('desktop replies keep exactly one empty tool patch target without an extra trace row', () => {
+  for (const thought of ['', 'Thinking']) {
+    const messages = [row('reply', thought, { content: 'Answer', toolCalls: [] })];
+    const html = render(messages);
+    assert.equal((html.match(/id="msg-tools-reply"/g) ?? []).length, 1);
+    assert.match(html, /<div class="conv-tools" id="msg-tools-reply"><\/div>/);
+    assert.equal((html.match(/class="flux-turn-trace"/g) ?? []).length, thought ? 1 : 0);
+    assert.doesNotMatch(render(messages, { readOnly: true }), /id="msg-tools-reply"/);
+  }
+});
+
 for (const compactTrace of [false, true]) {
   const platform = compactTrace ? 'mobile' : 'desktop';
   test(platform + ' groups adjacent thoughts, with independent native disclosures and a separate tool package', () => {

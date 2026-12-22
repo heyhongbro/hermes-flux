@@ -212,10 +212,14 @@ export function CompactTraceCapsule({
     : { standardTools: calls, subagentTools: [] };
   const hasRunningSubagent = subagentTools.some(tool => tool.status === 'running');
   const isStackEmpty = !thoughts.length && !calls.length;
-  if (isStackEmpty && !isStreaming) return null;
+  if (mobile && isStackEmpty && !isStreaming) return null;
 
   // Live writes always target the current message, including its empty first frame.
   const live = isStreaming && !readOnly;
+  const toolSection = (
+    <ToolSection messageId={messageId} tools={standardTools} isStreaming={live}
+      readOnly={readOnly} onOpenSubagent={onOpenSubagent} />
+  );
   const trace = (
     <>
       {live || thoughts.length > 0 ? (
@@ -223,12 +227,8 @@ export function CompactTraceCapsule({
           <ThoughtRun steps={live ? [current] : thoughts} live={live} readOnly={readOnly} knownFiles={knownFiles} />
         </TurnTrace>
       ) : null}
-      {live || standardTools.length > 0 ? (
-        <TurnTrace>
-          <ToolSection messageId={messageId} tools={standardTools} isStreaming={live}
-            readOnly={readOnly} onOpenSubagent={onOpenSubagent} />
-        </TurnTrace>
-      ) : null}
+      {/* Desktop patches need an empty target, but a TurnTrace wrapper would add a visible gap. */}
+      {live || standardTools.length > 0 ? <TurnTrace>{toolSection}</TurnTrace> : mobile ? null : toolSection}
     </>
   );
   if (!mobile) return <>{trace}</>;
