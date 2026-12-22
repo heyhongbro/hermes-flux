@@ -46,7 +46,7 @@ import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Switch } from '../primitives/Switch.js';
 import { EmptyState } from '../patterns/EmptyState.js';
-import { fluxSurface } from '../../tokens/flux.js';
+import { fluxAppearance, fluxSurface } from '../../tokens/flux.js';
 import { AppearanceSettingsPanel } from '../settings/AppearanceSettingsPanel.js';
 import { GeneralSettingsPanel } from '../settings/GeneralSettingsPanel.js';
 import { ProvidersAdminPanel } from '../settings/ProvidersAdminPanel.js';
@@ -482,17 +482,18 @@ export function MobileSettingsPage({
         <section className="m-settings-group">
           <div className="m-settings-group__header">
             <h2 className="m-settings-group__title">{t('mobile.settings.projectsGroup')}</h2>
-            <div className="flex items-center gap-2">
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
               {settingsActions.onRefreshProjects ? (
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
+                  size="action"
                   density="mobile"
                   disabled={snapshot.busy || !isConnected}
+                  data-testid="mobile-projects-refresh-btn"
                   onClick={settingsActions.onRefreshProjects}
                 >
-                  <RefreshCw size={14} aria-hidden="true" />
+                  <RefreshCw size={16} aria-hidden="true" />
                   <span>{t('mobile.settings.refreshBtn')}</span>
                 </Button>
               ) : null}
@@ -500,13 +501,13 @@ export function MobileSettingsPage({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
+                  size="action"
                   density="mobile"
                   disabled={snapshot.busy || !isConnected}
                   data-testid="mobile-projects-open-create-btn"
                   onClick={() => setCreateProjectOpen(true)}
                 >
-                  <Plus size={14} aria-hidden="true" />
+                  <Plus size={16} aria-hidden="true" />
                   <span>{t('settings.projectsCreateTitle')}</span>
                 </Button>
               ) : null}
@@ -761,7 +762,7 @@ export function MobileSettingsPage({
       </div>
       {(settingsActions.onCheckForUpdates || (snapshot.appUpdate && snapshot.appUpdate.status !== 'idle')) ? (
         <div className="mt-3">
-          <UpdatePanel update={snapshot.appUpdate} actions={settingsActions} />
+          <UpdatePanel density="mobile" update={snapshot.appUpdate} actions={settingsActions} />
         </div>
       ) : null}
     </section>
@@ -802,7 +803,8 @@ export function MobileSettingsPage({
       className="m-settings-page m-no-swipe"
       data-flux-island=""
       data-open={open ? 'true' : 'false'}
-      style={fluxSurface(snapshot.theme, 'mobile')}
+      data-variant={fluxAppearance(snapshot.theme)}
+      style={fluxSurface(snapshot.theme, 'mobile', snapshot.fontPrefs?.sizeScale)}
       data-subpage={subpage || 'root'}
       aria-hidden={!open}
       role="dialog"

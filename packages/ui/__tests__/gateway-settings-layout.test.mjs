@@ -243,9 +243,23 @@ test('desktop GatewayRouteSection splits route policy and direct addresses acros
   assert.deepEqual(calls.pop(), ['login']);
   loginMounted.unmount();
 
-  // 3) Signed in + no plugin
-  const s3 = renderToStaticMarkup(React.createElement(GatewayRouteSection, { ...baseProps, cloudSignedIn: true }));
+  // 3) Signed in + no plugin (direct online)
+  const s3 = renderToStaticMarkup(React.createElement(GatewayRouteSection, {
+    ...baseProps,
+    cloudSignedIn: true,
+    gateway: { ...baseProps.gateway, pluginUpdate: { installed: false, nativeManageSupported: true, phase: 'up_to_date' } },
+  }));
   assert.match(s3, /该网关尚未安装中继插件/);
+  assert.match(s3, /直接安装插件/);
+
+  // 3b) Signed in + no plugin (offline)
+  const s3Offline = renderToStaticMarkup(React.createElement(GatewayRouteSection, {
+    ...baseProps,
+    cloudSignedIn: true,
+    gateway: { ...baseProps.gateway, status: 'offline' },
+  }));
+  assert.match(s3Offline, /当前直连地址离线/);
+  assert.match(s3Offline, /手动安装插件/);
 
   // 4) Signed in + plugin installed unbound
   const s4 = renderToStaticMarkup(React.createElement(GatewayRouteSection, {

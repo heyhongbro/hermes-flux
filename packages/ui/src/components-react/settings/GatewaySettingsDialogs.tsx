@@ -169,7 +169,7 @@ export function GatewaySettingsDialogs({
         <div className="flex flex-col gap-4" data-testid="gateway-reauth-dialog">
           <p className="text-aux text-muted-foreground">{t('settings.onboardLocalCredNotice')}</p>
           <form className="flex flex-col gap-4" data-testid={`gateway-reauth-form-${reauthTarget.id}`} onSubmit={onSubmitReauth}>
-            {credentialFields}
+            <div className="flex flex-col gap-3 rounded-panel border border-border-subtle bg-card p-4">{credentialFields}</div>
             <div className="flex flex-wrap justify-end gap-2">{credentialActions}</div>
           </form>
         </div>

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { applyFontPreferences, DEFAULT_FONT_PREFERENCES } from '../dist/tokens/fontPreferences.js';
+import { fluxMetrics } from '../dist/tokens/flux.js';
 
 /**
  * 假 root：只记录 applyFontPreferences 写入的 CSS 变量。
@@ -37,3 +38,31 @@ for (const [sizeScale, expected] of cases) {
     );
   });
 }
+
+test('fluxMetrics mobile scales --fs-* tokens monotonically while keeping --flux-hit at 44px', () => {
+  const sm = fluxMetrics('mobile', 'small');
+  const md = fluxMetrics('mobile', 'medium');
+  const lg = fluxMetrics('mobile', 'large');
+  for (const key of ['--fs-body', '--fs-aux', '--fs-section', '--fs-title']) {
+    const s = Number.parseFloat(sm[key]);
+    const m = Number.parseFloat(md[key]);
+    const l = Number.parseFloat(lg[key]);
+    assert.ok(s < m && m < l, `expected ${key} small(${s}) < medium(${m}) < large(${l})`);
+  }
+  assert.equal(sm['--flux-hit'], '44px');
+  assert.equal(md['--flux-hit'], '44px');
+  assert.equal(lg['--flux-hit'], '44px');
+  assert.equal(sm['--fs-body'], '13px');
+  assert.equal(md['--fs-body'], '15px');
+  assert.equal(lg['--fs-body'], '18px');
+  assert.equal(md['--fs-action'], '14px');
+  assert.equal(sm['--fs-aux'], '10px');
+  assert.equal(md['--fs-aux'], '12px');
+  assert.equal(lg['--fs-aux'], '14px');
+  assert.equal(sm['--fs-section'], '13px');
+  assert.equal(md['--fs-section'], '15px');
+  assert.equal(lg['--fs-section'], '18px');
+  assert.equal(sm['--chat-text-markdown'], '12px');
+  assert.equal(md['--chat-text-markdown'], '14px');
+  assert.equal(lg['--chat-text-markdown'], '17px');
+});

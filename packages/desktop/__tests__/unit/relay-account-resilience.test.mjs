@@ -914,3 +914,85 @@ test('interactive login/verifyOtp decouples slow sync & pushLocalDirectToCloud a
   assert.equal(errBgCtrl.getSnapshot().status, 'signed_in');
   assert.equal(warnCount, 1);
 });
+
+test('connectInstance caches authorizeDevice across reconnects and auto-recovers once on 403 DEVICE_NOT_AUTHORIZED', async () => {
+  const store = createMemorySecretStore();
+  let authDeviceCalls = 0;
+  let ticketCalls = 0;
+  let failNextTicketUnauth = false;
+  const gwPubKeyHex = '44'.repeat(32);
+
+  const svc = createDesktopRelayAccountService({
+    getSecretStore: () => store,
+    relayBridge: {
+      manager: {
+        getClient: () => null,
+        disposeSession: () => true,
+        openRpcSocketForUrl: () => { throw new Error('unused'); },
+      },
+      registerSession: () => ({
+        connect: async () => {},
+        isConnected: () => true,
+      }),
+      disposeAll: () => {},
+    },
+    accountClient: {
+      login: async () => ({
+        ok: true,
+        user: { userId: 'u_cache', email: 'c@test.com', displayName: null, policyId: 'default', disabled: false, hasPassword: true, createdAtMs: 1 },
+        sessionToken: 'sess_cache',
+        expiresAtMs: Date.now() + 60_000,
+      }),
+      getMe: async () => ({
+        ok: true,
+        user: { userId: 'u_cache', email: 'c@test.com', displayName: null, policyId: 'default', disabled: false, hasPassword: true, createdAtMs: 1 },
+        instances: [{
+          instanceId: 'inst_cache',
+          hostname: 'box',
+          gwPubKeyHex,
+          keyEpoch: 1,
+          activePopId: 'pop-cn-1',
+          standbyPopId: 'pop-us-1',
+          activePopRegion: 'cn-east',
+          activePopHealthy: true,
+          devices: [],
+        }],
+        devices: [],
+      }),
+      authorizeDevice: async () => {
+        authDeviceCalls += 1;
+        return { ok: true };
+      },
+      assignClientTicket: async () => {
+        ticketCalls += 1;
+        if (failNextTicketUnauth) {
+          failNextTicketUnauth = false;
+          throw new RelayAccountError('DEVICE_NOT_AUTHORIZED', 403, 'DEVICE_NOT_AUTHORIZED');
+        }
+        return {
+          ok: true,
+          primaryPop: { popId: 'pop-cn-1', regionId: 'cn-east', wsUrl: 'wss://cn1.example/ws' },
+          popTicketB64: Buffer.from('tkt').toString('base64'),
+        };
+      },
+    },
+  });
+
+  await svc.login({ email: 'c@test.com', password: 'pw' });
+  assert.equal((await svc.connectInstance({ instanceId: 'inst_cache' })).ok, true);
+  assert.equal(authDeviceCalls, 1);
+
+  // Normal reconnect (without forceRefreshPop) skips redundant authorizeDevice
+  assert.equal((await svc.connectInstance({ instanceId: 'inst_cache' })).ok, true);
+  assert.equal(authDeviceCalls, 1, 'normal reconnect must reuse cached device authorization');
+
+  // If server revoked/forgot device auth (403 DEVICE_NOT_AUTHORIZED) during cached reconnect, recover once and retry ticket
+  failNextTicketUnauth = true;
+  assert.equal((await svc.connectInstance({ instanceId: 'inst_cache' })).ok, true);
+  assert.equal(authDeviceCalls, 2, 'must re-authorize once after 403 DEVICE_NOT_AUTHORIZED');
+  assert.equal(ticketCalls, 4);
+
+  // Explicit forceRefreshPop revalidates device identity (preserves 409 DEVICE_ID_CONFLICT detection)
+  assert.equal((await svc.connectInstance({ instanceId: 'inst_cache', forceRefreshPop: true })).ok, true);
+  assert.equal(authDeviceCalls, 3, 'forceRefreshPop must bypass device auth cache');
+});

@@ -1086,7 +1086,7 @@ test('Stage 2B coverage top-up: GatewaySettingsPanel async unmount, error fallba
     }),
   );
   assert.match(manageMetaHtml, /v0\.23\.2/);
-  assert.match(manageMetaHtml, /classic/);
+  assert.match(manageMetaHtml, /中继插件/);
   const rowHtml = (html, id) => {
     const marker = `data-gateway-id="${id}"`;
     const idx = html.indexOf(marker);

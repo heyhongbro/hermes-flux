@@ -686,6 +686,17 @@ export function GatewaySettingsPanel({
             onSubModalBackChange={setSubModalBack}
             onRenameActionChange={isMobileShell ? setManageRenameAction : undefined}
             onBack={() => setSubpage(null)}
+            manualInstall={cloudSignedIn ? (
+              <OnboardingPluginWizardStep
+                snapshot={snapshot}
+                actions={actions}
+                isMobile={isMobileShell}
+                inlineGateway={manageTarget}
+                hideSkipButton
+                onSkip={() => setSubpage(null)}
+                onSelectGatewayForLogin={() => setReauthTarget(manageTarget)}
+              />
+            ) : undefined}
             autoOpenDirectInstall={Boolean(subpage.autoOpenDirectInstall)}
             onDirectInstallAutoOpened={() => {
               setSubpageState((current) =>
@@ -772,7 +783,7 @@ export function GatewaySettingsPanel({
               <Button
                 density={density}
                 type="button"
-                variant={isMobileShell ? 'link' : 'outline'}
+                variant="outline"
                 size="xs"
                 className="hf-press"
                 onClick={handleOpenAdd}
@@ -806,7 +817,7 @@ export function GatewaySettingsPanel({
                         density="mobile"
                         type="button"
                         variant="outline"
-                        size="xs"
+                        size="sm"
                         className="hf-press"
                         disabled={Boolean(relayAccount?.busy)}
                         onClick={() => void actions.onRelayReauthorizeDevice?.()}
@@ -826,7 +837,7 @@ export function GatewaySettingsPanel({
                       density="mobile"
                       type="button"
                       variant="outline"
-                      size="xs"
+                      size="sm"
                       className="hf-press"
                       onClick={() => setReauthTarget(item)}
                       data-testid={`gateway-reauth-btn-${item.id}`}
@@ -842,7 +853,7 @@ export function GatewaySettingsPanel({
                       density="mobile"
                       type="button"
                       variant="outline"
-                      size="xs"
+                      size="sm"
                       className="hf-press"
                       disabled={isReconnecting}
                       aria-busy={isReconnecting || undefined}
@@ -1146,7 +1157,7 @@ export function GatewaySettingsPanel({
           ) : (
             <div className="flex flex-col gap-3" data-testid="gateway-empty-list">
               <p className="text-aux text-muted-foreground">{t('settings.gatewayEmptyListHint')}</p>
-              <SettingInset className="flex flex-col gap-4">
+              <SettingInset className={cn('flex flex-col gap-4', isMobileShell && 'rounded-panel border border-border-subtle bg-card p-4')}>
                 <SettingField
                   label={t('settings.gatewayUrl')}
                   htmlFor="settings-gateway-url"

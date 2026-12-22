@@ -231,8 +231,6 @@ export function GatewayScopeGuard({
     return <>{children}</>;
   }
 
-  const btnSize = density === 'mobile' ? 'default' : 'sm';
-
   if (selected.status === 'disabled') {
     return (
       <div className={fillHeight ? 'p-4' : 'py-2'} data-testid="settings-gateway-disabled-guard">
@@ -250,7 +248,7 @@ export function GatewayScopeGuard({
             {onToggleGatewayEnabled ? (
               <Button
                 type="button"
-                size={btnSize}
+                size="action"
                 density={density}
                 data-testid="settings-scope-enable-btn"
                 onClick={() => {
@@ -263,7 +261,7 @@ export function GatewayScopeGuard({
             <Button
               type="button"
               variant="outline"
-              size={btnSize}
+              size="action"
               density={density}
               onClick={() => onOpenGatewaySettings(selected.id)}
             >
@@ -305,7 +303,7 @@ export function GatewayScopeGuard({
               <Button
                 type="button"
                 variant="outline"
-                size={btnSize}
+                size="action"
                 density={density}
                 data-testid="relay-reauthorize-device-btn"
                 disabled={Boolean(relayBusy)}
@@ -325,7 +323,7 @@ export function GatewayScopeGuard({
             <Button
               type="button"
               variant="outline"
-              size={btnSize}
+              size="action"
               density={density}
               data-testid="settings-scope-reconnect-btn"
               disabled={selected.status === 'connecting'}
@@ -340,7 +338,7 @@ export function GatewayScopeGuard({
           <Button
             type="button"
             variant="outline"
-            size={btnSize}
+            size="action"
             density={density}
             onClick={() => onOpenGatewaySettings(selected.id)}
           >

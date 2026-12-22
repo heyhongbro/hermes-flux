@@ -877,3 +877,24 @@ test('MobileFloatingBackBar restores pointer-events: auto inside pointer-events:
   assert.equal(backCalls, 1);
   view.unmount();
 });
+
+test('mobile project refresh and create are matching full-sized outline actions', () => {
+  for (const locale of ['zh-CN', 'en-US']) {
+    setLocale(locale);
+    const html = renderToStaticMarkup(React.createElement(MobileSettingsPage, {
+      open: true, subpage: 'projects', appearancePref: 'light',
+      snapshot: makeSnapshot(), settingsActions: makeActions(),
+      onClose() {}, onSelectSubpage() {}, onSetAppearancePreference() {},
+    }));
+    const buttons = html.match(/<button\b[^>]*>.*?<\/button>/gs);
+    for (const label of [t('mobile.settings.refreshBtn'), t('settings.projectsCreateTitle')]) {
+      const button = buttons.find(item => item.includes('>' + label + '<'));
+      assert.ok(button, label);
+      assert.match(button, /data-variant="outline"/);
+      assert.match(button, /data-action-size="true"/);
+      assert.match(button, /data-density="mobile"/);
+      assert.doesNotMatch(button, /after:-inset/);
+    }
+  }
+  setLocale('zh-CN');
+});

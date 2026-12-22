@@ -29,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { t } from '../../i18n/index.js';
+import { fluxAppearance, fluxSurface } from '../../tokens/flux.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { ModalShell } from '../patterns/ModalShell.js';
@@ -406,6 +407,8 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
   return (
     <div
       className="m-shell"
+      style={fluxSurface(snapshot.settingsSnapshot?.theme, 'mobile', snapshot.settingsSnapshot?.fontPrefs?.sizeScale)}
+      data-variant={fluxAppearance(snapshot.settingsSnapshot?.theme)}
       data-testid="mobile-workspace-shell"
       data-active-pane={snapshot.activePane}
       data-sheet-open={anySheetOpen ? 'true' : 'false'}

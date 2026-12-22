@@ -65,7 +65,7 @@ export function SettingRow({
             onClick={onLabelActivate}
             className={cn(
               'inline-flex items-center text-left text-body text-foreground disabled:cursor-not-allowed disabled:opacity-60',
-              mobile ? 'min-h-11 w-full' : 'min-h-7',
+              mobile ? (hint ? 'min-h-7 w-full' : 'min-h-11 w-full') : 'min-h-7',
             )}
           >
             {label}
@@ -77,7 +77,7 @@ export function SettingRow({
         )}
         {hint ? <p className={cn('mt-1 text-muted-foreground', density ? 'text-aux' : 'text-caption')}>{hint}</p> : null}
       </div>
-      <div className={cn('flex shrink-0 items-center gap-2', mobile && hint && 'pt-3')}>{children}</div>
+      <div className={cn('flex shrink-0 items-center gap-2', mobile && hint && 'pt-1')}>{children}</div>
     </>
   );
   if (!density) {

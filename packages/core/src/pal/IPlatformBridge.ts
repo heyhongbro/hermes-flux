@@ -37,6 +37,9 @@ export interface GatewayAuthResult {
   ticket?: string;
   version?: string;
   installId?: string;
+  authError?: boolean;
+  authRequired?: boolean;
+  hasReusableSession?: boolean;
 }
 
 export interface GatewayProcessStatus {

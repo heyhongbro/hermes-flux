@@ -875,12 +875,13 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     }
     const nextAppearance = fluxAppearance(state.theme);
     const density = isMobileShellActive() ? 'mobile' : 'desktop';
-    const surfaceKey = nextAppearance + '/' + density;
+    const sizeScale = deps.getFontPreferences?.()?.sizeScale ?? 'medium';
+    const surfaceKey = `${nextAppearance}/${density}/${sizeScale}`;
     if (lastSurface !== surfaceKey) {
       // Root variables also reach menus portalled outside the React islands.
-      const { colorScheme, ...tokens } = fluxSurface(state.theme, density);
+      const { colorScheme, ...tokens } = fluxSurface(state.theme, density, sizeScale);
       for (const [name, value] of Object.entries(tokens)) {
-        rootEl.style?.setProperty?.(name, value);
+        if (value !== undefined) rootEl.style?.setProperty?.(name, value);
       }
       rootEl.style?.setProperty?.('color-scheme', colorScheme);
       rootEl.setAttribute('data-flux-density', density);

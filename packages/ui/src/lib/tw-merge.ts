@@ -24,7 +24,7 @@ import { clsx, type ClassValue } from 'clsx';
 import { extendTailwindMerge } from 'tailwind-merge';
 
 /** 与 tailwind-entry.css 的 --text-* 档位一一对应。 */
-export const TYPE_SCALE_TOKENS = ['hero', 'title', 'section', 'body', 'aux', 'caption', 'overline', 'micro'] as const;
+export const TYPE_SCALE_TOKENS = ['hero', 'title', 'section', 'body', 'action', 'dialog', 'description', 'aux', 'caption', 'overline', 'micro'] as const;
 /** 与 tailwind-entry.css 的 @utility rounded-* 一一对应。 */
 export const RADIUS_TOKENS = ['inner', 'card', 'panel', 'window'] as const;
 /** 与 tailwind-entry.css 的 @utility shadow-* 一一对应。 */
@@ -47,6 +47,7 @@ const merge = extendTailwindMerge({
       rounded: [{ rounded: [...RADIUS_TOKENS] }],
       shadow: [{ shadow: [...ELEVATION_TOKENS] }],
       // 不登记会让 `max-h-64 max-h-modal-sm` 这类混用退化为 CSS 顺序决定，而不是后写覆盖。
+      'max-w': [{ 'max-w': ['flow'] }],
       'max-h': [{ 'max-h': [...MODAL_HEIGHT_TOKENS] }],
       h: [{ h: [...MODAL_FIXED_HEIGHT_TOKENS] }],
       w: [{ w: [...MENU_WIDTH_TOKENS, ...MODAL_WIDTH_TOKENS] }],

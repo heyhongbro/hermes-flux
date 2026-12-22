@@ -9,6 +9,7 @@ import {
   attachPluginUpdatesToTitlebarGateways,
   buildPluginUpdateGatewayDescriptors,
   createGatewayPluginUpdateSettingsActions,
+  createRendererPluginServices,
   waitForGatewaySlotReady,
 } from '../../dist/renderer/services/pluginUpdateSummaryHelper.mjs';
 import { resetFloatingToastForTest, showFloatingToast } from '../../dist/renderer/utils/floatingToast.mjs';
@@ -1122,6 +1123,155 @@ test('gatewayPluginUpdateService handles plain JsonRpcError objects (-32601 fall
     assert.equal(rErr.errorMessage, 'Spawn crashed');
   } finally {
     service.dispose();
+  }
+});
+
+test('force checkGateway emits checking phase, consults latestManifest for git rows, and toasts available/up-to-date/failed', async () => {
+  const observedPhases = [];
+  const toasts = [];
+  let manifestFetches = 0;
+  let pluginVersion = '0.1.11';
+  let manifestVersion = '0.1.12';
+  let throwOnList = false;
+
+  let service;
+  service = createGatewayPluginUpdateService({
+    getGateways: () => [{ id: 'gw_h2', name: 'h2', enabled: true, hasRelay: false, status: 'connected' }],
+    getClient: () => ({
+      async request(method, params) {
+        if (method === 'plugins.manage' && params.action === 'list') {
+          if (throwOnList) throw new Error('RPC boom');
+          return { plugins: [{ name: 'hermes-flux-relay', version: pluginVersion, source: 'git' }] };
+        }
+        if (method === 'plugins.manage' && params.action === 'check') {
+          return {
+            check_results: [{
+              name: 'hermes-flux-relay',
+              class: 'git',
+              current: pluginVersion,
+              latest: pluginVersion,
+              update_available: false,
+            }],
+          };
+        }
+        return {};
+      },
+    }),
+    restProxy: async () => ({}),
+    waitForGatewayReady: async () => true,
+    fetchLatestManifest: async () => {
+      manifestFetches += 1;
+      return { version: manifestVersion, tag: `v${manifestVersion}` };
+    },
+    onStateChange: () => {
+      const st = service?.getState('gw_h2');
+      if (st) observedPhases.push(st.phase);
+    },
+    showToast: (msg, _d, tone) => toasts.push({ msg, tone }),
+    t: (k, p) => (p ? `${k}:${JSON.stringify(p)}` : k),
+  });
+
+  try {
+    // Seed initial installed state (0.1.11)
+    const initial = await service.checkGateway('gw_h2');
+    assert.equal(initial.installed, true);
+    observedPhases.length = 0;
+    toasts.length = 0;
+
+    // 1. Force check on git row with stale check=0.1.11 must emit 'checking', fetch manifest, find 0.1.12, and toast available
+    const forced = await service.checkGateway('gw_h2', { force: true });
+    assert.equal(observedPhases[0], 'checking', 'force check must immediately transition to checking phase');
+    assert.ok(manifestFetches >= 1, 'must fetch latest.json even for git rows during force check');
+    assert.equal(forced.updateAvailable, true);
+    assert.equal(forced.latestVersion, '0.1.12');
+    assert.equal(forced.updateTarget, '0.1.12');
+    assert.ok(toasts.some((item) => item.msg.startsWith('settings.pluginUpdateToastAvailable:')));
+
+    // Repeat force check must still toast available (not suppressed by dedupeKey)
+    toasts.length = 0;
+    await service.checkGateway('gw_h2', { force: true });
+    assert.ok(toasts.some((item) => item.msg.startsWith('settings.pluginUpdateToastAvailable:')));
+
+    // 2. Force check when up-to-date must emit info toast
+    pluginVersion = '0.1.12';
+    manifestVersion = '0.1.12';
+    toasts.length = 0;
+    const upToDate = await service.checkGateway('gw_h2', { force: true });
+    assert.equal(upToDate.updateAvailable, false);
+    assert.ok(
+      toasts.some((item) => item.tone === 'info' && item.msg.startsWith('settings.pluginUpdateToastUpToDate:')),
+      'must show up-to-date toast on manual force check',
+    );
+
+    // 3. Force check failure must restore prior state (not stuck in checking) and emit error toast
+    throwOnList = true;
+    toasts.length = 0;
+    const afterErr = await service.checkGateway('gw_h2', { force: true });
+    assert.equal(afterErr.phase, 'up_to_date', 'must restore previous phase after check error');
+    assert.ok(
+      toasts.some((item) => item.tone === 'error' && item.msg.startsWith('settings.pluginUpdateToastCheckFailed:')),
+      'must show error toast when manual force check fails',
+    );
+  } finally {
+    service.dispose();
+  }
+});
+
+test('createRendererPluginServices prefers hermesDesktop.fetchRelayPluginLatestManifest and falls back on null/throw', async () => {
+  const prevBridge = globalThis.hermesDesktop;
+  const prevFetch = globalThis.fetch;
+  let bridgeMode = 'ok';
+  let fallbackFetches = 0;
+
+  globalThis.fetch = async () => {
+    fallbackFetches += 1;
+    return { ok: true, json: async () => ({ version: '0.1.12', tag: 'v0.1.12' }) };
+  };
+  globalThis.hermesDesktop = {
+    fetchRelayPluginLatestManifest: async () => {
+      if (bridgeMode === 'ok') return { version: '0.1.12', tag: 'v0.1.12' };
+      if (bridgeMode === 'null') return null;
+      throw new Error('bridge error');
+    },
+  };
+
+  const { pluginUpdateService, relayInstallService } = createRendererPluginServices({
+    getConfigs: () => [{ id: 'gw_b', name: 'B', url: 'http://127.0.0.1:9119', enabled: true }],
+    getSlot: () => ({ connected: true }),
+    getClient: () => ({
+      async request(_m, params) {
+        if (params?.action === 'list') {
+          return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.11', source: 'git' }] };
+        }
+        return {
+          check_results: [{ name: 'hermes-flux-relay', class: 'git', current: '0.1.11', latest: '0.1.11', update_available: false }],
+        };
+      },
+    }),
+    onStateChange: () => {},
+    showToast: () => {},
+    t: (k) => k,
+  });
+
+  try {
+    const s1 = await pluginUpdateService.checkGateway('gw_b', { force: true });
+    assert.equal(s1?.latestVersion, '0.1.12');
+    assert.equal(fallbackFetches, 0, 'bridge hit must skip direct fetch');
+
+    bridgeMode = 'null';
+    const s2 = await pluginUpdateService.checkGateway('gw_b', { force: true });
+    assert.equal(s2?.latestVersion, '0.1.12');
+    assert.equal(fallbackFetches, 1, 'null bridge response must fall back to direct fetch');
+
+    bridgeMode = 'throw';
+    const s3 = await pluginUpdateService.checkGateway('gw_b', { force: true });
+    assert.equal(s3?.latestVersion, '0.1.12');
+    assert.equal(fallbackFetches, 2, 'throwing bridge must fall back to direct fetch');
+  } finally {
+    pluginUpdateService.dispose();
+    relayInstallService.dispose();
+    globalThis.hermesDesktop = prevBridge;
+    globalThis.fetch = prevFetch;
   }
 });
 

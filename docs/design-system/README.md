@@ -4,6 +4,12 @@
 
 [查看设计评审与视觉稿归档](./previews/README.md)。下载整个目录后可离线打开 [预览首页](./previews/index.html)。
 
+## 设计依据
+
+按用户明确要求、Design 2.0 公共组件规范、页面设计稿的顺序处理冲突。页面设计稿决定具体流程、信息和布局。说明冲突和取舍，缺少依据时复用最接近的现有模式。
+
+操作与状态先查[按钮与状态规范](./buttons.md)。普通描边按钮使用主题卡片底色。手机常规文字操作需要可见高度至少 44px，紧凑控件另行校验触控范围。
+
 ## 选组件
 
 代码从 [packages/ui/src/components-react](../../packages/ui/src/components-react) 开始找。内部按文件导入，例如 `../primitives/Button.js`。业务模块不跨目录引用设置页私有组件。跨页面模式放在 `patterns/`，平台只处理导航、数据和设备能力。
@@ -33,4 +39,4 @@
 
 1. 对照[页面规则](./flux-2.md)和[逐页清单](./flux-2-review.md)检查窄屏、明暗、中英文、键盘、触控、加载、空态与错误态。记录实际页面结果。
 2. 按仓库工作流先写失败用例。运行 `npm run build:ui`、`node --test packages/ui/__tests__/flux-cutover.test.mjs`、`npm run gates:changed`，再按影响范围执行类型、覆盖率和真实网关测试。
-3. 新增公共组件同步补 Gallery，运行 `npm run verify:flux-gallery` 和 `npm run verify:gallery`。测试保留真实挂载路径与交互断言。
+3. 视觉修改运行 `npm run verify:flux-gallery`，共享组件修改还需运行 `npm run verify:gallery`。为变更场景补充实际渲染与交互断言。逐页对照设计稿检查截图，交付时列明证据位置和未验证项。

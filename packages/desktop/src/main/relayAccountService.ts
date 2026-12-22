@@ -219,6 +219,7 @@ export function createDesktopRelayAccountService(deps: {
   const rpcSocketInstances = new Map<number, string>();
   const activePopMeta = new Map<string, { popId: string; regionId: string }>();
   const connectingByInstance = new Map<string, Promise<RelayConnectResult>>();
+  const authorizedDeviceKeys = new Set<string>();
   let nextSocketId = 1;
 
   async function generateFreshIdentity(): Promise<StoredClientIdentity> {
@@ -288,6 +289,7 @@ export function createDesktopRelayAccountService(deps: {
   }
 
   async function clearStoredSession(): Promise<void> {
+    authorizedDeviceKeys.clear();
     const store = deps.getSecretStore();
     await Promise.all([
       store.deleteSecret(RELAY_SESSION_SECRET_KEY),
@@ -695,9 +697,13 @@ export function createDesktopRelayAccountService(deps: {
           sessionToken: session.sessionToken,
           instanceId: input.instanceId,
         });
+        const normUnbind = input.instanceId.trim().toLowerCase();
+        for (const k of [...authorizedDeviceKeys]) {
+          if (k.includes(`:${normUnbind}:`)) authorizedDeviceKeys.delete(k);
+        }
         disconnectInstanceState(input.instanceId);
         deps.relayBridge.manager?.clearPinnedGwKey?.(input.instanceId);
-        await removePinnedGwKey(input.instanceId.trim().toLowerCase());
+        await removePinnedGwKey(normUnbind);
       });
     },
 
@@ -708,6 +714,9 @@ export function createDesktopRelayAccountService(deps: {
           sessionToken: session.sessionToken,
           deviceId: input.deviceId,
         });
+        for (const k of [...authorizedDeviceKeys]) {
+          if (k.includes(`:${input.deviceId}:`)) authorizedDeviceKeys.delete(k);
+        }
       });
     },
 
@@ -749,6 +758,7 @@ export function createDesktopRelayAccountService(deps: {
       rpcSocketInstances.clear();
       activePopMeta.clear();
       connectingByInstance.clear();
+      authorizedDeviceKeys.clear();
       deps.relayBridge.disposeAll();
       try {
         const me = await accountClient.getMe({
@@ -876,7 +886,8 @@ export function createDesktopRelayAccountService(deps: {
             deps.relayBridge.manager?.clearPinnedGwKey?.(input.instanceId);
           }
 
-          await accountClient.authorizeDevice({
+          const authCacheKey = `${session.userId}:${normId}:${identity.deviceId}:${identity.pubKeyHex.toLowerCase()}`;
+          const authorizePayload = {
             controlPlaneUrl: session.controlPlaneUrl,
             sessionToken: session.sessionToken,
             instanceId: input.instanceId,
@@ -886,16 +897,37 @@ export function createDesktopRelayAccountService(deps: {
             platform: effectivePlatform,
             ...(deps.appVersion ? { appVersion: deps.appVersion } : {}),
             ...(osMajor ? { osMajor } : {}),
-          });
+          };
+          const skippedAuthorize = !input.forceRefreshPop && authorizedDeviceKeys.has(authCacheKey);
+          if (!skippedAuthorize) {
+            await accountClient.authorizeDevice(authorizePayload);
+            authorizedDeviceKeys.add(authCacheKey);
+          }
 
-          const assign = await accountClient.assignClientTicket({
+          const assignPayload = {
             controlPlaneUrl: session.controlPlaneUrl,
             sessionToken: session.sessionToken,
             instanceId: input.instanceId,
             deviceId: identity.deviceId,
             clientPubKeyHex: identity.pubKeyHex,
             ...(prevPopId ? { excludePopIds: [prevPopId] } : {}),
-          });
+          };
+          let assign;
+          try {
+            assign = await accountClient.assignClientTicket(assignPayload);
+          } catch (assignErr) {
+            const isDeviceUnauth =
+              assignErr instanceof RelayAccountError &&
+              assignErr.status === 403 &&
+              /DEVICE_NOT_AUTHORIZED/i.test(`${assignErr.code ?? ''} ${assignErr.message}`);
+            if (!skippedAuthorize || !isDeviceUnauth) {
+              throw assignErr;
+            }
+            authorizedDeviceKeys.delete(authCacheKey);
+            await accountClient.authorizeDevice(authorizePayload);
+            authorizedDeviceKeys.add(authCacheKey);
+            assign = await accountClient.assignClientTicket(assignPayload);
+          }
 
           const client = deps.relayBridge.registerSession({
             instanceId: input.instanceId,

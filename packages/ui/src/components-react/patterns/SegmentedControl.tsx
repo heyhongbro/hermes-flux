@@ -182,7 +182,7 @@ export function SegmentedControl<T extends string>({
               'relative z-10 inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-card border border-transparent bg-transparent transition-colors motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-60',
               isMobile ? mobileSegment : 'h-7 text-caption',
               fullWidth && 'flex-1',
-              !isMobile && !option.icon && !fullWidth ? 'px-5' : 'px-3',
+              !isMobile && !option.icon && !fullWidth ? 'px-4' : 'px-3',
               active
                 ? [!glider && selectedSurface, 'font-semibold text-info']
                 : interactiveLocked

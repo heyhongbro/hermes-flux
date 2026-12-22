@@ -121,7 +121,7 @@ function MotionPicker({snapshot,actions,mobile}: AppearanceProps) {
         const [label, hint] = ACTIVITY_TEXT[variant];
         return (
           <PreviewChoice key={variant} active={active} data-activity-variant={variant}
-            className={mobile ? 'gap-3 px-3 py-3 text-left' : 'relative gap-3 p-2 text-left xl:flex-col xl:gap-1 xl:text-center'}
+            className={mobile ? 'gap-3 rounded-none px-3 py-3 text-left' : 'relative gap-3 p-2 text-left xl:flex-col xl:gap-1 xl:text-center'}
             disabled={!actions.onActivityVariantChange} onSelect={() => actions.onActivityVariantChange(variant)}>
             <span className="activity-variant-preview" aria-hidden="true" data-activity-preview={variant}>
               <ActivityIndicator state="running" placement="inline" entityKind="session" variant={variant} />

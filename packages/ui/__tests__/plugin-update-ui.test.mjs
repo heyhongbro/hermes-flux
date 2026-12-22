@@ -100,7 +100,7 @@ test('GatewayManageSubpage renders native plugin update section for Direct and R
   const updateBtnMatch = html.match(/<button[^>]*data-testid="gateway-plugin-update-btn"[^>]*>/);
   assert.ok(updateBtnMatch, 'must render update button');
   assert.match(updateBtnMatch[0], /data-density="mobile"/);
-  assert.match(updateBtnMatch[0], /min-h-11/);
+  assert.match(updateBtnMatch[0], /min-h-11|after:-inset-y-2/);
 
   // Verify consent modal, manual migration strip, and restart_manual_required strip
   const consentHtml = renderToStaticMarkup(

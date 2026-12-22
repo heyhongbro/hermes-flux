@@ -194,6 +194,8 @@ async function authenticateWithCredentials(baseUrl, username, password, opts = {
     if (statusRes.ok) {
       statusOk = true;
       statusData = await statusRes.json().catch(() => ({}));
+    } else if (statusRes.status === 401 || statusRes.status === 403) {
+      statusErr = new Error(`服务返回异常 HTTP ${statusRes.status}`);
     } else if (opts?.probeOnly || statusRes.status >= 500) {
       statusErr = new Error(`HTTP ${statusRes.status}`);
     }
@@ -207,11 +209,25 @@ async function authenticateWithCredentials(baseUrl, username, password, opts = {
     ? statusData.install_id.trim()
     : undefined;
 
+  const authRequired = Boolean(statusData?.auth_required);
   if (opts?.probeOnly) {
     if (!statusOk) {
       throw statusErr || new Error(`Probe failed (${base})`);
     }
-    return { ticket: null, version, installId };
+    const hasReusableSession = Boolean(getOriginCookie(base));
+    if (opts?.failFastOnMissingCredentials && authRequired && !hasReusableSession) {
+      return {
+        ok: false,
+        authError: true,
+        authRequired: true,
+        hasReusableSession: false,
+        ticket: null,
+        version,
+        installId,
+        message: '该网关开启了安全拦截，必须输入用户名与密码',
+      };
+    }
+    return { ticket: null, version, installId, authRequired, hasReusableSession };
   }
 
   // 免密网关判定：如果不需要认证，且用户没有输入密码，清理对应 Origin 旧凭据后直接放行无需 Basic Auth
@@ -604,6 +620,32 @@ async function start() {
       });
     }
 
+    // 0b. 服务端代理最新中继插件 manifest（规避线上重复 CORS 头与浏览器缓存）
+    if (url.pathname === '/__live/relay-plugin-latest') {
+      if (!isExactLocalOrigin(req, { requireOrigin: false })) return sendJson({ error: 'Forbidden origin' }, 403);
+      try {
+        const upstream = await fetch('https://www.hermesflux.com/releases/relay/latest/latest.json', {
+          method: 'GET',
+          cache: 'no-store',
+          signal: AbortSignal.timeout(4000),
+        });
+        if (!upstream.ok) return sendJson({ error: `HTTP ${upstream.status}` }, 502);
+        const raw = await upstream.json();
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        return res.end(
+          JSON.stringify({
+            version: typeof raw?.version === 'string' ? raw.version : null,
+            tag: typeof raw?.tag === 'string' ? raw.tag : null,
+          }),
+        );
+      } catch (err) {
+        return sendJson({ error: err instanceof Error ? err.message : String(err) }, 502);
+      }
+    }
+
     // 1. 网关认证换票据接口：凭据来自连接面板，原样透传，不做环境变量预登录
     if (url.pathname === '/__gw/auth') {
       if (!isExactLocalOrigin(req, { requireOrigin: false })) return sendJson({ error: 'Forbidden origin' }, 403);
@@ -616,15 +658,30 @@ async function start() {
           typeof body.password === 'string' ? body.password : '',
           {
             probeOnly: Boolean(body?.probeOnly),
+            failFastOnMissingCredentials: Boolean(body?.failFastOnMissingCredentials),
             ...(Number(body?.timeoutMs) > 0 ? { timeoutMs: Number(body.timeoutMs) } : {}),
           },
         );
+        if (authResult?.ok === false) {
+          return sendJson({
+            ok: false,
+            authError: Boolean(authResult.authError),
+            ...(authResult.authRequired !== undefined ? { authRequired: authResult.authRequired } : {}),
+            ...(authResult.hasReusableSession !== undefined ? { hasReusableSession: authResult.hasReusableSession } : {}),
+            latency: Date.now() - startAt,
+            ...(authResult.version ? { version: authResult.version } : {}),
+            ...(authResult.installId ? { installId: authResult.installId } : {}),
+            message: authResult.message || '认证失败',
+          });
+        }
         return sendJson({
           ok: true,
           ticket: authResult.ticket,
           latency: Date.now() - startAt,
           ...(authResult.version ? { version: authResult.version } : {}),
           ...(authResult.installId ? { installId: authResult.installId } : {}),
+          ...(authResult.authRequired !== undefined ? { authRequired: authResult.authRequired } : {}),
+          ...(authResult.hasReusableSession !== undefined ? { hasReusableSession: authResult.hasReusableSession } : {}),
           message: `认证就绪 · Gateway ${body.url || body.baseUrl || GW_BASE || '未配置'}`,
         });
       } catch (e) {
@@ -1170,6 +1227,15 @@ async function start() {
               throw new Error(errData && errData.error ? errData.error : 'HTTP ' + r.status);
             }
             return await r.json();
+          },
+          fetchRelayPluginLatestManifest: async () => {
+            const r = await fetch('/__live/relay-plugin-latest', { method: 'GET', cache: 'no-store' });
+            if (!r.ok) return null;
+            const raw = await r.json();
+            return {
+              version: raw && typeof raw.version === 'string' ? raw.version : null,
+              tag: raw && typeof raw.tag === 'string' ? raw.tag : null,
+            };
           },
           proxyWebSocketUrl: (wsUrl) => {
             const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';

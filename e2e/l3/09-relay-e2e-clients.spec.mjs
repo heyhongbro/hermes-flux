@@ -435,8 +435,16 @@ test.describe('L3 09C · UNAUTHORIZED_CLIENT Stop-Spin, Revoked Identity Auto-Ro
             await mobSwitch.click();
             const mobBtn = mobilePage.getByTestId('relay-reauthorize-device-btn').first();
             await expect(mobBtn).toBeVisible({ timeout: 15_000 });
-            const box = await mobBtn.boundingBox();
-            expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+            const metrics = await mobBtn.evaluate((el) => {
+              const rect = el.getBoundingClientRect();
+              const after = getComputedStyle(el, '::after');
+              const top = Number.parseFloat(after.top) || 0;
+              const bottom = Number.parseFloat(after.bottom) || 0;
+              const hitHeight = after.content !== 'none' ? rect.height - top - bottom : rect.height;
+              return { visualHeight: rect.height, hitHeight };
+            });
+            expect(metrics.visualHeight).toBeGreaterThanOrEqual(28);
+            expect(metrics.hitHeight).toBeGreaterThanOrEqual(44);
 
             await mobBtn.click();
             await expect(mobBtn).toHaveCount(0, { timeout: 15_000 });

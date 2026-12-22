@@ -7,6 +7,7 @@ import { MarkdownBlock } from '../conversation/MarkdownBlock.js';
 import type { AppUpdateSnapshot, SettingsActions } from './settingsModel.js';
 
 export interface UpdatePanelProps {
+  density?: 'desktop' | 'mobile';
   update?: AppUpdateSnapshot;
   actions?: Pick<
     SettingsActions,
@@ -21,7 +22,7 @@ export interface UpdatePanelProps {
 /**
  * 跨端更新检查与跨版本更新日志展示面板（桌面 About 与移动端关于页共享）。
  */
-export function UpdatePanel({ update, actions }: UpdatePanelProps): React.ReactElement {
+export function UpdatePanel({ density = 'desktop', update, actions }: UpdatePanelProps): React.ReactElement {
   const status = update?.status ?? 'idle';
   const isChecking = status === 'checking';
   const isDownloading = status === 'downloading';
@@ -73,9 +74,10 @@ export function UpdatePanel({ update, actions }: UpdatePanelProps): React.ReactE
         </div>
         {actions?.onCheckForUpdates ? (
           <Button
+            density={density}
             type="button"
             variant="outline"
-            size="sm"
+            size="xs"
             disabled={isChecking || isDownloading}
             onClick={() => actions.onCheckForUpdates?.()}
             data-testid="settings-update-check-btn"
@@ -111,6 +113,7 @@ export function UpdatePanel({ update, actions }: UpdatePanelProps): React.ReactE
       <div className="flex flex-wrap items-center gap-2">
         {status === 'available' && update?.canAutoInstall && actions?.onDownloadUpdate ? (
           <Button
+            density={density}
             type="button"
             variant="default"
             size="sm"
@@ -123,6 +126,7 @@ export function UpdatePanel({ update, actions }: UpdatePanelProps): React.ReactE
 
         {status === 'available' && !update?.canAutoInstall && update?.downloadUrl && actions?.onOpenUpdateUrl ? (
           <Button
+            density={density}
             type="button"
             variant="default"
             size="sm"
@@ -135,6 +139,7 @@ export function UpdatePanel({ update, actions }: UpdatePanelProps): React.ReactE
 
         {status === 'downloaded' && actions?.onInstallUpdate ? (
           <Button
+            density={density}
             type="button"
             variant="default"
             size="sm"
@@ -148,6 +153,7 @@ export function UpdatePanel({ update, actions }: UpdatePanelProps): React.ReactE
 
         {isIosSideload && altStoreDeepLink && actions?.onOpenUpdateUrl ? (
           <Button
+            density={density}
             type="button"
             variant="secondary"
             size="sm"
@@ -160,6 +166,7 @@ export function UpdatePanel({ update, actions }: UpdatePanelProps): React.ReactE
 
         {isIosSideload && update?.altStoreSourceUrl && actions?.onCopyAltStoreSource ? (
           <Button
+            density={density}
             type="button"
             variant="ghost"
             size="sm"

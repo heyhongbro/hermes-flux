@@ -30,7 +30,7 @@ const resources = [
 ];
 const Density = React.createContext('desktop');
 function Action({children,action,id,variant='outline',label,disabled}){
-  return <Button density={React.useContext(Density)} variant={variant} size={label?'icon-sm':'sm'}
+  return <Button density={React.useContext(Density)} variant={variant} size={label?'icon-sm':'action'}
     title={label} aria-label={label} data-testid={id} onClick={action} disabled={disabled}>{children}</Button>;
 }
 function Panel({title,name,hint,children,foot,id}) {
@@ -132,7 +132,16 @@ function Kit(){
   const reset=()=>{toggle(true);set('');choose('Inter');select(0)};
   return <div className="examples">
     <Panel title="操作与状态" name="Button · Badge" hint="主操作、次操作、危险操作和禁用。">
-      <div className="actions"><Action variant="default" action={()=>toggle(true)}>开启</Action><Action action={reset}>重置</Action><Action variant="destructive" action={()=>toggle(false)}>停用</Action><Action disabled>不可用</Action></div>
+      <div className="actions" data-testid="button-variants">
+        <Action variant="default" action={()=>toggle(true)}>开启</Action>
+        <Action variant="outline" action={reset}>重置</Action>
+        <Action variant="secondary" action={()=>set('Lab')}>填入示例</Action>
+        <Action variant="ghost" action={()=>set('')}>取消</Action>
+        <Action variant="link" action={()=>set('Studio')}>查找 Studio</Action>
+        <Action variant="destructive" action={()=>toggle(false)}>停用</Action>
+        <Action variant="ghost-destructive" action={()=>set('')}>清除</Action>
+        <Action disabled>不可用</Action>
+      </div>
       <div className="record"><Badge>{check?'已启用':'已停用'}</Badge><Badge variant="outline">只读</Badge><Badge variant="destructive">失败</Badge></div>
     </Panel>
     <Panel title="偏好设置" name="Switch · Select" hint="双端共享字段与选中状态。">

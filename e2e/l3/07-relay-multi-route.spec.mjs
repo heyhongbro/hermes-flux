@@ -106,7 +106,10 @@ test.describe('L3 07 · Multi-Route Gateway Card, Active Route Badge & Mobile Pa
       await expect(activeBadge).toBeVisible();
       await expect(activeBadge).toContainText(/直连|局域网|Direct|LAN/i);
       await cards.first().locator('[data-testid^="gateway-manage-btn-"]').click();
-      await expect(page.locator('[data-testid^="gateway-manage-subpage-"]')).toContainText(/(?:直连|Direct)\s*×2/i);
+      const manageSubpage = page.locator('[data-testid^="gateway-manage-subpage-"]');
+      await expect(manageSubpage).toContainText(gw.baseUrl);
+      await expect(manageSubpage).toContainText(gwBackup.baseUrl);
+      await expect(manageSubpage.locator('[data-testid^="gateway-manage-edit-addr-"]')).toHaveCount(2);
       await page.getByTestId('gateway-subpage-back-btn').click();
       await expect(page.getByTestId('gateway-subpage-back-btn')).toHaveCount(0);
       await page.evaluate(async () => {

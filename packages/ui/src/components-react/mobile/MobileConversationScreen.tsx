@@ -31,6 +31,7 @@ import type {
 } from '../input-dock/inputDockModel.js';
 import type { LeftRailActiveFocus } from '../leftRailModel.js';
 import { ConnectionStatusPill } from '../ConnectionStatusPill.js';
+import { Button } from '../primitives/Button.js';
 import { InteractivePromptHost } from '../interactive/InteractivePromptHost.js';
 import { BackgroundPromptTopPill } from '../interactive/BackgroundPromptTopPill.js';
 import { shouldCompactStagePresence } from './mobileShellModel.js';
@@ -293,9 +294,9 @@ export function MobileConversationScreen({
           <div className="m-stage__offline-card">
             <p className="m-stage__offline-title">{t('mobile.home.offlineTitle')}</p>
             <p className="m-stage__offline-hint">{t('mobile.stage.offlineHint')}</p>
-            <button type="button" className="m-primary-btn" onClick={onOpenSettings}>
+            <Button type="button" density="mobile" variant="default" size="sm" onClick={onOpenSettings}>
               {t('mobile.stage.openSettings')}
-            </button>
+            </Button>
           </div>
         ) : null}
 

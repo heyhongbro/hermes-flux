@@ -490,3 +490,113 @@ test('routeArbitrator edge branches: empty/failing candidates, tie-breakers, las
   });
   assert.equal(midAbortRes.ok, false);
 });
+
+test('probeRouteQuality stops immediately when prepare, warmup, or sample returns terminal: true', async () => {
+  let probeCalls = 0;
+  const prepTerminal = await probeRouteQuality({
+    candidate: { kind: 'lan', target: 'http://192.168.1.10:9119' },
+    prepareCandidate: async () => ({ ok: false, error: 'AUTH_REQUIRED', terminal: true }),
+    probe: async () => {
+      probeCalls += 1;
+      return { ok: true, latencyMs: 10 };
+    },
+  });
+  assert.equal(prepTerminal.ok, false);
+  assert.equal(prepTerminal.terminal, true);
+  assert.equal(prepTerminal.error, 'AUTH_REQUIRED');
+  assert.equal(probeCalls, 0);
+
+  let warmupCalls = 0;
+  const warmupTerminal = await probeRouteQuality({
+    candidate: { kind: 'lan', target: 'http://192.168.1.11:9119' },
+    warmup: true,
+    probe: async () => {
+      warmupCalls += 1;
+      return { ok: false, latencyMs: 12, error: 'HTTP 401', terminal: true };
+    },
+  });
+  assert.equal(warmupTerminal.ok, false);
+  assert.equal(warmupTerminal.terminal, true);
+  assert.equal(warmupCalls, 1);
+
+  let sampleCalls = 0;
+  const sampleTerminal = await probeRouteQuality({
+    candidate: { kind: 'lan', target: 'http://192.168.1.12:9119' },
+    warmup: true,
+    sampleCount: 3,
+    probe: async () => {
+      sampleCalls += 1;
+      if (sampleCalls === 1) return { ok: true, latencyMs: 10 };
+      return { ok: false, latencyMs: 11, error: 'Missing credentials', terminal: true };
+    },
+  });
+  assert.equal(sampleTerminal.ok, false);
+  assert.equal(sampleTerminal.terminal, true);
+  assert.equal(sampleTerminal.error, 'Missing credentials');
+  assert.equal(sampleCalls, 2);
+});
+
+test('arbitrateRoute aborts sibling candidates immediately on terminal failure and skips cached retry', async () => {
+  let relayAborted = false;
+  let cachedRetryCalls = 0;
+
+  await assert.rejects(
+    () =>
+      arbitrateRoute({
+        candidates: [
+          { kind: 'custom-direct', target: 'http://192.168.1.99:9119' },
+          { kind: 'lan', target: 'http://192.168.1.20:9119' },
+          { kind: 'relay', target: 'https://inst_term.relay.hermes.internal' },
+        ],
+        cachedTarget: 'http://192.168.1.99:9119',
+        fastWinnerGraceMs: 0,
+        prepareCandidate: async (cand, signal) => {
+          if (cand.kind !== 'relay') return { ok: true };
+          return await new Promise((resolve) => {
+            signal.addEventListener(
+              'abort',
+              () => {
+                relayAborted = true;
+                resolve({ ok: false, error: 'aborted' });
+              },
+              { once: true },
+            );
+          });
+        },
+        probe: async (cand) => {
+          if (cand.kind === 'custom-direct') {
+            cachedRetryCalls += 1;
+            return { ok: false, latencyMs: 5, error: 'temp fail' };
+          }
+          if (cand.kind === 'lan') {
+            return { ok: false, latencyMs: 8, error: 'auth_required_terminal', terminal: true };
+          }
+          return { ok: true, latencyMs: 50 };
+        },
+      }),
+    /auth_required_terminal/,
+  );
+  assert.equal(relayAborted, true, 'sibling relay prepare must be aborted immediately');
+  assert.equal(cachedRetryCalls, 1, 'terminal failure must skip retryFailedCached');
+
+  let batchLaunched = false;
+  await assert.rejects(
+    () =>
+      arbitrateRoute({
+        candidates: [
+          { kind: 'lan', target: 'http://192.168.1.21:9119' },
+          { kind: 'relay', target: 'https://inst_term2.relay.hermes.internal' },
+        ],
+        cachedTarget: 'http://192.168.1.21:9119',
+        probe: async (cand) => {
+          if (cand.kind === 'relay') {
+            batchLaunched = true;
+            return { ok: true, latencyMs: 20 };
+          }
+          return { ok: false, latencyMs: 4, error: 'cached_401_terminal', terminal: true };
+        },
+      }),
+    /cached_401_terminal/,
+  );
+  assert.equal(batchLaunched, false, 'cached terminal failure must not fall through to primaryBatch');
+});

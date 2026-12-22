@@ -1,4 +1,4 @@
-import type { GatewayPluginUpdateState, PluginScanFindingView } from './pluginUpdate.js';
+import { isPluginStatusDisabled, type GatewayPluginUpdateState, type PluginScanFindingView } from './pluginUpdate.js';
 import { isRelaySyntheticUrl } from '../relay/origin.js';
 import { normalizeGatewayOriginUrl } from './types.js';
 
@@ -39,6 +39,7 @@ export interface GatewayRelayInstallState {
   };
   readonly inspectedSha?: string | null;
   readonly inspectedCapabilityHash?: string | null;
+  readonly pendingStep1Action?: 'install' | 'update' | null;
   readonly consent?: GatewayRelayInstallConsent;
   readonly scanVerdict?: string | null;
   readonly scanFindings?: readonly PluginScanFindingView[];
@@ -135,7 +136,9 @@ export function isDirectRelayInstallEligible(input: {
     return { eligible: false, mode: 'install_and_bind', reason: 'cleartext_public' };
   }
   const mode: GatewayRelayInstallMode =
-    input.pluginUpdate?.installed === true && input.pluginUpdate.pluginStatus !== 'disabled'
+    input.pluginUpdate?.installed === true &&
+    !isPluginStatusDisabled(input.pluginUpdate.pluginStatus) &&
+    input.pluginUpdate.updateAvailable !== true
       ? 'bind_only'
       : 'install_and_bind';
   return { eligible: true, mode };

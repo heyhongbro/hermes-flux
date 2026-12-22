@@ -704,3 +704,396 @@ test('TC-RLY-U-04b: createDesktopRelaySocketFactory forwards relayRpcOpen reject
   });
   assert.equal(emptyEv, undefined);
 });
+
+test('single-candidate relay-only connects directly without 4-round probeOnly arbitration', async () => {
+  const authCalls = [];
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => ({
+      relayConnectInstance: async () => ({
+        ok: true,
+        gatewayUrl: 'https://inst_fast.relay.hermes.internal',
+      }),
+      authenticateGateway: async (req) => {
+        authCalls.push(req);
+        return { ok: true, ticket: 'tk_direct_relay', latency: 35, version: '0.23.2' };
+      },
+    }),
+    resolvePassword: async () => 'pw',
+    socketFactory: () => {
+      const sock = {
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send() {},
+        close() { sock.readyState = 3; sock.onclose?.({ code: 1000, reason: '' }); },
+      };
+      queueMicrotask(() => { sock.readyState = 1; sock.onopen?.({}); });
+      return sock;
+    },
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+
+  try {
+    runtime.syncGateways([
+      {
+        id: 'gw-single-relay',
+        name: 'SingleRelay',
+        url: 'https://inst_fast.relay.hermes.internal',
+        enabled: true,
+        routeKind: 'relay',
+        routePolicy: 'relay-only',
+        relay: { instanceId: 'inst_fast', gwPubKey: '33'.repeat(32) },
+      },
+    ]);
+    assert.equal(await runtime.connectGateway('gw-single-relay'), true);
+    assert.equal(authCalls.length, 1, 'single-candidate relay-only must authenticate once without probeOnly rounds');
+    assert.notEqual(authCalls[0]?.probeOnly, true);
+    assert.equal(runtime.getSlot('gw-single-relay')?.activeRouteKind, 'relay');
+  } finally {
+    runtime.dispose();
+  }
+});
+
+test('multi-candidate probe fails fast on authRequired or HTTP 401 without waiting for slow Relay', async () => {
+  const storageMap = new Map();
+  const routeCacheStorage = {
+    getItem: (k) => storageMap.get(k) ?? null,
+    setItem: (k, v) => storageMap.set(k, v),
+    removeItem: (k) => storageMap.delete(k),
+  };
+  let probeCalls = 0;
+  let fullAuthCalls = 0;
+  let discovered = null;
+  let relayConnectFinished = false;
+  let releaseRelay = null;
+
+  const runtime = createMultiGatewayRuntime({
+    routeCacheStorage,
+    onSlotIdentityDiscovered: (id, info) => {
+      discovered = { id, info };
+    },
+    getDesktopApi: () => ({
+      relayConnectInstance: async () =>
+        await new Promise((resolve) => {
+          releaseRelay = () => {
+            relayConnectFinished = true;
+            resolve({ ok: true, gatewayUrl: 'https://inst_ff.relay.hermes.internal' });
+          };
+        }),
+      authenticateGateway: async (req) => {
+        if (req.probeOnly) {
+          probeCalls += 1;
+          assert.equal(req.failFastOnMissingCredentials, true);
+          return {
+            ok: false,
+            authError: true,
+            authRequired: true,
+            hasReusableSession: false,
+            message: '该网关开启了安全拦截，必须输入用户名与密码',
+            latency: 15,
+            version: '0.25.0',
+            installId: 'inst_ff_hw',
+          };
+        }
+        fullAuthCalls += 1;
+        return { ok: true, ticket: 'tk_after_pw', latency: 12 };
+      },
+    }),
+    resolvePassword: async () => '',
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+
+  try {
+    runtime.syncGateways([
+      {
+        id: 'gw-ff-auth',
+        name: 'FastFailAuth',
+        url: 'http://192.168.1.50:9119',
+        installId: 'inst_ff_hw',
+        enabled: true,
+        routeKind: 'direct',
+        routePolicy: 'auto',
+        endpoints: [{ id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.50:9119', priority: 1, enabled: true }],
+        relay: { instanceId: 'inst_ff', gwPubKey: '44'.repeat(32) },
+      },
+    ]);
+    assert.equal(await runtime.connectGateway('gw-ff-auth'), false);
+    const slot = runtime.getSlot('gw-ff-auth');
+    assert.equal(slot?.authError, true);
+    assert.equal(probeCalls, 1, 'must stop on the very first authRequired probe');
+    assert.equal(fullAuthCalls, 0, 'must not run probeOnly: false after terminal probe rejection');
+    assert.equal(relayConnectFinished, false, 'must not wait for slow Relay prepare');
+    assert.deepEqual(discovered, { id: 'gw-ff-auth', info: { installId: 'inst_ff_hw', version: '0.25.0' } });
+    assert.match(storageMap.get('hermes.routeCache.v1.gw-ff-auth') || '', /192\.168\.1\.50:9119/);
+  } finally {
+    releaseRelay?.();
+    runtime.dispose();
+  }
+});
+
+test('multi-candidate probe fallback guard handles legacy bridge ok:true with authRequired:true and HTTP 401', async () => {
+  for (const mode of ['legacy-ok-authRequired', 'http-401']) {
+    let probeCalls = 0;
+    let relayResolved = false;
+    let releaseRelay = null;
+    const runtime = createMultiGatewayRuntime({
+      getDesktopApi: () => ({
+        relayConnectInstance: async () =>
+          await new Promise((resolve) => {
+            releaseRelay = () => {
+              relayResolved = true;
+              resolve({ ok: true, gatewayUrl: 'https://inst_leg.relay.hermes.internal' });
+            };
+          }),
+        authenticateGateway: async (req) => {
+          if (req.probeOnly) {
+            probeCalls += 1;
+            if (mode === 'legacy-ok-authRequired') {
+              return {
+                ok: true,
+                authRequired: true,
+                hasReusableSession: false,
+                message: 'Probe ok',
+                latency: 9,
+                version: '0.24.0',
+              };
+            }
+            return {
+              ok: false,
+              authError: true,
+              message: '服务返回异常 HTTP 401',
+              latency: 9,
+            };
+          }
+          return { ok: false, authError: true, message: 'unexpected full auth', latency: 9 };
+        },
+      }),
+      resolvePassword: async () => '',
+      enableHeartbeat: false,
+      enableLifecycleWake: false,
+    });
+    try {
+      runtime.syncGateways([
+        {
+          id: `gw-${mode}`,
+          name: mode,
+          url: 'http://192.168.1.51:9119',
+          enabled: true,
+          routeKind: 'direct',
+          routePolicy: 'auto',
+          endpoints: [{ id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.51:9119', priority: 1, enabled: true }],
+          relay: { instanceId: 'inst_leg', gwPubKey: '55'.repeat(32) },
+        },
+      ]);
+      assert.equal(await runtime.connectGateway(`gw-${mode}`), false);
+      assert.equal(runtime.getSlot(`gw-${mode}`)?.authError, true);
+      assert.equal(probeCalls, 1, `${mode} must stop after 1 probe`);
+      assert.equal(relayResolved, false, `${mode} must abort before slow Relay finishes`);
+    } finally {
+      releaseRelay?.();
+      runtime.dispose();
+    }
+  }
+});
+
+test('installId mismatch with authRequired and relay device identity error do not falsely abort healthy sibling', async () => {
+  // Case 1: direct mismatch with authRequired must NOT abort healthy Relay
+  const runtime1 = createMultiGatewayRuntime({
+    getDesktopApi: () => ({
+      relayConnectInstance: async () => ({ ok: true, gatewayUrl: 'https://inst_ok.relay.hermes.internal' }),
+      authenticateGateway: async (req) => {
+        if (req.url.includes('192.168.1.60')) {
+          return {
+            ok: false,
+            authError: true,
+            authRequired: true,
+            hasReusableSession: false,
+            installId: 'wrong_install_id',
+            message: '该网关开启了安全拦截，必须输入用户名与密码',
+            latency: 5,
+          };
+        }
+        return { ok: true, ticket: 'tk_relay_ok', latency: 20 };
+      },
+    }),
+    resolvePassword: async () => '',
+    socketFactory: () => {
+      const sock = {
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send() {},
+        close() { sock.readyState = 3; sock.onclose?.({ code: 1000, reason: '' }); },
+      };
+      queueMicrotask(() => { sock.readyState = 1; sock.onopen?.({}); });
+      return sock;
+    },
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+  try {
+    runtime1.syncGateways([
+      {
+        id: 'gw-mismatch',
+        name: 'Mismatch',
+        url: 'http://192.168.1.60:9119',
+        installId: 'expected_install_id',
+        enabled: true,
+        routeKind: 'direct',
+        routePolicy: 'auto',
+        endpoints: [{ id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.60:9119', priority: 1, enabled: true }],
+        relay: { instanceId: 'inst_ok', gwPubKey: '66'.repeat(32) },
+      },
+    ]);
+    assert.equal(await runtime1.connectGateway('gw-mismatch'), true);
+    assert.equal(runtime1.getSlot('gw-mismatch')?.activeRouteKind, 'relay');
+  } finally {
+    runtime1.dispose();
+  }
+
+  // Case 2: relay UNAUTHORIZED_CLIENT must NOT abort healthy Direct
+  const runtime2 = createMultiGatewayRuntime({
+    getDesktopApi: () => ({
+      relayConnectInstance: async () => ({ ok: true, gatewayUrl: 'https://inst_dev.relay.hermes.internal' }),
+      authenticateGateway: async (req) => {
+        if (req.url.includes('inst_dev.relay')) {
+          return { ok: false, authError: true, message: 'CONNECT_FAILED: UNAUTHORIZED_CLIENT', latency: 5 };
+        }
+        return { ok: true, ticket: 'tk_lan_ok', latency: 10 };
+      },
+    }),
+    resolvePassword: async () => '',
+    socketFactory: () => {
+      const sock = {
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send() {},
+        close() { sock.readyState = 3; sock.onclose?.({ code: 1000, reason: '' }); },
+      };
+      queueMicrotask(() => { sock.readyState = 1; sock.onopen?.({}); });
+      return sock;
+    },
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+  try {
+    runtime2.syncGateways([
+      {
+        id: 'gw-relay-unauth',
+        name: 'RelayUnauth',
+        url: 'http://192.168.1.61:9119',
+        enabled: true,
+        routeKind: 'direct',
+        routePolicy: 'auto',
+        endpoints: [{ id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.61:9119', priority: 1, enabled: true }],
+        relay: { instanceId: 'inst_dev', gwPubKey: '77'.repeat(32) },
+      },
+    ]);
+    assert.equal(await runtime2.connectGateway('gw-relay-unauth'), true);
+    assert.equal(runtime2.getSlot('gw-relay-unauth')?.activeRouteKind, 'lan');
+  } finally {
+    runtime2.dispose();
+  }
+});
+
+test('cold Relay connect uses 8000ms prepare budget while warm reconnect uses 3500ms', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const storageMap = new Map();
+  const routeCacheStorage = {
+    getItem: (k) => storageMap.get(k) ?? null,
+    setItem: (k, v) => storageMap.set(k, v),
+    removeItem: (k) => storageMap.delete(k),
+  };
+  let relayResolve = null;
+  let relayCalls = 0;
+  let coldSettled = false;
+  let warmSettled = false;
+  const runtime = createMultiGatewayRuntime({
+    routeCacheStorage,
+    getDesktopApi: () => ({
+      relayConnectInstance: () => {
+        relayCalls += 1;
+        return new Promise((resolve) => {
+          relayResolve = resolve;
+        });
+      },
+      authenticateGateway: async (req) => {
+        if (req.url.includes('192.168.1.70')) {
+          return { ok: false, message: 'ECONNREFUSED', latency: 5 };
+        }
+        return { ok: true, ticket: 'tk_cold_ok', latency: 25 };
+      },
+    }),
+    resolvePassword: async () => 'pw',
+    socketFactory: () => {
+      const sock = {
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send() {},
+        close() { sock.readyState = 3; sock.onclose?.({ code: 1000, reason: '' }); },
+      };
+      queueMicrotask(() => { sock.readyState = 1; sock.onopen?.({}); });
+      return sock;
+    },
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+
+  try {
+    runtime.syncGateways([
+      {
+        id: 'gw-cold-budget',
+        name: 'ColdBudget',
+        url: 'http://192.168.1.70:9119',
+        enabled: true,
+        routeKind: 'direct',
+        routePolicy: 'auto',
+        endpoints: [{ id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.70:9119', priority: 1, enabled: true }],
+        relay: { instanceId: 'inst_cold', gwPubKey: '88'.repeat(32) },
+      },
+    ]);
+
+    // Cold connect survives 4500ms prepare (budget 8000ms)
+    const coldP = runtime.connectGateway('gw-cold-budget').then((v) => {
+      coldSettled = true;
+      return v;
+    });
+    for (let i = 0; i < 12; i += 1) await Promise.resolve();
+    t.mock.timers.tick(4500);
+    for (let i = 0; i < 12; i += 1) await Promise.resolve();
+    assert.equal(coldSettled, false, 'cold Relay connect must still be waiting at 4500ms');
+    relayResolve?.({ ok: true, gatewayUrl: 'https://inst_cold.relay.hermes.internal' });
+    assert.equal(await coldP, true, 'cold Relay connect must succeed after 4500ms prepare');
+
+    // Warm reconnect times out after 3500ms prepare budget (invalidate cache to test primaryBatch directly)
+    runtime.invalidateRouteCache('gw-cold-budget');
+    relayResolve = null;
+    relayCalls = 0;
+    const warmP = runtime.connectGateway('gw-cold-budget').then((v) => {
+      warmSettled = true;
+      return v;
+    });
+    for (let i = 0; i < 24; i += 1) await Promise.resolve();
+    assert.equal(relayCalls, 1);
+    t.mock.timers.tick(3600);
+    for (let i = 0; i < 24; i += 1) await Promise.resolve();
+    assert.equal(warmSettled, true, 'warm Relay reconnect must finish after 3500ms budget');
+    assert.equal(await warmP, false, 'warm Relay reconnect must fail on 3500ms prepare timeout');
+  } finally {
+    relayResolve?.({ ok: false, error: 'cleanup' });
+    runtime.dispose();
+    t.mock.timers.reset();
+  }
+});

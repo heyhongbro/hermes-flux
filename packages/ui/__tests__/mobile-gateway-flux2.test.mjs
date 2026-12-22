@@ -174,7 +174,7 @@ test('Screen 01 (zh-CN & en-US): mobile gateway root renders 2-row Cloud card, t
     // Add gateway link button
     const addBtnMatch = html.match(/<button[^>]*data-testid="gateway-add-btn"[^>]*>/);
     assert.ok(addBtnMatch, 'must render gateway-add-btn');
-    assert.match(addBtnMatch[0], /data-variant="link"/);
+    assert.match(addBtnMatch[0], /data-variant="outline"/);
     assert.match(addBtnMatch[0], /data-density="mobile"/);
 
     // Grouped gateway list + inline route/latency + footer caption
@@ -874,7 +874,12 @@ test('mobile gateway detail route policy (Scheme 2): clean row + bottom picker s
     );
     findByTestId(mounted2.tree, 'gateway-relay-guide-bind-btn').props.onClick();
     mounted2.rerender();
-    assert.ok(findByTestId(mounted2.tree, 'gateway-relay-subpage'));
+    assert.ok(findByTestId(mounted2.tree, 'gateway-mobile-direct-install-sheet'));
+    assert.ok(findByTestId(mounted2.tree, 'cloud-bind-section'));
+    assert.equal(findByTestId(mounted2.tree, 'gateway-relay-subpage'), null);
+    findByTestId(mounted2.tree, 'gateway-manual-done').props.onClick();
+    mounted2.rerender();
+    assert.ok(findByTestId(mounted2.tree, 'gateway-manage-route-policy-row'));
   } finally {
     mounted2.unmount();
   }

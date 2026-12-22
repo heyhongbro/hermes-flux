@@ -134,6 +134,7 @@ export function GatewayDevicesSubpage({
         <div className="flex shrink-0 items-center gap-2">
           {!isRevoked ? (
             <Button
+              density={mobileSheet ? 'mobile' : 'desktop'}
               type="button"
               variant="ghost"
               size="xs"
@@ -159,6 +160,7 @@ export function GatewayDevicesSubpage({
         onRefreshDevices ? (
           <div className="flex items-center justify-end">
             <Button
+              density={mobileSheet ? 'mobile' : 'desktop'}
               type="button"
               variant="outline"
               size="xs"
@@ -180,6 +182,7 @@ export function GatewayDevicesSubpage({
         <>
           <div className="flex items-center justify-between gap-2">
             <Button
+              density={mobileSheet ? 'mobile' : 'desktop'}
               type="button"
               variant="ghost"
               size="sm"
@@ -192,6 +195,7 @@ export function GatewayDevicesSubpage({
             </Button>
             {onRefreshDevices ? (
               <Button
+                density={mobileSheet ? 'mobile' : 'desktop'}
                 type="button"
                 variant="outline"
                 size="xs"
@@ -227,6 +231,7 @@ export function GatewayDevicesSubpage({
           {revokedDevices.length > 0 ? (
             <div className="flex flex-col gap-2">
               <Button
+                density={mobileSheet ? 'mobile' : 'desktop'}
                 type="button"
                 variant="ghost"
                 size="xs"
@@ -274,6 +279,7 @@ export function GatewayDevicesSubpage({
           footer={
             <>
               <Button
+                density={mobileSheet ? 'mobile' : 'desktop'}
                 type="button"
                 variant="ghost"
                 size="sm"
@@ -286,6 +292,7 @@ export function GatewayDevicesSubpage({
                 {t('settings.cancel')}
               </Button>
               <Button
+                density={mobileSheet ? 'mobile' : 'desktop'}
                 type="button"
                 variant="destructive"
                 size="sm"

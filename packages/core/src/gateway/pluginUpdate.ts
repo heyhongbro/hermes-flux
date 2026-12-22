@@ -120,6 +120,26 @@ export function formatPluginVersionOrRef(
   return trimmed;
 }
 
+export function isPluginStatusDisabled(status?: string | null): boolean {
+  const norm = (status ?? '').trim().toLowerCase();
+  if (!norm) return false;
+  if (norm === 'enabled' || norm === 'active' || norm === 'loaded' || norm === 'running') {
+    return false;
+  }
+  return (
+    norm === 'disabled' ||
+    norm === 'not enabled' ||
+    norm === 'not_enabled' ||
+    norm === 'not-enabled' ||
+    norm === 'inactive' ||
+    norm === 'off' ||
+    norm === 'unloaded' ||
+    norm === 'installed' ||
+    norm === 'available' ||
+    /^not[\s_-]+enabled\b/.test(norm)
+  );
+}
+
 export function normalizePluginProvenanceClass(
   rawClass?: string | null,
   legacyDetected?: boolean,
@@ -243,7 +263,7 @@ export function evaluatePluginUpdateFromGatewayData(input: {
   if (rawLatest) {
     if (isCommitSha(rawLatest)) {
       latestSha = rawLatest;
-    } else if (!latestVersion) {
+    } else if (!latestVersion || (!isCommitSha(latestVersion) && compareSemver(rawLatest, latestVersion) > 0)) {
       latestVersion = rawLatest;
     }
   }
@@ -251,19 +271,31 @@ export function evaluatePluginUpdateFromGatewayData(input: {
   const manifestVersion = (input.latestManifest?.version ?? '').trim() || null;
   let updateAvailable = Boolean(checkRow?.update_available ?? row?.update_available);
   if (
-    (provenanceClass === 'manual' || provenanceClass === 'legacy' || provenanceClass === 'unknown') &&
     manifestVersion &&
     currentVersion &&
+    provenanceClass !== 'pinned' &&
+    provenanceClass !== 'catalog' &&
     compareSemver(manifestVersion, currentVersion) > 0
   ) {
-    latestVersion = manifestVersion;
     updateAvailable = true;
+    if (!latestVersion || (!isCommitSha(latestVersion) && compareSemver(manifestVersion, latestVersion) > 0)) {
+      latestVersion = manifestVersion;
+    }
   } else if (!latestVersion && manifestVersion && updateAvailable && isCommitSha(latestSha) === false) {
     latestVersion = manifestVersion;
   }
 
-  const updateTarget =
-    (rawLatest || latestVersion || latestSha || row?.update_target || '').trim() || null;
+  const preferManifestTarget =
+    Boolean(manifestVersion) &&
+    latestVersion === manifestVersion &&
+    provenanceClass !== 'catalog' &&
+    provenanceClass !== 'pinned' &&
+    (!rawLatest ||
+      (!isCommitSha(rawLatest) && compareSemver(manifestVersion!, rawLatest) > 0) ||
+      checkRow?.update_available !== true);
+  const updateTarget = preferManifestTarget
+    ? manifestVersion
+    : (rawLatest || latestVersion || latestSha || row?.update_target || '').trim() || null;
   const needsFixing = checkRow?.needs_fixing ?? null;
   const minHermes = checkRow?.min_hermes ?? null;
   const reason = checkRow?.reason ?? null;
@@ -378,6 +410,7 @@ export async function fetchLatestPluginManifest(
   try {
     const res = await fetcher(RELAY_PLUGIN_LATEST_JSON_URL, {
       method: 'GET',
+      cache: 'no-store',
       signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(4000) : undefined,
     });
     if (!res.ok) return null;

@@ -18,6 +18,7 @@ import {
   SkillInstallDialog,
   BotManagerView,
 } from '../dist/components-react/settings/index.js';
+import { Button } from '../dist/components-react/primitives/Button.js';
 import { ProjectsPanel } from '../dist/components-react/settings/SettingsModal.js';
 import { ModelPickerDialog } from '../dist/components-react/settings/ModelPicker.js';
 
@@ -474,4 +475,16 @@ test('BotManagerView: sm primary install/add CTAs and sm save dock buttons', () 
   const saveMatch = dockSlice.match(new RegExp(`<button[^>]*>${t('bot.saveBtn')}</button>`));
   assert.ok(resetMatch?.[0].includes('data-variant="ghost"') && resetMatch?.[0].includes('h-8'));
   assert.ok(saveMatch?.[0].includes('data-variant="default"') && saveMatch?.[0].includes('h-8'));
+});
+
+test('outline uses the theme card surface on both platforms, preserving hover and press feedback', () => {
+  for (const density of ['desktop', 'mobile']) {
+    const html = renderToStaticMarkup(React.createElement(Button, { density, variant: 'outline', size: 'action' }, 'Refresh'));
+    const classes = html.match(/class="([^"]+)"/)[1].split(' ');
+    for (const token of ['bg-card', 'border-border', 'hover:bg-card-hover', 'active:bg-card-active']) {
+      assert.ok(classes.includes(token), density + ' missing ' + token);
+    }
+    assert.ok(!classes.includes('bg-transparent'));
+    assert.ok(classes.includes(density === 'mobile' ? 'min-h-11' : 'h-8'));
+  }
 });

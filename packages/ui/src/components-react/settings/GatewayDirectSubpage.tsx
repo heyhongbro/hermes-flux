@@ -216,7 +216,7 @@ export function GatewayDirectSubpage({
         </>
       )}
 
-      <div>
+      <div className={density === 'mobile' ? 'rounded-panel border border-border-subtle bg-card p-4' : undefined}>
         <SettingField label={hideBackHeader ? t('settings.onboardDirectCustomNameToggle') : t('settings.gatewayNameLabel')} htmlFor="gateway-direct-subpage-name">
           <Input
             density={density}
@@ -376,7 +376,7 @@ export function GatewayDirectSubpage({
         </div>
       </div>
 
-      <div>
+      <div className={density === 'mobile' ? 'rounded-panel border border-border-subtle bg-card p-4' : undefined}>
         <SettingTwoColumn>
           <SettingField label={t('settings.gatewayUsername')} htmlFor="gateway-direct-subpage-user">
             <Input

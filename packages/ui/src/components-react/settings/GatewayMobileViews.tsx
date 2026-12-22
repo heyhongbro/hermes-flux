@@ -21,7 +21,7 @@ import {
   Smartphone,
   Zap,
 } from 'lucide-react';
-import { formatPluginVersionOrRef, isRelayDeviceIdentityError } from '@hermes-flux/core';
+import { formatPluginVersionOrRef, isDirectRelayInstallEligible, isRelayDeviceIdentityError } from '@hermes-flux/core';
 import { cn } from '../../lib/utils.js';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
@@ -373,6 +373,7 @@ export interface MobileGatewayManageViewProps {
   onOpenAddresses: () => void;
   onOpenCredentials: () => void;
   onOpenRemoveConfirm: () => void;
+  manualInstall?: React.ReactNode;
   onBindRelay: () => void;
   onOpenCloudLogin?: () => void;
   onReprobe: () => Promise<void>;
@@ -415,6 +416,7 @@ export function MobileGatewayManageView({
   onOpenAddresses,
   onOpenCredentials,
   onOpenRemoveConfirm,
+  manualInstall,
   onBindRelay,
   onOpenCloudLogin,
   onReprobe,
@@ -428,12 +430,23 @@ export function MobileGatewayManageView({
   const [pluginSheetOpen, setPluginSheetOpen] = React.useState(false);
   const [routeSheetView, setRouteSheetView] = React.useState<MobileRouteSheetView>('closed');
 
+  const directInstallEligibility = isDirectRelayInstallEligible({
+    status: gateway.status,
+    activeRouteKind: gateway.activeRouteKind,
+    routeKind: gateway.routeKind,
+    hasRelay,
+    url: gateway.url,
+    activeEndpointUrl: gateway.activeEndpointUrl,
+    pluginUpdate: gateway.pluginUpdate,
+  });
+  const canDirectInstall = Boolean(cloudSignedIn && directInstallEligibility.eligible && actions.onStartDirectRelayInstall);
+
   React.useEffect(() => {
     if (autoOpenDirectInstall) {
-      setRouteSheetView('direct-install');
+      setRouteSheetView(canDirectInstall ? 'direct-install' : 'relay-guide');
       onDirectInstallAutoOpened?.();
     }
-  }, [autoOpenDirectInstall, onDirectInstallAutoOpened]);
+  }, [autoOpenDirectInstall, canDirectInstall, onDirectInstallAutoOpened]);
 
   const isConnected = isEnabled && gateway.status === 'connected';
   const pluginInstalled = Boolean(gateway.pluginUpdate?.installed);
@@ -447,7 +460,7 @@ export function MobileGatewayManageView({
       : 'settings.gatewayMobileRelayUnavailNotSignedIn'
     : pluginInstalled && !pluginExplicitlyMissing
       ? 'settings.gatewayMobileRelayUnavailNotBound'
-      : 'settings.gatewayMobileRelayUnavailNoPlugin';
+      : gateway.status !== 'connected' ? 'settings.gatewayDesktopRouteOfflineFallback' : 'settings.gatewayMobileRelayUnavailNoPlugin';
   const policyLabelKey =
     normalizedPolicy === 'direct-only'
       ? 'settings.cloudRoutePolicyDirectOnly'
@@ -557,7 +570,7 @@ export function MobileGatewayManageView({
           </div>
           <div className="flex items-center justify-between px-2 text-caption text-muted-foreground">
             <span>{t('settings.gatewayMobileThisDevice')}</span>
-            <span>{t('settings.gatewayMobileGatewayNode')}</span>
+            <span className="max-w-44 truncate text-right">{gateway.name || t('settings.gatewayMobileGatewayNode')}</span>
           </div>
         </div>
 
@@ -567,8 +580,8 @@ export function MobileGatewayManageView({
               <Button
                 density="mobile"
                 type="button"
-                variant="default"
-                size="sm"
+                variant="outline"
+                size="action"
                 disabled={Boolean(relayBusy)}
                 data-testid="relay-reauthorize-device-btn"
                 onClick={async () => {
@@ -585,8 +598,8 @@ export function MobileGatewayManageView({
               <Button
                 density="mobile"
                 type="button"
-                variant="default"
-                size="sm"
+                variant="outline"
+                size="action"
                 onClick={onOpenCredentials}
               >
                 {t('settings.gatewayEnterCredentials')}
@@ -733,7 +746,7 @@ export function MobileGatewayManageView({
             density="mobile"
             type="button"
             variant="ghost-destructive"
-            size="sm"
+            size="action"
             className="hf-press px-6"
             data-testid="gateway-manage-remove-btn"
             onClick={onOpenRemoveConfirm}
@@ -763,7 +776,7 @@ export function MobileGatewayManageView({
               density="mobile"
               type="button"
               variant="ghost"
-              size="sm"
+              size="action"
               disabled={savingName}
               onClick={() => onRenameOpenChange(false)}
             >
@@ -773,7 +786,7 @@ export function MobileGatewayManageView({
               density="mobile"
               type="button"
               variant="default"
-              size="sm"
+              size="action"
               disabled={savingName || !nameDraft.trim()}
               data-testid="gateway-manage-name-save-btn"
               onClick={async () => {
@@ -825,7 +838,7 @@ export function MobileGatewayManageView({
             density="mobile"
             type="button"
             variant="ghost"
-            size="sm"
+            size="action"
             data-testid="gateway-mobile-service-close-btn"
             onClick={() => setServiceSheetOpen(false)}
           >
@@ -856,7 +869,7 @@ export function MobileGatewayManageView({
 
           {showDefaultOption && actions.onSetDefaultGateway ? (
             <div
-              className="flex items-center justify-between gap-3 rounded-panel border border-border-subtle bg-card px-4 py-3"
+              className="flex items-center justify-between gap-3 rounded-panel border border-border-subtle bg-secondary/40 px-4 py-3"
               data-testid="gateway-manage-default-row"
             >
               <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -875,7 +888,7 @@ export function MobileGatewayManageView({
                   density="mobile"
                   type="button"
                   variant="outline"
-                  size="sm"
+                  size="action"
                   disabled={busy}
                   data-testid="gateway-manage-set-default-btn"
                   onClick={() => void onSetDefault()}
@@ -892,7 +905,7 @@ export function MobileGatewayManageView({
                 density="mobile"
                 type="button"
                 variant="outline"
-                size="sm"
+                size="action"
                 className="flex-1"
                 disabled={probing}
                 data-testid="gateway-manage-reprobe-btn"
@@ -907,7 +920,7 @@ export function MobileGatewayManageView({
                 density="mobile"
                 type="button"
                 variant="outline"
-                size="sm"
+                size="action"
                 className="flex-1"
                 data-testid="gateway-manage-disconnect-btn"
                 onClick={() => actions.onDisconnectGatewayInstance?.(gateway.id)}
@@ -918,8 +931,8 @@ export function MobileGatewayManageView({
               <Button
                 density="mobile"
                 type="button"
-                variant="default"
-                size="sm"
+                variant="outline"
+                size="action"
                 className="flex-1"
                 disabled={gateway.status === 'connecting'}
                 data-testid="gateway-manage-reconnect-btn"
@@ -950,7 +963,7 @@ export function MobileGatewayManageView({
             density="mobile"
             type="button"
             variant="ghost"
-            size="sm"
+            size="action"
             onClick={() => setPluginSheetOpen(false)}
           >
             {t('settings.cancel')}
@@ -966,11 +979,29 @@ export function MobileGatewayManageView({
                 </span>
                 {pluginSheetStatusBadge}
               </div>
+              {!hasRelay && cloudSignedIn ? (
+                <Button
+                  density="mobile"
+                  type="button"
+                  variant="default"
+                  size="action"
+                  data-testid="gateway-plugin-bind-btn"
+                  onClick={() => {
+                    setPluginSheetOpen(false);
+                    if (canDirectInstall) setRouteSheetView('direct-install');
+                    else if (manualInstall) setRouteSheetView('manual');
+                    else onBindRelay();
+                  }}
+                >
+                  <Cloud size={14} aria-hidden="true" />
+                  <span>{t('settings.gatewayMobileRelayGuideStep2BindCta')}</span>
+                </Button>
+              ) : null}
               <Button
                 density="mobile"
                 type="button"
                 variant="outline"
-                size="sm"
+                size="action"
                 disabled={pluginChecking}
                 data-testid="gateway-plugin-check-btn"
                 onClick={() => void actions.onCheckGatewayPluginUpdate?.(gateway.id, { force: true })}
@@ -984,22 +1015,24 @@ export function MobileGatewayManageView({
               density="mobile"
               type="button"
               variant="default"
-              size="sm"
+              size="action"
               data-testid="gateway-manage-bind-relay-btn"
               onClick={() => {
                 setPluginSheetOpen(false);
-                onBindRelay();
+                if (canDirectInstall) setRouteSheetView('direct-install');
+                else if (manualInstall) setRouteSheetView('manual');
+                else onBindRelay();
               }}
             >
               <Cloud size={14} aria-hidden="true" />
-              <span>{t('settings.gatewayBindRelayCtaBtn')}</span>
+              <span>{t('settings.gatewayMobileRelayGuideStep2Cta')}</span>
             </Button>
           ) : !hasRelay && onOpenCloudLogin ? (
             <Button
               density="mobile"
               type="button"
               variant="default"
-              size="sm"
+              size="action"
               data-testid="gateway-plugin-sheet-login-btn"
               onClick={() => {
                 setPluginSheetOpen(false);
@@ -1030,6 +1063,7 @@ export function MobileGatewayManageView({
         actions={actions}
         onChangePolicy={onChangePolicy}
         onOpenAddresses={onOpenAddresses}
+        manualInstall={manualInstall}
         onBindRelay={onBindRelay}
         onOpenCloudLogin={onOpenCloudLogin}
       />
@@ -1068,10 +1102,10 @@ export function GatewayPluginUpdateDialogs({
         })}
         footer={
           <>
-            <Button density={density} type="button" variant="ghost" size="sm" data-testid="gateway-plugin-consent-cancel-btn" onClick={() => actions.onCancelGatewayPluginConfirm?.(gateway.id)}>
+            <Button density={density} type="button" variant="ghost" size="action" data-testid="gateway-plugin-consent-cancel-btn" onClick={() => actions.onCancelGatewayPluginConfirm?.(gateway.id)}>
               {t('settings.pluginUpdateBtnCancel')}
             </Button>
-            <Button density={density} type="button" size="sm" data-testid="gateway-plugin-consent-confirm-btn" onClick={() => void actions.onUpdateGatewayPlugin?.(gateway.id, { acceptCapabilities: true })}>
+            <Button density={density} type="button" size="action" data-testid="gateway-plugin-consent-confirm-btn" onClick={() => void actions.onUpdateGatewayPlugin?.(gateway.id, { acceptCapabilities: true })}>
               {t('settings.pluginUpdateBtnConfirmCapabilities')}
             </Button>
           </>
@@ -1099,10 +1133,10 @@ export function GatewayPluginUpdateDialogs({
         description={t('settings.pluginUpdateScanCautionDesc')}
         footer={
           <>
-            <Button density={density} type="button" variant="ghost" size="sm" data-testid="gateway-plugin-scan-cancel-btn" onClick={() => actions.onCancelGatewayPluginConfirm?.(gateway.id)}>
+            <Button density={density} type="button" variant="ghost" size="action" data-testid="gateway-plugin-scan-cancel-btn" onClick={() => actions.onCancelGatewayPluginConfirm?.(gateway.id)}>
               {t('settings.pluginUpdateBtnCancel')}
             </Button>
-            <Button density={density} type="button" variant="destructive" size="sm" data-testid="gateway-plugin-scan-force-btn" onClick={() => void actions.onUpdateGatewayPlugin?.(gateway.id, { acceptCapabilities: true, force: true })}>
+            <Button density={density} type="button" variant="destructive" size="action" data-testid="gateway-plugin-scan-force-btn" onClick={() => void actions.onUpdateGatewayPlugin?.(gateway.id, { acceptCapabilities: true, force: true })}>
               {t('settings.pluginUpdateBtnForceUpdate')}
             </Button>
           </>

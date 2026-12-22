@@ -943,7 +943,8 @@ test('Unified GatewaySettingsPanel: pitch/signed-in cards hide plan/quota/url, 2
   assert.doesNotMatch(manageHtml, />public</);
   assert.doesNotMatch(manageHtml, />lan</);
   assert.doesNotMatch(manageHtml, /rounded-window border border-border-subtle bg-card/, 'Desktop Manage stays borderless');
-  assert.equal((manageHtml.match(/直连 ×2/g) || []).length, 1, '直连 ×2 appears only once in Manage');
+  assert.doesNotMatch(manageHtml, /直连 ×2/, 'address heading does not repeat endpoint count');
+  assert.equal((manageHtml.match(/data-testid="gateway-manage-edit-addr-/g) || []).length, 2);
   assert.ok(
     manageHtml.indexOf('支持为同一台网关添加多个直连地址') < manageHtml.indexOf('https://office.example.com'),
     'Multi-route hint appears above endpoint rows',

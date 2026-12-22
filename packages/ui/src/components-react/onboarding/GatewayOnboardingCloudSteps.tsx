@@ -481,6 +481,7 @@ export function OnboardingCloudAuthStep({
 }
 
 export interface OnboardingPluginWizardStepProps {
+  inlineGateway?: { readonly hasRelay?: boolean; readonly relayOnline?: boolean };
   snapshot: SettingsSnapshot;
   actions: SettingsActions;
   hideSkipButton?: boolean;
@@ -492,6 +493,7 @@ export interface OnboardingPluginWizardStepProps {
 
 /** Screen 3: Reuses Settings' CloudBindGatewaySection + online Gateway auto-discovery. */
 export function OnboardingPluginWizardStep({
+  inlineGateway,
   snapshot,
   actions,
   hideSkipButton = false,
@@ -608,6 +610,29 @@ export function OnboardingPluginWizardStep({
     }
     return () => onHeaderActionChange(null);
   }, [onHeaderActionChange, isMobile, hideSkipButton, codeBusy, canGenCode]);
+
+  if (inlineGateway) {
+    return (
+      <CloudBindGatewaySection
+        inline
+        hideHeading
+        density={isMobile ? 'mobile' : 'desktop'}
+        activeBindingCode={activeBindingCode}
+        bindingRemainingSec={bindingRemainingSec}
+        codeBusy={codeBusy}
+        codeError={codeError}
+        canGenerateCode={canGenCode}
+        onGenerateBindingCode={handleGenerateCode}
+        bindTab={bindTab}
+        onBindTabChange={setBindTab}
+        copiedId={copiedId}
+        onCopy={(id, text) => void handleCopy(id, text)}
+        showOnlineHint={Boolean(inlineGateway.hasRelay && inlineGateway.relayOnline)}
+        pollingHint={t('settings.directInstallManualWaiting')}
+        onlineHint={t('settings.directInstallRelayOnlineBadge')}
+      />
+    );
+  }
 
   if (isMobile && hideSkipButton) {
     return (
@@ -823,7 +848,7 @@ export function OnboardingGatewayLoginStep({
   return (
     <div className="flex flex-col gap-4" data-testid="onboard-gateway-login">
       <div className="flex items-center justify-between gap-2">
-        <Button density={density} type="button" variant="ghost" size="sm" data-testid="onboard-gw-bind-new-btn" onClick={onBindNew}>
+        <Button density={density} type="button" variant="ghost" size={isMobile ? 'default' : 'sm'} data-testid="onboard-gw-bind-new-btn" onClick={onBindNew}>
           <Plus size={14} aria-hidden="true" />
           <span>{t('settings.onboardGwLoginBindNew')}</span>
         </Button>
@@ -947,7 +972,7 @@ export function OnboardingGatewayLoginStep({
             density={density}
             type="button"
             variant="ghost"
-            size="sm"
+            size={isMobile ? 'default' : 'sm'}
             disabled={busy}
             data-testid="onboard-gw-skip-auth-btn"
             onClick={() => void submitCredentials('', '')}
