@@ -108,6 +108,7 @@ test('gatewayPluginUpdateService handles consent_required -> accept_capabilities
   let attemptMode = 'consent';
 
   const service = createGatewayPluginUpdateService({
+    fetchLatestManifest: async () => null,
     getGateways: () => [{ id: 'gw_direct', name: 'Direct GW', enabled: true, hasRelay: false, status: 'connected' }],
     getClient: () => ({
       async request(method, params) {
@@ -526,7 +527,7 @@ test('floatingToast handles missing document and success/info tones safely', () 
 });
 
 test('gatewayPluginUpdateService branch matrix: TTL, dedupe, legacy, scan_caution/blocked, mid-RPC disconnect, prune, cancel, dispose', async () => {
-  let clock = 10_000;
+  let clock = 10_000, legacyVersion = '0.1.8';
   let listCalls = 0;
   let checkFail = false;
   let updateMode = 'scan_caution';
@@ -543,7 +544,7 @@ test('gatewayPluginUpdateService branch matrix: TTL, dedupe, legacy, scan_cautio
       return {
         async request(method, params) {
           if (method === 'plugins.list') {
-            return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.8' }] };
+            return { plugins: [{ name: 'hermes-flux-relay', version: legacyVersion }] };
           }
           if (params?.action === 'list') {
             listCalls += 1;
@@ -628,7 +629,7 @@ test('gatewayPluginUpdateService branch matrix: TTL, dedupe, legacy, scan_cautio
     assert.equal((await service.startUpdate('gw_relay')).phase, 'updated');
 
     // Direct restart failure -> restart_manual_required + Direct timeout
-    assert.equal((await service.restartGateway('gw_legacy')).phase, 'updated');
+    legacyVersion = '0.1.10'; assert.equal((await service.restartGateway('gw_legacy')).phase, 'updated');
 
     // pruneGateways
     service.pruneGateways(new Set(['gw_relay']));
@@ -765,7 +766,7 @@ test('gatewayPluginUpdateService covers remaining edge branches: non-Error throw
           if (params?.action === 'list') {
             if (listThrowsAfterUpdate) throw 'list crashed string';
             if (listNullPlugins) return { plugins: null };
-            return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.9', source: 'git', update_available: true, update_target: '0.1.10' }] };
+            return { plugins: [{ name: 'hermes-flux-relay', version: gatewayStatusErr ? '0.1.10' : '0.1.9', source: 'git', update_available: true, update_target: '0.1.10' }] };
           }
           if (params?.action === 'check') {
             return { check_results: [{ name: 'hermes-flux-relay', class: 'git', current: '0.1.9', latest: '0.1.10', update_available: true }] };
@@ -922,7 +923,7 @@ test('gatewayPluginUpdateService covers remaining edge branches: non-Error throw
 
 test('gatewayPluginUpdateService review fixes: checkGateway does not clobber active update, Relay polls restart status/disconnect & catches linger, and restartGateway dedupes concurrent calls', async () => {
   let resolveUpdateRpc;
-  let listCalls = 0;
+  let listCalls = 0, relayVersion = '0.1.9';
   let postRestartCalls = 0;
   let relayRestartMode = 'running_then_linger';
   let statusPollIdx = 0;
@@ -938,7 +939,7 @@ test('gatewayPluginUpdateService review fixes: checkGateway does not clobber act
       async request(_method, params) {
         if (params?.action === 'list') {
           listCalls += 1;
-          return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.9', source: 'catalog', catalog_version: '0.1.10' }] };
+          return { plugins: [{ name: 'hermes-flux-relay', version: relayVersion, source: 'catalog', catalog_version: '0.1.10' }] };
         }
         if (params?.action === 'check') {
           return { check_results: [{ name: 'hermes-flux-relay', class: 'catalog', current: '0.1.9', latest: '0.1.10', update_available: true }] };
@@ -1000,7 +1001,7 @@ test('gatewayPluginUpdateService review fixes: checkGateway does not clobber act
     assert.equal(service.getState('gw_relay').phase, 'updating');
 
     // Finish update without restart_required -> unchanged:false & restart_required:false -> updated
-    resolveUpdateRpc({ ok: true, unchanged: false, restart_required: false });
+    relayVersion = '0.1.10'; resolveUpdateRpc({ ok: true, unchanged: false, restart_required: false });
     assert.equal((await updatePromise).phase, 'updated');
 
     // Relay restart polling detects async linger failure before marking updated

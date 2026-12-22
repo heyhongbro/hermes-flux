@@ -899,7 +899,8 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
   function ensureSettingsSectionData(section: SettingsSectionId, force = false, botId = ''): void {
     if (section === 'gateway' || section === 'cloud') {
       void relayController.ensureLoaded(force);
-      void deps.pluginUpdateService?.checkAllConnected({ force });
+      // 插件检查遵循 30min TTL；前台恢复/切网关不透传 force，主动重检走 onCheckGatewayPluginUpdate
+      void deps.pluginUpdateService?.checkAllConnected();
       return;
     }
     const state = deps.getState();

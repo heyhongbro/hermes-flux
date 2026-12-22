@@ -209,6 +209,7 @@ test('Delete Session Focus & InputDock Snapshot Invariants', async (t) => {
 
     // 2. Act: 调用真实 React ConfirmModal 组件
     const normalHtml = renderToStaticMarkup(React.createElement(ConfirmModal, normalProps));
+    const mobileHtml = renderToStaticMarkup(React.createElement(ConfirmModal, { ...normalProps, density: 'mobile' }));
     const closedHtml = renderToStaticMarkup(React.createElement(ConfirmModal, { ...normalProps, isOpen: false }));
 
     // 3. Assert: 结构自洽与零脱敏保障
@@ -219,8 +220,8 @@ test('Delete Session Focus & InputDock Snapshot Invariants', async (t) => {
     assert.ok(normalHtml.includes('id="btn-confirm-modal-ok"'), '必须包含确认按钮');
     assert.ok(normalHtml.includes('id="btn-confirm-modal-cancel"'), '必须包含取消按钮');
     assert.ok(normalHtml.includes('id="btn-confirm-modal-close"'), '必须包含顶部关闭按钮');
-    const mobileHtml = renderToStaticMarkup(React.createElement(ConfirmModal, { ...normalProps, density: 'mobile' }));
-    assert.equal((mobileHtml.match(/<button[^>]*min-h-11[^>]*>/g) ?? []).length, 3, '移动端交互按钮热区必须严格保持 >= 44px/44pt');
+    assert.equal((normalHtml.match(/<button[^>]*data-density="desktop"[^>]*>/g) ?? []).length, 3, '桌面端默认渲染 3 个 desktop 密度按钮');
+    assert.equal((mobileHtml.match(/<button[^>]*min-h-11[^>]*>/g) ?? []).length, 3, '移动端所有交互按钮热区必须严格保持 >= 44px/44pt');
     assert.ok(normalHtml.includes('aria-labelledby="flux-confirm-modal-title"'), 'ConfirmModal 必须绑定 aria-labelledby');
     assert.ok(normalHtml.includes('aria-describedby="flux-confirm-modal-desc"'), 'ConfirmModal 必须绑定 aria-describedby');
     assert.ok(normalHtml.includes('btn-tint-destructive'), '危险确认按钮必须应用 btn-tint-destructive 语义类');
