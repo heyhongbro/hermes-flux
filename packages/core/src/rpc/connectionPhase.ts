@@ -49,6 +49,23 @@ const CONFIG_ERROR_PATTERN =
 
 const ROUTE_CONFIG_ERROR_PATTERN = /no eligible route candidates/i;
 
+export type RelayQuotaExceededKind = 'clients' | 'gateways';
+
+const RELAY_QUOTA_MAX_CLIENTS_PATTERN = /\bQUOTA_MAX_CLIENTS\b|max_clients exceeded/i;
+const RELAY_QUOTA_MAX_GATEWAYS_PATTERN = /\bQUOTA_MAX_GATEWAYS\b|max_gateways exceeded/i;
+
+/**
+ * 判定是否为中继套餐配额上限拒绝（`QUOTA_MAX_CLIENTS` / `QUOTA_MAX_GATEWAYS`）：
+ * 应停止无意义后台自动重试并提示用户关闭其他在线设备或网关后手动重试。
+ */
+export function isRelayQuotaExceededError(message?: string): RelayQuotaExceededKind | null {
+  const text = typeof message === 'string' ? message.trim() : '';
+  if (!text) return null;
+  if (RELAY_QUOTA_MAX_CLIENTS_PATTERN.test(text)) return 'clients';
+  if (RELAY_QUOTA_MAX_GATEWAYS_PATTERN.test(text)) return 'gateways';
+  return null;
+}
+
 /**
  * 判定是否为接入路由策略与可用地址不匹配导致的本地配置错误（不应误报为认证失败或弹出账号密码框）。
  */
@@ -89,6 +106,9 @@ export function classifyConnectionError(
   const text = typeof message === 'string' ? message.trim() : '';
   if (text && RELAY_TRANSIENT_AUTH_PATTERN.test(text)) {
     return 'transient';
+  }
+  if (isRelayQuotaExceededError(text)) {
+    return 'config';
   }
   if (
     statusCode === 401 ||

@@ -4,6 +4,7 @@ import {
   classifyConnectionError,
   computeColdStartRetryDelayMs,
   isRelayDeviceIdentityError,
+  isRelayQuotaExceededError,
   isRouteConfigError,
   resolveConnectionPhase,
   resolveTitlebarConnectionStatus,
@@ -59,6 +60,15 @@ test('connectionPhase: classifyConnectionError distinguishes auth, config, and t
   assert.equal(classifyConnectionError('DEVICE_SYNC_FAILED_PERM', 401), 'auth');
   assert.equal(isRelayDeviceIdentityError('DEVICE_REVOKED'), true);
   assert.equal(classifyConnectionError('DEVICE_REVOKED'), 'auth');
+
+  // Quota exceeded errors classify as non-retryable config errors (not credential auth errors)
+  assert.equal(isRelayQuotaExceededError('AUTH_FAILED: QUOTA_MAX_CLIENTS'), 'clients');
+  assert.equal(isRelayQuotaExceededError('max_clients exceeded'), 'clients');
+  assert.equal(isRelayQuotaExceededError('AUTH_FAILED: QUOTA_MAX_GATEWAYS'), 'gateways');
+  assert.equal(isRelayQuotaExceededError('max_gateways exceeded'), 'gateways');
+  assert.equal(isRelayQuotaExceededError('HTTP 401 Unauthorized'), null);
+  assert.equal(classifyConnectionError('AUTH_FAILED: QUOTA_MAX_CLIENTS'), 'config');
+  assert.equal(classifyConnectionError('AUTH_FAILED: QUOTA_MAX_GATEWAYS'), 'config');
 
   assert.equal(classifyConnectionError(undefined), 'transient');
   assert.equal(classifyConnectionError('   '), 'transient');

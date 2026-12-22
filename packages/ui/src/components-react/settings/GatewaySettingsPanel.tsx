@@ -19,6 +19,7 @@ import {
   detectWebsocketScheme,
   formatPluginVersionOrRef,
   isRelayDeviceIdentityError,
+  isRelayQuotaExceededError,
 } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
@@ -811,6 +812,23 @@ export function GatewaySettingsPanel({
                 if (!isEnabled) return null;
                 const isReconnecting = Boolean(reconnectingIds[item.id]);
                 if (item.status === 'auth_error') {
+                  if (isRelayQuotaExceededError(item.error)) {
+                    return (
+                      <Button
+                        density="mobile"
+                        type="button"
+                        variant="outline"
+                        size="toolbar"
+                        className="hf-press"
+                        disabled={isReconnecting}
+                        aria-busy={isReconnecting || undefined}
+                        onClick={() => void handleReconnect(item.id)}
+                        data-testid={`gateway-connect-btn-${item.id}`}
+                      >
+                        {isReconnecting ? t('settings.gatewayConnecting') : t('settings.gatewayReconnectBtn')}
+                      </Button>
+                    );
+                  }
                   if (isRelayDeviceIdentityError(item.error) && actions.onRelayReauthorizeDevice) {
                     return (
                       <Button
@@ -890,6 +908,23 @@ export function GatewaySettingsPanel({
                 const renderRecoveryAction = (compact: boolean): React.ReactNode => {
                   if (!isEnabled) return null;
                   if (item.status === 'auth_error') {
+                    if (isRelayQuotaExceededError(item.error)) {
+                      return (
+                        <Button
+                          density={density}
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          className={compact ? 'hf-press' : 'hf-press shrink-0'}
+                          disabled={isReconnecting}
+                          aria-busy={isReconnecting || undefined}
+                          onClick={() => void handleReconnect(item.id)}
+                          data-testid={`gateway-connect-btn-${item.id}`}
+                        >
+                          {isReconnecting ? t('settings.gatewayConnecting') : t('settings.gatewayReconnectBtn')}
+                        </Button>
+                      );
+                    }
                     if (isRelayDeviceIdentityError(item.error) && actions.onRelayReauthorizeDevice) {
                       return (
                         <Button

@@ -24,6 +24,7 @@ import {
   detectWebsocketScheme,
   formatPluginVersionOrRef,
   isRelayDeviceIdentityError,
+  isRelayQuotaExceededError,
   resolveManualPluginUpdateCommand,
 } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
@@ -1123,7 +1124,19 @@ export function GatewayManageSubpage({
                 {t('settings.gatewayDisconnectBtn')}
               </Button>
             ) : isEnabled && gateway.status === 'auth_error' ? (
-              isRelayDeviceIdentityError(gateway.error) && actions.onRelayReauthorizeDevice ? (
+              isRelayQuotaExceededError(gateway.error) && actions.onConnectGatewayInstance ? (
+                <Button
+                  density={density}
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  className="hf-press"
+                  data-testid="gateway-manage-reconnect-btn"
+                  onClick={() => void actions.onConnectGatewayInstance?.(gateway.id)}
+                >
+                  {t('settings.gatewayReconnectBtn')}
+                </Button>
+              ) : isRelayDeviceIdentityError(gateway.error) && actions.onRelayReauthorizeDevice ? (
                 <Button
                   density={density}
                   type="button"

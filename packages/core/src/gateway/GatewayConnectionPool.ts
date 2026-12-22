@@ -28,6 +28,7 @@ import {
   classifyConnectionError,
   computeColdStartRetryDelayMs,
   isRelayDeviceIdentityError,
+  isRelayQuotaExceededError,
   isRelaySessionDisplacedError,
   resolveAggregateTitlebarStatus,
   resolveConnectionPhase,
@@ -686,8 +687,10 @@ export class GatewayConnectionPool {
   ): void {
     const { slot } = record;
     const kind = classifyConnectionError(reasonMsg);
+    const isQuotaExceeded = isRelayQuotaExceededError(reasonMsg) !== null;
     const isNonRetryable =
-      typeof explicitAuthError === 'boolean' ? explicitAuthError : kind === 'auth' || kind === 'config';
+      isQuotaExceeded ||
+      (typeof explicitAuthError === 'boolean' ? explicitAuthError : kind === 'auth' || kind === 'config');
     slot.connected = false;
     slot.reason = reasonMsg;
     if (isNonRetryable || this.options.enableColdStartRetry === false || slot.manualDisconnected || slot.config.enabled === false) {
@@ -748,8 +751,10 @@ export class GatewayConnectionPool {
         }
         if (myEpoch !== rec.epoch) return null;
         if (!auth.ok) {
-          slot.authError = Boolean(auth.authError);
-          slot.reason = auth.message || 'Authentication failed';
+          const reasonMsg = auth.message || 'Authentication failed';
+          const isQuotaExceeded = isRelayQuotaExceededError(reasonMsg) !== null;
+          slot.authError = isQuotaExceeded || Boolean(auth.authError);
+          slot.reason = reasonMsg;
           if (slot.authError) {
             slot.connected = false;
             slot.phase = 'offline';

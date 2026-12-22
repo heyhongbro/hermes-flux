@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { isRelayDeviceIdentityError } from '@hermes-flux/core';
+import { isRelayDeviceIdentityError, isRelayQuotaExceededError } from '@hermes-flux/core';
 import { KeyRound, Power, RefreshCw, Server, Settings2 } from 'lucide-react';
 import { t, type I18nKey } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
@@ -289,10 +289,20 @@ export function GatewayScopeGuard({
           />
           <div className="flex min-w-0 flex-col gap-1">
             <span className="text-body font-medium text-foreground">
-              {t('settings.gatewayOfflineGuardTitle', { name: selected.name })}
+              {(() => {
+                const qk = isRelayQuotaExceededError(selected.error);
+                if (qk === 'clients') return t('conn.quotaMaxClientsTitle');
+                if (qk === 'gateways') return t('conn.quotaMaxGatewaysTitle');
+                return t('settings.gatewayOfflineGuardTitle', { name: selected.name });
+              })()}
             </span>
             <span className="text-caption text-muted-foreground">
-              {selected.error || t('settings.gatewayOfflineGuardDesc')}
+              {(() => {
+                const qk = isRelayQuotaExceededError(selected.error);
+                if (qk === 'clients') return t('conn.quotaMaxClientsDesc');
+                if (qk === 'gateways') return t('conn.quotaMaxGatewaysDesc');
+                return selected.error || t('settings.gatewayOfflineGuardDesc');
+              })()}
             </span>
             {reauthError ? (
               <span className="text-caption text-destructive" data-testid="settings-scope-reauth-error">
