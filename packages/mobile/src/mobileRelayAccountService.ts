@@ -16,6 +16,7 @@ import {
   getRelayRawSetCookieHeaders,
   hexToBytes,
   isValidStoredRelayIdentity,
+  migrateLegacyControlPlaneUrl,
   normalizeControlPlaneUrl,
   parseOtpChallengeError,
   parseOtpRateLimitRetryAfter,
@@ -516,9 +517,14 @@ export function createMobileRelayAccountService(deps: {
   }
 
   async function readStoredSession(): Promise<StoredAccountSession | null> {
-    return parseJsonSafe<StoredAccountSession>(
+    const parsed = parseJsonSafe<StoredAccountSession>(
       await deps.secretStore.getSecret(RELAY_SESSION_SECRET_KEY),
     );
+    if (!parsed) return null;
+    return {
+      ...parsed,
+      controlPlaneUrl: migrateLegacyControlPlaneUrl(parsed.controlPlaneUrl),
+    };
   }
 
   async function readStoredAccountCache(): Promise<StoredRelayAccountCache | null> {

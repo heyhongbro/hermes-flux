@@ -66,7 +66,8 @@ export function parseDeepLinkCallback(rawUrl: string): MobileDeepLinkResult | nu
     }
     if (
       u.protocol === 'https:' &&
-      (u.hostname.toLowerCase() === 'cloud.hermesflux.com' ||
+      (u.hostname.toLowerCase() === 'broker.hermesflux.com' ||
+        u.hostname.toLowerCase() === 'cloud.hermesflux.com' ||
         u.hostname.toLowerCase() === 'accounts.hermesflux.com') &&
       u.pathname.startsWith('/app-callback')
     ) {

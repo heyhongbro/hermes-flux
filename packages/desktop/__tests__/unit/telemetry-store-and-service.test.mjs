@@ -240,7 +240,7 @@ test('TTT-L2-DESKTOP-05: sendDesktopTelemetryPayload enforces consent, origin al
     store.setConsent('declined');
     const rDeclined = await sendDesktopTelemetryPayload({
       store,
-      endpointUrl: 'https://cloud.hermesflux.com/v1/telemetry/ingest',
+      endpointUrl: 'https://broker.hermesflux.com/v1/telemetry/ingest',
       payload: { schema_version: 1 },
       isPackaged: true,
       fetchImpl: mockFetch,
@@ -257,7 +257,7 @@ test('TTT-L2-DESKTOP-05: sendDesktopTelemetryPayload enforces consent, origin al
     assert.equal(store.writeCrashMarker({ category: 'electron_main_crash', code: 'E', stack: [], recordedAtMs: 1 }), false);
     const rSchema0 = await sendDesktopTelemetryPayload({
       store,
-      endpointUrl: 'https://cloud.hermesflux.com/v1/telemetry/ingest',
+      endpointUrl: 'https://broker.hermesflux.com/v1/telemetry/ingest',
       payload: { schema_version: 1 },
       isPackaged: true,
       fetchImpl: mockFetch,
@@ -288,7 +288,7 @@ test('TTT-L2-DESKTOP-05: sendDesktopTelemetryPayload enforces consent, origin al
     // Query / credentials rejected (400)
     const rQuery = await sendDesktopTelemetryPayload({
       store,
-      endpointUrl: 'https://cloud.hermesflux.com/v1/telemetry/ingest?foo=1',
+      endpointUrl: 'https://broker.hermesflux.com/v1/telemetry/ingest?foo=1',
       payload: { schema_version: 1 },
       isPackaged: true,
       fetchImpl: mockFetch,
@@ -298,7 +298,7 @@ test('TTT-L2-DESKTOP-05: sendDesktopTelemetryPayload enforces consent, origin al
     // >16 KiB payload rejected (413)
     const rTooBig = await sendDesktopTelemetryPayload({
       store,
-      endpointUrl: 'https://cloud.hermesflux.com/v1/telemetry/ingest',
+      endpointUrl: 'https://broker.hermesflux.com/v1/telemetry/ingest',
       payload: { schema_version: 1, pad: 'x'.repeat(17 * 1024) },
       isPackaged: true,
       fetchImpl: mockFetch,
@@ -309,7 +309,7 @@ test('TTT-L2-DESKTOP-05: sendDesktopTelemetryPayload enforces consent, origin al
     let capturedInit = null;
     const rOk = await sendDesktopTelemetryPayload({
       store,
-      endpointUrl: 'https://cloud.hermesflux.com/v1/telemetry/ingest',
+      endpointUrl: 'https://broker.hermesflux.com/v1/telemetry/ingest',
       payload: { schema_version: 1 },
       isPackaged: true,
       fetchImpl: async (_url, init) => {
