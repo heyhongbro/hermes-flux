@@ -3,6 +3,7 @@ import {
   PLUGIN_MANAGE_TIMEOUT_MS,
   PLUGIN_UPDATE_CHECK_TTL_MS,
   RELAY_PLUGIN_NAME,
+  compareSemver,
   createCheckFailedPluginUpdateState,
   createCheckingPluginUpdateState,
   createNotInstalledPluginUpdateState,
@@ -10,6 +11,7 @@ import {
   fetchLatestPluginManifest,
   formatPluginVersionOrRef,
   isCommitSha,
+  isValidSemver,
   normalizeScanFindings,
   resolveManualPluginUpdateCommand,
   summarizeGatewayPluginUpdates,
@@ -125,9 +127,16 @@ function normalizePluginRowVersion(row: AgentPluginRow | null): AgentPluginRow |
 }
 
 function isMidRpcDisconnectError(err: unknown): boolean {
-  return /401[12]|closed|disconnect|GATEWAY_MIGRATED|GATEWAY_OFFLINE|socket|tunnel|timeout/i.test(
+  return /401[12]|closed|disconnect|GATEWAY_MIGRATED|GATEWAY_OFFLINE|GATEWAY_DEPARTED|socket|tunnel|timeout/i.test(
     extractErrorText(err),
   );
+}
+
+function isPostRestartRelayDisconnectError(err: unknown): boolean {
+  if (isManualRestartCondition(err)) return false;
+  const text = extractErrorText(err);
+  if (/\b4011\b|GATEWAY_OFFLINE/i.test(text)) return false;
+  return /\b4012\b|GATEWAY_DEPARTED|GATEWAY_MIGRATED|closed|disconnect|socket|tunnel|timeout/i.test(text);
 }
 
 function extractRelayPluginRow(plugins?: readonly AgentPluginRow[] | null): AgentPluginRow | null {
@@ -140,7 +149,7 @@ function extractRelayPluginRow(plugins?: readonly AgentPluginRow[] | null): Agen
 }
 
 function isManualRestartCondition(err: unknown): boolean {
-  return /401|403|Unauthorized|Forbidden|linger/i.test(extractErrorText(err));
+  return /\b401\b|\b403\b|Unauthorized|Forbidden|linger/i.test(extractErrorText(err));
 }
 
 const MANIFEST_CACHE_TTL_MS = 60_000;
@@ -315,18 +324,26 @@ export function createGatewayPluginUpdateService(
     if (!client) return states.get(gatewayId);
 
     const existing = states.get(gatewayId);
-    if (
-      !opts?.force &&
-      existing &&
-      existing.phase !== 'updating' &&
-      existing.phase !== 'reconnecting' &&
-      existing.phase !== 'restarting' &&
-      existing.phase !== 'failed' &&
-      existing.phase !== 'checking' &&
-      existing.checkedAtMs > 0 &&
-      nowFn() - existing.checkedAtMs < PLUGIN_UPDATE_CHECK_TTL_MS
-    ) {
-      return existing;
+    if (!opts?.force && existing) {
+      if (
+        existing.phase === 'consent_required' ||
+        existing.phase === 'scan_caution' ||
+        existing.phase === 'scan_blocked' ||
+        existing.phase === 'restart_manual_required'
+      ) {
+        return existing;
+      }
+      if (
+        existing.phase !== 'updating' &&
+        existing.phase !== 'reconnecting' &&
+        existing.phase !== 'restarting' &&
+        existing.phase !== 'failed' &&
+        existing.phase !== 'checking' &&
+        existing.checkedAtMs > 0 &&
+        nowFn() - existing.checkedAtMs < PLUGIN_UPDATE_CHECK_TTL_MS
+      ) {
+        return existing;
+      }
     }
 
     const inFlight = inFlightChecks.get(gatewayId);
@@ -335,7 +352,9 @@ export function createGatewayPluginUpdateService(
     let task: Promise<GatewayPluginUpdateState | undefined> | null = null;
     task = (async (): Promise<GatewayPluginUpdateState | undefined> => {
       if (existing && existing.installed) {
-        setStateAndNotify(gatewayId, { ...existing, phase: 'checking', errorMessage: null });
+        if (opts?.force) {
+          setStateAndNotify(gatewayId, { ...existing, phase: 'checking', errorMessage: null });
+        }
       } else {
         setStateAndNotify(gatewayId, createCheckingPluginUpdateState(gatewayId));
       }
@@ -434,26 +453,56 @@ export function createGatewayPluginUpdateService(
   const finalizeUpdatedState = async (
     gatewayId: string,
     prev: GatewayPluginUpdateState,
+    opts?: { skipStaleVersionGuard?: boolean },
   ): Promise<GatewayPluginUpdateState | undefined> => {
     if (disposed) return undefined;
     const gw = deps.getGateways().find((item) => item.id === gatewayId);
     const client = deps.getClient(gatewayId);
     let currentVersion = prev.latestVersion ?? prev.currentVersion;
     let currentSha = prev.latestSha ?? prev.currentSha;
+    let observedVersion = '';
 
     if (client) {
       try {
         const { row } = await fetchPluginRow(client, gatewayId);
         if (disposed) return undefined;
         if (row) {
-          currentVersion = row.version ?? currentVersion;
-          currentSha = row.installed_sha ?? currentSha;
+          const rawVer = typeof row.version === 'string' ? row.version.trim() : '';
+          observedVersion = rawVer === '?' ? '' : rawVer;
+          if (observedVersion) currentVersion = observedVersion;
+          if (row.installed_sha) currentSha = row.installed_sha;
         }
       // gate-degrade: 重启后兜底保留目标版本摘要，稍后常规 check 会再次对账
       } catch {}
     }
 
     if (disposed) return undefined;
+    const targetVersion = (prev.latestVersion ?? prev.updateTarget ?? '').trim();
+    if (
+      !opts?.skipStaleVersionGuard &&
+      observedVersion &&
+      targetVersion &&
+      isValidSemver(targetVersion) &&
+      isValidSemver(observedVersion) &&
+      compareSemver(targetVersion, observedVersion) > 0
+    ) {
+      const stale: GatewayPluginUpdateState = {
+        ...prev,
+        phase: 'restart_manual_required',
+        currentVersion: observedVersion,
+        currentSha,
+        updateAvailable: true,
+        checkedAtMs: nowFn(),
+        manualCommand: 'hermes gateway restart',
+        consent: undefined,
+        scanVerdict: null,
+        scanFindings: undefined,
+        errorMessage: deps.t('settings.pluginUpdateRestartManualHint'),
+      };
+      setStateAndNotify(gatewayId, stale);
+      return stale;
+    }
+
     const done: GatewayPluginUpdateState = {
       ...prev,
       phase: 'updated',
@@ -488,6 +537,7 @@ export function createGatewayPluginUpdateService(
       errorMessage: null,
     });
 
+    let postRestartDisconnected = false;
     try {
       await deps.restProxy(gatewayId, {
         path: '/api/gateway/restart',
@@ -495,125 +545,159 @@ export function createGatewayPluginUpdateService(
         noRetry: true,
       });
     } catch (err) {
-      const next: GatewayPluginUpdateState = {
-        ...prev,
-        phase: 'restart_manual_required',
-        manualCommand: resolveManualPluginUpdateCommand({
-          provenanceClass: prev.provenanceClass,
-          restartOnly: true,
-        }),
-        errorMessage: isManualRestartCondition(err)
-          ? deps.t('settings.pluginUpdateRestartManualHint')
-          : extractErrorText(err),
-      };
-      setStateAndNotify(gatewayId, next);
-      return next;
+      if (isRelayGateway(gatewayId) && isPostRestartRelayDisconnectError(err)) {
+        postRestartDisconnected = true;
+        setStateAndNotify(gatewayId, {
+          ...prev,
+          phase: 'reconnecting',
+          errorMessage: null,
+        });
+      } else {
+        const next: GatewayPluginUpdateState = {
+          ...prev,
+          phase: 'restart_manual_required',
+          manualCommand: resolveManualPluginUpdateCommand({
+            provenanceClass: prev.provenanceClass,
+            restartOnly: true,
+          }),
+          errorMessage: isManualRestartCondition(err)
+            ? deps.t('settings.pluginUpdateRestartManualHint')
+            : extractErrorText(err),
+        };
+        setStateAndNotify(gatewayId, next);
+        return next;
+      }
     }
 
+    const makeManualFallback = (errorMessage?: string | null): GatewayPluginUpdateState => {
+      const manualFallback: GatewayPluginUpdateState = {
+        ...prev,
+        phase: 'restart_manual_required',
+        manualCommand: 'hermes gateway restart',
+        errorMessage: errorMessage || deps.t('settings.pluginUpdateRestartManualHint'),
+      };
+      setStateAndNotify(gatewayId, manualFallback);
+      return manualFallback;
+    };
+
     if (isRelayGateway(gatewayId)) {
-      const deadline = nowFn() + restartPollBudgetMs;
-      let disconnectedForRestart = false;
-      while (!disposed && nowFn() <= deadline) {
-        try {
-          const actionRes = (await deps.restProxy(gatewayId, {
-            path: '/api/actions/gateway-restart/status',
-            method: 'GET',
-          })) as RestartStatusPayload | null;
-          if (actionRes) {
-            const textBlob = `${actionRes.error ?? ''}\n${actionRes.output ?? ''}`.toLowerCase();
-            if (
-              textBlob.includes('linger is not enabled') ||
-              (actionRes.running === false && typeof actionRes.exit_code === 'number' && actionRes.exit_code !== 0)
-            ) {
-              const manualFallback: GatewayPluginUpdateState = {
-                ...prev,
-                phase: 'restart_manual_required',
-                manualCommand: 'hermes gateway restart',
-                errorMessage: actionRes.error || deps.t('settings.pluginUpdateRestartManualHint'),
-              };
-              setStateAndNotify(gatewayId, manualFallback);
-              return manualFallback;
+      let disconnectedForRestart = postRestartDisconnected;
+      let sawActionRunning = false;
+      let actionCompleted = false;
+      if (!postRestartDisconnected) {
+        const deadline = nowFn() + restartPollBudgetMs;
+        while (!disposed && nowFn() <= deadline) {
+          try {
+            const actionRes = (await deps.restProxy(gatewayId, {
+              path: '/api/actions/gateway-restart/status',
+              method: 'GET',
+              noRetry: true,
+            })) as RestartStatusPayload | null;
+            if (actionRes) {
+              const textBlob = `${actionRes.error ?? ''}\n${actionRes.output ?? ''}`.toLowerCase();
+              if (
+                textBlob.includes('linger is not enabled') ||
+                (actionRes.running === false && typeof actionRes.exit_code === 'number' && actionRes.exit_code !== 0)
+              ) {
+                return makeManualFallback(actionRes.error);
+              }
+              if (actionRes.running === true) {
+                sawActionRunning = true;
+                await sleepCancellable(pollIntervalMs);
+                continue;
+              }
+              if (actionRes.running === false && actionRes.exit_code === 0) {
+                actionCompleted = true;
+                disconnectedForRestart = true;
+                break;
+              }
             }
-            if (actionRes.running === true) {
-              await sleepCancellable(pollIntervalMs);
-              continue;
-            }
-            if (actionRes.running === false && actionRes.exit_code === 0) {
+            break;
+          } catch (err) {
+            if (isMidRpcDisconnectError(err)) {
               disconnectedForRestart = true;
-              break;
             }
+            break;
           }
-          break;
-        } catch (err) {
-          if (isMidRpcDisconnectError(err)) {
-            disconnectedForRestart = true;
-          }
-          break;
         }
       }
       if (disposed) return undefined;
+      if (!postRestartDisconnected && sawActionRunning && !actionCompleted && !disconnectedForRestart) {
+        return makeManualFallback();
+      }
+      if (disconnectedForRestart && !postRestartDisconnected) {
+        setStateAndNotify(gatewayId, {
+          ...prev,
+          phase: 'reconnecting',
+          errorMessage: null,
+        });
+      }
       const ready = await deps.waitForGatewayReady(gatewayId, 90_000);
       if (disposed) return undefined;
       if (!ready) {
-        const manualFallback: GatewayPluginUpdateState = {
-          ...prev,
-          phase: 'restart_manual_required',
-          manualCommand: 'hermes gateway restart',
-          errorMessage: deps.t('settings.pluginUpdateRestartManualHint'),
-        };
-        setStateAndNotify(gatewayId, manualFallback);
-        return manualFallback;
+        return makeManualFallback();
       }
       if (disconnectedForRestart) {
-        try {
-          const statusRes = (await deps.restProxy(gatewayId, {
-            path: '/api/actions/gateway-restart/status',
-            method: 'GET',
-          })) as RestartStatusPayload | null;
-          const textBlob = `${statusRes?.error ?? ''}\n${statusRes?.output ?? ''}`.toLowerCase();
-          if (
-            statusRes &&
-            (textBlob.includes('linger is not enabled') ||
-              (statusRes.running === false && typeof statusRes.exit_code === 'number' && statusRes.exit_code !== 0))
-          ) {
-            const manualFallback: GatewayPluginUpdateState = {
-              ...prev,
-              phase: 'restart_manual_required',
-              manualCommand: 'hermes gateway restart',
-              errorMessage: statusRes.error || deps.t('settings.pluginUpdateRestartManualHint'),
-            };
-            setStateAndNotify(gatewayId, manualFallback);
-            return manualFallback;
+        const verifyDeadline = nowFn() + restartPollBudgetMs;
+        while (!disposed && nowFn() <= verifyDeadline) {
+          try {
+            const statusRes = (await deps.restProxy(gatewayId, {
+              path: '/api/actions/gateway-restart/status',
+              method: 'GET',
+              noRetry: true,
+            })) as RestartStatusPayload | null;
+            const textBlob = `${statusRes?.error ?? ''}\n${statusRes?.output ?? ''}`.toLowerCase();
+            if (
+              statusRes &&
+              (textBlob.includes('linger is not enabled') ||
+                (statusRes.running === false && typeof statusRes.exit_code === 'number' && statusRes.exit_code !== 0))
+            ) {
+              return makeManualFallback(statusRes.error);
+            }
+            if (statusRes?.running === true) {
+              await sleepCancellable(pollIntervalMs);
+              continue;
+            }
+            break;
+          } catch (err) {
+            if (isMidRpcDisconnectError(err)) {
+              await sleepCancellable(pollIntervalMs);
+              const reReady = await deps.waitForGatewayReady(gatewayId, 90_000);
+              if (disposed) return undefined;
+              if (!reReady) return makeManualFallback();
+              continue;
+            }
+            // gate-degrade: older gateways may omit restart status endpoint after reconnect
+            break;
           }
-        // gate-degrade: older gateways may omit restart status endpoint after reconnect
-        } catch {}
+        }
       }
+      if (disposed) return undefined;
       return finalizeUpdatedState(gatewayId, prev);
     }
 
     // Direct 拓扑不等待 WS 断线，通过 REST + list 轮询收敛
     const deadline = nowFn() + restartPollBudgetMs;
     while (!disposed && nowFn() <= deadline) {
+      let actionStatusResponded = false;
       let actionDone = false;
       try {
         const actionRes = (await deps.restProxy(gatewayId, {
           path: '/api/actions/gateway-restart/status',
           method: 'GET',
         })) as RestartStatusPayload | null;
-        if (actionRes) {
+        if (actionRes && typeof actionRes.running === 'boolean') {
+          actionStatusResponded = true;
           const textBlob = `${actionRes.error ?? ''}\n${actionRes.output ?? ''}`.toLowerCase();
           if (
             textBlob.includes('linger is not enabled') ||
             (actionRes.running === false && typeof actionRes.exit_code === 'number' && actionRes.exit_code !== 0)
           ) {
-            const manualFallback: GatewayPluginUpdateState = {
-              ...prev,
-              phase: 'restart_manual_required',
-              manualCommand: 'hermes gateway restart',
-              errorMessage: actionRes.error || deps.t('settings.pluginUpdateRestartManualHint'),
-            };
-            setStateAndNotify(gatewayId, manualFallback);
-            return manualFallback;
+            return makeManualFallback(actionRes.error);
+          }
+          if (actionRes.running === true || (actionRes.running === false && actionRes.exit_code == null)) {
+            await sleepCancellable(pollIntervalMs);
+            continue;
           }
           if (actionRes.running === false && actionRes.exit_code === 0) {
             actionDone = true;
@@ -623,30 +707,25 @@ export function createGatewayPluginUpdateService(
       } catch {}
 
       let fluxConnected = false;
-      try {
-        const statusRes = (await deps.restProxy(gatewayId, {
-          path: '/api/status',
-          method: 'GET',
-        })) as GatewayStatusPayload | null;
-        fluxConnected = statusRes?.gateway_platforms?.flux_relay?.state === 'connected';
-      // gate-degrade: 重启窗口内短暂不可达属正常现象
-      } catch {}
+      if (actionDone || !actionStatusResponded) {
+        try {
+          const statusRes = (await deps.restProxy(gatewayId, {
+            path: '/api/status',
+            method: 'GET',
+          })) as GatewayStatusPayload | null;
+          fluxConnected = statusRes?.gateway_platforms?.flux_relay?.state === 'connected';
+        // gate-degrade: 重启窗口内短暂不可达属正常现象
+        } catch {}
+      }
 
-      if (fluxConnected || actionDone) {
+      if (actionDone || (!actionStatusResponded && fluxConnected)) {
         return finalizeUpdatedState(gatewayId, prev);
       }
       await sleepCancellable(pollIntervalMs);
     }
     if (disposed) return undefined;
 
-    const fallback: GatewayPluginUpdateState = {
-      ...prev,
-      phase: 'restart_manual_required',
-      manualCommand: 'hermes gateway restart',
-      errorMessage: deps.t('settings.pluginUpdateRestartManualHint'),
-    };
-    setStateAndNotify(gatewayId, fallback);
-    return fallback;
+    return makeManualFallback();
   };
 
   const startUpdate = async (
@@ -769,7 +848,7 @@ export function createGatewayPluginUpdateService(
       if (needsRestart) {
         return performNativeRestart(gatewayId, current);
       }
-      return finalizeUpdatedState(gatewayId, current);
+      return finalizeUpdatedState(gatewayId, current, { skipStaleVersionGuard: updateRes?.unchanged === true });
     })();
 
     inFlightUpdates.set(gatewayId, task);
