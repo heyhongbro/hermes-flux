@@ -112,6 +112,18 @@ function isMethodNotFoundError(err: unknown): boolean {
   return /-32601|Method not found|Unknown method/i.test(extractErrorText(err));
 }
 
+function isTimeoutError(err: unknown): boolean {
+  return /\btimed?\s*out\b|etimedout|timeout/i.test(extractErrorText(err));
+}
+
+function normalizePluginRowVersion(row: AgentPluginRow | null): AgentPluginRow | null {
+  if (!row) return null;
+  if (typeof row.version === 'string' && row.version.trim() === '?') {
+    return { ...row, version: '' };
+  }
+  return row;
+}
+
 function isMidRpcDisconnectError(err: unknown): boolean {
   return /401[12]|closed|disconnect|GATEWAY_MIGRATED|GATEWAY_OFFLINE|socket|tunnel|timeout/i.test(
     extractErrorText(err),
@@ -132,6 +144,7 @@ function isManualRestartCondition(err: unknown): boolean {
 }
 
 const MANIFEST_CACHE_TTL_MS = 60_000;
+const PLUGIN_STATUS_PROBE_TIMEOUT_MS = 4_000;
 
 export function createGatewayPluginUpdateService(
   deps: GatewayPluginUpdateServiceDeps,
@@ -171,6 +184,58 @@ export function createGatewayPluginUpdateService(
     });
   };
 
+  const raceWithTimeout = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> => {
+    if (ms <= 0 || disposed) return Promise.resolve(fallback);
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const timeoutPromise = new Promise<T>((resolve) => {
+      timerId = setTimeout(() => {
+        if (timerId !== null) activeTimers.delete(timerId);
+        resolve(fallback);
+      }, ms);
+      activeTimers.set(timerId, () => resolve(fallback));
+    });
+    return Promise.race([promise, timeoutPromise]).finally(() => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        activeTimers.delete(timerId);
+      }
+    });
+  };
+
+  const probePluginDashboardStatus = async (gatewayId: string): Promise<AgentPluginRow | null> => {
+    try {
+      const res = await raceWithTimeout(
+        deps.restProxy(gatewayId, {
+          method: 'GET',
+          path: `/api/plugins/${RELAY_PLUGIN_NAME}/status`,
+          noRetry: true,
+        }),
+        PLUGIN_STATUS_PROBE_TIMEOUT_MS,
+        null,
+      );
+      if (!res || typeof res !== 'object') return null;
+      const payload = res as { installed?: unknown; pluginVersion?: unknown };
+      if (payload.installed !== true) return null;
+      const ver = typeof payload.pluginVersion === 'string' ? payload.pluginVersion.trim() : '';
+      if (!ver) return null;
+      return {
+        name: RELAY_PLUGIN_NAME,
+        key: RELAY_PLUGIN_NAME,
+        version: ver,
+        description: '',
+        source: 'git',
+        status: 'enabled',
+        portable: false,
+        install_dir: '',
+        has_desktop_half: false,
+        servers: [],
+      };
+    // gate-degrade: 404/未挂载/旧版插件不支持 /status 时静默降级至 RPC 探测
+    } catch {
+      return null;
+    }
+  };
+
   const fetchPluginRow = async (
     client: PluginUpdateRpcClient,
   ): Promise<{ row: AgentPluginRow | null; legacyDetected: boolean }> => {
@@ -182,13 +247,29 @@ export function createGatewayPluginUpdateService(
       );
       return { row: extractRelayPluginRow(listRes?.plugins), legacyDetected: false };
     } catch (err) {
-      if (!isMethodNotFoundError(err)) throw err;
-      const legacyRes = await client.request<PluginsManagePayload>(
-        'plugins.list',
-        {},
-        PLUGIN_CHECK_TIMEOUT_MS,
-      );
-      return { row: extractRelayPluginRow(legacyRes?.plugins), legacyDetected: true };
+      if (isMethodNotFoundError(err)) {
+        const legacyRes = await client.request<PluginsManagePayload>(
+          'plugins.list',
+          {},
+          PLUGIN_CHECK_TIMEOUT_MS,
+        );
+        return {
+          row: normalizePluginRowVersion(extractRelayPluginRow(legacyRes?.plugins)),
+          legacyDetected: true,
+        };
+      }
+      if (isTimeoutError(err)) {
+        const fallbackRes = await client.request<PluginsManagePayload>(
+          'plugins.list',
+          {},
+          PLUGIN_CHECK_TIMEOUT_MS,
+        );
+        return {
+          row: normalizePluginRowVersion(extractRelayPluginRow(fallbackRes?.plugins)),
+          legacyDetected: false,
+        };
+      }
+      throw err;
     }
   };
 
@@ -254,9 +335,13 @@ export function createGatewayPluginUpdateService(
         setStateAndNotify(gatewayId, createCheckingPluginUpdateState(gatewayId));
       }
       try {
-        // 并行发起本地 list 读取与 CDN latest.json，避免串行等待
+        // 并行发起本地 /status 快速探活与 CDN latest.json，避免同步拉取远端插件目录超时
         const manifestPromise = getLatestManifest(Boolean(opts?.force));
-        const { row, legacyDetected } = await fetchPluginRow(client);
+        const statusRow = await probePluginDashboardStatus(gatewayId);
+        if (disposed || inFlightUpdates.has(gatewayId)) return states.get(gatewayId);
+        const { row, legacyDetected } = statusRow
+          ? { row: statusRow, legacyDetected: false }
+          : await fetchPluginRow(client);
         if (disposed || inFlightUpdates.has(gatewayId)) return states.get(gatewayId);
         if (!row) {
           const empty = createNotInstalledPluginUpdateState(gatewayId, nowFn(), {
@@ -356,7 +441,8 @@ export function createGatewayPluginUpdateService(
 
     if (client) {
       try {
-        const { row } = await fetchPluginRow(client);
+        const statusRow = await probePluginDashboardStatus(gatewayId);
+        const row = statusRow ?? (await fetchPluginRow(client)).row;
         if (disposed) return undefined;
         if (row) {
           currentVersion = row.version ?? currentVersion;

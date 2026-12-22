@@ -1348,9 +1348,9 @@ test('first check runs list+manifest in parallel, skips remote check on fast pat
     const checkPromise = service.checkGateway('gw_first');
     assert.equal(snapshots[0]?.phase, 'checking', 'first check must immediately emit checking');
     assert.equal(snapshots[0]?.installed, false);
-    assert.equal(timeoutLog[0]?.timeoutMs, 12_000, 'list must use 12s check timeout');
 
     for (let i = 0; i < 30 && (!resolveList || !resolveManifest); i += 1) await Promise.resolve();
+    assert.equal(timeoutLog[0]?.timeoutMs, 12_000, 'list must use 12s check timeout');
     assert.equal(manifestStartedWhileListPending, true, 'latest.json must start in parallel with list');
 
     listResolved = true;

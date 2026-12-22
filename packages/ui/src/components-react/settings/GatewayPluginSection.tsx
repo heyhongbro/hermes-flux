@@ -78,6 +78,7 @@ export function GatewayPluginMissingSection({
         versionHint: missingLabel,
         badgeVariant,
         statusText: missingLabel,
+        badgeTitle: failed && pluginUpdate?.errorMessage ? pluginUpdate.errorMessage : undefined,
         pluginBusy: checking,
         actionButtons: (
           <div className="flex flex-wrap items-center gap-2">
@@ -148,6 +149,7 @@ export interface GatewayPluginSummaryView {
   versionHint: string;
   badgeVariant: React.ComponentProps<typeof Badge>['variant'];
   statusText: string;
+  badgeTitle?: string;
   pluginBusy: boolean;
   actionButtons: React.ReactNode;
   stripNode: React.ReactNode;
@@ -181,7 +183,7 @@ export function GatewayPluginSection({
                 {summary.currentLabel}
               </span>
             )}
-            <Badge variant={summary.badgeVariant} data-testid="gateway-plugin-status-badge">
+            <Badge variant={summary.badgeVariant} title={summary.badgeTitle} data-testid="gateway-plugin-status-badge">
               {summary.statusText}
             </Badge>
           </>

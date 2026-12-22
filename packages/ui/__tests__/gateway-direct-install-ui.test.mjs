@@ -604,11 +604,12 @@ test('desktop and mobile plugin sections surface checking, failed, and relay-unc
 
   // Desktop failed state
   const deskFailed = renderToStaticMarkup(React.createElement(GatewayManageSubpage, {
-    gateway: { ...directGw, hasRelay: true, relayOnline: true, pluginUpdate: { installed: false, phase: 'failed', checkedAtMs: 0 } },
+    gateway: { ...directGw, hasRelay: true, relayOnline: true, pluginUpdate: { installed: false, phase: 'failed', checkedAtMs: 0, errorMessage: 'RPC timeout' } },
     cloudSignedIn: true,
     actions: baseActions,
   }));
   assert.match(deskFailed, /data-testid="gateway-plugin-status-badge"[^>]*>检测失败/);
+  assert.match(deskFailed, /title="RPC timeout"/);
   assert.match(deskFailed, /未能通过当前网关检测到中继插件状态/);
   assert.match(deskFailed, /重新检测/);
   assert.doesNotMatch(deskFailed, /gateway-plugin-install-btn/);
