@@ -13,6 +13,11 @@
  */
 
 import * as React from 'react';
+import { t } from '../../i18n/index.js';
+
+export function TraceCount({ count }: { count: number }) {
+  return <span className="conv-trace-count">{t('conversation.traceCount', { count })}</span>;
+}
 
 export type StreamRowKind =
   | 'thought'
@@ -30,7 +35,7 @@ export interface StreamRowProps {
   disclosureId?: string;
   kind: StreamRowKind;
   presentation?: 'standard' | 'trace';
-  label: string;
+  label: React.ReactNode;
   /** 行内目标：命令、路径、摘要或 chips */
   target?: React.ReactNode;
   /** 紧邻标签右侧的元数据：耗时、退出码等（对标 OpenChamber ToolPart 时序流） */
@@ -167,7 +172,7 @@ export function StreamRow({
     <>
       <span className={prefix + '__icon'}>{iconOverride ?? STREAM_ROW_ICONS[kind]}</span>
       {expandable ? <ExpandChevron prefix={prefix} /> : null}
-      <span className={prefix + '__label'}>{label}</span>
+      {label != null ? <span className={prefix + '__label'}>{label}</span> : null}
       {meta ? <span className={prefix + '__meta'}>{meta}</span> : null}
       {target ? (
         <span className={prefix + '__target'} title={title}>

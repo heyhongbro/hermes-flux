@@ -1,33 +1,14 @@
-/**
- * 移动端紧凑轨迹胶囊与子代理状态条 (CompactTraceCapsule)
- *
- * 【设计意图 (Why)】
- *   移动竖屏视口宽度有限，桌面端逐行平铺思考过程与多步工具调用会迅速淹没对话正文。
- *   本组件在 `compactTrace` 模式下将单条助手消息的：
- *   1. `thought` + 常规 `toolCalls` 收敛为 1 枚 33px 单行纯哑光胶囊（默认折叠，点击按 CSS Grid
- *      `0fr ↔ 1fr` 平滑展开阅读）；
- *   2. 子代理委派调用 (`delegate_task` / `subagent` / `invoke_subagent` / `spawn_agent` /
- *      `ask_side_agent`) 收敛为独立 >=44px 叠放头像状态条，点击触发详情抽屉查看子代理输出与中断。
- *
- * 【防范的历史坑 (Pitfall)】
- *   流式期间正文与思考由宿主 `tokenStreamWriter` 直接按 `#msg-thought-<id>` 写入 DOM，
- *   工具由 `toolPatchQueue` 直接查找 `#msg-tools-<id>`。若折叠态使用条件渲染销毁这两个 DOM 锚点，
- *   折叠状态下流式内容会丢失！因此内部必须常驻挂载 `#msg-thought-<id>` 与 `#msg-tools-<id>`，
- *   通过外层 Grid `grid-template-rows: 0fr / 1fr` 收折隐藏。
- *
- * 【约束与规则 (Rules)】
- *   - 零硬编码色值与字体、零硬编码中文文案（全走 `t()`）；
- *   - 纯函数 `partitionMobileTools` 独立导出，供单测直接检验子代理切分不变量。
- */
-
+/** Shared desktop and mobile conversation traces. Live anchors stay mounted even in closed details. */
 import * as React from 'react';
 import { ChevronRight } from 'lucide-react';
 import { classifyToolName, isTimelineKind } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import type { ConversationMessageVM, ConversationToolVM } from './types.js';
 import { MarkdownBlock } from './MarkdownBlock.js';
-import { ToolCapsule } from './ToolCapsule.js';
-import { useNow } from './useNow.js';
+import { ToolSection } from './ToolCapsule.js';
+import { TurnTrace } from './ConversationTrace.js';
+import { StreamRow, TraceCount } from './StreamRow.js';
+import { getCleanReasoningSummary } from '../../lib/middlePodHelpers.js';
 import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
 import { parseSubagentToolArgs } from '../mobile/mobileShellModel.js';
 
@@ -45,28 +26,8 @@ export interface ConsolidatedMobileTurnRow {
   traceSteps?: CompactTraceStep[];
 }
 
-/**
- * 移动端回合内连续推理/工具轨迹合并（纯函数）。
- *
- * 【设计意图 (Why)】
- *   网关历史把同一助手回合的每次「思考 / 工具调用 / 最终答复」落盘成多条独立 assistant 行，
- *   桌面端靠 `aggregateTurnTools` 把工具并回首行后，移动端仍会为后续每条仅含 `thought` 的行
- *   各渲染一枚「已记录推理过程」胶囊，造成满屏十余条重复胶囊淹没正文。
- *   本函数按时间顺序把同一连续片段内的思考与工具步骤收敛为单一 `traceSteps` 分组，
- *   挂到紧随其后的正文载具行（或末条轨迹行）上只画 1 枚折叠胶囊。
- *
- * 【防范的历史坑 (Pitfall)】
- *   1. 正在流式的末条消息严禁参与合并：实时直写锚点 `#msg-thought-<id>` 与 `#msg-tools-<id>`
- *      必须稳定留在末行 DOM 上，否则流式阶段内容会丢失；
- *   2. 遇到压缩标记、时间线事件或带附件的助手行必须充当屏障先行冲刷已累计轨迹，
- *      不可跨越屏障吞并顺序；
- *   3. 群聊/单聊若由前置轨迹行携带 `sender`/`senderAvatar`，合并到后续正文行时必须保留首行发送者信息。
- *
- * 【约束与规则 (Rules)】
- *   - 仅做只读视图投影，不修改输入数组及消息对象；
- *   - 严格按原始时间顺序保留每一步的思考与工具配对。
- */
-export function consolidateMobileTurnTraces(
+/** Attach settled steps to the following reply without crossing timeline, attachment or live anchors. */
+export function consolidateTurnTraces(
   messages: readonly ConversationMessageVM[],
   isStreaming: boolean,
 ): ConsolidatedMobileTurnRow[] {
@@ -156,6 +117,8 @@ export function consolidateMobileTurnTraces(
   return rows;
 }
 
+export const consolidateMobileTurnTraces = consolidateTurnTraces;
+
 export function isSubagentTool(tool: ConversationToolVM): boolean {
   if (SUBAGENT_TOOL_RE.test(tool.name || '')) return true;
   return classifyToolName(tool.name || '').kind === 'agent';
@@ -186,7 +149,8 @@ export interface CompactTraceCapsuleProps {
   thought?: string;
   thoughtDurationMs?: number;
   tools: ConversationToolVM[];
-  /** 多步合并轨迹步骤；缺省或单步时退化为传统单锚点胶囊以保障流式直写不失联 */
+  mobile?: boolean;
+  onOpenSubagent?: (subagentId: string) => void;
   steps?: readonly CompactTraceStep[];
   isStreaming: boolean;
   readOnly?: boolean;
@@ -194,105 +158,80 @@ export interface CompactTraceCapsuleProps {
   onOpenSubagentDetail?: (payload: { messageId: string; tools: ConversationToolVM[] }) => void;
 }
 
+function ThoughtRun({ steps, readOnly, knownFiles, live }: {
+  steps: CompactTraceStep[];
+  readOnly: boolean;
+  knownFiles?: readonly string[];
+  live?: boolean;
+}) {
+  const multiple = steps.length > 1;
+  const total = steps.reduce((sum, { thoughtDurationMs: ms }) =>
+    ms && ms > 0 && Number.isFinite(ms) ? sum + ms : sum, 0);
+  const duration = total ? (total / 1000).toFixed(1) + 's' : undefined;
+  const label = t(live ? 'flux.thinking' : 'conversation.thought');
+  const rows = steps.map((step, index) => {
+    const text = step.thought ?? '';
+    // Only promote a short, plain first paragraph. Keep Markdown and code intact.
+    const heading = multiple && /^([\p{L}\p{N} ,.:，。：、！？!?-]{1,80})\r?\n\r?\n(?=\S)/u.exec(text);
+    const preview = heading ? heading[1] : getCleanReasoningSummary(text);
+    const body = heading ? text.slice(heading[0].length) : text;
+    return (
+      <StreamRow key={step.id} kind="thought" expandable disclosureId={'thought:' + step.id}
+        label={multiple ? null : label} meta={multiple ? undefined : duration}
+        iconOverride={multiple ? String(index + 1).padStart(2, '0') : undefined}
+        target={multiple && !heading
+          ? <><span className="conv-thought-preview">{preview}</span><span className="conv-thought-open">{label}</span></>
+          : preview || (live ? ' ' : undefined)}>
+        <MarkdownBlock content={body} anchorId={readOnly ? undefined : 'msg-thought-' + step.id}
+          className="conv-row__thought" knownFiles={knownFiles} />
+      </StreamRow>
+    );
+  });
+  if (!multiple) return rows[0];
+  return (
+    <StreamRow kind="thought" expandable disclosureId={'thought-group:' + steps[0].id}
+      label={<>{label} <TraceCount count={steps.length} /></>} meta={duration}
+      target={getCleanReasoningSummary(steps[steps.length - 1].thought ?? '')}>
+      <div className="conv-package__body conv-thought-list">{rows}</div>
+    </StreamRow>
+  );
+}
+
 export function CompactTraceCapsule({
-  messageId,
-  thought,
-  thoughtDurationMs,
-  tools,
-  steps,
-  isStreaming,
-  readOnly = false,
-  knownFiles,
-  onOpenSubagentDetail,
+  messageId, thought, thoughtDurationMs, tools, steps, isStreaming, mobile = true,
+  readOnly = false, knownFiles, onOpenSubagent, onOpenSubagentDetail,
 }: CompactTraceCapsuleProps): React.ReactElement | null {
-  const [expanded, setExpanded] = React.useState(false);
+  const current = { id: messageId, thought, thoughtDurationMs, tools };
+  // History often alternates one thought and one call per step. The surrounding
+  // reply already defines the boundary. Preserve order within each disclosure.
+  const segment = steps?.length ? steps : [current];
+  const thoughts = segment.filter(step => step.thought?.trim());
+  const calls = segment.flatMap(step => step.tools);
+  const { standardTools, subagentTools } = mobile
+    ? partitionMobileTools(calls)
+    : { standardTools: calls, subagentTools: [] };
+  const hasRunningSubagent = subagentTools.some(tool => tool.status === 'running');
+  const isStackEmpty = !thoughts.length && !calls.length;
+  if (isStackEmpty && !isStreaming) return null;
 
-  const effectiveSteps = React.useMemo<readonly CompactTraceStep[]>(() => {
-    if (steps && steps.length > 0) return steps;
-    return [{ id: messageId, thought, thoughtDurationMs, tools }];
-  }, [steps, messageId, thought, thoughtDurationMs, tools]);
-
-  const {
-    partitionedSteps,
-    standardTools,
-    subagentTools,
-    thoughtCount,
-    totalThoughtDurationMs,
-  } = React.useMemo(() => {
-    const pSteps: Array<{
-      step: CompactTraceStep;
-      hasThought: boolean;
-      standardTools: ConversationToolVM[];
-    }> = [];
-    const allStandard: ConversationToolVM[] = [];
-    const allSubagent: ConversationToolVM[] = [];
-    let tCount = 0;
-    let totalDurMs = 0;
-
-    for (const step of effectiveSteps) {
-      const part = partitionMobileTools(step.tools);
-      const stepHasThought = Boolean(step.thought && step.thought.trim().length > 0);
-      if (stepHasThought) {
-        tCount += 1;
-        if (typeof step.thoughtDurationMs === 'number' && Number.isFinite(step.thoughtDurationMs) && step.thoughtDurationMs > 0) {
-          totalDurMs += step.thoughtDurationMs;
-        }
-      }
-      allStandard.push(...part.standardTools);
-      allSubagent.push(...part.subagentTools);
-      pSteps.push({
-        step,
-        hasThought: stepHasThought,
-        standardTools: part.standardTools,
-      });
-    }
-
-    return {
-      partitionedSteps: pSteps,
-      standardTools: allStandard,
-      subagentTools: allSubagent,
-      thoughtCount: tCount,
-      totalThoughtDurationMs: totalDurMs,
-    };
-  }, [effectiveSteps]);
-
-  const hasThought = thoughtCount > 0;
-  const hasStandardTools = standardTools.length > 0;
-  const hasTrace = hasThought || hasStandardTools;
-  const hasRunningStandard = standardTools.some((tool) => tool.status === 'running');
-  const hasRunningSubagent = subagentTools.some((tool) => tool.status === 'running');
-  const now = useNow(hasRunningStandard);
-
-  const showTraceCapsule = hasTrace || isStreaming;
-  if (!showTraceCapsule && subagentTools.length === 0) {
-    return null;
-  }
-
-  const isTraceEmpty = !hasTrace;
-  const isStackEmpty = !hasTrace && subagentTools.length === 0;
-  const showRunningTraceIndicator = hasRunningStandard || (isStreaming && (!hasStandardTools || !hasTrace));
-
-  let traceSummary: string;
-  if (showRunningTraceIndicator) {
-    traceSummary = t('mobile.trace.runningSummary');
-  } else if (hasThought && hasStandardTools) {
-    if (totalThoughtDurationMs > 0) {
-      const sec = (totalThoughtDurationMs / 1000).toFixed(1);
-      traceSummary = t('mobile.trace.thoughtAndTools', { sec, count: standardTools.length });
-    } else {
-      traceSummary = t('mobile.trace.thoughtAndToolsNoTime', { count: standardTools.length });
-    }
-  } else if (hasThought) {
-    if (totalThoughtDurationMs > 0) {
-      traceSummary = t('mobile.trace.thoughtOnly', { sec: (totalThoughtDurationMs / 1000).toFixed(1) });
-    } else if (thoughtCount > 1) {
-      traceSummary = t('mobile.trace.thoughtMulti', { count: thoughtCount });
-    } else {
-      traceSummary = t('mobile.trace.thoughtDefault');
-    }
-  } else {
-    traceSummary = t('mobile.trace.toolsOnly', { count: standardTools.length });
-  }
+  // Live writes always target the current message, including its empty first frame.
+  const live = isStreaming && !readOnly;
+  const trace = (
+    <>
+      {live || thoughts.length > 0 ? (
+        <TurnTrace>
+          <ThoughtRun steps={live ? [current] : thoughts} live={live} readOnly={readOnly} knownFiles={knownFiles} />
+        </TurnTrace>
+      ) : null}
+      {live || standardTools.length > 0 ? (
+        <TurnTrace>
+          <ToolSection messageId={messageId} tools={standardTools} isStreaming={live}
+            readOnly={readOnly} onOpenSubagent={onOpenSubagent} />
+        </TurnTrace>
+      ) : null}
+    </>
+  );
+  if (!mobile) return <>{trace}</>;
 
   const subagentSummary = subagentTools.length === 0
     ? ''
@@ -302,110 +241,16 @@ export function CompactTraceCapsule({
         ? t('mobile.trace.subagentMulti', { count: subagentTools.length })
         : t('mobile.trace.subagentSingle', { name: summarizeSubagentTarget(subagentTools[0]) });
 
-  const isMultiStep = effectiveSteps.length > 1;
-  const firstStep = partitionedSteps[0];
-  const singleStepThought = firstStep.step.thought || '';
-  const singleStepHasThought = firstStep.hasThought;
-
   return (
-    <div
-      className="m-trace-stack"
-      data-mobile-trace={messageId}
-      data-mobile-trace-empty={isStackEmpty ? 'true' : 'false'}
-    >
-      {showTraceCapsule ? (
-        <div
-          className="m-trace-capsule"
-          data-open={expanded ? 'true' : 'false'}
-          data-mobile-trace-empty={isTraceEmpty ? 'true' : 'false'}
-        >
-          <button
-            type="button"
-            className="m-trace-pill"
-            aria-expanded={expanded}
-            onClick={() => setExpanded((prev) => !prev)}
-          >
-            {showRunningTraceIndicator ? (
-              <ActivityIndicator
-                state="running"
-                placement="inline"
-                entityKind="session"
-                variant="surf-ribbon"
-                className="m-trace-pill__indicator"
-              />
-            ) : null}
-            <span className="m-trace-pill__label">{traceSummary}</span>
-            <ChevronRight size={14} className="m-trace-pill__chevron" aria-hidden="true" />
-          </button>
-
-          <div className="m-trace-drawer" data-open={expanded ? 'true' : 'false'}>
-            <div className="m-trace-drawer__inner">
-              {isMultiStep ? (
-                partitionedSteps
-                  .filter((entry) => entry.hasThought || entry.standardTools.length > 0)
-                  .map((entry, idx) => (
-                    <div key={entry.step.id || idx} className="m-trace-step">
-                      {entry.hasThought ? (
-                        <div className="m-trace-thought-box">
-                          <MarkdownBlock
-                            content={entry.step.thought || ''}
-                            className="conv-row__thought"
-                            knownFiles={knownFiles}
-                          />
-                        </div>
-                      ) : null}
-                      {entry.standardTools.length > 0 ? (
-                        <div className="conv-tools">
-                          {entry.standardTools.map((tool) => (
-                            <ToolCapsule key={tool.id} tool={tool} now={now} actionEnabled={!readOnly} />
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  ))
-              ) : isStreaming ? (
-                <>
-                  <div className="m-trace-thought-box">
-                    <MarkdownBlock
-                      key="thought-streaming"
-                      content={singleStepThought}
-                      anchorId={`msg-thought-${messageId}`}
-                      className="conv-row__thought"
-                      knownFiles={knownFiles}
-                    />
-                  </div>
-                  <div key="tools-streaming" className="conv-tools" id={`msg-tools-${messageId}`} />
-                </>
-              ) : (
-                <>
-                  {singleStepHasThought ? (
-                    <div className="m-trace-thought-box">
-                      <MarkdownBlock
-                        key="thought-settled"
-                        content={singleStepThought}
-                        anchorId={`msg-thought-${messageId}`}
-                        className="conv-row__thought"
-                        knownFiles={knownFiles}
-                      />
-                    </div>
-                  ) : null}
-                  <div key="tools-settled" className="conv-tools" id={`msg-tools-${messageId}`}>
-                    {standardTools.map((tool) => (
-                      <ToolCapsule key={tool.id} tool={tool} now={now} actionEnabled={!readOnly} />
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      ) : (
+    <div className="m-trace-stack" data-mobile-trace={messageId}
+      data-mobile-trace-empty={isStackEmpty ? 'true' : 'false'}>
+      {trace}
+      {!live && !readOnly && subagentTools.length > 0 && !thoughts.length && !standardTools.length ? (
         <div className="m-hidden-anchor" aria-hidden="true">
-          <div id={`msg-thought-${messageId}`} className="conv-row__thought" />
-          <div id={`msg-tools-${messageId}`} className="conv-tools" />
+          <div id={'msg-thought-' + messageId} className="conv-row__thought" />
+          <div id={'msg-tools-' + messageId} className="conv-tools" />
         </div>
-      )}
-
+      ) : null}
       {subagentTools.length > 0 ? (
         <button
           type="button"
@@ -428,7 +273,7 @@ export function CompactTraceCapsule({
               variant="surf-ribbon"
             />
           ) : (
-            <ChevronRight size={14} className="m-trace-pill__chevron" aria-hidden="true" />
+            <ChevronRight size={14} className="m-subagent-bar__chevron" aria-hidden="true" />
           )}
         </button>
       ) : null}

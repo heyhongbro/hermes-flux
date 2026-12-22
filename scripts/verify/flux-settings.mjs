@@ -72,6 +72,133 @@ async function checkPage(page, dir, scenario) {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), screen + ' overflow');
     await page.screenshot({ path: path.join(dir, screen + '-' + width + '-' + theme + '.png'), animations: 'disabled' });
   };
+  await open('code-block');
+  const code = page.locator('#demo-code');
+  const bar = code.getByRole('slider');
+  const copy = code.getByRole('button').first();
+  await bar.waitFor();
+  assert.equal(await bar.count(), 1, 'Only the overflowing log needs a scrollbar');
+  assert.equal(await bar.getAttribute('aria-label'), locale === 'zh-CN' ? '横向滚动代码' : 'Scroll code horizontally');
+  const hit = await copy.boundingBox();
+  assert.equal(hit.width, mobile ? 44 : 32);
+  assert.equal(hit.height, hit.width);
+  const glyph = await copy.locator('svg:visible').boundingBox();
+  assert.equal(glyph.width, mobile ? 14 : 16);
+  assert.equal(glyph.height, glyph.width);
+  const log = code.locator('pre').first();
+  const box = await log.boundingBox();
+  assert.ok(box.x + box.width <= hit.x && box.y <= hit.y + hit.height / 2);
+  assert.equal(await code.locator('flux-code-block').last().evaluate(el => el.offsetHeight), scale === 'large' ? 48 : 46);
+  await code.screenshot({ path: path.join(dir, 'code-block-' + width + '-' + theme + '.png'), animations: 'disabled' });
+  const track = await bar.boundingBox();
+  await page.mouse.move(track.x + 12, track.y + track.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2, { steps: 4 });
+  await page.mouse.up();
+  assert.ok(await log.evaluate(el => el.scrollLeft > 0), 'Drag the thumb to scroll');
+  await bar.press('End');
+  assert.ok(await log.evaluate(el => Math.abs(el.scrollLeft + el.clientWidth - el.scrollWidth) < 1));
+  await log.evaluate(el => { el.scrollLeft = 0; });
+  await page.waitForFunction(() => document.querySelector('#demo-code input').value === '0');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async text => { window.copiedCode = text; },
+    } });
+  });
+  if (mobile) await copy.tap();
+  else await copy.click();
+  assert.equal(await copy.getAttribute('aria-label'), locale === 'zh-CN' ? '已复制' : 'Copied');
+  assert.equal(await page.evaluate(() => window.copiedCode), await log.textContent());
+  assert.equal(await copy.locator('svg:visible').count(), 1);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new Error('denied'); };
+    document.execCommand = () => false;
+  });
+  await code.getByRole('button').last().click();
+  assert.equal(await code.getByRole('button').last().getAttribute('data-copied'), 'false');
+  await code.screenshot({ path: path.join(dir, 'code-feedback-' + width + '-' + theme + '.png'), animations: 'disabled' });
+  await code.evaluate(el => {
+    const markup = el.innerHTML;
+    el.replaceChildren();
+    el.innerHTML = markup;
+    el.querySelector('input').hidden = true;
+  });
+  await bar.waitFor();
+  await bar.press('End');
+  assert.ok(await log.evaluate(el => el.scrollLeft > 0));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'code overflow');
+  await open('turn-history');
+  const disclosure = key => page.locator('details[data-tool-id="' + key + '"]');
+  const toggleRow = async key => {
+    const row = disclosure(key).locator(':scope > summary');
+    if (mobile) {
+      assert.ok((await measure(row)).height >= 44);
+      await row.tap();
+    } else await row.click();
+  };
+  const thoughtGroup = 'thought-group:step-0';
+  const toolGroup = 'package:item-0';
+  await disclosure(thoughtGroup).waitFor();
+  const visibleSummaries = page.locator('#conversation-stream summary:visible');
+  assert.equal(await visibleSummaries.count(), 2, 'Interleaved calls should leave only two summaries');
+  for (const key of [thoughtGroup, toolGroup]) {
+    assert.match(await disclosure(key).innerText(), /×84/);
+  }
+  await disclosure(toolGroup).locator('summary').first().waitFor();
+  const cards = page.locator('#conversation-stream .flux-turn-trace:visible');
+  const heights = await cards.evaluateAll(nodes => nodes.map(node => node.offsetHeight));
+  const collapsedHeight = mobile ? 36 : 40;
+  assert.deepEqual(heights, [collapsedHeight, collapsedHeight], 'Single-line trace cards share one height');
+  await page.locator('#conversation-stream .conv-message').screenshot({
+    path: path.join(dir, 'turn-history-' + width + '-' + theme + '.png'), animations: 'disabled',
+  });
+  if (mobile) {
+    const thoughtHit = await visibleSummaries.first().boundingBox();
+    const toolHit = await visibleSummaries.last().boundingBox();
+    assert.ok(thoughtHit.height >= 44 && toolHit.height >= 44);
+    assert.ok(thoughtHit.y + thoughtHit.height <= toolHit.y, 'Touch targets must not overlap');
+    for (const [key, box, y] of [[thoughtGroup, thoughtHit, thoughtHit.y + thoughtHit.height - 1],
+      [toolGroup, toolHit, toolHit.y + 1]]) {
+      await page.touchscreen.tap(box.x + box.width / 2, y);
+      assert.equal(await disclosure(key).evaluate(el => el.open), true, 'Tap near the shared edge');
+      await toggleRow(key);
+    }
+  }
+  await toggleRow(toolGroup);
+  assert.equal(await disclosure(toolGroup).locator('details[data-tool-id^="call:"]').count(), 84);
+  await toggleRow('call:item-83');
+  assert.match(await disclosure('call:item-83').innerText(), /OK/);
+  assert.equal(await disclosure(thoughtGroup).evaluate(el => el.open), false);
+  await open('turn-trace');
+  await disclosure(thoughtGroup).waitFor();
+  assert.equal(await visibleSummaries.count(), 2);
+  const expanded = key => disclosure(key).evaluate(el => el.open);
+  assert.equal(await expanded(thoughtGroup), false);
+  assert.equal(await expanded(toolGroup), false);
+  assert.match(await disclosure(thoughtGroup).innerText(), /×4/);
+  assert.match(await disclosure(toolGroup).innerText(), /×3/);
+  const status = await measure(disclosure(toolGroup).locator('.conv-package__status'));
+  assert.ok(status.height <= 40, 'Tool status must fit within two lines');
+  await capture('turn-collapsed');
+  await toggleRow(thoughtGroup);
+  await toggleRow('thought:step-2');
+  await toggleRow('thought:step-0');
+  await toggleRow(thoughtGroup);
+  if (mobile) assert.equal(await cards.first().evaluate(el => el.offsetHeight), 36, 'Closed group hides open child rows');
+  await toggleRow(thoughtGroup);
+  assert.equal(await expanded('thought:step-0'), true);
+  assert.equal(await expanded('thought:step-2'), true);
+  assert.equal(await expanded('thought:step-1'), false);
+  await toggleRow('thought:step-0');
+  await toggleRow(toolGroup);
+  assert.equal(await expanded('thought:step-2'), true);
+  assert.ok(await disclosure('thought:step-2').locator('.conv-row__thought').isVisible());
+  assert.ok(await page.locator('#conversation-stream summary').evaluateAll(rows =>
+    rows.every(row => row.scrollWidth <= row.clientWidth + 1)));
+  await page.mouse.move(0, 0);
+  await capture('turn-expanded');
+  await toggleRow('call:item-2');
+  assert.match(await disclosure('call:item-2').innerText(), theme === 'dark' ? /Permission denied/ : /OK/);
   if (mobile) {
     await open('projects');
     const refresh = await checkAction(id('mobile-projects-refresh-btn'), 'outline', width, scale, true);

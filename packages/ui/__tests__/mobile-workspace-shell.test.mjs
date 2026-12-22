@@ -689,12 +689,9 @@ test('CompactTraceCapsule 折叠态常驻流式锚点并切分普通工具与子
     }),
   );
 
-  const tracePill = findAll(view.tree, (n) => n.props?.className === 'm-trace-pill')[0];
-  assert.ok(tracePill);
-  tracePill.props.onClick();
-  view.rerender();
-  const drawer = findAll(view.tree, (n) => n.props?.className === 'm-trace-drawer')[0];
-  assert.equal(drawer.props['data-open'], 'true');
+  const fold = findAll(view.tree, n => n.props?.['data-tool-id'] === 'thought:m-full')[0];
+  assert.equal(fold.type, 'details');
+  assert.ok(!fold.props.open);
 
   const subBar = findAll(view.tree, (n) => n.props?.className === 'm-subagent-bar')[0];
   subBar.props.onClick();
@@ -710,7 +707,7 @@ test('CompactTraceCapsule 折叠态常驻流式锚点并切分普通工具与子
       isStreaming: false,
     }),
   );
-  assert.ok(thoughtOnlyHtml.includes('已记录推理过程'));
+  assert.ok(thoughtOnlyHtml.includes('思考一下'));
   const thoughtTimedHtml = renderToStaticMarkup(
     React.createElement(CompactTraceCapsule, {
       messageId: 'm-t2',
@@ -720,7 +717,7 @@ test('CompactTraceCapsule 折叠态常驻流式锚点并切分普通工具与子
       isStreaming: false,
     }),
   );
-  assert.ok(thoughtTimedHtml.includes('已思考 2.0s'));
+  assert.ok(thoughtTimedHtml.includes('2.0s'));
   const toolsOnlyHtml = renderToStaticMarkup(
     React.createElement(CompactTraceCapsule, {
       messageId: 'm-to',
@@ -729,7 +726,8 @@ test('CompactTraceCapsule 折叠态常驻流式锚点并切分普通工具与子
       isStreaming: false,
     }),
   );
-  assert.ok(toolsOnlyHtml.includes('执行 1 步操作'));
+  assert.match(toolsOnlyHtml, /data-kind="search"/);
+  assert.doesNotMatch(toolsOnlyHtml, /×1/);
 
   // MessageRow / TurnGroup / ConversationMessageList compactTrace 透传正反向检验
   const compactListHtml = renderToStaticMarkup(
@@ -1391,7 +1389,7 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
         isStreaming: true,
       }),
     );
-    assert.ok(streamingThoughtHtml.includes('思考与执行中'));
+    assert.ok(streamingThoughtHtml.includes('思考中'));
 
     // MobileConversationScreen 群聊焦点占位文案
     const groupConvHtml = renderToStaticMarkup(

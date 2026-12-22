@@ -1,6 +1,8 @@
 // Offline rendering fixture for the production settings components. No gateway or account required.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import { MarkdownBlock } from '../../packages/ui/src/components-react/conversation/MarkdownBlock.js';
+import { TurnGroup } from '../../packages/ui/src/components-react/conversation/TurnGroup.js';
 import { renderToolCapsuleSlot } from '../../packages/ui/src/lib/middlePodHelpers.js';
 import { replaceToolMarkup } from '../../packages/ui/src/components-react/conversation/toolDisclosure.js';
 import { setLocale } from '../../packages/ui/src/i18n/index.js';
@@ -79,7 +81,50 @@ function GatewayDetail() {
   return <GatewayManageSubpage gateway={current} cloudSignedIn hideBackHeader={mobile} mobileSheet={mobile}
     showDefaultOption onBack={noop} onBindRelay={noop} onOpenCloudLogin={noop} actions={actions} />;
 }
-if (screen === 'tools') {
+if (screen === 'code-block') {
+  const logs = [
+    '15:22:49  WARN gateway token mint failed: control plane request timed out while waiting for the upstream response after 30000 ms',
+    '15:39:09  WARN initial authorized devices sync failed: control plane temporarily unavailable',
+  ];
+  const content = ['~~~', ...logs, '~~~', '', '~~~sh', 'npm run build', '~~~'].join('\n');
+  createRoot(slot).render(<div data-flux-island="" data-flux-density={density} data-variant={fluxAppearance(theme)}
+    className={mobile ? 'm-shell' : undefined}
+    style={{ '--chat-text-code': '12px', '--chat-text-code-lh': '18px', ...fluxSurface(theme, density, sizeScale),
+      background: 'var(--card)', color: 'var(--foreground)', padding: 16 }}>
+    <div id="conversation-stream" style={{ maxWidth: 760, margin: 'auto', width: '100%' }}>
+      <MarkdownBlock content={content} className="conv-message__body" anchorId="demo-code" />
+    </div>
+  </div>);
+} else if (screen === 'turn-trace' || screen === 'turn-history') {
+  const en = locale === 'en-US';
+  const thoughts = en
+    ? ['Read the shared connection metrics.', 'Check whether the delay repeats.', 'Order the events by timestamp.\n\nThe adapter was ready after five seconds. The handshake took another 300 ms.', 'Compare connection timings across all recorded attempts and check the slowest stage.']
+    : ['查看共享指标库中的连接记录。', '检查慢连接能否稳定复现。', '按时间顺序整理连接日志。\n\n适配器在 5 秒后就绪，随后用 0.3 秒完成握手。', '对比各阶段耗时，定位连接延迟。'];
+  const messages = thoughts.map((thought, i) => ({ id: 'step-' + i, role: 'assistant', content: '', thought, thoughtDurationMs: 2150 }));
+  const toolCalls = ['read_file','execute_shell','search_files'].map((name, i) => ({
+    id: 'item-' + i, name, status: dark && i === 2 ? 'failed' : 'completed',
+    args: ['gateway.log','sqlite3 metrics.db','adapter connected'][i],
+    durationMs: [200,800,400][i], output: dark && i === 2 ? 'Permission denied' : 'OK',
+  }));
+  // Match gateway replay: each call lives on the same history row as its thought.
+  toolCalls.forEach((call, i) => { messages[i].toolCalls = [call]; });
+  if (screen === 'turn-history') {
+    messages.length = 0;
+    for (let i = 0; i < 84; i++) {
+      messages.push({
+        id: 'step-' + i, role: 'assistant', content: '', thought: thoughts[i % thoughts.length],
+        toolCalls: [{ ...toolCalls[1], id: 'item-' + i, args: 'inspect-log --entry ' + i }],
+      });
+    }
+  }
+  createRoot(slot).render(<div data-flux-island="" data-flux-density={density} data-variant={fluxAppearance(theme)}
+    style={{ ...fluxSurface(theme, density, sizeScale), background: 'var(--card)', color: 'var(--foreground)',
+      '--chat-text-meta': 'var(--fs-action)', '--chat-text-micro': 'var(--fs-aux)', padding: 16 }}>
+    <div id="conversation-stream" style={{ maxWidth: 840, margin: 'auto' }}>
+      <TurnGroup messages={messages} mode="scratchpad" compactTrace={mobile} isLastTurn isStreaming={false}/>
+    </div>
+  </div>);
+} else if (screen === 'tools') {
   // Use the same static markup and patch path as the desktop stream writer.
   for (const [name, value] of Object.entries(fluxSurface(theme, 'desktop'))) slot.style.setProperty(name, value);
   slot.setAttribute('data-flux-island', '');

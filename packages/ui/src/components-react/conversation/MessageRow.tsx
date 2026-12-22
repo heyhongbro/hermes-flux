@@ -19,9 +19,6 @@
 import * as React from 'react';
 import { t } from '../../i18n/index.js';
 import { MarkdownBlock } from './MarkdownBlock.js';
-import { TurnTrace } from './ConversationTrace.js';
-import { StreamRow } from './StreamRow.js';
-import { ToolSection } from './ToolCapsule.js';
 import { CompactTraceCapsule, type CompactTraceStep } from './CompactTraceCapsule.js';
 import { MessageAttachments } from './MessageAttachments.js';
 import { ConversationMessageFooter } from './MessageFooter.js';
@@ -109,7 +106,6 @@ export const MessageRow = React.memo(function MessageRow({
 }: MessageRowProps): React.ReactElement | null {
   const isUser = message.role === 'user';
   const displayKind = message.displayKind ?? 'user';
-  const thoughtSummary = message.thought ? message.thought.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
 
   // 动态投影：剥离 [CONTEXT COMPACTION] 机器技术总结，气泡只展示人类提问。
   // 【规则】display_kind 已判定的行不再走文本兜底，避免两套判别互相覆盖。
@@ -277,48 +273,19 @@ export const MessageRow = React.memo(function MessageRow({
   const hasGroupSender = Boolean(message.sender);
   const assistantBody = (
     <>
-      {compactTrace ? (
-        <CompactTraceCapsule
-          messageId={message.id}
-          thought={message.thought}
-          thoughtDurationMs={message.thoughtDurationMs}
-          tools={message.toolCalls ?? []}
-          steps={traceSteps}
-          isStreaming={isStreaming}
-          readOnly={readOnly}
-          knownFiles={knownFiles}
-          onOpenSubagentDetail={onOpenSubagentDetail}
-        />
-      ) : (
-        <TurnTrace>
-          {message.thought ? (
-            <StreamRow
-              kind="thought"
-              label={t('conversation.thought')}
-              target={thoughtSummary || undefined}
-              meta={message.thoughtDurationMs ? `${(message.thoughtDurationMs / 1000).toFixed(1)}s` : undefined}
-              expandable
-              title={thoughtSummary}
-            >
-              <MarkdownBlock
-                content={message.thought}
-                anchorId={readOnly ? undefined : `msg-thought-${message.id}`}
-                className="conv-row__thought"
-                knownFiles={knownFiles}
-              />
-            </StreamRow>
-          ) : null}
-
-          <ToolSection
-            messageId={message.id}
-            tools={message.toolCalls ?? []}
-            isStreaming={isStreaming}
-            readOnly={readOnly}
-            actionEnabled={!readOnly}
-            onOpenSubagent={onOpenSubagent}
-          />
-        </TurnTrace>
-      )}
+      <CompactTraceCapsule
+        mobile={Boolean(compactTrace)}
+        messageId={message.id}
+        thought={message.thought}
+        thoughtDurationMs={message.thoughtDurationMs}
+        tools={message.toolCalls ?? []}
+        steps={traceSteps}
+        isStreaming={isStreaming}
+        readOnly={readOnly}
+        knownFiles={knownFiles}
+        onOpenSubagent={onOpenSubagent}
+        onOpenSubagentDetail={onOpenSubagentDetail}
+      />
 
       <MarkdownBlock
         content={message.content}

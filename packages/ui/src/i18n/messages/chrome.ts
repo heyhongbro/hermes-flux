@@ -164,6 +164,7 @@ export const zhChrome = {
   'ctx.noCustomFolders': '暂无自定义文件夹',
 
   // Common Feedback
+  'common.scrollCode': '横向滚动代码',
   'common.copy': '复制',
   'common.copied': '已复制',
   'common.remove': '移除',
@@ -335,6 +336,7 @@ export const enChrome = {
   'ctx.confirmDeleteFolder': 'Delete folder "{name}"? Its conversations remain intact in the ungrouped list.',
   'ctx.noCustomFolders': 'No custom folders yet',
 
+  'common.scrollCode': 'Scroll code horizontally',
   'common.copy': 'Copy',
   'common.copied': 'Copied',
   'common.remove': 'Remove',
