@@ -17,7 +17,7 @@
  */
 
 import * as React from 'react';
-import type { BackgroundWaitingSummary, GatewayConnectionPhase } from '@hermes-flux/core';
+import type { BackgroundWaitingSummary, GatewayConnectionPhase, LearningLoadState } from '@hermes-flux/core';
 import { Bot, CalendarClock, CheckCircle2, ChevronRight, Folder, MessagesSquare, Plus, Search, Settings, Users } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../../utils/botAvatar.js';
@@ -55,6 +55,7 @@ export interface MobileHomeScreenProps {
   searchOpen: boolean;
   settingsSnapshot: SettingsSnapshot;
   modelDetails: MobileModelOption[];
+  learningState?: LearningLoadState;
   hubDetailBack?: React.MutableRefObject<(() => void) | null>;
   onSelectHomeTab: (tab: MobileHomeTab) => void;
   onSelectBotSubpage: (subpage: Exclude<MobileBotSubpage, null>) => void;
@@ -193,6 +194,7 @@ export function MobileHomeScreen({
   searchOpen,
   settingsSnapshot,
   modelDetails,
+  learningState,
   hubDetailBack,
   onSelectHomeTab,
   onSelectBotSubpage,
@@ -578,6 +580,7 @@ export function MobileHomeScreen({
 
       {homeTab === 'bots' ? (
         <MobileBotHubScreen
+          key="bots"
           detailBack={hubDetailBack}
           onBackToChats={() => onSelectHomeTab('chats')}
           allProfiles={allProfiles}
@@ -586,6 +589,7 @@ export function MobileHomeScreen({
           connectionPhase={connectionPhase}
           settingsSnapshot={settingsSnapshot}
           modelDetails={modelDetails}
+          learningState={learningState}
           onSelectBotSubpage={onSelectBotSubpage}
           onOpenBotChat={onSelectBot}
           onOpenSettingsGateway={onOpenSettingsGateway}
@@ -596,6 +600,7 @@ export function MobileHomeScreen({
         />
       ) : homeTab === 'automation' ? (
         <MobileAutomationScreen
+          key="automation"
           snapshot={fallbackAutomationSnapshot}
           actions={fallbackAutomationActions}
           overlay={effectiveOverlay}

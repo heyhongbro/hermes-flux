@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { cp, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
@@ -348,6 +348,42 @@ async function checkPage(page, dir, scenario) {
     assert.equal(await buttons.count(), 2);
     for (const button of await buttons.all()) await checkAction(button, 'outline', width, scale, true);
     await capture('offline');
+
+    // BOT Mobile DS 2.0 visual & interaction checks
+    await open('bot-mobile');
+    await id('mobile-bot-avatar-deck').waitFor();
+    for (const key of ['mobile-bot-list-trigger', 'mobile-bot-create-trigger', 'mobile-bot-row-identity', 'mobile-bot-row-model', 'mobile-bot-row-toolsets']) {
+      const m = await measure(id(key));
+      assert.ok(m.height >= 44 && m.width >= 44, 'Mobile BOT touch target >= 44px: ' + key + ' ' + JSON.stringify(m));
+      assert.ok(m.x >= -1 && m.right <= width + 1, 'Mobile BOT bounds: ' + key + ' ' + JSON.stringify(m));
+    }
+    for (const key of ['mobile-bot-row-identity', 'mobile-bot-row-model', 'mobile-bot-row-toolsets']) {
+      const m = await measure(id(key));
+      assert.ok(m.height >= 56, 'Mobile BOT pref row must have airy height >= 56px: ' + key + ' ' + JSON.stringify(m));
+    }
+    await capture('bot-mobile-home');
+    await id('mobile-bot-list-trigger').tap();
+    await id('mobile-bot-all-screen').waitFor();
+    await page.waitForFunction(() => [...document.querySelectorAll('img')].every((i) => i.complete && i.naturalWidth > 0));
+    assert.ok((await measure(page.locator('[data-bot-card="pixel"]').first())).height >= 64, 'Mobile BOT list row must have airy height >= 64px');
+    await capture('bot-mobile-all');
+    await id('mobile-bots-back-btn').tap();
+    await id('mobile-bot-avatar-deck').waitFor();
+    await id('mobile-bot-row-identity').tap();
+    await id('bot-profile-header').waitFor();
+    await capture('bot-mobile-identity');
+    await id('bot-avatar-trigger').tap();
+    await id('bot-avatar-picker').waitFor();
+    await capture('bot-mobile-avatar');
+    await id('mobile-bot-subpage-back').tap();
+    await id('bot-profile-header').waitFor();
+    await id('mobile-bot-subpage-back').tap();
+    await id('mobile-bot-avatar-deck').waitFor();
+    await id('mobile-bot-row-mcp').tap();
+    assert.ok((await measure(page.locator('[data-entry="figma"]'))).height >= 68, 'Mobile MCP list row must have airy height >= 68px');
+    await page.locator('[data-entry="figma"]').tap();
+    await page.locator('[data-mcp-test="figma"]').waitFor();
+    await capture('bot-mobile-mcp-detail');
   } else {
     await open('tools');
     const tools = [{ id: 'first', name: 'execute_shell', status: 'completed' }];
@@ -481,6 +517,72 @@ async function checkPage(page, dir, scenario) {
     await page.keyboard.press('Escape');
     await id('settings-dialog').waitFor({ state: 'hidden' });
     await page.setViewportSize({ width, height: 900 });
+
+    // BOT Desktop DS 2.0 visual & interaction checks
+    await open('bot-desktop');
+    await id('bot-profile-header').waitFor();
+    assert.equal(await page.locator('[data-bot-tab]').count(), 6);
+    assert.equal(await id('bot-basic-info-form').locator('#bot-set-default').count(), 0, 'Desktop Basic Info must not duplicate default switch');
+    assert.ok(await id('bot-profile-header').locator('#bot-set-default').isVisible(), 'Desktop header must host default switch');
+    await capture('bot-desktop-home');
+    // Inline pencil rename: Escape cancels without closing SettingsModal
+    await id('bot-name-edit-btn').click();
+    await page.locator('#bot-display-name').fill('Temp Pixel');
+    await page.keyboard.press('Escape');
+    await id('bot-name-edit-btn').waitFor();
+    assert.ok(await id('bot-profile-header').isVisible(), 'Escape cancels inline rename without closing SettingsModal');
+    // SOUL tab: non-resizable full-height editor
+    await page.locator('[data-bot-tab="soul"]').click();
+    const soulBox = await page.locator('#bot-soul').evaluate((el) => ({
+      resize: getComputedStyle(el).resize,
+      height: el.getBoundingClientRect().height,
+    }));
+    assert.equal(soulBox.resize, 'none', 'SOUL editor must disable manual resize');
+    assert.ok(soulBox.height >= 280, 'SOUL editor must stretch to fill viewport: ' + JSON.stringify(soulBox));
+    await capture('bot-desktop-soul');
+    await page.locator('[data-bot-tab="basic"]').click();
+    await id('bot-switch-trigger').click();
+    await id('bot-switcher-popover').waitFor();
+    await page.waitForFunction(() => [...document.querySelectorAll('img')].every((i) => i.complete && i.naturalWidth > 0));
+    const scopeClip = await page.evaluate(() => {
+      const scope = document.querySelector('[data-bot-gateway-scope="true"]');
+      const seg = scope?.firstElementChild;
+      if (!scope || !seg) return { ok: false };
+      const sr = scope.getBoundingClientRect();
+      const cr = seg.getBoundingClientRect();
+      return { ok: sr.bottom >= cr.bottom - 0.5 && sr.height >= cr.height - 0.5, sr: sr.height, cr: cr.height };
+    });
+    assert.ok(scopeClip.ok, 'Switch BOT gateway segmented control must not clip vertically: ' + JSON.stringify(scopeClip));
+    assert.ok((await measure(page.locator('[data-bot-card="pixel"]').first())).height >= 64, 'Desktop BOT list row must have airy height >= 64px');
+    await capture('bot-desktop-picker');
+    await page.keyboard.press('Escape');
+    await id('bot-switcher-popover').waitFor({ state: 'hidden' });
+    assert.ok(await id('bot-profile-header').isVisible(), 'Escape closes Switch BOT popover without closing SettingsModal');
+    await page.locator('#bot-model').click();
+    await id('bot-model-page').waitFor();
+    assert.ok((await measure(page.locator('[data-model-option="gpt-5.2"]'))).height >= 64, 'Desktop model option must have airy height >= 64px');
+    await capture('bot-desktop-model');
+    await page.locator('[data-model-option="gpt-5.2"]').click();
+    await id('bot-model-apply').click();
+    await id('bot-unsaved-footer').waitFor();
+    await page.locator('[data-bot-tab="mcp"]').click();
+    await page.locator('[data-entry="figma"]').click();
+    await page.locator('[data-mcp-test="figma"]').waitFor();
+    assert.ok(await id('bot-unsaved-footer').isVisible(), 'Dirty save bar remains visible inside MCP detail');
+    await capture('bot-desktop-mcp-detail');
+    await page.locator('[data-bot-subpage-back="true"]').click();
+    await id('bot-profile-header').waitFor();
+    await id('bot-switch-trigger').click();
+    await id('bot-switcher-popover').waitFor();
+    await page.locator('[data-bot-card="mori"]').click();
+    await id('bot-discard-dialog').waitFor();
+    await capture('bot-desktop-discard');
+    await page.locator('[data-bot-exit-choice="discard"]').click();
+    await id('bot-discard-dialog').waitFor({ state: 'hidden' });
+    await id('bot-switch-trigger').click();
+    await page.locator('[data-bot-card="atlas"]').click();
+    await page.getByRole('button', { name: locale === 'zh-CN' ? '重新连接' : 'Reconnect' }).waitFor();
+    await capture('bot-desktop-offline');
   }
   await open('bind');
   if (mobile) {
@@ -522,6 +624,7 @@ export async function verifySettings(browser, dir, css) {
   const head = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">';
   const html = head + '<style>' + [...sheets, css].join('\n') + '</style><div id="root"></div><script>' +
     bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script') + '</script>';
+  await cp('packages/ui/src/icons/lobe', path.join(dir, 'icons/lobe'), { recursive: true, force: true });
   await writeFile(path.join(dir, 'Flux-DS2-Settings-check.html'), html);
   for (const width of [1360, 390, 320]) {
     for (const theme of ['light', 'dark']) {

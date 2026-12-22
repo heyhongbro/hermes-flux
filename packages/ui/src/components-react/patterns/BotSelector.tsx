@@ -8,10 +8,11 @@ import { Select, type SelectOption } from '../primitives/Select.js';
 export interface BotSelectorOption {
   readonly key?: string;
   readonly id: string;
+  readonly avatarId?: string;
   readonly displayName: string;
   readonly avatar?: string;
   readonly count?: number;
-  readonly subtitle?: string;
+  readonly subtitle?: React.ReactNode;
   readonly disabled?: boolean;
   readonly selected?: boolean;
   readonly trailing?: React.ReactNode;
@@ -64,7 +65,7 @@ function BotMiniAvatar({
     <span
       className={cn(
         'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full',
-        size >= 36 ? 'size-9' : size >= 24 ? 'size-6' : 'size-4',
+        size >= 44 ? 'size-11' : size >= 36 ? 'size-9' : size >= 24 ? 'size-6' : 'size-4',
       )}
       aria-hidden="true"
       dangerouslySetInnerHTML={{ __html: html }}
@@ -247,9 +248,12 @@ export function BotSelector({
                 }
               }}
               className={cn(
-                'group flex w-full cursor-pointer items-center gap-3 border-0 px-3 text-left transition-colors disabled:pointer-events-none disabled:opacity-50',
+                'group flex w-full cursor-pointer items-center gap-3 border-0 px-4 text-left transition-colors disabled:pointer-events-none disabled:opacity-50',
                 isCards
-                  ? cn('min-h-12 py-2', mode === 'multi' ? 'rounded-panel' : 'rounded-window')
+                  ? cn(
+                      isMobile ? 'min-h-16 py-4' : 'min-h-16 py-3',
+                      mode === 'multi' ? 'rounded-panel' : 'rounded-window',
+                    )
                   : isMobile
                     ? 'min-h-11 py-2'
                     : 'min-h-10 py-2',
@@ -260,11 +264,13 @@ export function BotSelector({
                   : 'bg-transparent text-foreground hover:bg-card-hover active:bg-card-active',
               )}
             >
-              <BotMiniAvatar id={p.id} label={label} avatar={p.avatar} size={resolvedAvatarSize} />
-              <span className="min-w-0 flex-1">
+              <BotMiniAvatar id={p.avatarId ?? p.id} label={label} avatar={p.avatar} size={resolvedAvatarSize} />
+              <span className="min-w-0 flex-1 space-y-1">
                 <span className="block truncate text-body font-medium text-foreground">{label}</span>
                 {p.subtitle ? (
-                  <span className="block truncate text-caption text-muted-foreground">{p.subtitle}</span>
+                  <span className={cn('block text-caption text-muted-foreground', typeof p.subtitle === 'string' && 'truncate')}>
+                    {p.subtitle}
+                  </span>
                 ) : null}
               </span>
               {p.trailing}
@@ -328,7 +334,7 @@ export function BotSelector({
         const label = picked.displayName || picked.id;
         return (
           <span className="flex min-w-0 items-center gap-2">
-            <BotMiniAvatar id={picked.id} label={label} avatar={picked.avatar} size={16} />
+            <BotMiniAvatar id={picked.avatarId ?? picked.id} label={label} avatar={picked.avatar} size={16} />
             <span className="truncate text-foreground">{label}</span>
           </span>
         );

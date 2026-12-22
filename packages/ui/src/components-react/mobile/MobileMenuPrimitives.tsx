@@ -157,12 +157,11 @@ export function MobileBotSaveBar({
 }: MobileBotSaveBarProps): React.ReactElement | null {
   if (!persistent && !dirty && !saving) return null;
   return (
-    <div className="m-bot-save-bar" data-flux-island="" role="status" data-testid={testId}>
-      <span className="sr-only" aria-live="polite">{dirty && !choosingModel && t('bot.draftNotice')}</span>
-      <div className="m-bot-save-bar__actions">
+      <div className="flux-bot-footer" data-flux-island="" role="status" data-testid={testId}>
+        <span className="sr-only" aria-live="polite">{dirty && !choosingModel && t('bot.draftNotice')}</span>
         <Button
           type="button"
-          variant="ghost"
+          variant="outline"
           size="action"
           density="mobile"
           data-testid="mobile-bot-save-reset"
@@ -180,10 +179,9 @@ export function MobileBotSaveBar({
           disabled={!dirty || saving}
           onClick={onSave}
         >
-          {saving ? t('bot.saving') : t(choosingModel ? 'flow.select' : 'agent.saveChanges')}
+          {saving ? t('bot.saving') : t(choosingModel ? 'flow.select' : 'bot.saveChangesBtn')}
         </Button>
       </div>
-    </div>
   );
 }
 

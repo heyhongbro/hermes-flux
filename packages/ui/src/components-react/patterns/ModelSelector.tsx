@@ -37,9 +37,22 @@ function VendorIconView({
     );
   }
 
+  const isFileProtocol = typeof location !== 'undefined' && location.protocol === 'file:';
   // SAFETY: CSS 自定义属性不在 React.CSSProperties 的类型面内；值来自已判定的厂商资产路径。
   const monoSrc = { '--vendor-icon-src': `url('${icon.monoSrc}')` } as React.CSSProperties;
-  const mono = <span className="vendor-icon__mono" style={monoSrc} />;
+  const mono = isFileProtocol ? (
+    <img
+      className="vendor-icon__mono vendor-icon__local"
+      src={icon.monoSrc}
+      alt=""
+      width={icon.size}
+      height={icon.size}
+      draggable={false}
+      decoding="async"
+    />
+  ) : (
+    <span className="vendor-icon__mono" style={monoSrc} />
+  );
   const color = (
     <img
       className="vendor-icon__color"

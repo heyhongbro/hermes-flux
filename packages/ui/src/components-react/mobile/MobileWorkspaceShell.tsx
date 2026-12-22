@@ -442,6 +442,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
             searchOpen={snapshot.searchOpen}
             settingsSnapshot={snapshot.settingsSnapshot}
             modelDetails={snapshot.modelDetails}
+            learningState={snapshot.learningState}
             onSelectHomeTab={actions.onSelectHomeTab}
             onSelectBotSubpage={actions.onSelectBotSubpage}
             onOpenSettings={actions.onOpenSettings}

@@ -98,6 +98,7 @@ export function SettingField({
   meta,
   htmlFor,
   anchorId,
+  className,
   children,
 }: {
   label: string;
@@ -106,10 +107,11 @@ export function SettingField({
   htmlFor?: string;
   /** 检索跳转锚点；设置中心按此定位并做一次性高亮。 */
   anchorId?: string;
+  className?: string;
   children: React.ReactNode;
 }): React.ReactElement {
   return (
-    <div className="flex flex-col gap-2" data-settings-anchor={anchorId}>
+    <div className={cn('flex flex-col gap-2', className)} data-settings-anchor={anchorId}>
       {meta !== undefined ? (
         <div className="flex items-center justify-between gap-2">
           <label htmlFor={htmlFor} className="text-body text-muted-foreground">

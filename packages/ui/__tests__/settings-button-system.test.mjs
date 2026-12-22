@@ -456,7 +456,7 @@ test('Settings dialogs (AddProvider, McpAdd, SkillInstall, ModelPicker): outline
   assert.ok(modelClose?.[0].includes('data-variant="ghost"'), 'ModelPickerDialog 关闭按钮应为 ghost');
 });
 
-test('BotManagerView: sm primary install/add CTAs and sm save dock buttons', () => {
+test('BotManagerView: sm outline install/add CTAs and sm save footer buttons', () => {
   setLocale('zh-CN');
   const botHtml = renderToStaticMarkup(
     React.createElement(BotManagerView, {
@@ -465,20 +465,20 @@ test('BotManagerView: sm primary install/add CTAs and sm save dock buttons', () 
       focusAnchor: { anchorId: 'bot-skills', seq: 1 },
     }),
   );
-  const skillBtn = botHtml.match(/<button[^>]*data-bot-install-skill="true"[^>]*>/i)?.[0] ?? '';
-  assert.ok(skillBtn.includes('data-variant="default"'), '安装技能按钮应为 default');
-  assert.ok(skillBtn.includes('h-8'), '安装技能按钮应为 sm (h-8)');
+  const skillBtn = botHtml.match(/<button[^>]*data-testid="bot-skill-install-btn"[^>]*>/i)?.[0] ?? '';
+  assert.ok(skillBtn.includes('data-variant="outline"'), '安装技能按钮应为 outline');
+  assert.ok(skillBtn.includes('h-8'), '安装技能按钮应为 action/sm (h-8)');
 
-  const mcpBtn = botHtml.match(/<button[^>]*data-bot-add-mcp="true"[^>]*>/i)?.[0] ?? '';
-  assert.ok(mcpBtn.includes('data-variant="default"'), '添加 MCP 按钮应为 default');
-  assert.ok(mcpBtn.includes('h-8'), '添加 MCP 按钮应为 sm (h-8)');
+  const mcpBtn = botHtml.match(/<button[^>]*data-testid="bot-mcp-add-btn"[^>]*>/i)?.[0] ?? '';
+  assert.ok(mcpBtn.includes('data-variant="outline"'), '添加 MCP 按钮应为 outline');
+  assert.ok(mcpBtn.includes('h-8'), '添加 MCP 按钮应为 action/sm (h-8)');
 
-  const dockIdx = botHtml.indexOf('data-bot-save-dock="true"');
+  const dockIdx = botHtml.indexOf('data-testid="bot-unsaved-footer"');
   assert.ok(dockIdx >= 0);
   const dockSlice = botHtml.slice(dockIdx, dockIdx + 2500);
-  const resetMatch = dockSlice.match(new RegExp(`<button[^>]*>${t('bot.resetBtn')}</button>`));
-  const saveMatch = dockSlice.match(new RegExp(`<button[^>]*>${t('bot.saveBtn')}</button>`));
-  assert.ok(resetMatch?.[0].includes('data-variant="ghost"') && resetMatch?.[0].includes('h-8'));
+  const resetMatch = dockSlice.match(/<button[^>]*data-bot-reset="true"[^>]*>/i);
+  const saveMatch = dockSlice.match(/<button[^>]*data-bot-save="true"[^>]*>/i);
+  assert.ok(resetMatch?.[0].includes('data-variant="outline"') && resetMatch?.[0].includes('h-8'));
   assert.ok(saveMatch?.[0].includes('data-variant="default"') && saveMatch?.[0].includes('h-8'));
 });
 

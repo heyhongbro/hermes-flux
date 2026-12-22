@@ -268,6 +268,7 @@ export interface BotRosterEntry {
   id: string;
   displayName: string;
   model: string;
+  description?: string;
   avatar?: string;
   isDefault: boolean;
   hasDraft: boolean;
@@ -857,7 +858,7 @@ export interface SettingsActions {
   /** 草稿实时写入（局部补丁；壳层负责与持久化快照深比较并清除空草稿）。 */
   onBotDraftChange: (botId: string, patch: Partial<BotDraftState>) => void;
   /** 选择器静止吸附后请求该 BOT 的完整详情（壳层做 160ms 防抖与令牌收敛）。 */
-  onSelectBotSettle: (botId: string, gatewayId?: string) => void;
+  onSelectBotSettle: (botId: string, gatewayId?: string, options?: { keepDraft?: boolean }) => void;
   /** 原子保存当前草稿（profiles.configure + profiles.set_asset）。失败时草稿必须保留。 */
   onSaveBotConfig: (
     botId: string,

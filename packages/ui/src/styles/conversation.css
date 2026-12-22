@@ -4113,6 +4113,18 @@ details[open] > summary > .tool-row__expand {
   mask-position: center;
 }
 
+.vendor-icon__mono.vendor-icon__local {
+  background-color: transparent;
+  -webkit-mask-image: none;
+  mask-image: none;
+  object-fit: contain;
+  opacity: 0.84;
+}
+
+:is([data-appearance="dark"], [data-variant="dark"]) .vendor-icon__local {
+  filter: invert(1);
+}
+
 /* 双轨（浅色出彩色）：默认只显示 mono（安全侧），确认浅色皮肤才切彩色 */
 .vendor-icon--dual:not(.vendor-icon--dual-inverse) .vendor-icon__color {
   display: none;

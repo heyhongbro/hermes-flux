@@ -869,7 +869,7 @@ test('Desktop InspectionPod right-rail, MobileHomeScreen ❖ hub menu, MobileBot
     }),
   );
   assert.match(botHubHtml, /data-testid="mobile-bot-row-automation"/);
-  assert.match(botHubHtml, /2 个活跃任务/);
+  assert.match(botHubHtml, /2 项/);
 
   assert.deepEqual(
     reduceMobileBackAction({

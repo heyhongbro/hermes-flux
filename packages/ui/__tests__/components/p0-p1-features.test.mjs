@@ -402,33 +402,38 @@ test('P0 & P1 Features Rigorous Suite - Multi-Quadrant & Mutation Verified', asy
       },
     };
     const actions = new Proxy({}, { get: () => () => {} });
-    const galleryHtml = renderToStaticMarkup(React.createElement(BotManagerView, { snapshot, actions }));
-    assert.ok(galleryHtml.includes('data-bot-view="gallery"'), '默认必须渲染 BOT 画廊总览');
-    assert.equal((galleryHtml.match(/data-bot-card=/g) || []).length, 2, '成员卡数应与花名册一致（N=2）');
-
-    const html = renderToStaticMarkup(
-      React.createElement(BotManagerView, { snapshot, actions, focusAnchor: { anchorId: 'bot-name', seq: 1 } }),
-    );
+    const html = renderToStaticMarkup(React.createElement(BotManagerView, { snapshot, actions }));
+    assert.ok(html.includes('data-bot-view="studio"'), '默认应直接进入 BOT 详情工作台');
+    assert.ok(html.includes('data-testid="bot-switch-trigger"'), '头部必须渲染「切换 BOT」入口');
     assert.ok(html.includes('data-bot-copy-id="true"'), '必须包含图标化复制 Bot ID 按钮');
-    assert.ok(html.includes('value="赫尔墨斯"'), '必须包含当前显示名称');
+    assert.ok(html.includes('赫尔墨斯') && html.includes('data-testid="bot-name-edit-btn"'), '必须包含当前显示名称与内联改名入口');
     assert.ok(html.includes('id="bot-description"'), '必须包含职能描述文本域');
-    assert.equal(html.includes('恢复默认头像'), false, '无自定义头像时不得冗余显示恢复默认头像按钮');
-    const htmlWithAvatar = renderToStaticMarkup(
+    assert.ok(html.includes('data-testid="bot-avatar-trigger"'), '必须包含圆形头像更换入口');
+    const dirtyHtml = renderToStaticMarkup(
       React.createElement(BotManagerView, {
         snapshot: {
           ...snapshot,
           botManagement: {
             ...snapshot.botManagement,
-            activeDetail: { ...detail, avatar: 'data:image/png;base64,AAA' },
+            activeDraft: {
+              displayName: '赫尔墨斯 v2',
+              description: '核心通用全能架构助手',
+              model: 'deepseek-chat',
+              provider: 'custom',
+              soul: '',
+              isDefault: true,
+              avatar: { kind: 'unchanged' },
+              disabledSkills: [],
+              enabledToolsets: [],
+              enabledMcpServers: [],
+            },
           },
         },
         actions,
-        focusAnchor: { anchorId: 'bot-name', seq: 1 },
       }),
     );
-    assert.ok(htmlWithAvatar.includes('恢复默认头像'), '存在自定义头像时必须包含恢复默认头像入口');
-    assert.ok(html.includes('保存配置'), '必须包含保存配置按钮');
-    assert.ok(html.includes('重置'), '必须包含重置按钮');
+    assert.ok(dirtyHtml.includes('data-bot-save="true"'), '脏稿时必须包含保存修改按钮');
+    assert.ok(dirtyHtml.includes('data-bot-reset="true"'), '脏稿时必须包含重置按钮');
     assert.equal(
       fs.existsSync(new URL('../../dist/components/Bot/AgentProfileEditorModal.js', import.meta.url)),
       false,

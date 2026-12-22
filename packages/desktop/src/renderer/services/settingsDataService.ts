@@ -864,10 +864,11 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       orgPrefs: state.orgPrefs,
       projects: state.settingsProjects,
       profiles: state.settingsProfiles,
-      botDirectory: state.profiles.flatMap((p) => p.gatewayId ? [{
-        gatewayId: p.gatewayId, id: p.name, displayName: p.displayName || p.name,
-        model: p.model || '', avatar: p.avatar, isDefault: Boolean(p.isDefault || p.name === 'default'), hasDraft: false,
-      }] : []),
+      botDirectory: state.profiles.flatMap((p) => {
+        if (!p.gatewayId) return [];
+        const drafts = p.gatewayId === selectedGatewayId ? state.botDrafts : botDraftsByGateway.get(resolveGatewayBucketKey(p.gatewayId));
+        return [{ gatewayId: p.gatewayId, id: p.name, displayName: p.displayName || p.name, description: p.description || '', model: p.model || '', avatar: p.avatar, isDefault: Boolean(p.isDefault || p.name === 'default'), hasDraft: Boolean(drafts?.[p.name]) }];
+      }),
       bots: botRoster(),
       botManagement: getBotManagementSnapshot(),
       learningState: state.learningState,
@@ -1291,9 +1292,9 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       onNotify: (message) => deps.showToast(message),
 
       onBotDraftChange: (botId, patch) => getBotManagementController().updateDraft(botId, patch),
-      onSelectBotSettle: (botId, gatewayId) => {
+      onSelectBotSettle: (botId, gatewayId, options) => {
         if (gatewayId && gatewayId !== resolveSelectedGatewayId()) {
-          if (getGatewayConfigsFn().some((gw) => gw.id === gatewayId)) requestSettingsExit({ kind: 'gateway', gatewayId, botId });
+          if (getGatewayConfigsFn().some((gw) => gw.id === gatewayId)) (options?.keepDraft ? performSettingsExit : requestSettingsExit)({ kind: 'gateway', gatewayId, botId });
           return;
         }
         getBotManagementController().selectBot(botId, { immediate: true });
