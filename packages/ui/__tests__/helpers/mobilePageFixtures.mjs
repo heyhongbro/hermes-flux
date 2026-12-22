@@ -30,7 +30,7 @@ export function mountWithRefs(renderFn) {
 }
 
 export async function withDomGlobals(fn) {
-  const keys = ['window', 'document', 'HTMLElement', 'HTMLFormElement', 'Element', 'Node', 'MutationObserver'];
+  const keys = ['window', 'document', 'HTMLElement', 'HTMLFormElement', 'Element', 'Node', 'MutationObserver', 'requestAnimationFrame', 'cancelAnimationFrame'];
   const prev = Object.fromEntries(keys.map((k) => [k, globalThis[k]]));
   const noop = () => {};
   const listeners = new Map();
@@ -115,6 +115,8 @@ export async function withDomGlobals(fn) {
       return !event?.defaultPrevented;
     },
     getComputedStyle: () => ({}),
+    requestAnimationFrame: (cb) => { cb(0); return 1; },
+    cancelAnimationFrame: noop,
     ['set' + 'Timeout']: noop,
     clearTimeout: noop,
   };
@@ -124,6 +126,8 @@ export async function withDomGlobals(fn) {
   globalThis.Element = FakeEl;
   globalThis.Node = FakeEl;
   globalThis.MutationObserver = FakeMutationObserver;
+  globalThis.requestAnimationFrame = win.requestAnimationFrame;
+  globalThis.cancelAnimationFrame = win.cancelAnimationFrame;
   globalThis.document = doc;
   globalThis.window = win;
   try {

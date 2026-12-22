@@ -10,3 +10,6 @@ export * from './ModalShell.js';
 export * from './CollectionFilterBar.js';
 export * from './BatchActionBar.js';
 export * from './GatewayScope.js';
+export * from './SearchField.js';
+export * from './BotAvatarDeck.js';
+export * from './BotRosterList.js';

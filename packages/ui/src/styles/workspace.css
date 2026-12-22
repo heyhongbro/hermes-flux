@@ -19,13 +19,6 @@
 }
 
 .flux-settings [data-bot-view="gallery"] { container: roster / inline-size; }
-.flux-settings [data-bot-view="studio"] [role="tablist"] {
-  min-height: 40px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-.flux-settings [data-bot-view="studio"] [role="tab"] { white-space: nowrap; }
-.flux-settings [data-bot-view="studio"] [role="tab"][aria-selected="true"] { color: var(--info); }
 
 .flux-providers .flux-resource-icon { color: var(--foreground); background: var(--secondary); }
 .flux-providers .flux-provider-row { border-radius: var(--radius-panel); }

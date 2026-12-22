@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Bot, Check, Cloud, ExternalLink, Folder, Info, KeyRound, Palette, Pencil, Plug, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Bot, Check, Cloud, ExternalLink, Folder, Info, KeyRound, Palette, Pencil, Plug, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
 import { fluxAppearance, fluxSurface } from '../../tokens/flux.js';
@@ -20,7 +20,7 @@ import { SettingInset, SettingSection, settingsStack, settingRowsGap, settingSec
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
 import { LoadBoundary } from './LoadBoundary.js';
 import { ProvidersAdminPanel } from './ProvidersAdminPanel.js';
-import { BotManagerView } from './BotManagerView.js';
+import { BotManagerView, type BotHeaderOverride } from './BotManagerView.js';
 import { UpdatePanel } from './UpdatePanel.js';
 import { CreateProjectDialog } from './CreateProjectDialog.js';
 import {
@@ -495,6 +495,7 @@ function renderPanel(
   gateway: GatewayFormBinding,
   botFocusAnchor: { anchorId: string; seq: number } | null,
   gatewayFocusRequest: { gatewayId?: string; anchorId: string; seq: number } | null,
+  onBotHeaderChange?: (header: BotHeaderOverride | null) => void,
 ): React.ReactElement {
   const hasMultiGatewayScope = Boolean(snapshot.gateways && snapshot.gateways.length >= 2);
   const wrapGatewayScope = (node: React.ReactNode, fillHeight = false): React.ReactElement => {
@@ -548,7 +549,14 @@ function renderPanel(
     case 'providers':
       return wrapGatewayScope(<ProvidersPanel snapshot={snapshot} actions={actions} />);
     case 'agents':
-      return <BotManagerView snapshot={snapshot} actions={actions} focusAnchor={botFocusAnchor} />;
+      return (
+        <BotManagerView
+          snapshot={snapshot}
+          actions={actions}
+          focusAnchor={botFocusAnchor}
+          onHeaderChange={onBotHeaderChange}
+        />
+      );
     case 'about':
       return <AboutPanel snapshot={snapshot} actions={actions} />;
     default:
@@ -589,6 +597,7 @@ export function SettingsModal({
 }): React.ReactElement | null {
   const [query, setQuery] = React.useState('');
   const [botFocusAnchor, setBotFocusAnchor] = React.useState<{ anchorId: string; seq: number } | null>(null);
+  const [botHeader, setBotHeader] = React.useState<BotHeaderOverride | null>(null);
   const [gatewayFocusRequest, setGatewayFocusRequest] = React.useState<{
     gatewayId?: string;
     anchorId: string;
@@ -596,6 +605,12 @@ export function SettingsModal({
   } | null>(() => snapshot.pendingGatewayFocus ?? null);
   const lastExternalFocusSeqRef = React.useRef<number>(snapshot.pendingGatewayFocus?.seq ?? 0);
   const dialogRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (!snapshot.isOpen || snapshot.section !== 'agents') {
+      setBotHeader(null);
+    }
+  }, [snapshot.isOpen, snapshot.section]);
 
   React.useEffect(() => {
     const ext = snapshot.pendingGatewayFocus;
@@ -782,14 +797,19 @@ export function SettingsModal({
             event.preventDefault();
             return;
           }
-          // Radix 在捕获阶段处理 Esc，网关行内编辑需要先自行取消。
-          if (event.target instanceof Element && event.target.closest('[data-gateway-name-editor]')) {
+          // Radix 在捕获阶段处理 Esc，网关或 BOT 名称行内编辑需要先自行取消。
+          if (
+            event.target instanceof Element &&
+            (event.target.closest('[data-gateway-name-editor]') ||
+              event.target.closest('[data-testid="bot-name-inline-editor"]'))
+          ) {
             event.preventDefault();
             return;
           }
-          // 展开的分组模型选择器或 Bot 二级详情页按 Esc 只收敛自身，严禁穿透关闭设置弹窗。
+          // 展开的分组模型选择器、切换 BOT 浮层或 Bot 二级详情页按 Esc 只收敛自身，严禁穿透关闭设置弹窗。
           if (
             dialogRef.current?.querySelector('[data-grouped-model-popover="true"]') ||
+            dialogRef.current?.querySelector('[data-bot-switcher-popover="true"]') ||
             dialogRef.current?.querySelector('[data-bot-subpage]')
           ) {
             event.preventDefault();
@@ -913,7 +933,25 @@ export function SettingsModal({
 
         <section className="flex min-w-0 flex-1 flex-col">
           <header className={cn('flex shrink-0 items-center justify-between px-6 pb-2 pt-4', wideGutter)}>
-            <h2 className="text-title font-semibold text-foreground">{t(active.titleKey)}</h2>
+            {snapshot.section === 'agents' && botHeader ? (
+              <div className="flex min-w-0 items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  data-bot-subpage-back="true"
+                  disabled={botHeader.backDisabled}
+                  aria-label={t('flow.back')}
+                  onClick={botHeader.onBack}
+                  className="shrink-0"
+                >
+                  <ArrowLeft size={16} aria-hidden="true" />
+                </Button>
+                <h2 className="truncate text-title font-semibold text-foreground">{botHeader.title}</h2>
+              </div>
+            ) : (
+              <h2 className="text-title font-semibold text-foreground">{t(active.titleKey)}</h2>
+            )}
             <DialogDescription className="sr-only">{t(active.descKey)}</DialogDescription>
             <Tooltip content={t('settings.close')} placement="bottom">
               <Button
@@ -928,8 +966,8 @@ export function SettingsModal({
               </Button>
             </Tooltip>
           </header>
-          <div className={snapshot.section === 'agents' ? cn('flex-1 min-h-0 px-6', wideGutter) : cn('flex-1 overflow-y-auto px-6 py-4 scrollbar-thin', wideGutter)}>
-            {renderPanel(snapshot.section, snapshot, actions, gatewayForm, botFocusAnchor, gatewayFocusRequest)}
+          <div className={snapshot.section === 'agents' ? cn('flex-1 min-h-0 px-6 pb-6', wideGutter) : cn('flex-1 overflow-y-auto px-6 py-4 scrollbar-thin', wideGutter)}>
+            {renderPanel(snapshot.section, snapshot, actions, gatewayForm, botFocusAnchor, gatewayFocusRequest, setBotHeader)}
           </div>
         </section>
       </DialogContent>

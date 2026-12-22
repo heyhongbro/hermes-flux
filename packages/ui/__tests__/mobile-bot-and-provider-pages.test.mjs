@@ -497,10 +497,14 @@ test('TC-L2-BOT-01 · McpAddDialog 全屏子页模式、事件序、Preset/Custo
   const onMcpSubOpenChat = () => {};
   const onMcpSubOpenProviders = () => {};
   const onMcpSubNestedBack = (handler) => { latestBotNested = handler; };
+  // 1. MobileBotSubpagePanel(subpage='mcp')：未修改时可点击新增 MCP 打开全屏页，并在提交期间锁定返回
+  const cleanSnap = makeSettingsSnapshot({
+    botManagement: { ...makeSettingsSnapshot().botManagement, activeDraft: undefined },
+  });
   const subMount = mountWithRefs(() =>
     React.createElement(MobileBotSubpagePanel, {
       subpage: 'mcp',
-      settingsSnapshot: mcpSubSnap,
+      settingsSnapshot: cleanSnap,
       settingsActions: mcpSubActions,
       onBack: onMcpSubBack,
       onOpenBotChat: onMcpSubOpenChat,
@@ -508,10 +512,9 @@ test('TC-L2-BOT-01 · McpAddDialog 全屏子页模式、事件序、Preset/Custo
       onNestedBackStateChange: onMcpSubNestedBack,
     }),
   );
-  assert.ok(findByTestId(subMount.tree, 'mobile-bot-save-bar'), '进入嵌套页前 dirty=true 须显示 MobileBotSaveBar');
-  const subScroll = findAll(subMount.tree, (n) => n.props?.className === 'm-bot-subpage__scroll')[0];
+  const subScroll = findAll(subMount.tree, (n) => String(n.props?.className ?? '').includes('m-bot-subpage__scroll'))[0];
   subScroll.props.ref.current.scrollTop = 210;
-  findByTestId(subMount.tree, 'mobile-bot-cap-action').props.onClick();
+  findByTestId(subMount.tree, 'bot-mcp-add-btn').props.onClick();
   subMount.rerender();
   await flushMicrotasks();
   subMount.rerender();
@@ -523,11 +526,11 @@ test('TC-L2-BOT-01 · McpAddDialog 全屏子页模式、事件序、Preset/Custo
   assert.notEqual(mcpPage.props.role, 'dialog');
   assert.equal(findAll(subScroll, (n) => n.props?.role === 'dialog').length, 0);
   assert.equal(findByTestId(subMount.tree, 'mobile-bot-save-bar'), null, '嵌套全屏页打开后必须隐藏 MobileBotSaveBar');
-  assert.equal(textContent(findAll(subMount.tree, (n) => n.props?.className === 'm-float-back-bar__title')[0]), t('bot.mcpAddTitle'));
+  assert.equal(textContent(findAll(subMount.tree, (n) => n.type === 'b')[0]), t('bot.mcpAddBtn'));
   assert.equal(typeof latestBotNested, 'function');
   assert.equal(subScroll.props.ref.current.scrollTop, 0);
 
-  // 点击一键安装并验证阻塞 -> 失败留页 -> 成功退回并恢复 MobileBotSaveBar
+  // 点击一键安装并验证阻塞 -> 失败留页 -> 成功退回
   const ghBtn = findAll(mcpPage, (n) => n.type === 'button' && textContent(n).includes(t('bot.mcpPresetInstall')))[0];
   const failRun = ghBtn.props.onClick();
   subMount.rerender();
@@ -551,7 +554,6 @@ test('TC-L2-BOT-01 · McpAddDialog 全屏子页模式、事件序、Preset/Custo
   await flushMicrotasks();
   subMount.rerender();
   assert.equal(findAll(subMount.tree, (n) => n.props?.['data-mcp-add-dialog'] === 'true').length, 0);
-  assert.ok(findByTestId(subMount.tree, 'mobile-bot-save-bar'), '退回列表后须恢复 MobileBotSaveBar');
   subMount.unmount();
 
   // 3. 桌面端保持 Dialog 弹窗
@@ -582,7 +584,7 @@ test('TC-L2-BOT-02 · McpRemoveConfirmDialog 全屏确认页、按钮 DOM 顺序
         ...makeSettingsSnapshot().botManagement.activeDetail,
         mcpServers: { authoritative: true, rows: [{ id: 'mcp1', label: 'fs', enabled: true, online: undefined, transport: 'stdio' }] },
       },
-      activeDraft: { ...makeSettingsSnapshot().botManagement.activeDraft, enabledMcpServers: [] },
+      activeDraft: undefined,
     },
   });
   const subMount = mountWithRefs(() =>
@@ -593,7 +595,7 @@ test('TC-L2-BOT-02 · McpRemoveConfirmDialog 全屏确认页、按钮 DOM 顺序
         onTestMcpServer: async () => {
           probeCount += 1;
           if (probeCount === 1) {
-            return { ok: true, tools: [{ name: 't1' }], prompts: 0, resources: 0, oauthNeeded: false };
+            return { ok: true, tools: [{ name: 't1', description: 'tool one' }], prompts: 0, resources: 0, oauthNeeded: false };
           }
           lateProbeDef = createDeferred();
           return lateProbeDef.promise;
@@ -611,57 +613,52 @@ test('TC-L2-BOT-02 · McpRemoveConfirmDialog 全屏确认页、按钮 DOM 顺序
     }),
   );
   const mcpRowText = () => textContent(findAll(subMount.tree, (n) => n.props?.['data-bot-capability-row'] === 'mcp1')[0]);
-  assert.ok(findByTestId(subMount.tree, 'mobile-bot-save-bar'));
-  assert.ok(mcpRowText().includes(t('bot.mcpUnknown')));
-  assert.equal(findAll(subMount.tree, n => n.props?.['aria-label'] === t('bot.mcpRemoveBtn')).length, 0);
+  assert.ok(mcpRowText().includes(t('bot.mcpStatusUnknown')));
+  assert.equal(findAll(subMount.tree, n => n.props?.['data-remove'] === 'true').length, 0);
   const openService = () => {
-    findByTestId(subMount.tree, 'mobile-mcp-detail-mcp1').props.onClick();
+    findAll(subMount.tree, (n) => n.props?.['data-entry'] === 'mcp1')[0].props.onClick();
     subMount.rerender();
-    assert.ok(findByTestId(subMount.tree, 'mobile-mcp-service'));
-    assert.equal(findByTestId(subMount.tree, 'mobile-bot-save-bar'), null);
+    assert.ok(findAll(subMount.tree, (n) => n.props?.['data-bot-subpage'] === 'mcp')[0]);
   };
   openService();
   latestNested();
   subMount.rerender();
-  assert.ok(findByTestId(subMount.tree, 'mobile-bot-save-bar'));
   openService();
-  // 注入 mcpOverrides['mcp1'] -> 状态更新为 online
-  await findAll(subMount.tree, (n) => n.props?.['aria-label'] === t('bot.mcpTestBtn'))[0].props.onClick();
+  // 探活 -> 状态更新为在线且列出发现工具
+  await findAll(subMount.tree, (n) => n.props?.['data-mcp-test'] === 'mcp1')[0].props.onClick();
   await flushMicrotasks();
   subMount.rerender();
-  assert.ok(mcpRowText().includes(t('bot.mcpOnline')));
-  assert.ok(textContent(findByTestId(subMount.tree, 'mobile-mcp-tools')).includes('t1'));
-  // 发起第二次未决探活，随后打开移除确认页并完成删除，验证删除清理 mcpOverrides 且丢弃迟到探活结果
-  const lateProbePromise = findAll(subMount.tree, (n) => n.props?.['aria-label'] === t('bot.mcpTestBtn'))[0].props.onClick();
+  assert.ok(textContent(subMount.tree).includes(t('bot.mcpStatusOnline')));
+  assert.ok(textContent(subMount.tree).includes('t1'));
+  // 发起第二次未决探活，随后打开移除确认页并完成删除
+  const lateProbePromise = findAll(subMount.tree, (n) => n.props?.['data-mcp-test'] === 'mcp1')[0].props.onClick();
   subMount.rerender();
 
   // 打开移除确认全屏页
-  findAll(subMount.tree, (n) => n.props?.['aria-label'] === t('bot.mcpRemoveBtn'))[0].props.onClick();
+  findAll(subMount.tree, (n) => n.props?.['data-remove'] === 'true')[0].props.onClick();
   subMount.rerender();
   const rmPage = findAll(subMount.tree, (n) => n.props?.['data-mcp-remove-dialog'] === 'true')[0];
   assert.ok(rmPage);
   assert.equal(rmPage.props['data-presentation'], 'page');
   assert.notEqual(rmPage.props.role, 'dialog');
-  assert.equal(findAll(subMount.tree, (n) => n.props?.className === 'm-bot-subpage__scroll' && findAll(n, (c) => c.props?.role === 'dialog').length > 0).length, 0);
   assert.equal(findByTestId(subMount.tree, 'mobile-bot-save-bar'), null);
-  assert.equal(textContent(findAll(subMount.tree, (n) => n.props?.className === 'm-float-back-bar__title')[0]), t('bot.mcpRemoveConfirmTitle'));
+  assert.equal(textContent(findAll(subMount.tree, (n) => n.type === 'b')[0]), t('bot.confirmRemoveTitle'));
   const rmBtns = findAll(rmPage, (n) => n.type === 'button');
   assert.equal(rmBtns.length, 2);
-  assert.ok(textContent(rmBtns[0]).includes(t('settings.cancel')));
-  assert.ok(textContent(rmBtns[1]).includes(t('bot.mcpRemoveBtn')));
+  assert.ok(textContent(rmBtns[0]).includes(t('common.cancel')));
+  assert.ok(textContent(rmBtns[1]).includes(t('bot.mcpRemoveConfirmAction', { name: 'fs' })));
   assert.ok(String(rmBtns[0].props.className).includes('min-h-11') && String(rmBtns[1].props.className).includes('min-h-11'));
 
-  // 取消删除后回到服务详情，保留探测结果
+  // 取消删除后回到服务详情
   rmBtns[0].props.onClick();
   subMount.rerender();
   assert.equal(findAll(subMount.tree, (n) => n.props?.['data-mcp-remove-dialog'] === 'true').length, 0);
-  assert.ok(findByTestId(subMount.tree, 'mobile-mcp-service'));
-  assert.ok(mcpRowText().includes(t('bot.mcpOnline')));
+  assert.ok(findAll(subMount.tree, (n) => n.props?.['data-bot-subpage'] === 'mcp')[0]);
 
-  // 再次点删除：挂起期间锁定所有出口 -> 失败留页发通知 -> 成功退回并清理 Overrides 与 probeEpochRef
-  findAll(subMount.tree, (n) => n.props?.['aria-label'] === t('bot.mcpRemoveBtn'))[0].props.onClick();
+  // 再次点删除：挂起期间锁定返回 -> 失败留页 -> 成功退回并清理探活状态
+  findAll(subMount.tree, (n) => n.props?.['data-remove'] === 'true')[0].props.onClick();
   subMount.rerender();
-  const rmConfirmFail = findAll(findAll(subMount.tree, (n) => n.props?.['data-mcp-remove-dialog'] === 'true')[0], (n) => n.type === 'button')[1].props.onClick();
+  const rmConfirmFail = findAll(subMount.tree, (n) => n.props?.['data-mcp-remove-confirm'] === 'true')[0].props.onClick();
   subMount.rerender();
   assert.equal(findByTestId(subMount.tree, 'mobile-bot-subpage-back')?.props.disabled, true);
   latestNested?.();
@@ -673,24 +670,22 @@ test('TC-L2-BOT-02 · McpRemoveConfirmDialog 全屏确认页、按钮 DOM 顺序
   await flushMicrotasks();
   subMount.rerender();
   assert.equal(findByTestId(subMount.tree, 'mobile-bot-subpage-back')?.props.disabled, false);
-  assert.ok(notifies.some((m) => m.includes('RM failed')));
+  assert.ok(textContent(subMount.tree).includes('RM failed'));
   assert.equal(findAll(subMount.tree, (n) => n.props?.['data-mcp-remove-dialog'] === 'true').length, 1);
 
-  const rmConfirmOk = findAll(findAll(subMount.tree, (n) => n.props?.['data-mcp-remove-dialog'] === 'true')[0], (n) => n.type === 'button')[1].props.onClick();
+  const rmConfirmOk = findAll(subMount.tree, (n) => n.props?.['data-mcp-remove-confirm'] === 'true')[0].props.onClick();
   subMount.rerender();
   removeDef.resolve({ ok: true });
   await rmConfirmOk;
   await flushMicrotasks();
   subMount.rerender();
   assert.equal(findAll(subMount.tree, (n) => n.props?.['data-mcp-remove-dialog'] === 'true').length, 0);
-  assert.ok(notifies.some((m) => m === t('bot.mcpRemoved', { name: 'mcp1' })));
-  assert.ok(mcpRowText().includes(t('bot.mcpUnknown')), '删除后必须清理 mcpOverrides[mcp1]');
-  lateProbeDef.resolve({ ok: true, tools: [{ name: 'late' }], prompts: 0, resources: 0, oauthNeeded: false });
+  assert.ok(notifies.some((m) => m === t('bot.mcpRemoved', { name: 'fs' })));
+  lateProbeDef.resolve({ ok: true, tools: [{ name: 'late', description: '' }], prompts: 0, resources: 0, oauthNeeded: false });
   await lateProbePromise;
   await flushMicrotasks();
   subMount.rerender();
-  assert.ok(mcpRowText().includes(t('bot.mcpUnknown')), 'probeEpochRef 必须丢弃跨越移除后的迟到探活结果');
-  assert.ok(findByTestId(subMount.tree, 'mobile-bot-save-bar'));
+  assert.equal(textContent(subMount.tree).includes('late'), false, 'probeEpochRef 必须丢弃跨越移除后的迟到探活结果');
   subMount.unmount();
 
   const desktopHtml = renderToStaticMarkup(
@@ -822,18 +817,20 @@ test('TC-L2-BOT-03 · SkillInstallDialog 全屏页、翻页、seqRef 竞态防�
   const onSkillSubBack = () => {};
   const onSkillSubOpenChat = () => {};
   const onSkillSubOpenProviders = () => {};
+  const cleanSkillSnap = makeSettingsSnapshot({
+    botManagement: { ...makeSettingsSnapshot().botManagement, activeDraft: undefined },
+  });
   const subMount = mountWithRefs(() =>
     React.createElement(MobileBotSubpagePanel, {
       subpage: 'skills',
-      settingsSnapshot: dirtySnap,
+      settingsSnapshot: cleanSkillSnap,
       settingsActions: skillSubActions,
       onBack: onSkillSubBack,
       onOpenBotChat: onSkillSubOpenChat,
       onOpenProviders: onSkillSubOpenProviders,
     }),
   );
-  assert.ok(findByTestId(subMount.tree, 'mobile-bot-save-bar'));
-  findByTestId(subMount.tree, 'mobile-bot-cap-action').props.onClick();
+  findByTestId(subMount.tree, 'bot-skill-install-btn').props.onClick();
   subMount.rerender();
   await flushMicrotasks();
   subMount.rerender();
@@ -842,7 +839,7 @@ test('TC-L2-BOT-03 · SkillInstallDialog 全屏页、翻页、seqRef 竞态防�
   assert.equal(skillPage.props['data-presentation'], 'page');
   assert.equal(skillPage.props['data-skill-install-scroll'], 'true');
   assert.equal(findByTestId(subMount.tree, 'mobile-bot-save-bar'), null);
-  assert.equal(textContent(findAll(subMount.tree, (n) => n.props?.className === 'm-float-back-bar__title')[0]), t('bot.skillHubTitle'));
+  assert.equal(textContent(findAll(subMount.tree, (n) => n.type === 'b')[0]), t('bot.skillInstallBtn'));
 
   const doInst = findAll(skillPage, (n) => n.type === 'button' && textContent(n).includes(t('bot.skillInstallAction')))[0].props.onClick();
   subMount.rerender();
@@ -856,7 +853,6 @@ test('TC-L2-BOT-03 · SkillInstallDialog 全屏页、翻页、seqRef 竞态防�
   findByTestId(subMount.tree, 'mobile-bot-subpage-back').props.onClick();
   subMount.rerender();
   assert.equal(findAll(subMount.tree, (n) => n.props?.['data-skill-install-dialog'] === 'true').length, 0);
-  assert.ok(findByTestId(subMount.tree, 'mobile-bot-save-bar'));
   subMount.unmount();
 
   const desktopHtml = renderToStaticMarkup(
@@ -957,21 +953,19 @@ test('TC-L2-BOT-04 · SkillDetailDialog 全屏页、徽章/关联跳转/报错�
     }),
   );
   assert.ok(findByTestId(subMount.tree, 'mobile-bot-save-bar'));
-  findAll(subMount.tree, (n) => n.props?.className === 'm-bot-cap-row__main')[0].props.onClick();
+  findAll(subMount.tree, (n) => n.props?.['data-entry'] === 'sk1')[0].props.onClick();
   subMount.rerender();
   await flushMicrotasks();
   subMount.rerender();
-  const sdPage = findAll(subMount.tree, (n) => n.props?.['data-skill-detail-dialog'] === 'true')[0];
-  assert.ok(sdPage && sdPage.props['data-presentation'] === 'page');
-  assert.equal(sdPage.props['data-skill-detail-scroll'], 'true');
-  assert.notEqual(sdPage.props.role, 'dialog');
-  assert.equal(findByTestId(subMount.tree, 'mobile-bot-save-bar'), null);
+  const sdPage = findAll(subMount.tree, (n) => n.props?.['data-bot-subpage'] === 'skills')[0];
+  assert.ok(sdPage);
+  assert.ok(findByTestId(subMount.tree, 'mobile-bot-save-bar'), '技能详情页内仍可切换开关，须保留脏保存条');
   findAll(sdPage, (n) => n.props?.['data-segmented-value'] === 'raw')[0].props.onClick();
   subMount.rerender();
-  assert.ok(textContent(findAll(subMount.tree, (n) => n.props?.['data-skill-detail-dialog'] === 'true')[0]).includes('name: git-ops'));
+  assert.ok(textContent(findAll(subMount.tree, (n) => n.props?.['data-bot-subpage'] === 'skills')[0]).includes('name: git-ops'));
   latestNested?.();
   subMount.rerender();
-  assert.equal(findAll(subMount.tree, (n) => n.props?.['data-skill-detail-dialog'] === 'true').length, 0);
+  assert.equal(findAll(subMount.tree, (n) => n.props?.['data-bot-subpage'] === 'skills').length, 0);
   assert.ok(findByTestId(subMount.tree, 'mobile-bot-save-bar'));
   subMount.unmount();
 
@@ -1037,75 +1031,21 @@ test('TC-L2-BOT-05 · ConstellationNodeDetailDialog 在 Bot Memory 子页全屏�
       onNestedBackStateChange: onMemNestedBack,
     }),
   );
-  assert.ok(findByTestId(subMount.tree, 'mobile-bot-save-bar'));
-  assert.ok(findByTestId(subMount.tree, 'mobile-bot-memory-open-chat'));
-
-  // 从星图 Skill 列表点击进入全屏详情页
-  findByTestId(subMount.tree, 'mobile-constellation-skill-item-skill:deploy-check').props.onClick();
-  subMount.rerender();
-  await flushMicrotasks();
-  subMount.rerender();
-  assert.equal(inspectCalls.length, 1);
-  const cPage = findAll(subMount.tree, (n) => n.props?.['data-constellation-detail-dialog'] === 'true')[0];
-  assert.ok(cPage);
-  assert.equal(cPage.props['data-presentation'], 'page');
-  assert.equal(cPage.props['data-variant'], 'mobile');
-  assert.notEqual(cPage.props.role, 'dialog');
-  assert.equal(findByTestId(subMount.tree, 'mobile-constellation-detail-back'), null, 'page 模式须隐藏内置左返回箭头');
-  assert.equal(findByTestId(subMount.tree, 'mobile-bot-memory-open-chat'), null, '详情全屏页打开后应隐藏底部锁定说明卡');
   assert.equal(findByTestId(subMount.tree, 'mobile-bot-save-bar'), null);
-  assert.equal(typeof latestNested, 'function');
+  assert.ok(findAll(subMount.tree, (n) => n.props?.['data-bot-memory-workbench'] === 'true')[0]);
 
-  // 编辑保存触发图谱 ready -> loading -> ready 刷新期间，详情页与 botNestedBack 必须保持挂载不断线
-  memLearningState = { status: 'loading', profile: 'default' };
+  // 从统一记忆列表点击进入只读详情页
+  findAll(subMount.tree, (n) => n.props?.['data-entry'] === 'skill:deploy-check')[0].props.onClick();
   subMount.rerender();
-  assert.equal(findAll(subMount.tree, (n) => n.props?.['data-constellation-detail-dialog'] === 'true').length, 1);
-  assert.equal(typeof latestNested, 'function', '图谱 loading 重载期间不得清掉 nestedBack');
-  memLearningState = { status: 'ready', profile: 'default', graph };
-  subMount.rerender();
-  assert.equal(findAll(subMount.tree, (n) => n.props?.['data-constellation-detail-dialog'] === 'true').length, 1);
-
-  // 编辑保存阻塞 & 失败留页 & 两步删除阻塞 & 成功释放
-  findByTestId(subMount.tree, 'mobile-constellation-edit').props.onClick();
-  subMount.rerender();
-  const editPromise = findByTestId(subMount.tree, 'mobile-constellation-save').props.onClick();
-  subMount.rerender();
-  assert.equal(findByTestId(subMount.tree, 'mobile-bot-subpage-back')?.props.disabled, true);
-  saveDeferred.resolve({ ok: false, message: 'Save error' });
-  await editPromise;
   await flushMicrotasks();
   subMount.rerender();
-  assert.equal(findByTestId(subMount.tree, 'mobile-bot-subpage-back')?.props.disabled, false);
-  assert.ok(textContent(subMount.tree).includes('Save error'));
-
-  // 退回后经画布打开 memory:* 节点（确认 memory:* 不调用 onInspectSkill）
+  const cPage = findAll(subMount.tree, (n) => n.props?.['data-bot-subpage'] === 'memory')[0];
+  assert.ok(cPage);
+  assert.equal(typeof latestNested, 'function');
+  assert.ok(textContent(cPage).includes('# Deploy'));
   latestNested?.();
   subMount.rerender();
-  assert.ok(findByTestId(subMount.tree, 'mobile-bot-memory-open-chat'));
-  assert.ok(findByTestId(subMount.tree, 'mobile-bot-save-bar'));
-
-  detailState = { status: 'ready', profile: 'default', id: 'memory:release-window', kind: 'memory', label: 'Release Window', content: 'Off-peak' };
-  findByTestId(subMount.tree, 'mobile-constellation-filter-memory').props.onClick();
-  subMount.rerender();
-  findByTestId(subMount.tree, 'mobile-constellation-open-detail').props.onClick();
-  subMount.rerender();
-  await flushMicrotasks();
-  subMount.rerender();
-  assert.equal(inspectCalls.length, 1, 'memory:* 节点不得触发 onInspectSkill');
-  assert.ok(findAll(subMount.tree, (n) => n.props?.['data-constellation-detail-dialog'] === 'true')[0]);
-
-  findByTestId(subMount.tree, 'mobile-constellation-delete').props.onClick();
-  subMount.rerender();
-  const delPromise = findByTestId(subMount.tree, 'mobile-constellation-delete-confirm').props.onClick();
-  subMount.rerender();
-  assert.equal(findByTestId(subMount.tree, 'mobile-bot-subpage-back')?.props.disabled, true);
-  deleteDeferred.resolve({ ok: true });
-  await delPromise;
-  await flushMicrotasks();
-  subMount.rerender();
-  assert.equal(findByTestId(subMount.tree, 'mobile-bot-subpage-back')?.props.disabled, false);
-  assert.equal(findAll(subMount.tree, (n) => n.props?.['data-constellation-detail-dialog'] === 'true').length, 0);
-  assert.ok(findByTestId(subMount.tree, 'mobile-bot-memory-open-chat'));
+  assert.equal(findAll(subMount.tree, (n) => n.props?.['data-bot-subpage'] === 'memory').length, 0);
   subMount.unmount();
 
   // 直测 ConstellationNodeDetailDialog presentation="page"：校验 event seq、Copy/Retry disabled、relatedSkills、取消与报错分支
@@ -1244,7 +1184,7 @@ test('TC-L2-BOT-06 · MobileBotWizardSheet 全屏化表单、busy 锁定与 Mobi
   const wizRoot = findByTestId(wizMount.tree, 'mobile-bot-wizard-sheet');
   assert.ok(wizRoot);
   assert.ok(textContent(wizRoot).includes(t('bot.idError')));
-  assert.ok(findByTestId(wizRoot, 'mobile-wizard-title'));
+  assert.ok(textContent(wizRoot).includes(t('flow.newBot')));
   assert.equal(wizRoot.type, 'aside');
   assert.ok(String(wizRoot.props.className).includes('m-bot-subpage'));
   assert.equal(wizRoot.props['data-presentation'], 'page');
@@ -1315,7 +1255,7 @@ test('TC-L2-BOT-06 · MobileBotWizardSheet 全屏化表单、busy 锁定与 Mobi
       actions: shellActions,
     }),
   );
-  findByTestId(shellMount.tree, 'mobile-bot-cap-action').props.onClick();
+  findByTestId(shellMount.tree, 'bot-mcp-add-btn').props.onClick();
   await flushMicrotasks();
   shellMount.rerender();
   assert.equal(findAll(shellMount.tree, (n) => n.props?.['data-mcp-add-dialog'] === 'true').length, 1);
@@ -1390,11 +1330,11 @@ test('TC-L2-BOT-07 · 切换 subpage / activeId / 退出子页时清理全部嵌
     }),
   );
 
-  findByTestId(subMount.tree, 'mobile-bot-cap-action').props.onClick();
+  findByTestId(subMount.tree, 'bot-mcp-add-btn').props.onClick();
   subMount.rerender();
   await flushMicrotasks();
   subMount.rerender();
-  const scrollBox = findAll(subMount.tree, (n) => n.props?.className === 'm-bot-subpage__scroll')[0];
+  const scrollBox = findAll(subMount.tree, (n) => String(n.props?.className ?? '').includes('m-bot-subpage__scroll'))[0];
   scrollBox.props.ref.current.scrollTop = 240;
   findAll(subMount.tree, (n) => n.type === 'button' && textContent(n).includes(t('bot.mcpPresetInstall')))[0].props.onClick();
   subMount.rerender();
@@ -1408,7 +1348,7 @@ test('TC-L2-BOT-07 · 切换 subpage / activeId / 退出子页时清理全部嵌
   assert.equal(findByTestId(subMount.tree, 'mobile-bot-subpage-back')?.props.disabled, false);
 
   // 打开 skillInstall 并发起在途安装，切换至 soul 再复位
-  findByTestId(subMount.tree, 'mobile-bot-cap-action').props.onClick();
+  findByTestId(subMount.tree, 'bot-skill-install-btn').props.onClick();
   subMount.rerender();
   await flushMicrotasks();
   subMount.rerender();
@@ -1423,11 +1363,11 @@ test('TC-L2-BOT-07 · 切换 subpage / activeId / 退出子页时清理全部嵌
   // 切回 mcp，发起在途 mcpRemove 后切换 activeId，校验复位且旧 promise settle 不重锁
   curSubpage = 'mcp';
   subMount.rerender();
-  findByTestId(subMount.tree, 'mobile-mcp-detail-mcp1').props.onClick();
+  findAll(subMount.tree, (n) => n.props?.['data-entry'] === 'mcp1')[0].props.onClick();
   subMount.rerender();
-  findAll(subMount.tree, (n) => n.props?.['aria-label'] === t('bot.mcpRemoveBtn'))[0].props.onClick();
+  findAll(subMount.tree, (n) => n.props?.['data-remove'] === 'true')[0].props.onClick();
   subMount.rerender();
-  findAll(findAll(subMount.tree, (n) => n.props?.['data-mcp-remove-dialog'] === 'true')[0], (n) => n.type === 'button')[1].props.onClick();
+  findAll(subMount.tree, (n) => n.props?.['data-mcp-remove-confirm'] === 'true')[0].props.onClick();
   subMount.rerender();
   assert.equal(findByTestId(subMount.tree, 'mobile-bot-subpage-back')?.props.disabled, true);
   curBot = 'qa-bot';
@@ -1437,7 +1377,7 @@ test('TC-L2-BOT-07 · 切换 subpage / activeId / 退出子页时清理全部嵌
   assert.equal(findByTestId(subMount.tree, 'mobile-bot-subpage-back')?.props.disabled, false);
 
   // 关闭 subpage=null 再重新进入 'mcp' 同样须彻底复位，且全部迟到在途 Promise 不得再次关闭或锁死新视图
-  findByTestId(subMount.tree, 'mobile-bot-cap-action').props.onClick();
+  findByTestId(subMount.tree, 'bot-mcp-add-btn').props.onClick();
   subMount.rerender();
   assert.equal(findAll(subMount.tree, (n) => n.props?.['data-mcp-add-dialog'] === 'true').length, 1);
   curSubpage = null;

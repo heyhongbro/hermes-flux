@@ -2402,20 +2402,18 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
     snapshot.homeTab = 'bots';
     homeView.rerender();
     const createBot = findAll(homeView.tree, n => n.props?.['data-testid'] === 'mobile-bot-create-trigger')[0];
-    assert.equal(createBot.props['data-variant'], 'outline');
+    assert.equal(createBot.props['data-variant'], 'ghost');
     assert.equal(createBot.props['data-density'], 'mobile');
-    assert.match(createBot.props.className, /\bpx-4\b/);
-    assert.match(createBot.props.className, /\btext-action\b/);
     createBot.props.onClick();
     assert.ok(log.some(([k, v]) => k === 'settings.onOpenBotWizard' && v === 'blank'));
     homeView.unmount();
 
-    // 2. MobileBotHubScreen 轮播切人、横幅、保存栏与回退 roster 全分支（带完整可证伪断言）
+    // 2. MobileBotHubScreen 轮播切人、全部 BOT 列表、横幅、保存栏与回退 roster 全分支
     log.length = 0;
     let hubState = {
       allProfiles: snapshot.allProfiles,
       activeBotName: 'default',
-      gatewayConnected: false,
+      gatewayConnected: true,
       settingsSnapshot: {
         ...snapshot.settingsSnapshot,
         botManagement: {
@@ -2450,50 +2448,41 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
         settingsActions: actions.settingsActions,
       }),
     );
-    // 索引 0 为当前中心 (default)：点 current 打开 identity 子页，点 next 切往 arch 并触发微震
-    const openBot = id => {
-      const card = findAll(hubView.tree, n => n.props?.['data-bot-card'] === id)[0];
-      assert.ok(card, id);
-      card.props.onClick();
-      hubView.rerender();
-    };
-    assert.equal(findAll(hubView.tree, n => n.props?.['data-bot-card']).length, hubState.settingsSnapshot.botManagement.roster.length);
-    assert.equal(findAll(hubView.tree, n => n.props?.['data-testid'] === 'mobile-bot-list-title').length, 1);
-    openBot('default');
-    assert.equal(findAll(hubView.tree, n => n.props?.className === 'm-bot-hero').length, 0);
+    assert.equal(findAll(hubView.tree, n => n.props?.['data-testid'] === 'mobile-bot-avatar-deck').length, 1);
     const overviewRows = findAll(hubView.tree, n => n.props?.['data-testid']?.startsWith('mobile-bot-row-'));
     assert.deepEqual(overviewRows.slice(0, 5).map(row => row.props['data-testid']), [
       'mobile-bot-row-identity', 'mobile-bot-row-model', 'mobile-bot-row-soul', 'mobile-bot-row-toolsets', 'mobile-bot-row-skills',
     ]);
-    const footer = findAll(hubView.tree, n => n.props?.className === 'm-bot-chat-footer')[0];
-    assert.equal(findAll(footer, n => n.props?.['data-testid'] === 'mobile-bot-open-chat').length, 1);
-    assert.ok(log.some(([k]) => k === 'onHapticSelection'));
-    assert.ok(log.some(([k,v]) => k === 'settings.onSelectBotSettle' && v === 'default'));
-    findAll(hubView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-open-chat')[0]?.props.onClick();
+    assert.equal(findAll(hubView.tree, n => n.props?.['data-testid'] === 'mobile-bot-open-chat').length, 0);
     for (const rid of ['model', 'soul', 'identity', 'skills', 'toolsets', 'mcp', 'memory']) {
       findAll(hubView.tree, (n) => n.props?.['data-testid'] === `mobile-bot-row-${rid}`)[0]?.props.onClick();
     }
     findAll(hubView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-save-reset')[0]?.props.onClick();
     findAll(hubView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-save-submit')[0]?.props.onClick();
     findAll(hubView.tree, (n) => n.props?.['aria-label'] === '关闭错误提示')[0]?.props.onClick();
-    findAll(hubView.tree, (n) => n.props?.className === 'm-home__offline-banner')[0]?.props.onClick();
-    const warnBtns = findAll(hubView.tree, (n) => n.props?.className === 'm-bot-banner m-bot-banner--warn').flatMap(
+    const warnBtns = findAll(hubView.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('m-bot-banner--warn')).flatMap(
       (b) => findAll(b, (x) => x.type === 'button'),
     );
     warnBtns.forEach((b) => b.props.onClick());
     findAll(hubView.tree, (n) => n.props?.children === '重试')[0]?.props.onClick();
 
-    assert.equal(log.filter(([k]) => k === 'settings.onSelectBotSettle').length, 2, '选择一次，重试一次');
+    // 打开「全部 BOT」列表并切换回首页
+    findAll(hubView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-list-trigger')[0]?.props.onClick();
+    hubView.rerender();
+    assert.equal(findAll(hubView.tree, n => n.props?.['data-bot-card']).length, hubState.settingsSnapshot.botManagement.roster.length);
+    assert.ok(hubBack.current);
+    hubBack.current();
+    hubView.rerender();
+
+    assert.equal(log.filter(([k]) => k === 'settings.onSelectBotSettle').length, 1, 'detail_error 重试一次');
     assert.deepEqual(
       log.filter(([k]) => k === 'onSelectBotSubpage').map(([, v]) => v),
       ['model', 'soul', 'identity', 'skills', 'toolsets', 'mcp', 'memory'],
     );
-    assert.ok(log.some(([k, v]) => k === 'onSelectBot' && v === 'default'));
     assert.ok(log.some(([k, v]) => k === 'settings.onResetBotDraft' && v === 'default'));
     assert.ok(log.some(([k, id, opts]) => k === 'settings.onSaveBotConfig' && id === 'default' && !opts));
     assert.ok(log.some(([k, id, opts]) => k === 'settings.onSaveBotConfig' && id === 'default' && opts?.confirmExpensive === true));
     assert.ok(log.some(([k]) => k === 'settings.onDismissBotError'));
-    assert.ok(log.some(([k, v]) => k === 'onOpenSettingsSubpage' && v === 'gateway'));
     assert.ok(log.some(([k]) => k === 'settings.onDismissBotConfirm'));
 
     // Fallback roster (settingsProfiles ready + missing model + non-default), missing activeDetail, blank soul, 1-bot carousel
@@ -2525,11 +2514,9 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
         },
       },
     };
-    hubBack.current();
     hubView.rerender();
-    openBot('custom-one');
     assert.equal(
-      findAll(hubView.tree, (n) => n.props?.className === 'm-bot-hub__name')[0]?.props.children,
+      findAll(hubView.tree, (n) => n.props?.className === 'flux-bot-name')[0]?.props.children[0]?.props.children,
       'custom-one',
     );
 
@@ -2558,10 +2545,11 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
         },
       },
     };
-    hubBack.current();
     hubView.rerender();
-    openBot('solo');
-    assert.equal(findAll(hubView.tree, (n) => n.props?.className === 'm-bot-hub__name')[0]?.props.children, '默认中枢');
+    assert.equal(
+      findAll(hubView.tree, (n) => n.props?.className === 'flux-bot-name')[0]?.props.children[0]?.props.children,
+      '默认中枢',
+    );
 
     // roster item model === undefined 且 detail === undefined -> 命中 current.model ?? ''
     hubState = {
@@ -2579,10 +2567,9 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
         },
       },
     };
-    hubBack.current();
     hubView.rerender();
-    openBot('undef-model');
-    assert.equal(findAll(hubView.tree, (n) => n.props?.className === 'm-bot-hub__model')[0]?.props.children, '跟随网关默认模型');
+    const modelRow = findAll(hubView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-row-model')[0];
+    assert.ok(JSON.stringify(modelRow).includes('跟随网关默认模型'));
     hubView.unmount();
 
     // 空 roster + list_error 重试 + connected/loading
@@ -2608,7 +2595,7 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
         settingsActions: actions.settingsActions,
       }),
     );
-    assert.ok(emptyHubHtml.includes('暂无智能体配置'));
+    assert.ok(emptyHubHtml.includes('暂无配置的 BOT'));
     assert.ok(emptyHubHtml.includes('data-testid="mobile-bot-create-trigger"'));
     const emptyHubDriver = createReactHookDriver();
     const emptyHubMounted = emptyHubDriver.mount(() =>
@@ -2664,7 +2651,7 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
           onOpenSettingsGateway: () => {},
           settingsActions: actions.settingsActions,
         }),
-      ).includes('暂无智能体配置'),
+      ).includes('暂无配置的 BOT'),
     );
 
     // draft.provider 为 undefined 时回退 detail.provider，准确区分跨提供商同名模型展示标签
@@ -2780,41 +2767,47 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
         sw?.props.onClick({ isPropagationStopped: () => false, stopPropagation() {} });
       };
 
-      // identity 子页全动作
+      // identity 子页全动作（BotProfileHeader + BotAvatarPickerPanel + BotBasicInfoForm）
       const subControl = id => findAll(subView.tree, n => n.props?.['data-testid'] === id)[0];
-      subControl('mobile-identity-model').props.onClick();
+      const clickBack = () => subControl('mobile-bot-subpage-back')?.props.onClick();
+      subControl('bot-avatar-trigger').props.onClick();
       subView.rerender();
-      assert.ok(subControl('mobile-model-context'));
-      subControl('mobile-bot-subpage-back').props.onClick();
+      assert.ok(subControl('bot-avatar-picker'), '点击头像应进入 BotAvatarPickerPanel');
+      subControl('bot-avatar-reset-btn')?.props.onClick();
       subView.rerender();
-      assert.ok(subControl('mobile-identity-model'));
-      assert.equal(subControl('mobile-model-context'), undefined);
-      findAll(subView.tree, (n) => n.props?.className === 'm-bot-identity-avatar-btn')[0]?.props.onClick();
-      findAll(subView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-avatar-reset')[0]?.props.onClick();
-      const copyBtn = findAll(subView.tree, (n) => n.props?.className === 'm-bot-identity-avatar-row').flatMap((r) =>
-        findAll(r, (x) => x.props?.['aria-label'] === '复制 ID'),
-      )[0];
+      assert.ok(log.some(([k, id, patch]) => k === 'settings.onBotDraftChange' && id === 'default' && patch.avatar?.kind === 'clear'));
+
+      // 重新打开头像选择器测试上传成功与各类裁剪报错
+      subControl('bot-avatar-trigger').props.onClick();
+      subView.rerender();
+      const fileInput = subControl('bot-avatar-file-input');
+      await fileInput.props.onChange({ target: { files: [], value: 'x' } });
+      await fileInput.props.onChange({ target: { files: [{}], value: 'x' } });
+      subView.rerender();
+      assert.ok(log.some(([k, id, patch]) => k === 'settings.onBotDraftChange' && id === 'default' && patch.avatar?.dataUrl === 'data:image/png;base64,CROPPED'));
+
+      subControl('bot-avatar-trigger').props.onClick();
+      subView.rerender();
+      cropBehavior = async () => { throw new AvatarProcessingError('too-large', 'big'); };
+      await subControl('bot-avatar-file-input').props.onChange({ target: { files: [{}], value: 'x' } });
+      subView.rerender();
+      assert.ok(JSON.stringify(subView.tree).includes(t('bot.avatarTooLarge')));
+      cropBehavior = async () => { throw new AvatarProcessingError('invalid-type', 'bad'); };
+      await subControl('bot-avatar-file-input').props.onChange({ target: { files: [{}], value: 'x' } });
+      subView.rerender();
+      assert.ok(JSON.stringify(subView.tree).includes(t('bot.avatarInvalidType')));
+      cropBehavior = async () => { throw new Error('boom'); };
+      await subControl('bot-avatar-file-input').props.onChange({ target: { files: [{}], value: 'x' } });
+      subView.rerender();
+      assert.ok(JSON.stringify(subView.tree).includes(t('bot.avatarCropFailed')));
+      clickBack();
+      subView.rerender();
+
+      const copyBtn = findAll(subView.tree, (n) => n.props?.['data-bot-copy-id'] === 'true')[0];
       await copyBtn?.props.onClick();
-      subView.rerender();
-      timeouts.forEach((fn) => fn());
       subView.rerender();
       copyResult = false;
       await copyBtn?.props.onClick();
-      const fileInput = findAll(subView.tree, (n) => n.type === 'input' && n.props?.type === 'file')[0];
-      await fileInput.props.onChange({ currentTarget: { files: [], value: 'x' } });
-      await fileInput.props.onChange({ currentTarget: { files: [{}], value: 'x' } });
-      cropBehavior = async () => {
-        throw new AvatarProcessingError('too-large', 'big');
-      };
-      await fileInput.props.onChange({ currentTarget: { files: [{}], value: 'x' } });
-      cropBehavior = async () => {
-        throw new AvatarProcessingError('invalid-type', 'bad');
-      };
-      await fileInput.props.onChange({ currentTarget: { files: [{}], value: 'x' } });
-      cropBehavior = async () => {
-        throw new Error('boom');
-      };
-      await fileInput.props.onChange({ currentTarget: { files: [{}], value: 'x' } });
       findAll(subView.tree, (n) => n.type === 'input' && n.props?.type === 'text')[0]?.props.onChange({
         target: { value: '新名字' },
       });
@@ -2825,11 +2818,6 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
 
       assert.ok(log.some(([k, v]) => k === 'settings.onCopy' && v === 'default'));
       assert.ok(log.some(([k, v]) => k === 'settings.onNotify' && v === t('bot.copied')));
-      assert.ok(log.some(([k, v]) => k === 'settings.onNotify' && v === t('bot.avatarTooLarge')));
-      assert.ok(log.some(([k, v]) => k === 'settings.onNotify' && v === t('bot.avatarInvalidType')));
-      assert.ok(log.some(([k, v]) => k === 'settings.onNotify' && v === t('bot.avatarCropFailed')));
-      assert.ok(log.some(([k, id, patch]) => k === 'settings.onBotDraftChange' && id === 'default' && patch.avatar?.kind === 'clear'));
-      assert.ok(log.some(([k, id, patch]) => k === 'settings.onBotDraftChange' && id === 'default' && patch.avatar?.dataUrl === 'data:image/png;base64,CROPPED'));
       assert.ok(log.some(([k, id, patch]) => k === 'settings.onBotDraftChange' && id === 'default' && patch.displayName === '新名字'));
       assert.ok(log.some(([k, id, patch]) => k === 'settings.onBotDraftChange' && id === 'default' && patch.description === '新描述'));
       assert.ok(log.some(([k, id, patch]) => k === 'settings.onBotDraftChange' && id === 'default' && patch.isDefault === false));
@@ -2873,25 +2861,8 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
         }),
       );
 
-      // model 子页：同名模型跨提供商匹配（draft.provider 为空 vs 非空区分） + 搜索过滤 + 无结果
+      // model 子页：BotModelPickerPanel 跨提供商匹配、选择应用与搜索过滤
       curSubpage = 'model';
-      curSnapshot = {
-        ...curSnapshot,
-        botManagement: {
-          ...curSnapshot.botManagement,
-          activeDraft: {
-            ...curSnapshot.botManagement.activeDraft,
-            model: 'openai/gpt-4o',
-            provider: '',
-          },
-        },
-      };
-      subView.rerender();
-      assert.equal(findAll(subView.tree, n => n.props?.['data-testid'] === 'mobile-model-context').length, 1);
-      assert.equal(findAll(subView.tree, n => String(n.props?.className || '').includes('model-source-rail')).length, 0);
-      const emptyProvActive = findAll(subView.tree, (n) => n.props?.className === 'm-menu-row m-bot-model-opt' && n.props?.['data-active'] === 'true');
-      assert.equal(emptyProvActive.length, 2, 'Empty draft.provider highlights matching model ID across providers');
-
       curSnapshot = {
         ...curSnapshot,
         botManagement: {
@@ -2904,38 +2875,23 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
         },
       };
       subView.rerender();
-      const scopedProvActive = findAll(subView.tree, (n) => n.props?.className === 'm-menu-row m-bot-model-opt' && n.props?.['data-active'] === 'true');
-      assert.equal(scopedProvActive.length, 1, 'Explicit draft.provider highlights only the matching provider row');
-
-      const pickOpenAI = () => findAll(subView.tree, n => n.props?.['data-provider'] === 'openai' && n.props?.['data-model'] === 'openai/gpt-4o')[0].props.onClick();
+      assert.ok(subControl('bot-model-page'));
+      const modelOptions = findAll(subView.tree, (n) => n.props?.['data-model-option'] === 'openai/gpt-4o');
+      assert.equal(modelOptions.length, 2, '同名跨提供商模型应各自独立展示');
       const patchCount = () => log.filter(([k]) => k === 'settings.onBotDraftChange').length;
       const beforeChoice = patchCount();
-      pickOpenAI();
+      modelOptions[0].props.onClick();
       subView.rerender();
       assert.equal(patchCount(), beforeChoice);
-      subControl('mobile-bot-save-reset').props.onClick();
-      subView.rerender();
-      assert.equal(patchCount(), beforeChoice);
-      assert.equal(subControl('mobile-bot-save-submit').props.disabled, true);
-      pickOpenAI();
-      subView.rerender();
-      assert.equal(subControl('mobile-bot-save-submit').props.disabled, false);
-      subControl('mobile-bot-save-submit').props.onClick();
+      subControl('bot-model-apply').props.onClick();
       assert.equal(patchCount(), beforeChoice + 1);
-      findAll(subView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-manage-providers')[0]?.props.onClick();
       assert.ok(log.some(([k, id, patch]) => k === 'settings.onBotDraftChange' && id === 'default' && patch.model === 'openai/gpt-4o' && patch.provider === 'openai'));
-      assert.ok(log.some(([k, v]) => k === 'onOpenSettingsSubpage' && v === 'providers'));
 
-      findAll(subView.tree, (n) => n.type === 'input' && n.props?.type === 'search')[0]?.props.onChange({
-        target: { value: 'gpt-4o' },
-      });
+      subControl('bot-model-search').props.onChange({ target: { value: 'no-such-model-xyz' } });
       subView.rerender();
-      findAll(subView.tree, (n) => n.type === 'input' && n.props?.type === 'search')[0]?.props.onChange({
-        target: { value: 'no-such-model-xyz' },
-      });
-      subView.rerender();
+      assert.equal(subControl('bot-model-apply').props.disabled, true);
 
-      // soul 子页：超长预警 + 快捷芯片
+      // soul 子页：超长预警 + 文本编辑
       curSubpage = 'soul';
       curSnapshot = {
         ...curSnapshot,
@@ -2948,14 +2904,13 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
         },
       };
       subView.rerender();
-      assert.equal(findAll(subView.tree, n => n.type === 'summary').length, 1);
-      findAll(subView.tree, (n) => n.props?.['data-soul-chip'] === 'true').forEach((b) => b.props.onClick());
+      assert.ok(JSON.stringify(subView.tree).includes(t('bot.soulLengthWarn')));
       findAll(subView.tree, (n) => n.props?.['aria-label'] === 'SOUL.md 提示词')[0]?.props.onChange({
         target: { value: 'updated soul' },
       });
       assert.ok(log.some(([k, id, patch]) => k === 'settings.onBotDraftChange' && id === 'default' && patch.soul === 'updated soul'));
 
-      // skills 子页：启用切换（true & false）、过滤栏、安装/详情弹窗开关
+      // skills 子页：启用切换（true & false）、详情页、技能市场页
       curSubpage = 'skills';
       subView.rerender();
       subView.rerender();
@@ -2971,31 +2926,24 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
       subView.rerender();
       clickSwitch(subView.tree, '启用 git-ops');
       assert.ok(log.some(([k, id, patch]) => k === 'settings.onBotDraftChange' && id === 'default' && patch.disabledSkills?.includes('sk1')));
-      const clickBack = () => findAll(subView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-subpage-back')[0]?.props.onClick();
-      findAll(subView.tree, (n) => n.props?.className === 'm-bot-cap-row__main')[0]?.props.onClick();
+      findAll(subView.tree, (n) => n.props?.['data-entry'] === 'sk1')[0]?.props.onClick();
       subView.rerender();
-      assert.ok(findAll(subView.tree, (n) => n.props?.['data-skill-detail-dialog'] === 'true')[0]);
+      assert.ok(findAll(subView.tree, (n) => n.props?.['data-bot-subpage'] === 'skills')[0]);
       clickBack(); subView.rerender();
-      findAll(subView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-cap-action')[0]?.props.onClick();
-      subView.rerender();
-      assert.ok(findAll(subView.tree, (n) => n.props?.['data-skill-install-dialog'] === 'true')[0]);
-      clickBack(); subView.rerender();
-      findAll(subView.tree, (n) => n.type === 'input' && n.props?.type === 'search')[0]?.props.onChange({ target: { value: 'zzz-unmatched' } });
-      findAll(subView.tree, (n) => String(n.props?.['data-testid'] ?? '').startsWith('mobile-bot-cap-filter-')).forEach((b) => b.props.onClick());
-      subView.rerender();
 
-      // toolsets 子页：先二次 rerender 令 useEffect 清空 capQuery 后再切换 Switch
+      // toolsets 子页
       curSubpage = 'toolsets';
       subView.rerender(); subView.rerender();
-      clickSwitch(subView.tree, '开关工具集 Terminal');
+      clickSwitch(subView.tree, '启用 Terminal');
       assert.ok(log.some(([k, id, patch]) => k === 'settings.onBotDraftChange' && id === 'default' && Array.isArray(patch.enabledToolsets)));
 
-      // mcp 子页：先权威态切换 Switch，再探测 4 态 + 添加弹窗 + 删除确认取消与确认（校验清除 mcpOverrides）
+      // mcp 子页：权威态切换 Switch + 详情探活 + 内联移除确认（非脏稿时可移除）
       curSubpage = 'mcp';
       curSnapshot = {
         ...curSnapshot,
         botManagement: {
           ...curSnapshot.botManagement,
+          activeDraft: undefined,
           activeDetail: {
             ...curSnapshot.botManagement.activeDetail,
             mcpServers: {
@@ -3010,53 +2958,44 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
         },
       };
       subView.rerender(); subView.rerender();
-      clickSwitch(subView.tree, '开关 MCP 服务器 fs');
-      curSnapshot = { ...curSnapshot, botManagement: { ...curSnapshot.botManagement, activeDetail: { ...curSnapshot.botManagement.activeDetail, mcpServers: { ...curSnapshot.botManagement.activeDetail.mcpServers, authoritative: false } } } };
-      subView.rerender();
+      clickSwitch(subView.tree, '启用 fs');
       const openService = () => {
-        findAll(subView.tree, n => n.props?.['data-testid'] === 'mobile-mcp-detail-mcp1')[0].props.onClick();
+        findAll(subView.tree, n => n.props?.['data-entry'] === 'mcp1')[0].props.onClick();
         subView.rerender();
       };
       openService();
-      const notifyCountBeforeMcp = log.filter(([k]) => k === 'settings.onNotify').length;
-      const testBtn = findAll(subView.tree, (n) => n.props?.['aria-label'] === '测试连通')[0];
-      await testBtn?.props.onClick(); await testBtn?.props.onClick(); await testBtn?.props.onClick(); await testBtn?.props.onClick();
+      const testBtn = findAll(subView.tree, (n) => n.props?.['data-mcp-test'] === 'mcp1')[0];
+      assert.ok(testBtn, 'MCP detail must expose connection test trigger');
+      await testBtn.props.onClick();
+      await testBtn.props.onClick();
+      await testBtn.props.onClick();
+      await testBtn.props.onClick();
       subView.rerender();
-      const mcpNotifies = log.filter(([k]) => k === 'settings.onNotify').slice(notifyCountBeforeMcp).map(([, msg]) => msg);
-      assert.equal(mcpNotifies.length, 8, '4 MCP test probes emit 4 starting + 4 result notifications');
-      assert.ok(
-        mcpNotifies.some((m) => m.includes('timeout')) &&
-          mcpNotifies.some((m) => m.includes('network')) &&
-          mcpNotifies.some((m) => m === t('bot.mcpTestOk', { name: 'mcp1', count: 1 })) &&
-          mcpNotifies.some((m) => m === t('bot.mcpTestOauthNeeded', { name: 'mcp1' })),
-      );
 
       clickBack(); subView.rerender();
-      findAll(subView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-cap-action')[0]?.props.onClick();
+      subControl('bot-mcp-add-btn')?.props.onClick();
       subView.rerender();
       assert.ok(findAll(subView.tree, (n) => n.props?.['data-mcp-add-dialog'] === 'true')[0]);
       clickBack(); subView.rerender();
       openService();
-      let rmTrigger = findAll(subView.tree, (n) => n.props?.['aria-label'] === t('bot.mcpRemoveBtn'))[0];
+      let rmTrigger = findAll(subView.tree, (n) => n.props?.['data-remove'] === 'true')[0];
       assert.ok(rmTrigger, 'MCP remove trigger must exist in MobileBotSubpage');
       rmTrigger.props.onClick(); subView.rerender();
       let rmDlg = findAll(subView.tree, (n) => n.props?.['data-mcp-remove-dialog'] === 'true')[0];
-      assert.ok(rmDlg, 'McpRemoveConfirmDialog must open in MobileBotSubpage');
-      findAll(rmDlg, (n) => n.type === 'button')[0]?.props.onClick(); subView.rerender();
-      rmTrigger = findAll(subView.tree, (n) => n.props?.['aria-label'] === t('bot.mcpRemoveBtn'))[0];
+      assert.ok(rmDlg, 'Inline MCP remove confirmation must open in MobileBotSubpage');
+      findAll(rmDlg, (n) => n.props?.['data-mcp-remove-cancel'] === 'true')[0]?.props.onClick(); subView.rerender();
+      rmTrigger = findAll(subView.tree, (n) => n.props?.['data-remove'] === 'true')[0];
       rmTrigger?.props.onClick(); subView.rerender();
       rmDlg = findAll(subView.tree, (n) => n.props?.['data-mcp-remove-dialog'] === 'true')[0];
-      await findAll(rmDlg, (n) => n.type === 'button')[1]?.props.onClick(); subView.rerender();
-      assert.ok(log.some(([k, v]) => k === 'settings.onNotify' && v === t('bot.mcpRemoved', { name: 'mcp1' })));
+      await findAll(rmDlg, (n) => n.props?.['data-mcp-remove-confirm'] === 'true')[0]?.props.onClick(); subView.rerender();
+      assert.ok(log.some(([k, v]) => k === 'settings.onNotify' && v === t('bot.mcpRemoved', { name: 'fs' })));
       assert.equal(findAll(subView.tree, (n) => n.props?.['data-mcp-remove-dialog'] === 'true').length, 0);
 
       // memory 子页
       curSubpage = 'memory';
       subView.rerender();
-      findAll(subView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-memory-open-chat')[0]?.props.onClick();
       findAll(subView.tree, (n) => n.props?.['data-testid'] === 'mobile-bot-subpage-back')[0]?.props.onClick();
-      assert.ok(log.some(([k, v]) => k === 'onSelectBot' && v === 'default'));
-      assert.ok(log.filter(([k, v]) => k === 'onSelectBotSubpage' && v === null).length >= 2);
+      assert.ok(log.filter(([k, v]) => k === 'onSelectBotSubpage' && v === null).length >= 1);
 
       // offline / list_error / detail_error（Failure Is Not Empty）与 loading 态
       log.length = 0;
@@ -3191,7 +3130,7 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
           onOpenProviders: () => {},
         }),
       );
-      assert.ok(emptyCapsHtml.includes('m-bot-banner--warn'));
+      assert.ok(emptyCapsHtml.includes(t('bot.modelCatalogUnavailable')));
 
       for (const sp of ['skills', 'toolsets', 'mcp']) {
         renderToStaticMarkup(
@@ -4413,7 +4352,7 @@ test('MessageAttachments、Inspector 文件树、认知星图与 Inspector 滑�
       onOpenProviders: () => {},
     }),
   );
-  assert.ok(subMemHtml.includes('mobile-constellation-panel'));
+  assert.ok(subMemHtml.includes('data-bot-memory-workbench="true"'));
 
   // 4. MobileWorkspaceShell: Stage/Inspector 右上角悬浮按钮、setPointerCapture/releasePointerCapture 与 pointercancel(clientX=0) 滑回
   const prevWin = globalThis.window;

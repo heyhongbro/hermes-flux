@@ -9,10 +9,11 @@ import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { GatewaySwitcher } from '../patterns/GatewaySwitcher.js';
 import type { SettingsActions, SettingsSnapshot } from './settingsModel.js';
 
-export function BotWizardForm({ settingsSnapshot, settingsActions, density }: {
+export function BotWizardForm({ settingsSnapshot, settingsActions, density, hideMobileTitle = false }: {
   settingsSnapshot: SettingsSnapshot;
   settingsActions: SettingsActions;
   density: 'desktop' | 'mobile';
+  hideMobileTitle?: boolean;
 }): React.ReactElement {
   const { wizard, roster } = settingsSnapshot.botManagement;
   const { gateways = [], selectedGatewayId } = settingsSnapshot;
@@ -24,7 +25,7 @@ export function BotWizardForm({ settingsSnapshot, settingsActions, density }: {
   };
   return (
     <div className="flux-flow-page">
-      {density === 'mobile' && <h1 className="text-title font-semibold" data-testid="mobile-wizard-title">{t('flow.newBot')}</h1>}
+      {density === 'mobile' && !hideMobileTitle && <h1 className="text-title font-semibold" data-testid="mobile-wizard-title">{t('flow.newBot')}</h1>}
       {gateways.length > 1 && <div className="flex flex-col gap-2 text-aux">
         <span>{t('flow.target')}</span>
         <GatewaySwitcher gateways={gateways} selectedGatewayId={selectedGatewayId} variant={density === 'mobile' ? 'segments' : 'bar'} density={density}

@@ -9,9 +9,12 @@ import { renderToolCapsuleSlot } from '../../packages/ui/src/lib/middlePodHelper
 import { replaceToolMarkup } from '../../packages/ui/src/components-react/conversation/toolDisclosure.js';
 import { setLocale } from '../../packages/ui/src/i18n/index.js';
 import { fluxAppearance, fluxSurface } from '../../packages/ui/src/tokens/flux.js';
+import { MobileBotHubScreen } from '../../packages/ui/src/components-react/mobile/MobileBotHubScreen.js';
+import { MobileBotSubpagePanel } from '../../packages/ui/src/components-react/mobile/MobileBotSubpage.js';
 import { MobileSettingsPage } from '../../packages/ui/src/components-react/mobile/MobileSettingsPage.js';
 import { GatewayManageSubpage } from '../../packages/ui/src/components-react/settings/GatewayManageSubpage.js';
 import { SettingsModal } from '../../packages/ui/src/components-react/settings/SettingsModal.js';
+import { draftFromDetail } from '../../packages/core/src/profile/botManagement.js';
 
 const params = new URLSearchParams(location.search);
 const screen = params.get('screen');
@@ -83,6 +86,159 @@ function GatewayDetail() {
   }
   return <GatewayManageSubpage gateway={current} cloudSignedIn hideBackHeader={mobile} mobileSheet={mobile}
     showDefaultOption onBack={noop} onBindRelay={noop} onOpenCloudLogin={noop} actions={actions} />;
+}
+function BotPreview({ mode }) {
+  const en = locale === 'en-US';
+  const gateways = [
+    { ...gateway, id: 'gw-studio', name: 'Studio', status: 'connected', isDefault: true, latencyMs: 12 },
+    { ...gateway, id: 'gw-home', name: 'Home', url: 'https://home.example.test', status: 'connected', isDefault: false, latencyMs: 18 },
+    { ...gateway, id: 'gw-lab', name: 'Lab', url: 'https://lab.example.test', status: 'offline', isDefault: false, latencyMs: 0 },
+  ];
+  const makeDetail = (id, name, desc, model, provider, isDefault) => ({
+    id, displayName: name, description: desc, model, provider,
+    soul: en
+      ? 'You are Pixel, a crisp interface design partner.\n\n- Keep visual hierarchy calm and token-driven.\n- Verify narrow viewports and dark mode.'
+      : '你是 Pixel，专注 Flux Design System 2.0 的界面设计与走查伙伴。\n\n- 优先复用公共原语与语义 Token。\n- 检查窄屏、深浅双主题与可达性热区。',
+    isDefault, avatar: '',
+    toolsets: {
+      authoritative: true,
+      rows: [
+        { id: 'terminal', label: en ? 'Terminal' : '终端', description: en ? 'Run shell commands inside the workspace' : '在网关工作区执行命令', enabled: true, toolCount: 4 },
+        { id: 'browser', label: en ? 'Browser' : '浏览器', description: en ? 'Inspect web pages and screenshots' : '打开网页检查与截图', enabled: false, toolCount: 8 },
+      ],
+    },
+    skills: {
+      authoritative: true,
+      rows: [
+        { id: 'design-review', label: 'design-review', description: en ? 'Audit DS 2.0 spacing and token usage' : '审查 DS 2.0 间距、层次与 Token 一致性', enabled: true },
+        { id: 'accessibility', label: 'accessibility', description: en ? 'Check contrast and 44px touch targets' : '检查对比度与 44px 移动触控热区', enabled: false },
+      ],
+    },
+    mcpServers: {
+      authoritative: true,
+      rows: [
+        { id: 'figma', label: 'Figma', description: en ? 'Read design frames and tokens' : '读取设计稿画板与语义变量', enabled: true, online: true, transport: 'http', toolCount: 3 },
+        { id: 'github', label: 'GitHub', description: en ? 'Search PRs and repository issues' : '检索仓库 PR 与工单记录', enabled: false, online: false, transport: 'stdio', toolCount: 5 },
+      ],
+    },
+  });
+  const detailsByKey = {
+    'gw-studio\0pixel': makeDetail('pixel', 'Pixel', en ? 'Design system & UI review partner' : '负责界面设计、交互原型与视觉走查', 'claude-sonnet-4-5', 'anthropic', true),
+    'gw-studio\0mori': makeDetail('mori', 'Mori', en ? 'Knowledge base & release notes' : '整理知识库与发版说明', 'gemini-3-pro', 'google', false),
+    'gw-home\0pixel': makeDetail('pixel', 'Pixel', en ? 'Home lab assistant' : '家庭网关相册与笔记助手', 'gpt-5.2', 'openai', false),
+  };
+  const [selectedGwId, setSelectedGwId] = React.useState('gw-studio');
+  const [activeBotId, setActiveBotId] = React.useState('pixel');
+  const [draftsByKey, setDraftsByKey] = React.useState({});
+  const [subpage, setSubpage] = React.useState(null);
+  const currentKey = `${selectedGwId}\0${activeBotId}`;
+  const currentGw = gateways.find((g) => g.id === selectedGwId) || gateways[0];
+  const activeDetail = currentGw.status === 'connected' ? detailsByKey[currentKey] : undefined;
+  const activeDraft = draftsByKey[currentKey];
+  const directory = [
+    { id: 'pixel', gatewayId: 'gw-studio', displayName: 'Pixel', description: detailsByKey['gw-studio\0pixel'].description, model: 'claude-sonnet-4-5', isDefault: true, hasDraft: Boolean(draftsByKey['gw-studio\0pixel']) },
+    { id: 'mori', gatewayId: 'gw-studio', displayName: 'Mori', description: detailsByKey['gw-studio\0mori'].description, model: 'gemini-3-pro', isDefault: false, hasDraft: Boolean(draftsByKey['gw-studio\0mori']) },
+    { id: 'pixel', gatewayId: 'gw-home', displayName: 'Pixel', description: detailsByKey['gw-home\0pixel'].description, model: 'gpt-5.2', isDefault: false, hasDraft: Boolean(draftsByKey['gw-home\0pixel']) },
+    { id: 'atlas', gatewayId: 'gw-lab', displayName: 'Atlas Research', description: en ? 'Offline research node' : '离线实验记录分析节点', model: 'gpt-5.2', isDefault: false, hasDraft: false },
+    { id: 'nova', gatewayId: 'gw-studio', displayName: 'Nova', description: en ? 'Release & changelog assistant' : '发版日志助手', model: 'claude-sonnet-4-5', isDefault: false, hasDraft: false },
+    { id: 'kestrel', gatewayId: 'gw-studio', displayName: 'Kestrel', description: en ? 'Code review partner' : '代码审查伙伴', model: 'gpt-5.2', isDefault: false, hasDraft: false },
+    { id: 'lumen', gatewayId: 'gw-home', displayName: 'Lumen', description: en ? 'Reading digest' : '阅读摘要助手', model: 'gemini-3-pro', isDefault: false, hasDraft: false },
+    { id: 'orion', gatewayId: 'gw-home', displayName: 'Orion', description: en ? 'Automation monitor' : '定时任务巡检', model: 'claude-sonnet-4-5', isDefault: false, hasDraft: false },
+    { id: 'zephyr', gatewayId: 'gw-studio', displayName: 'Zephyr', description: en ? 'Doc translator' : '多语文档校对', model: 'gpt-5.2', isDefault: false, hasDraft: false },
+  ];
+  const roster = directory.filter((r) => r.gatewayId === selectedGwId);
+  const availableModels = [
+    { id: 'claude-sonnet-4-5', name: 'Claude Sonnet 4.5', provider: 'anthropic', providerName: 'Anthropic' },
+    { id: 'gpt-5.2', name: 'GPT-5.2', provider: 'openai', providerName: 'OpenAI' },
+    { id: 'gemini-3-pro', name: 'Gemini 3 Pro', provider: 'google', providerName: 'Google' },
+  ];
+  const learningGraph = {
+    profile: activeBotId, source: 'rest-graph',
+    nodes: [
+      { id: 'memory:ds2', kind: 'memory', label: en ? 'DS 2.0 visual tokens' : 'DS 2.0 语义 Token 约定', summary: en ? 'Use fluxSurface and semantic tokens only' : '所有表面与边框仅使用语义 Token', category: 'memory' },
+      { id: 'skill:design-review', kind: 'skill', label: 'design-review', summary: en ? 'Audit spacing and hierarchy' : '界面层级与间距走查技能', category: 'skill' },
+    ],
+    edges: [{ source: 'memory:ds2', target: 'skill:design-review', kind: 'uses' }],
+    summary: [], totalSkills: 1, totalMemories: 1, totalSkillLinks: 1, axisStart: '', axisEnd: '',
+  };
+  const snapshot = {
+    isOpen: true, section: 'agents', theme, locale: en ? 'en' : 'zh', fontPrefs: { sizeScale },
+    gateway: currentGw, gateways, selectedGatewayId: selectedGwId,
+    botDirectory: directory,
+    learningState: { status: 'ready', profile: activeBotId, graph: learningGraph },
+    learningDetail: { status: 'ready', id: 'memory:ds2', kind: 'memory', label: learningGraph.nodes[0].label, content: en ? 'All surfaces and borders must reference semantic tokens.' : '所有表面、边框与状态色必须严格引用语义 Token。', profile: activeBotId },
+    botManagement: {
+      status: { status: 'idle', activeBotId },
+      roster, activeBotId, activeDetail, activeDraft, availableModels, isBusy: false,
+      wizard: { open: false, draft: { mode: 'blank', name: '', displayName: '', description: '', model: '', provider: '', cloneFrom: '', cloneChannels: false, mirrorCredentials: false }, busy: false },
+      exitPrompt: null,
+    },
+  };
+  const actions = {
+    onClose: noop, onSelectSection: noop, onSelectSettingsGateway: setSelectedGwId,
+    onSelectBotSettle: (id, gwId, opts) => {
+      if (!opts?.keepDraft) {
+        setDraftsByKey((prev) => { const next = { ...prev }; delete next[currentKey]; return next; });
+      }
+      if (gwId) setSelectedGwId(gwId);
+      setActiveBotId(id);
+    },
+    onBotDraftChange: (id, patch) => {
+      const k = `${selectedGwId}\0${id}`;
+      const base = draftsByKey[k] || (activeDetail ? draftFromDetail(activeDetail) : null);
+      if (base) setDraftsByKey((prev) => ({ ...prev, [k]: { ...base, ...patch } }));
+    },
+    onResetBotDraft: (id) => {
+      const k = `${selectedGwId}\0${id}`;
+      setDraftsByKey((prev) => { const next = { ...prev }; delete next[k]; return next; });
+    },
+    onSaveBotConfig: async (id) => {
+      const k = `${selectedGwId}\0${id}`;
+      setDraftsByKey((prev) => { const next = { ...prev }; delete next[k]; return next; });
+      return { ok: true };
+    },
+    onOpenBotWizard: noop, onCloseBotWizard: noop, onBotWizardDraftChange: noop, onSubmitBotWizard: async () => ({ ok: true }),
+    onRetryBotList: noop, onCopy: async () => true, onNotify: noop,
+    onConnectGatewayInstance: async () => {},
+    onLoadLearningGraph: noop, onLoadLearningDetail: noop,
+    onInspectSkill: async (name) => ({ ok: true, name, content: `# ${name}\n\n${en ? 'Skill documentation preview.' : '技能说明预览文档。'}` }),
+    onTestMcpServer: async () => ({ ok: true, tools: [{ name: 'get_design_context', description: en ? 'Fetch node styles' : '读取节点样式' }], prompts: 0, resources: 0, oauthNeeded: false }),
+    onRemoveMcpServer: async () => ({ ok: true }),
+  };
+  if (mode === 'desktop') {
+    return <SettingsModal snapshot={snapshot} actions={actions} />;
+  }
+  return (
+    <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--background)' }}>
+      {subpage ? (
+        <MobileBotSubpagePanel
+          subpage={subpage}
+          settingsSnapshot={snapshot}
+          settingsActions={actions}
+          onBack={() => setSubpage(null)}
+          onOpenBotChat={noop}
+          onOpenProviders={noop}
+          onOpenGateway={noop}
+        />
+      ) : (
+        <MobileBotHubScreen
+          allProfiles={roster.map((r) => ({ name: r.id, displayName: r.displayName, gatewayId: r.gatewayId, description: r.description, isDefault: r.isDefault }))}
+          activeBotName={activeBotId}
+          gatewayConnected={currentGw.status === 'connected'}
+          connectionPhase={currentGw.status === 'connected' ? 'connected' : 'offline'}
+          settingsSnapshot={snapshot}
+          modelDetails={[]}
+          onSelectBotSubpage={setSubpage}
+          onOpenBotChat={noop}
+          onOpenSettingsGateway={noop}
+          onOpenBotAutomation={noop}
+          onBackToChats={noop}
+          botCronCount={2}
+          settingsActions={actions}
+        />
+      )}
+    </div>
+  );
 }
 if (screen?.startsWith('automation-')) {
   const job = {
@@ -158,6 +314,17 @@ if (screen?.startsWith('automation-')) {
   for (const [name, value] of Object.entries(fluxSurface(theme, 'desktop'))) slot.style.setProperty(name, value);
   slot.setAttribute('data-flux-island', '');
   window.patchTools = toolCalls => replaceToolMarkup(slot, renderToolCapsuleSlot({ content: '', toolCalls }));
+} else if (screen === 'bot-desktop' || screen === 'bot-mobile') {
+  if (screen === 'bot-mobile') {
+    slot.className = 'm-shell';
+    slot.dataset.fluxIsland = '';
+    slot.dataset.fluxDensity = 'mobile';
+    slot.dataset.variant = fluxAppearance(theme);
+    for (const [name, value] of Object.entries(fluxSurface(theme, 'mobile', sizeScale))) {
+      slot.style.setProperty(name, value);
+    }
+  }
+  createRoot(slot).render(<BotPreview mode={screen === 'bot-desktop' ? 'desktop' : 'mobile'} />);
 } else if (['projects', 'offline', 'gateways'].includes(screen)) {
   createRoot(slot).render(<ProjectSettings />);
 } else {

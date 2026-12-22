@@ -313,7 +313,7 @@ function botManagement(overrides = {}) {
   };
 }
 
-test('BOT 页默认渲染画廊总览，工作台承载基础身份字段，不再出现旧的只读员工列表', () => {
+test('BOT 页默认直接进入当前 BOT 工作台，不再出现旧画廊落地页与只读员工列表', () => {
   setLocale('zh-CN');
   const bm = botManagement({
     status: { status: 'idle', activeBotId: 'arch' },
@@ -324,26 +324,18 @@ test('BOT 页默认渲染画廊总览，工作台承载基础身份字段，不�
     ],
     activeDetail: botDetail({ id: 'arch', displayName: '架构老王', description: '负责架构评审', isDefault: false }),
   });
-  const galleryHtml = render({ section: 'agents', botManagement: bm });
-  assert.match(galleryHtml, /data-bot-card="arch"[^>]*aria-label="架构老王"/);
-  assert.ok(galleryHtml.includes('data-bot-model="arch"'));
-  assert.ok(galleryHtml.includes('data-bot-view="gallery"'), '必须默认进入 BOT 画廊总览');
-  assert.equal((galleryHtml.match(/data-bot-card=/g) || []).length, 2, 'N=2 时按实际数量平铺，不补空槽位也不截断');
-  assert.equal(galleryHtml.includes(t('settings.agentOpen')), false, '旧的只读列表入口必须删除');
-
-  const studioHtml = render({
-    section: 'agents',
-    botManagement: { ...bm, requestedTab: { tab: 'basic', seq: 1 } },
-  });
-  assert.ok(studioHtml.includes('data-bot-view="studio"'), '直达或点击卡片应进入 studio 工作台');
+  const studioHtml = render({ section: 'agents', botManagement: bm });
+  assert.ok(studioHtml.includes('data-bot-view="studio"'), '必须直接进入当前 BOT 工作台');
+  assert.equal(studioHtml.includes('data-bot-view="gallery"'), false, '禁止再渲染旧画廊落地页');
+  assert.equal(studioHtml.includes(t('settings.agentOpen')), false, '旧的只读列表入口必须删除');
+  assert.ok(studioHtml.includes('data-testid="bot-switch-trigger"'), '头部必须提供切换 BOT 入口');
   assert.ok(studioHtml.includes('data-bot-copy-id="true"'), 'ID 必须提供图标化复制入口');
-  assert.ok(studioHtml.includes('id="bot-display-name"'), '显示名称可编辑');
+  assert.ok(studioHtml.includes('data-testid="bot-name-edit-btn"'), '头部必须提供内联笔形名称编辑入口');
   assert.ok(studioHtml.includes('id="bot-description"'), '职能描述可编辑');
-  assert.ok(studioHtml.includes(t('bot.saveBtn')));
-  assert.ok(studioHtml.includes(t('bot.resetBtn')));
+  assert.equal(studioHtml.includes('data-bot-save="true"'), false, '无草稿时不渲染底部未保存栏');
 });
 
-test('BOT 成员选择栏：超过 5 个全量展示不截断，头像 1:1 防变形且无选中外圈 ring', () => {
+test('BOT 头部切换按钮与圆形头像：展示最多 3 枚叠影头像，严禁外圈选中 ring', () => {
   setLocale('zh-CN');
   const roster = Array.from({ length: 7 }, (_, i) => ({
     id: `bot-${i + 1}`,
@@ -367,27 +359,16 @@ test('BOT 成员选择栏：超过 5 个全量展示不截断，头像 1:1 防�
     }),
   });
 
-  assert.equal((html.match(/data-bot-card=/g) || []).length, 7, '超过 5 个 BOT 时必须全部渲染，不得截断');
-  for (const row of roster) {
-    assert.ok(html.includes(`data-bot-card="${row.id}"`), `缺少成员 ${row.id}`);
-  }
-  assert.ok(html.includes('Sonnet 5'), '成员卡片必须展示人类可读的模型名');
-  assert.equal(html.includes('anthropic/claude-sonnet-5'), false, '成员卡片不得直接裸露原始模型 ID');
-
-  const avatarTags = html.match(/<span[^>]*data-bot-avatar="true"[^>]*>/g) ?? [];
-  assert.equal(avatarTags.length, 7, '7 个画廊成员卡头像都必须带防变形标记');
-  for (const tag of avatarTags) {
-    assert.ok(tag.includes('shrink-0'), '头像容器必须声明 shrink-0，防止被 flex 压成椭圆');
-    assert.ok(tag.includes('aspect-square'), '头像容器必须声明 aspect-square，锁定 1:1 正圆');
-    assert.equal(/\bring-(?:primary|border-strong|1|2|offset)/.test(tag), false, '头像容器禁止套用选中外圈 ring');
-  }
+  assert.ok(html.includes('data-testid="bot-switch-trigger"'), '必须渲染切换 BOT 按钮');
+  assert.ok(html.includes('flux-bot-stacked-faces'), '多于 1 个 BOT 时必须展示叠影预览头像');
+  assert.ok(html.includes('Sonnet 5'), '主模型触发器必须展示人类可读的模型名');
 
   const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   const managerSource = stripComments(readSettingsSource('BotManagerView.tsx'));
   assert.equal(/\bring-(?:primary|border-strong|offset-)/.test(managerSource), false, '身份主卡头像严禁画常驻选中圆圈');
 });
 
-test('BOT 下方主体区：默认展开列表 + 扁平五菜单（零数字徽标）、SOUL Studio、长期记忆只读卡与悬浮胶囊保存条', () => {
+test('BOT 工作台主体：6 个扁平一级页签（零数字徽标）、SOUL.md、统一能力工作台与脏稿底栏', () => {
   setLocale('zh-CN');
   const detail = botDetail({
     id: 'arch',
@@ -424,7 +405,7 @@ test('BOT 下方主体区：默认展开列表 + 扁平五菜单（零数字徽�
       activeDetail: detail,
     }),
   });
-  assert.equal(cleanHtml.includes(t('bot.draftNotice')), false, '无草稿时底栏不得提示未保存修改');
+  assert.equal(cleanHtml.includes('data-testid="bot-unsaved-footer"'), false, '无草稿时不显示未保存底栏');
 
   const dirtyHtml = render({
     section: 'agents',
@@ -459,29 +440,16 @@ test('BOT 下方主体区：默认展开列表 + 扁平五菜单（零数字徽�
     assert.equal(/\d/.test(labelText), false, `顶部菜单项不得携带数字或徽标，实测 "${labelText}"`);
   }
   assert.equal(dirtyHtml.includes('data-bot-tab="caps"'), false, '禁止再出现二级聚合入口「能力矩阵」');
-  assert.ok(dirtyHtml.includes('data-bot-save-dock="true"'), '必须渲染底部悬浮胶囊保存条');
-  assert.ok(dirtyHtml.includes('data-bot-cap-search="skills"'), '技能分页必须提供即时搜索框');
-  assert.ok(dirtyHtml.includes('data-bot-install-skill="true"'), '技能分页必须直出安装技能按钮');
-  assert.ok(dirtyHtml.includes('data-bot-add-mcp="true"'), 'MCP 分页必须直出新增 MCP 按钮');
-  {
-    const basicPanel = dirtyHtml.slice(
-      dirtyHtml.indexOf('data-bot-tabpanel="basic"'),
-      dirtyHtml.indexOf('data-bot-tabpanel="soul"'),
-    );
-    assert.ok(basicPanel.length > 0, '必须能切出 basic 页签（防止切片失效后空断言假绿）');
-    assert.equal(basicPanel.includes(t('bot.memoryTitle')), false, 'basic 页签不得再渲染长期记忆只读卡');
-    assert.equal(basicPanel.includes(t('bot.memoryLocked')), false, 'basic 页签不得再渲染长期记忆隔离徽标');
-  }
-  assert.ok(dirtyHtml.includes('flex flex-col divide-y divide-border-subtle') && !dirtyHtml.includes('lg:grid-cols-2'), '能力开关列表在宽屏下逐行显示');
-  assert.ok(dirtyHtml.includes(t('bot.capFilterAll', { count: 2 })), '分页筛选胶囊必须展示全部计数');
+  assert.ok(dirtyHtml.includes('data-testid="bot-unsaved-footer"'), '有草稿时必须渲染未保存底栏');
+  assert.ok(dirtyHtml.includes('data-bot-cap-panel="skills"'), '技能分页必须渲染统一能力工作台');
+  assert.ok(dirtyHtml.includes('data-testid="bot-skill-install-btn"'), '技能分页必须直出安装技能按钮');
+  assert.ok(dirtyHtml.includes('data-testid="bot-mcp-add-btn"'), 'MCP 分页必须直出新增 MCP 按钮');
   assert.ok(dirtyHtml.includes(t('bot.capabilityReadonly')), '非权威能力区必须展示只读摘要');
-  assert.ok(dirtyHtml.includes(t('bot.soulLines', { count: 1 })), 'SOUL Studio 页脚必须展示实时行数');
-  assert.ok(dirtyHtml.includes(t('bot.soulCount', { bytes: 5 })), 'SOUL Studio 页脚必须展示实时字节数');
-  assert.ok(dirtyHtml.includes(t('bot.draftNotice')), '有草稿时悬浮胶囊条必须提示未保存修改');
+  assert.ok(dirtyHtml.includes(t('bot.unsavedChanges')), '有草稿时底栏必须提示尚未保存');
   assert.equal(dirtyHtml.includes('data-bot-section="memory"'), false, '长期记忆不再藏进空洞折叠抽屉');
 });
 
-test('BOT 页草稿头像与状态回归：replace/clear 渲染、保存锁定态、跨组同名能力 ID 与 roving tabIndex', () => {
+test('BOT 页草稿头像与状态回归：replace/clear 渲染、保存锁定态与跨组同名能力 ID', () => {
   setLocale('zh-CN');
   const detail = botDetail({
     id: 'arch',
@@ -509,7 +477,7 @@ test('BOT 页草稿头像与状态回归：replace/clear 渲染、保存锁定�
     enabledMcpServers: ['github'],
   });
 
-  // 1. replace 草稿必须在画廊与工作台同步显示新图，且跨组同名能力 ID 各自独立。
+  // 1. replace 草稿必须在工作台显示新图，且跨组同名能力 ID 各自独立。
   const replaceBm = botManagement({
     status: { status: 'idle', activeBotId: 'arch' },
     activeBotId: 'arch',
@@ -517,22 +485,12 @@ test('BOT 页草稿头像与状态回归：replace/clear 渲染、保存锁定�
     activeDetail: detail,
     activeDraft: makeDraft({ kind: 'replace', dataUrl: 'data:image/png;base64,NEW_AVATAR' }),
   });
-  const galleryReplacedHtml = render({ section: 'agents', botManagement: replaceBm });
-  assert.equal((galleryReplacedHtml.match(/NEW_AVATAR/g) || []).length, 1, '新头像必须出现在画廊卡片');
-  const replacedHtml = render({
-    section: 'agents',
-    botManagement: { ...replaceBm, requestedTab: { tab: 'basic', seq: 1 } },
-  });
-  assert.equal((replacedHtml.match(/NEW_AVATAR/g) || []).length, 1, '新头像必须出现在工作台基本信息');
+  const replacedHtml = render({ section: 'agents', botManagement: replaceBm });
+  assert.equal((replacedHtml.match(/NEW_AVATAR/g) || []).length, 1, '新头像必须出现在工作台头部');
   assert.equal(replacedHtml.includes('OLD_AVATAR'), false, 'replace 必须覆盖旧头像');
-  assert.ok(replacedHtml.includes('id="bot-capability-toolsets-github"'));
-  assert.ok(replacedHtml.includes('for="bot-capability-toolsets-github"'));
-  assert.ok(replacedHtml.includes('id="bot-capability-skills-github"'));
-  assert.ok(replacedHtml.includes('for="bot-capability-skills-github"'));
-  assert.ok(replacedHtml.includes('id="bot-capability-mcp-github"'));
-  assert.ok(replacedHtml.includes('for="bot-capability-mcp-github"'));
+  assert.equal((replacedHtml.match(/data-bot-capability="github"/g) || []).length, 3, '三组同名 github 开关必须全部独立挂载');
 
-  // 2. clear 墓碑必须抹除花名册与详情里的旧头像，且禁用「恢复默认头像」按钮。
+  // 2. clear 墓碑必须抹除旧头像
   const clearedHtml = render({
     section: 'agents',
     botManagement: botManagement({
@@ -541,29 +499,11 @@ test('BOT 页草稿头像与状态回归：replace/clear 渲染、保存锁定�
       roster: baseRoster,
       activeDetail: detail,
       activeDraft: makeDraft({ kind: 'clear' }),
-      requestedTab: { tab: 'basic', seq: 1 },
     }),
   });
   assert.equal(clearedHtml.includes('OLD_AVATAR'), false, 'clear 墓碑必须阻止花名册旧图回显');
-  assert.equal(clearedHtml.includes(t('bot.avatarReset')), false, '无自定义头像时头像旁不展示恢复默认头像图标');
 
-  const customAvatarHtml = render({
-    section: 'agents',
-    botManagement: botManagement({
-      status: { status: 'idle', activeBotId: 'arch' },
-      activeBotId: 'arch',
-      roster: baseRoster,
-      activeDetail: detail,
-      activeDraft: makeDraft({ kind: 'replace', dataUrl: 'data:image/png;base64,NEWIMG' }),
-      requestedTab: { tab: 'basic', seq: 1 },
-    }),
-  });
-  assert.ok(
-    customAvatarHtml.includes(`aria-label="${t('bot.avatarReset')}"`),
-    '存在自定义头像时紧凑身份头必须显示可点击的恢复默认头像图标',
-  );
-
-  // 3. 保存锁定态：成员栏 tab、默认开关标签均须 disabled，保存按钮内不得挂载 ActivityIndicator。
+  // 3. 保存锁定态：默认开关必须同步禁用，保存按钮内不得挂载 ActivityIndicator。
   const savingHtml = render({
     section: 'agents',
     botManagement: botManagement({
@@ -580,21 +520,8 @@ test('BOT 页草稿头像与状态回归：replace/clear 渲染、保存锁定�
   assert.ok(switchMatch && /\sdisabled(=|>|\s)/.test(switchMatch[0]), '保存中默认 BOT 开关必须同步禁用');
   assert.equal(savingHtml.includes('flux-cloud'), false, '保存按钮内严禁再挂载 ActivityIndicator');
 
-  // 4. activeBotId 暂未命中花名册时，画廊仍正常渲染。
-  const orphanHtml = render({
-    section: 'agents',
-    botManagement: botManagement({
-      status: { status: 'idle', activeBotId: 'missing-id' },
-      activeBotId: 'missing-id',
-      roster: baseRoster,
-      activeDetail: detail,
-    }),
-  });
-  assert.equal((orphanHtml.match(/data-bot-card=/g) || []).length, 2);
-
   const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
   const cleanManager = stripComments(readSettingsSource('BotManagerView.tsx'));
-  assert.equal(cleanManager.includes('<Badge'), false, 'BotManagerView 不得套用多余 Badge 边框');
   assert.equal(cleanManager.includes('ActivityIndicator'), false, 'BotManagerView 不得再消费 ActivityIndicator');
 });
 
@@ -608,13 +535,11 @@ test('BOT 头像对齐：activeDetail 缺头像时回落花名册头像，clear 
       activeBotId: 'default',
       roster: [{ id: 'default', displayName: '大总管', model: '', avatar: uploadedUrl, isDefault: true, hasDraft: false }],
       activeDetail: botDetail({ id: 'default', displayName: '大总管', avatar: undefined, isDefault: true }),
-      requestedTab: { tab: 'basic', seq: 1 },
     }),
   });
   const matchedImgs = html.match(/src="data:image\/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"/g) ?? [];
   assert.equal(matchedImgs.length, 1, '工作台必须回落渲染花名册上传头像');
 
-  // normalizeAgentProfile 无头像时会 emit 空串 ''，必须同样回落到花名册头像并保留「恢复默认头像」按钮
   const emptyStringHtml = render({
     section: 'agents',
     botManagement: botManagement({
@@ -622,12 +547,10 @@ test('BOT 头像对齐：activeDetail 缺头像时回落花名册头像，clear 
       activeBotId: 'default',
       roster: [{ id: 'default', displayName: '大总管', model: '', avatar: uploadedUrl, isDefault: true, hasDraft: false }],
       activeDetail: botDetail({ id: 'default', displayName: '大总管', avatar: '', isDefault: true }),
-      requestedTab: { tab: 'basic', seq: 1 },
     }),
   });
   const emptyImgs = emptyStringHtml.match(/src="data:image\/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"/g) ?? [];
   assert.equal(emptyImgs.length, 1, 'activeDetail.avatar 为空串时同样必须回落花名册头像');
-  assert.ok(emptyStringHtml.includes(`aria-label="${t('bot.avatarReset')}"`), '回落出自定义头像时应展示恢复默认头像按钮');
 
   const clearedHtml = render({
     section: 'agents',
@@ -650,17 +573,15 @@ test('BOT 头像对齐：activeDetail 缺头像时回落花名册头像，clear 
       },
     }),
   });
-  assert.equal(clearedHtml.includes(uploadedUrl), false, 'avatar=clear 墓碑语义下左右栏均不得回显旧头像');
-  assert.equal(clearedHtml.includes(`aria-label="${t('bot.avatarReset')}"`), false, 'clear 墓碑下不得渲染恢复默认头像按钮');
+  assert.equal(clearedHtml.includes(uploadedUrl), false, 'avatar=clear 墓碑语义下不得回显旧头像');
 });
 
-test('BOT 页：有草稿时保存与重置可点，无草稿时禁用；保存中锁输入', () => {
+test('BOT 页：有草稿时展示保存与重置底栏，无草稿时隐藏；保存中锁输入', () => {
   setLocale('zh-CN');
   const detail = botDetail({ id: 'arch', displayName: '架构老王', description: '负责架构评审', isDefault: false });
   const base = {
     section: 'agents',
     botManagement: botManagement({
-      requestedTab: { tab: 'basic', seq: 1 },
       status: { status: 'idle', activeBotId: 'arch' },
       activeBotId: 'arch',
       roster: [{ id: 'arch', displayName: '架构老王', model: '', isDefault: false, hasDraft: true }],
@@ -669,13 +590,7 @@ test('BOT 页：有草稿时保存与重置可点，无草稿时禁用；保存�
   };
 
   const clean = render(base);
-  const buttonTag = (html, label) => {
-    const at = html.indexOf(`>${label}</button>`);
-    assert.ok(at > 0, `缺少按钮 ${label}`);
-    return html.slice(html.lastIndexOf('<button', at), at);
-  };
-  const isDisabled = (tag) => /\sdisabled(=|>|\s)/.test(tag);
-  assert.equal(isDisabled(buttonTag(clean, t('bot.saveBtn'))), true, '无草稿时保存必须禁用');
+  assert.equal(clean.includes('data-bot-save="true"'), false, '无草稿时不渲染保存修改按钮');
 
   const draft = {
     displayName: '首席架构',
@@ -692,18 +607,17 @@ test('BOT 页：有草稿时保存与重置可点，无草稿时禁用；保存�
   const dirty = render({
     ...base,
     botManagement: botManagement({
-      requestedTab: { tab: 'basic', seq: 1 },
       ...base.botManagement,
       activeDraft: draft,
     }),
   });
-  assert.equal(isDisabled(buttonTag(dirty, t('bot.saveBtn'))), false, '有草稿时保存必须可点');
-  assert.ok(dirty.includes('value="首席架构"'), '输入框必须回显草稿值');
+  const saveTag = dirty.match(/<button[^>]*data-bot-save="true"[^>]*>/)?.[0] ?? '';
+  assert.ok(saveTag && !/\sdisabled(=|>|\s)/.test(saveTag), '有草稿时保存必须可点');
+  assert.ok(dirty.includes('首席架构'), '头部必须回显草稿展示名');
 
   const saving = render({
     ...base,
     botManagement: botManagement({
-      requestedTab: { tab: 'basic', seq: 1 },
       ...base.botManagement,
       status: { status: 'saving', activeBotId: 'arch' },
       isBusy: true,
@@ -711,7 +625,8 @@ test('BOT 页：有草稿时保存与重置可点，无草稿时禁用；保存�
     }),
   });
   assert.ok(saving.includes(t('bot.saving')), '保存中必须显示进度文案');
-  assert.equal(/<input[^>]*id="bot-display-name"[^>]*disabled/.test(saving), true, '保存中显示名必须只读');
+  assert.equal(/<button[^>]*data-testid="bot-name-edit-btn"[^>]*disabled/.test(saving), true, '保存中名称编辑入口必须禁用');
+  assert.equal(/<textarea[^>]*id="bot-description"[^>]*disabled/.test(saving), true, '保存中简介输入必须只读');
 });
 
 test('BOT 页空态与错误态显式分流：空态给创建引导，错误态给真实原因与重试', () => {
@@ -822,17 +737,8 @@ test('BOT SOUL：等宽编辑器、字节计数、超 64KB 提示与变量/模�
     }),
   });
   assert.ok(html.includes('id="bot-soul"'), '必须有 SOUL 编辑器');
-  assert.ok(html.includes(t('bot.soulCount', { bytes: 70_000 })), '必须给出真实字节数');
+  assert.ok(html.includes(t('bot.soulSaveHint')), '必须展示同步保存提示');
   assert.ok(html.includes(t('bot.soulLengthWarn')), '超过 64KB 必须有醒目提示');
-  assert.ok(html.includes(t('bot.soulVarUserShort')));
-  assert.ok(html.includes(t('bot.soulVarWorkspaceShort')));
-  assert.ok(html.includes(t('bot.soulTemplates')));
-  const botManagerSource = readSettingsSource('BotManagerView.tsx');
-  assert.ok(
-    botManagerSource.includes("t('bot.soulTemplateArchitect')") &&
-      botManagerSource.includes("t('bot.soulTemplateReviewer')"),
-    'SOUL Studio 模板菜单必须提供 Architect / Reviewer 预置模板',
-  );
 });
 
 test('BOT 能力矩阵：逐项开关、非权威清单只读、MCP 未知不画红灯、长期记忆无编辑入口', () => {
@@ -895,12 +801,12 @@ test('BOT 能力矩阵：逐项开关、非权威清单只读、MCP 未知不画
     assert.equal(tag.includes('bg-primary-subtle'), false, `已启用 capability/skill/MCP 行不得画底色框: ${tag}`);
     assert.equal(/\bborder\b/.test(tag), false, `能力行容器不得含 border 类: ${tag}`);
   }
-  const capListSrc = readSettingsSource('BotCapabilityList.tsx');
-  assert.equal(capListSrc.includes('border-primary-border'), false, 'BotCapabilityList 不得为选中行添加外框');
-  assert.equal(capListSrc.includes('bg-primary-subtle'), false, 'BotCapabilityList 不得为选中行添加底色框');
-  assert.ok(html.includes(t('bot.mcpOnline')), '已连接 MCP 必须显示在线');
-  assert.ok(html.includes(t('bot.mcpUnknown')), '探活没有结论时必须显示状态未知');
-  assert.equal(html.includes(t('bot.mcpOffline')), false, '未知状态不得被画成离线红灯');
+  const capListSrc = readSettingsSource('BotCapabilityWorkbench.tsx');
+  assert.equal(capListSrc.includes('border-primary-border'), false, 'BotCapabilityWorkbench 不得为选中行添加外框');
+  assert.equal(capListSrc.includes('bg-primary-subtle'), false, 'BotCapabilityWorkbench 不得为选中行添加底色框');
+  assert.ok(html.includes(t('bot.mcpStatusOnline')), '已连接 MCP 必须显示在线');
+  assert.ok(html.includes(t('bot.mcpStatusUnknown')), '探活没有结论时必须显示未检测');
+  assert.equal(html.includes(t('bot.mcpStatusOffline')), false, '未知状态不得被画成离线红灯');
   {
     const basicPanel = html.slice(html.indexOf('data-bot-tabpanel="basic"'), html.indexOf('data-bot-tabpanel="soul"'));
     assert.ok(basicPanel.length > 0, '必须能切出 basic 页签（防止切片失效后空断言假绿）');
@@ -2492,10 +2398,10 @@ test('BOT 离场确认：脏稿拦截命中时给出取消 / 保留草稿 / 放�
     }),
   });
   assert.ok(html.includes(t('bot.discardConfirmTitle')), '离场确认必须有标题');
-  assert.ok(html.includes(t('bot.discardConfirmBody')), '离场确认必须说明两种后果');
+  assert.ok(html.includes(t('bot.discardKeepHint')), '离场确认必须说明保留草稿后果');
   assert.ok(html.includes(t('bot.discardBtn')), '必须有「放弃修改」出路');
   assert.ok(html.includes(t('bot.keepDraftBtn')), '必须有「保留草稿并离开」出路');
-  assert.ok(html.includes(t('settings.cancel')), '必须有「取消」留在当前');
+  assert.ok(html.includes(t('common.cancel')), '必须有「取消」留在当前');
   assert.equal(html.includes('data-bot-confirm="true"'), false, '离场确认与保存二次确认是两件事，不得复用同一横幅');
 });
 
@@ -2610,6 +2516,8 @@ test('检索索引与锚点双向一致：索引项都能跳到，面板锚点�
     readSettingsSource('GatewayManageSubpage.tsx'),
     readSettingsSource('GatewayPluginSection.tsx'),
     readSettingsSource('BotManagerView.tsx'),
+    readSettingsSource('BotBasicInfoForm.tsx'),
+    readSettingsSource('BotSoulEditorForm.tsx'),
     readSettingsSource('ProvidersAdminPanel.tsx'),
     readSettingsSource('ModelPicker.tsx'),
   ].join('\n');
@@ -2837,7 +2745,12 @@ test('设置中心组件不得硬编码实体称谓（必须全部走 t()）', (
     'SwitchDefaultProviderDialog.tsx',
     'ProvidersAdminPanel.tsx',
     'ModelPicker.tsx',
-    'BotCapabilityList.tsx',
+    'BotCapabilityWorkbench.tsx',
+    'BotProfileHeader.tsx',
+    'BotBasicInfoForm.tsx',
+    'BotModelPickerPanel.tsx',
+    'BotAvatarPickerPanel.tsx',
+    'BotDiscardDialog.tsx',
     'McpAddDialog.tsx',
     'McpRemoveConfirmDialog.tsx',
     'SkillDetailDialog.tsx',
@@ -2876,7 +2789,7 @@ test('配置内容必须自适应填满可用宽度：禁止限宽居中留白',
 
   // 正向：内容容器仍是 flex-1 + 可滚动，收窄窗口时跟随父级收缩，agents 全高布局保留 flex-1 min-h-0。
   assert.ok(modal.includes("'flex-1 overflow-y-auto px-6 py-4 scrollbar-thin'"), '内容区必须保留 flex-1 自适应、滚动与超细滚动条');
-  assert.ok(modal.includes("'flex-1 min-h-0 px-6'"), 'BOT 工作台须占满弹窗剩余高度');
+  assert.ok(modal.includes("'flex-1 min-h-0 px-6 pb-6'"), 'BOT 工作台须占满弹窗剩余高度');
 });
 
 test('二级弹窗高度收敛为语义档位：不得用任意值类或内联 maxHeight 规避审计', () => {
@@ -3017,16 +2930,12 @@ test('扩展新增、移除确认与技能市场共用弹窗及 BOT 能力运维
   assert.ok(rmBusyHtml.includes(t('bot.mcpRemoving')));
 
   // 审查守卫：共享弹窗、100% 头像防裁切、焦点环、64KB 进度轨道色阶、扩展页作用域对齐及异步 try/catch/finally 锁保护
-  const managerSrc = readSettingsSource('BotManagerView.tsx');
+  const workbenchSrc = readSettingsSource('BotCapabilityWorkbench.tsx');
   const modalSrc = readSettingsSource('SettingsModal.tsx');
   const addDlgSrc = readSettingsSource('McpAddDialog.tsx');
   const skillDlgSrc = readSettingsSource('SkillInstallDialog.tsx');
-  assert.ok(managerSrc.includes("IDENTITY_AVATAR_SIZE = '100%'"), '身份头头像须用 100% 自适应防裁切');
-  assert.ok(managerSrc.includes('h-1 w-16 overflow-hidden rounded-full bg-popover') && !managerSrc.includes('h-1 w-16 overflow-hidden rounded-full bg-secondary'), 'SOUL 进度轨道必须使用在 surface-raised 底栏下 5 皮肤全分层的 bg-popover');
-  assert.equal(managerSrc.includes('mcpRemoveConfirmTitle'), false, 'BotManagerView 必须复用 McpRemoveConfirmDialog，禁止内联拷贝确认弹窗');
   assert.equal(modalSrc.includes('mcpRemoveConfirmTitle'), false, 'SettingsModal 必须复用 McpRemoveConfirmDialog，禁止内联拷贝确认弹窗');
-  assert.ok(managerSrc.includes('probeEpochRef'), 'BotManagerView MCP 探活须带纪元令牌防止切换 BOT 后慢响应串台');
-  assert.ok(managerSrc.includes('testingMcpId === id'), 'BotManagerView 在 MCP 探活期间须锁定同行删除按钮');
+  assert.ok(workbenchSrc.includes('probeEpochRef'), 'BotCapabilityWorkbench MCP 探活须带纪元令牌防止切换 BOT 后慢响应串台');
   assert.ok(/try\s*\{[\s\S]*finally\s*\{\s*setSubmitting\(false\)/.test(addDlgSrc), 'McpAddDialog 提交锁必须置于 finally 防止 reject 卡死弹窗');
   assert.ok(/try\s*\{[\s\S]*finally\s*\{\s*setInstallingId\(null\)/.test(skillDlgSrc), 'SkillInstallDialog 安装锁必须置于 finally 防止 reject 卡死弹窗');
   assert.ok(skillDlgSrc.includes('flex shrink-0 flex-col overflow-hidden'), 'SkillInstallDialog 列表 Surface 须声明 shrink-0 防止 flex 压缩裁切');
@@ -3118,11 +3027,8 @@ test('Switch 单色高对比样式、模型/厂商双图标选择器、技能简
     }),
   });
   assert.ok(botHtml.includes('仓库 PR 与 Issue 协同助手'), '技能列表必须展示每项技能简介');
-  assert.ok(botHtml.includes('data-bot-capability-inspect="github"'), '提供 onInspectSkill 时技能行须生成详情按钮');
-  assert.ok(
-    botHtml.includes('flex min-h-7 min-w-0 flex-1 cursor-pointer flex-col justify-center'),
-    '能力详情按钮在无简介时仍须维持 ≥28px 触控热区并垂直居中',
-  );
+  assert.ok(botHtml.includes('data-bot-capability-inspect="github"'), '技能行须生成详情按钮');
+  assert.ok(botHtml.includes('class="flux-bot-inspect"'), '能力详情按钮须使用统一的 flux-bot-inspect 触控行');
   const nestedButtonInLabel = Array.from(botHtml.matchAll(/<label\b[^>]*>([\s\S]*?)<\/label>/g)).some((m) =>
     m[1].includes('<button'),
   );
@@ -3412,10 +3318,8 @@ test('桌面端 Bot 认知星图页签、跨 Bot 阻断、starMapViewport 数学
   assert.ok(desktopConstHtml.includes('data-bot-tabpanel="constellation"'));
   assert.ok(/data-bot-tabpanel="constellation"[^>]*data-settings-anchor="bot-memory"/.test(desktopConstHtml));
   assert.equal(/<div[^>]*data-bot-tabpanel="basic"[^>]*data-settings-anchor="bot-memory"/.test(desktopConstHtml), false);
-  assert.ok(desktopConstHtml.includes('data-bot-memory-panel="true"'));
-  assert.ok(desktopConstHtml.includes('data-memory-view="star"'));
-  assert.ok(desktopConstHtml.includes('data-memory-view="list"'));
-  assert.ok(desktopConstHtml.includes('x14'));
+  assert.ok(desktopConstHtml.includes('data-bot-memory-workbench="true"'));
+  assert.ok(desktopConstHtml.includes('使用 14 次'));
 
   // 跨 Bot 串台防御：activeBotId=arch 但 learningState 属于 default 时必须展示 loading 并绝不渲染 default 内容
   const mismatchHtml = renderToStaticMarkup(
@@ -3671,38 +3575,23 @@ test('桌面端 Bot 认知星图页签、跨 Bot 阻断、starMapViewport 数学
       return tree;
     };
 
-    const galleryTree = cycle(baseHookSnap);
-    assert.equal(loadGraphLog.length, 0, '停留在 Gallery 时不得提前触发学习星图加载');
-
-    // 从 Gallery 进入 arch Studio 的 basic 页签
-    const archCard = walkTree(galleryTree, (n) => n.props?.['data-bot-card'] === 'arch')[0];
-    assert.ok(archCard);
-    archCard.props.onClick();
     const basicTree = cycle(baseHookSnap);
     assert.equal(loadGraphLog.length, 0, '停留在 basic 页签时不得提前触发学习星图加载');
 
     // 点击 constellation 页签并重渲染 -> 触发 onLoadLearningGraph('arch', false)
-    const tabBtn = walkTree(basicTree, (n) => n.props?.['data-bot-tab'] === 'constellation')[0];
-    assert.ok(tabBtn);
-    tabBtn.props.onClick();
+    const tabsEl = walkTree(basicTree, (n) => typeof n.props?.onValueChange === 'function' && n.props?.value === 'basic')[0];
+    assert.ok(tabsEl);
+    assert.ok(walkTree(basicTree, (n) => n.props?.['data-bot-tab'] === 'constellation')[0]);
+    tabsEl.props.onValueChange('constellation');
     cycle(baseHookSnap);
     assert.deepEqual(loadGraphLog, [['arch', false]]);
 
-    // 传入 ready 图谱，触发 refresh 与切到列表点击技能行 -> 进入全页只读 Memory 详情子页
+    // 传入 ready 图谱，直接点击列表中的技能行 -> 进入全页只读 Memory 详情子页
     loadGraphLog.length = 0;
     const readyTree = cycle({ ...baseHookSnap, learningState: { status: 'ready', profile: 'arch', graph: graphForArch } });
-    const refreshBtn = walkTree(readyTree, (n) => n.props?.['aria-label'] === t('mobile.memory.refreshAria'))[0];
-    assert.ok(refreshBtn);
-    refreshBtn.props.onClick();
-    const listViewBtn = walkTree(readyTree, (n) => n.props?.['data-memory-view'] === 'list')[0];
-    assert.ok(listViewBtn);
-    listViewBtn.props.onClick();
-    const listReadyTree = cycle({ ...baseHookSnap, learningState: { status: 'ready', profile: 'arch', graph: graphForArch } });
-    const skillRowBtn = walkTree(listReadyTree, (n) => n.props?.['data-memory-list-row'] === 'skill:deploy-flow')[0];
+    const skillRowBtn = walkTree(readyTree, (n) => n.props?.['data-entry'] === 'skill:deploy-flow')[0];
     assert.ok(skillRowBtn);
     skillRowBtn.props.onClick();
-    assert.ok(loadGraphLog.some((e) => e[0] === 'arch' && e[1] === true));
-    assert.ok(loadGraphLog.some((e) => e[0] === 'detail' && e[1] === 'skill:deploy-flow' && e[2] === 'arch'));
     const detailOpenedTree = cycle({
       ...baseHookSnap,
       learningState: { status: 'ready', profile: 'arch', graph: graphForArch },
@@ -3723,14 +3612,15 @@ test('桌面端 Bot 认知星图页签、跨 Bot 阻断、starMapViewport 数学
       learningDetail: { status: 'ready', id: 'skill:deploy-flow', kind: 'skill', label: 'deploy-flow', content: '# Copied MD', profile: 'arch' },
     };
     const jumpedTree = cycle(jumpedSnap, jumpActions);
-    const jumpedRow = walkTree(jumpedTree, (n) => n.props?.['data-memory-list-row'] === 'skill:deploy-flow')[0];
+    const jumpedRow = walkTree(jumpedTree, (n) => n.props?.['data-entry'] === 'skill:deploy-flow')[0];
     assert.ok(jumpedRow);
     jumpedRow.props.onClick();
     const jumpedDetailTree = cycle(jumpedSnap, jumpActions);
     assert.ok(walkTree(jumpedDetailTree, (n) => n.type === 'p' && n.props?.children === '# Copied MD')[0]);
     walkTree(jumpedDetailTree, (n) => n.props?.['data-bot-subpage-back'] === 'true')[0]?.props.onClick();
     const backToBasicTree = cycle(baseHookSnap, jumpActions);
-    walkTree(backToBasicTree, (n) => n.props?.['data-bot-tab'] === 'basic')[0]?.props.onClick();
+    const backTabsEl = walkTree(backToBasicTree, (n) => typeof n.props?.onValueChange === 'function' && typeof n.props?.value === 'string')[0];
+    backTabsEl?.props.onValueChange('basic');
     const basicCopyTree = cycle(baseHookSnap, jumpActions);
     const copyIdBtn = walkTree(basicCopyTree, (n) => n.props?.['data-bot-copy-id'] === 'true')[0];
     assert.ok(copyIdBtn);
@@ -3774,9 +3664,7 @@ test('桌面端 Bot 认知星图页签、跨 Bot 阻断、starMapViewport 数学
         onLoadLearningDetail: undefined,
       },
     );
-    const omitRefreshBtn = walkTree(omitReadyTree, (n) => n.props?.['aria-label'] === t('mobile.memory.refreshAria'))[0];
-    omitRefreshBtn?.props.onClick();
-    const omitSkillBtn = walkTree(omitReadyTree, (n) => n.props?.['data-memory-list-row'] === 'skill:deploy-flow')[0];
+    const omitSkillBtn = walkTree(omitReadyTree, (n) => n.props?.['data-entry'] === 'skill:deploy-flow')[0];
     omitSkillBtn?.props.onClick();
 
     loadGraphLog.length = 0;

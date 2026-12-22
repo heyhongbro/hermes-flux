@@ -2627,8 +2627,7 @@
   pointer-events: auto;
 }
 
-.m-settings-page__scroll,
-.m-bot-subpage__scroll {
+.m-settings-page__scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -2638,6 +2637,18 @@
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+
+.m-bot-subpage__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  touch-action: pan-y;
+  padding: 0 0 calc(var(--m-bottom-inset) + 20px);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
 }
 
 .m-settings-group {
@@ -2695,6 +2706,7 @@
   position: relative;
   flex: 1;
   min-height: 0;
+  background: var(--background);
   display: flex;
   flex-direction: column;
 }
@@ -2705,10 +2717,10 @@
   overflow-y: auto;
   overflow-x: hidden;
   touch-action: pan-y;
-  padding: calc(env(safe-area-inset-top, 0px) + 80px) 20px calc(var(--m-bottom-inset) + 20px);
+  padding: 0 0 calc(var(--m-bottom-inset) + 20px);
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 0;
 }
 
 .m-settings-page__scroll > *,

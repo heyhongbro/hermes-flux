@@ -151,12 +151,16 @@ function findByAttr(tree, attr, value) {
   return findAll(tree, (n) => (value === undefined ? n?.props?.[attr] !== undefined : n?.props?.[attr] === value));
 }
 
-test('UT-DBOT-01 & 02: Gallery default view, zero BotHeroCarousel rail, zero redundant noise, multi-gateway scope tabs', () => {
+test('UT-DBOT-01 & 02: Direct workbench landing, Switch BOT popover with multi-gateway scope & search reset, zero BotHeroCarousel', () => {
   setLocale('zh');
   return withDomGlobals(() => {
     const selectedGws = [];
     const multiGwSnap = makeStudioSnapshot({
-      selectedGatewayId:'gw-local', botDirectory:[{id:'bot_arch',gatewayId:'gw-hk',displayName:'架构老王',model:'gpt-4',isDefault:true}],
+      selectedGatewayId: 'gw-local',
+      botDirectory: [
+        { id: 'bot_arch', gatewayId: 'gw-local', displayName: '架构老王', model: 'anthropic/claude-sonnet-4', isDefault: true, hasDraft: false },
+        { id: 'bot_arch', gatewayId: 'gw-hk', displayName: '架构老王', model: 'gpt-4', isDefault: false, hasDraft: false },
+      ],
       gateways: [
         { id: 'gw-local', name: '本地网关', url: 'http://127.0.0.1:9119', status: 'connected', enabled: true, latencyMs: 12 },
         { id: 'gw-hk', name: 'HK-POP 云中继', url: 'wss://hk-pop.example.com', status: 'connected', enabled: true, latencyMs: 34 },
@@ -172,35 +176,35 @@ test('UT-DBOT-01 & 02: Gallery default view, zero BotHeroCarousel rail, zero red
     const mounted = driver.mount(() => React.createElement(SettingsModal, { snapshot: multiGwSnap, actions }));
     let tree = mounted.tree;
 
-    const galleries = findByAttr(tree, 'data-bot-view', 'gallery');
-    assert.equal(galleries.length, 1, '打开 Bots 应默认进入 gallery 画廊视图');
-    assert.equal(findByAttr(tree, 'data-bot-rail').length, 0, 'gallery 禁止渲染 BotHeroCarousel');
-    assert.equal(findByAttr(tree, 'data-bot-carousel').length, 0, 'gallery 禁止渲染 BotHeroCarousel');
+    assert.equal(findByAttr(tree, 'data-bot-view', 'studio').length, 1, '打开 Bots 应直接进入当前 BOT 工作台');
+    assert.equal(findByAttr(tree, 'data-bot-rail').length, 0, '禁止渲染旧 BotHeroCarousel');
     assert.equal(findByAttr(tree, 'data-testid', 'settings-gateway-scope-bar').length, 0, 'SettingsModal 不得在 Bots 外层重复渲染网关条');
 
-    const scopeBars = findByAttr(tree, 'data-bot-gateway-scope', 'true');
-    assert.equal(scopeBars.length, 1, '多网关时应在 Bots 画廊内渲染网关作用域条');
+    const switchTrigger = findByAttr(tree, 'data-testid', 'bot-switch-trigger')[0];
+    assert.ok(switchTrigger, '应渲染「切换 BOT」按钮');
+    switchTrigger.props.onClick();
+    tree = mounted.rerender();
+
+    const popover = findByAttr(tree, 'data-bot-switcher-popover', 'true')[0];
+    assert.ok(popover, '点击切换 BOT 应展开受控花名册浮层');
+    const scopeBars = findByAttr(popover, 'data-bot-gateway-scope', 'true');
+    assert.equal(scopeBars.length, 1, '多网关时应在花名册浮层内渲染网关作用域分段');
     const scopeText = textContent(scopeBars[0]);
-    assert.match(scopeText, /全部网关/);
+    assert.match(scopeText, /全部/);
     assert.match(scopeText, /本地网关/);
     assert.match(scopeText, /HK-POP 云中继/);
 
-    const galleryText = textContent(galleries[0]);
-    const noisePattern = /:\d{2,5}|\bms\b|https?:\/\/|wss?:\/\/|彼此隔离|共\s*\d+\s*个/i;
-    assert.equal(noisePattern.test(galleryText), false, `画廊不得含地址/延迟/统计废话，实际文本: ${galleryText}`);
-
-    // Gateway filters only update the visible directory
-    const hkTab = findByAttr(tree, 'data-testid', 'bot-gw-tab-gw-hk')[0];
+    const hkTab = findByAttr(popover, 'data-testid', 'bot-gw-tab-gw-hk')[0];
     assert.ok(hkTab);
-    assert.equal(findByAttr(tree,'data-bot-card','bot_arch').length,2);
+    assert.equal(findByAttr(popover, 'data-bot-card', 'bot_arch').length, 2);
     hkTab.props.onClick();
-    tree=mounted.rerender();
+    tree = mounted.rerender();
     assert.deepEqual(selectedGws, []);
-    assert.equal(findByAttr(tree,'data-bot-card','bot_arch').length,1);
-    assert.equal(findByAttr(tree,'data-bot-card','bot_arch')[0].props['data-bot-gateway'],'gw-hk');
+    const popoverAfter = findByAttr(tree, 'data-bot-switcher-popover', 'true')[0];
+    assert.equal(findByAttr(popoverAfter, 'data-bot-card', 'bot_arch').length, 1);
+    assert.equal(findByAttr(popoverAfter, 'data-bot-card', 'bot_arch')[0].props['data-bot-gateway'], 'gw-hk');
 
-    // Search filter & reset
-    const searchInput = findByAttr(tree, 'data-bot-gallery-search', 'true')[0];
+    const searchInput = findByAttr(popoverAfter, 'data-bot-gallery-search', 'true')[0];
     assert.ok(searchInput);
     searchInput.props.onChange({ target: { value: 'non-existent-bot-xyz' }, currentTarget: { value: 'non-existent-bot-xyz' } });
     tree = mounted.rerender();
@@ -209,7 +213,7 @@ test('UT-DBOT-01 & 02: Gallery default view, zero BotHeroCarousel rail, zero red
   });
 });
 
-test('UT-DBOT-03 & 04: Enter studio from card, minimal Bar 1 (only back button), iconized copy ID, no redundant capability summary', async () => {
+test('UT-DBOT-03 & 04: Switch BOT via popover, model picker subpage, iconized copy ID, no redundant capability summary', async () => {
   setLocale('zh');
   await withDomGlobals(async () => {
     const settled = [];
@@ -233,34 +237,30 @@ test('UT-DBOT-03 & 04: Enter studio from card, minimal Bar 1 (only back button),
     const mounted = driver.mount(() => React.createElement(BotManagerView, { snapshot: snap, actions }));
     let tree = mounted.tree;
 
-    const revCard = findByAttr(tree, 'data-bot-card', 'bot_rev')[0];
-    assert.ok(revCard, '应渲染 bot_rev 卡片');
-    revCard.props.onClick();
-    assert.deepEqual(settled, ['bot_rev']);
-
-    const card = findByAttr(tree, 'data-bot-card', 'bot_arch')[0];
-    assert.ok(card, '应渲染 bot_arch 卡片');
-    card.props.onClick();
-    tree = mounted.rerender();
     const studio = findByAttr(tree, 'data-bot-view', 'studio')[0];
-    assert.ok(studio, '点击卡片后应进入 studio 工作台');
+    assert.ok(studio, '应直接渲染 studio 工作台');
     assert.equal(findByAttr(tree, 'data-bot-rail').length, 0, 'studio 亦禁止渲染 BotHeroCarousel');
 
-    const topbar = findByAttr(studio, 'data-bot-studio-topbar', 'true')[0];
-    assert.ok(topbar, '应渲染极简顶栏 Bar 1');
-    assert.equal(findByAttr(topbar, 'data-bot-back', 'true').length, 1, '顶栏应包含返回上一级按钮');
-    assert.equal(findAll(topbar, (n) => n?.type === 'img' || n?.props?.['data-bot-avatar'] === 'true').length, 0, '顶栏不得重复渲染头像');
-    assert.equal(/已同步|bot_arch/.test(textContent(topbar)), false, '顶栏不得显示 bot_arch ID 或已同步徽章');
-
-    findByAttr(studio,'id','bot-model')[0].props.onClick();
-    const models = mounted.rerender();
-    assert.equal(findByAttr(models,'data-testid','bot-model-page').length,1);
-    assert.equal(findByAttr(models,'role','dialog').length,0);
-    findByAttr(models,'data-testid','bot-model-cancel')[0].props.onClick();
+    // Switch BOT popover -> click bot_rev
+    findByAttr(tree, 'data-testid', 'bot-switch-trigger')[0].props.onClick();
     tree = mounted.rerender();
+    const revCard = findByAttr(tree, 'data-bot-card', 'bot_rev')[0];
+    assert.ok(revCard, '浮层应渲染 bot_rev 卡片');
+    revCard.props.onClick();
+    tree = mounted.rerender();
+    assert.deepEqual(settled, ['bot_rev']);
+
+    // Model picker subpage (no modal dialog)
+    findByAttr(tree, 'id', 'bot-model')[0].props.onClick();
+    const models = mounted.rerender();
+    assert.equal(findByAttr(models, 'data-testid', 'bot-model-page').length, 1);
+    assert.equal(findByAttr(models, 'role', 'dialog').length, 0);
+    findByAttr(models, 'data-testid', 'bot-model-cancel')[0].props.onClick();
+    tree = mounted.rerender();
+
     const copyBtn = findByAttr(tree, 'data-bot-copy-id', 'true')[0];
     assert.ok(copyBtn, '基本信息内应提供图标化复制 Bot ID 按钮');
-    assert.equal(findByAttr(studio, 'data-bot-capability-summary', 'true').length, 0, '基本信息不得渲染冗余能力概览');
+    assert.equal(findByAttr(tree, 'data-bot-capability-summary', 'true').length, 0, '基本信息不得渲染冗余能力概览');
 
     copyBtn.props.onClick();
     await flushMicrotasks();
@@ -270,7 +270,7 @@ test('UT-DBOT-03 & 04: Enter studio from card, minimal Bar 1 (only back button),
   });
 });
 
-test('UT-DBOT-06 & 07: Skill sub-page (no modal) & Memory single-column Star/List + read-only sub-page (no edit/delete)', () => {
+test('UT-DBOT-06 & 07: Skill sub-page (no modal) & Memory unified list + read-only detail sub-page (no edit/delete)', () => {
   setLocale('zh');
   return withDomGlobals(() => {
     const snap = makeStudioSnapshot();
@@ -282,23 +282,14 @@ test('UT-DBOT-06 & 07: Skill sub-page (no modal) & Memory single-column Star/Lis
     const mounted = driver.mount(() => React.createElement(SettingsModal, { snapshot: snap, actions }));
     let tree = mounted.tree;
 
-    // Enter studio
-    findByAttr(tree, 'data-bot-card', 'bot_arch')[0].props.onClick();
-    tree = mounted.rerender();
-
     const dialogCountBefore = findAll(tree, (n) => n?.props?.role === 'dialog' || n?.props?.['aria-modal'] === 'true' || n?.props?.['aria-modal'] === true).length;
 
     // Skills tab -> click skill -> subpage (no new dialog)
-    findByAttr(tree, 'data-bot-tab', 'soul')[0].props.onClick();
-    tree = mounted.rerender();
-    findByAttr(tree, 'data-testid', 'bot-soul-preview')[0].props.onClick();
-    tree = mounted.rerender();
-    assert.ok(findByAttr(tree, 'data-testid', 'bot-soul-rendered')[0]);
     findByAttr(tree, 'data-bot-tab', 'skills')[0].props.onClick();
     tree = mounted.rerender();
-    const skillRow = findByAttr(tree, 'data-bot-capability-row', 'code-review')[0];
-    const inspectBtn = findAll(skillRow, (n) => n?.type === 'button')[0];
-    inspectBtn.props.onClick();
+    const skillInspect = findByAttr(tree, 'data-entry', 'code-review')[0];
+    assert.ok(skillInspect, '技能条目应支持点击查看详情');
+    skillInspect.props.onClick();
     tree = mounted.rerender();
 
     assert.equal(
@@ -306,30 +297,25 @@ test('UT-DBOT-06 & 07: Skill sub-page (no modal) & Memory single-column Star/Lis
       dialogCountBefore,
       '打开技能详情不得弹出新模态框',
     );
-    const skillSubpage = findByAttr(tree, 'data-bot-subpage', 'skill')[0];
+    const skillSubpage = findByAttr(tree, 'data-bot-subpage', 'skills')[0];
     assert.ok(skillSubpage, '应进入技能二级详情页');
 
-    // Back to skills
-    findByAttr(skillSubpage, 'data-bot-subpage-back', 'true')[0].props.onClick();
+    // Back to skills via SettingsModal single header back button
+    findByAttr(tree, 'data-bot-subpage-back', 'true')[0].props.onClick();
     tree = mounted.rerender();
-    assert.equal(findByAttr(tree, 'data-bot-subpage', 'skill').length, 0);
+    assert.equal(findByAttr(tree, 'data-bot-subpage', 'skills').length, 0);
 
-    // Memory tab: renamed to 记忆, single column, Star/List toggle, read-only detail sub-page
+    // Memory tab: unified list workbench + read-only detail sub-page
     const memTab = findByAttr(tree, 'data-bot-tab', 'constellation')[0];
     assert.match(textContent(memTab), /记忆/);
     memTab.props.onClick();
     tree = mounted.rerender();
 
     assert.equal(findByAttr(tree, 'data-memory-inspector', 'true').length, 0, '记忆页禁止左右分栏检视器');
-    const starBtn = findByAttr(tree, 'data-memory-view', 'star')[0];
-    const listBtn = findByAttr(tree, 'data-memory-view', 'list')[0];
-    assert.ok(starBtn && listBtn, '记忆页应提供星图/列表切换按钮');
-
-    listBtn.props.onClick();
-    tree = mounted.rerender();
-
-    const memRow = findByAttr(tree, 'data-memory-list-row')[0];
-    assert.ok(memRow, '列表模式应渲染记忆条目行');
+    const memPanel = findByAttr(tree, 'data-bot-memory-workbench', 'true')[0];
+    assert.ok(memPanel, '记忆页应渲染统一能力/记忆列表工作台');
+    const memRow = findByAttr(memPanel, 'data-entry')[0];
+    assert.ok(memRow, '记忆列表应渲染条目行');
     memRow.props.onClick();
     tree = mounted.rerender();
 

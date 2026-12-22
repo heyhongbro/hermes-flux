@@ -898,25 +898,25 @@ test('M1.3 Review Fixes UI: 单网关 __default__ 不渲染死按钮, 群聊行�
     ['room-plain', 'PlainNoGw', undefined],
   ]);
 
-  // 4. MobileBotHubScreen onOpenBotChat propagates gatewayId + botAvatar renderGroupCollageAvatar stops cross-gateway bleed
-  const hubOpenCalls = [];
+  // 4. MobileBotHubScreen onOpenBotAutomation propagates gatewayId + botAvatar renderGroupCollageAvatar stops cross-gateway bleed
+  const hubAutoCalls = [];
   const hubDriver = createReactDriver();
   try {
     const hubTree = hubDriver.render(React.createElement(MobileBotOverview, { current: {displayName:'coder',model:'',id:'coder'},
       allProfiles: [{ name: 'coder', displayName: 'Coder', gatewayId: 'gw-b' }],
       activeBotName: 'coder', gatewayConnected: true, connectionPhase: 'connected', modelDetails: [],
       settingsSnapshot: {
-        section: 'agents', isOpen: true, botManagement: { status: { status: 'ready' }, roster: [], activeBotId: 'coder', activeDetail: null, activeDraft: null, isBusy: false, errorBanner: null, confirmPending: null },
+        section: 'agents', isOpen: true, selectedGatewayId: 'gw-b',
+        botManagement: { status: { status: 'ready' }, roster: [], activeBotId: 'coder', activeDetail: null, activeDraft: null, availableModels: [], isBusy: false, errorBanner: null, confirmPending: null },
         profiles: { status: 'ready', data: [] },
       },
       onSelectBotSubpage: noop, onOpenSettingsGateway: noop, settingsActions: { onSelectBotSettle: noop },
-      onOpenBotChat: (name, gw) => hubOpenCalls.push([name, gw]),
+      onOpenBotChat: noop,
+      onOpenBotAutomation: (name, gw) => hubAutoCalls.push([name, gw]),
     }));
-    const openChat = findElements(hubTree, (el) => el.props?.['data-testid'] === 'mobile-bot-open-chat')[0];
-    assert.equal(openChat.props.density ?? openChat.props['data-density'], 'mobile');
-    assert.equal(openChat.props.size === 'action' || openChat.props['data-action-size'] === 'true', true,
-      'The primary chat action must retain the full mobile button height');
-    openChat.props.onClick();
+    const autoRow = findElements(hubTree, (el) => el.props?.['data-testid'] === 'mobile-bot-row-automation')[0];
+    assert.ok(autoRow);
+    autoRow.props.onClick();
   } finally {
     hubDriver.cleanupAll();
   }
@@ -927,17 +927,18 @@ test('M1.3 Review Fixes UI: 单网关 __default__ 不渲染死按钮, 群聊行�
       activeBotName: 'orphan', gatewayConnected: true, connectionPhase: 'connected', modelDetails: [],
       settingsSnapshot: {
         section: 'agents', isOpen: true,
-        botManagement: { status: { status: 'ready' }, roster: [{ id: 'orphan', displayName: 'Orphan', model: '' }], activeBotId: 'orphan', activeDetail: null, activeDraft: null, isBusy: false, errorBanner: null, confirmPending: null },
+        botManagement: { status: { status: 'ready' }, roster: [{ id: 'orphan', displayName: 'Orphan', model: '' }], activeBotId: 'orphan', activeDetail: null, activeDraft: null, availableModels: [], isBusy: false, errorBanner: null, confirmPending: null },
         profiles: { status: 'ready', data: [] },
       },
       onSelectBotSubpage: noop, onOpenSettingsGateway: noop, settingsActions: { onSelectBotSettle: noop },
-      onOpenBotChat: (name, gw) => hubOpenCalls.push([name, gw]),
+      onOpenBotChat: noop,
+      onOpenBotAutomation: (name, gw) => hubAutoCalls.push([name, gw]),
     }));
-    findElements(missTree, (el) => el.props?.['data-testid'] === 'mobile-bot-open-chat')[0].props.onClick();
+    findElements(missTree, (el) => el.props?.['data-testid'] === 'mobile-bot-row-automation')[0].props.onClick();
   } finally {
     hubMissDriver.cleanupAll();
   }
-  assert.deepEqual(hubOpenCalls, [['coder', 'gw-b'], ['orphan', undefined]]);
+  assert.deepEqual(hubAutoCalls, [['coder', 'gw-b'], ['orphan', 'default']]);
 
   const collageProfiles = [
     { name: 'default', displayName: 'Alpha', avatar: 'https://a.test/a.png', gatewayId: 'gw-a' },

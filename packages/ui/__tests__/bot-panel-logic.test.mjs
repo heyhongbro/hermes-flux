@@ -213,7 +213,7 @@ test('方案 1 垂直微轨、名单过滤、200+ 能力过滤、SOUL 行数与�
   assert.deepEqual(resolveAnchorNavigation('unknown-anchor'), { tab: 'basic' });
 });
 
-test('BotManagerView 44px 身份头像槽', () => {
+test('BotManagerView 80px 圆形身份头像槽', () => {
   const viewHtml = renderToStaticMarkup(
     React.createElement(BotManagerView, {
       snapshot: {
@@ -245,6 +245,6 @@ test('BotManagerView 44px 身份头像槽', () => {
       },
     }),
   );
-  assert.match(viewHtml, /class="[^"]*\bsize-11\b[^"]*\baspect-square\b[^"]*"/);
-  assert.match(viewHtml, /data-bot-avatar="true" class="[^"]*\bsize-11\b[^"]*\baspect-square\b[^"]*"/);
+  assert.match(viewHtml, /data-testid="bot-avatar-trigger"/);
+  assert.match(viewHtml, /width="80" height="80"/);
 });
