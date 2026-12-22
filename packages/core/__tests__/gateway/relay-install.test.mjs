@@ -5,6 +5,7 @@ import {
   classifyRelayEnrollError,
   createRelayAccountClient,
   isDirectRelayInstallEligible,
+  isPluginStatusDisabled,
   isPublicCleartextGatewayUrl,
 } from '../../dist/index.js';
 
@@ -104,6 +105,35 @@ test('isDirectRelayInstallEligible handles every eligibility and mode branch', (
     }),
     { eligible: true, mode: 'install_and_bind' },
   );
+  assert.deepEqual(
+    isDirectRelayInstallEligible({
+      status: 'connected',
+      activeRouteKind: 'lan',
+      hasRelay: false,
+      url: 'http://192.168.1.20:9119',
+      pluginUpdate: { installed: true, pluginStatus: 'not enabled', updateAvailable: false },
+    }),
+    { eligible: true, mode: 'install_and_bind' },
+  );
+});
+
+test('isPluginStatusDisabled recognizes Hermes v0.23.2 not enabled and disabled variants without flagging active states', () => {
+  assert.equal(isPluginStatusDisabled('not enabled'), true);
+  assert.equal(isPluginStatusDisabled('not_enabled'), true);
+  assert.equal(isPluginStatusDisabled('not-enabled'), true);
+  assert.equal(isPluginStatusDisabled('Not Enabled (user)'), true);
+  assert.equal(isPluginStatusDisabled('disabled'), true);
+  assert.equal(isPluginStatusDisabled('inactive'), true);
+  assert.equal(isPluginStatusDisabled('off'), true);
+  assert.equal(isPluginStatusDisabled('unloaded'), true);
+  assert.equal(isPluginStatusDisabled('installed'), true);
+  assert.equal(isPluginStatusDisabled('available'), true);
+  assert.equal(isPluginStatusDisabled('enabled'), false);
+  assert.equal(isPluginStatusDisabled('active'), false);
+  assert.equal(isPluginStatusDisabled('loaded'), false);
+  assert.equal(isPluginStatusDisabled('running'), false);
+  assert.equal(isPluginStatusDisabled(null), false);
+  assert.equal(isPluginStatusDisabled(''), false);
 });
 
 test('classifyRelayEnrollError classifies HTTP 409, passwordless remote, legacy, 401, 404, and generic', () => {

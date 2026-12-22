@@ -1019,3 +1019,64 @@ test('Part A & B core edge branches: ByteQueue, YamuxMux ping timeout/abort purg
     t.mock.timers.reset();
   }
 });
+
+test('ROUTE_PROBE_DEFAULTS lowers prepareTimeoutMs to 3500ms and arbitrateRoute finishes within fastWinnerGraceMs without losing symmetric fairness', async (t) => {
+  const { ROUTE_PROBE_DEFAULTS } = await import('../../dist/relay/routeArbitrator.js');
+  assert.equal(ROUTE_PROBE_DEFAULTS.prepareTimeoutMs, 3_500);
+  assert.equal(ROUTE_PROBE_DEFAULTS.fastWinnerGraceMs, 800);
+
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    // 1. Fast healthy candidate A (20ms) triggers 800ms grace window that aborts hanging candidate B
+    let bAborted = false;
+    const p1 = arbitrateRoute({
+      candidates: [
+        { kind: 'lan', target: 'http://192.168.1.2:9119' },
+        { kind: 'relay', target: 'https://inst_slow.relay.hermes.internal' },
+      ],
+      warmup: false,
+      sampleCount: 1,
+      prepareCandidate: async (cand, signal) => {
+        if (cand.kind === 'relay') {
+          return await new Promise((resolve) => {
+            signal.addEventListener('abort', () => {
+              bAborted = true;
+              resolve({ ok: false, error: 'aborted' });
+            }, { once: true });
+          });
+        }
+        return { ok: true };
+      },
+      probe: async () => ({ ok: true, latencyMs: 20 }),
+    });
+    let p1Done = false;
+    p1.finally(() => { p1Done = true; });
+    for (let i = 0; i < 20 && !p1Done; i += 1) {
+      await Promise.resolve();
+    }
+    t.mock.timers.tick(800);
+    for (let i = 0; i < 20 && !p1Done; i += 1) {
+      await Promise.resolve();
+    }
+    const res1 = await p1;
+    assert.equal(res1.winner.kind, 'lan');
+    assert.equal(bAborted, true, 'hanging straggler must be aborted after fastWinnerGraceMs');
+
+    // 2. If candidate B finishes faster (10ms) inside grace window, B still wins fairly regardless of kind
+    const p2 = arbitrateRoute({
+      candidates: [
+        { kind: 'lan', target: 'http://192.168.1.2:9119' },
+        { kind: 'relay', target: 'https://inst_fast.relay.hermes.internal' },
+      ],
+      warmup: false,
+      sampleCount: 1,
+      prepareCandidate: async () => ({ ok: true }),
+      probe: async (cand) => ({ ok: true, latencyMs: cand.kind === 'relay' ? 10 : 25 }),
+    });
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    const res2 = await p2;
+    assert.equal(res2.winner.kind, 'relay');
+  } finally {
+    t.mock.timers.reset();
+  }
+});

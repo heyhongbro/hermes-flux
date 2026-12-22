@@ -863,9 +863,9 @@ test('pre-existing plugin recovery: /status 200 skips update/restart; /status 40
     const resC = await serviceC.startInstall(gw.id);
     assert.equal(resC?.phase, 'done');
     assert.equal(restartedC, true);
-    assert.deepEqual(callsC.map((c) => c.action), ['list', 'check', 'update', 'inspect', 'install']);
-    assert.equal(callsC[4].force, true);
-    assert.equal(callsC[4].inspected_sha, 'fb_sha');
+    assert.deepEqual(callsC.map((c) => c.action), ['list', 'toggle', 'check', 'update', 'inspect', 'install']);
+    assert.equal(callsC[5].force, true);
+    assert.equal(callsC[5].inspected_sha, 'fb_sha');
     serviceC.dispose();
   } finally {
     ctx.mock.timers.reset();

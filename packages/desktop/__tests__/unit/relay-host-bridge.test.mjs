@@ -202,7 +202,36 @@ test('Main IPC gateway:authenticate and gateway:http-proxy route through fetchIm
     const probeOk = await authHandler({}, { url: 'http://127.0.0.1:18789', probeOnly: true });
     assert.equal(probeOk.ok, true);
     assert.equal(probeOk.installId, 'inst_p1');
+    assert.equal(probeOk.authRequired, true);
+    assert.equal(probeOk.hasReusableSession, false);
     assert.equal(loginCalledAfterProbe, false);
+
+    // failFastOnMissingCredentials fails immediately on auth_required: true without calling password-login
+    const probeFailFast = await authHandler({}, {
+      url: 'http://127.0.0.1:18789',
+      probeOnly: true,
+      failFastOnMissingCredentials: true,
+    });
+    assert.equal(probeFailFast.ok, false);
+    assert.equal(probeFailFast.authError, true);
+    assert.equal(probeFailFast.authRequired, true);
+    assert.equal(probeFailFast.hasReusableSession, false);
+    assert.equal(probeFailFast.installId, 'inst_p1');
+    assert.equal(probeFailFast.version, '0.25.0');
+    assert.equal(probeFailFast.message, '该网关开启了安全拦截，必须输入用户名与密码');
+    assert.equal(loginCalledAfterProbe, false);
+
+    // HTTP 401 on /api/status marks authError: true
+    const prev401Fetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response('', { status: 401 });
+    try {
+      const status401Res = await authHandler({}, { url: 'http://127.0.0.1:18789', probeOnly: true });
+      assert.equal(status401Res.ok, false);
+      assert.equal(status401Res.authError, true);
+      assert.match(status401Res.message || '', /401/);
+    } finally {
+      globalThis.fetch = prev401Fetch;
+    }
 
     // Verify 1200ms default probeOnly abort vs 450ms custom timeoutMs via fake timers
     // Wait: test outside uses real AbortSignal timers or verify abort error message

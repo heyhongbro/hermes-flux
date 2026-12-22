@@ -248,6 +248,7 @@ function isTunnelOrPopFailureClose(closeInfo?: RpcSocketCloseInfo): boolean {
 }
 
 const DIRECT_FAILURE_COOLDOWN_MS = 120_000;
+const COLD_RELAY_PREPARE_TIMEOUT_MS = 8_000;
 const ROUTE_CACHE_STORAGE_PREFIX = 'hermes.routeCache.v1.';
 const NETWORK_CHANGE_REASONS = new Set(['online', 'mobile-network-change', 'netinfo-change']);
 
@@ -431,7 +432,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
           authError: true,
         };
       }
-      const hasMultiOrRelay = candidates.length > 1 || (candidates.length === 1 && candidates[0].kind === 'relay');
+      const hasMultiCandidate = candidates.length > 1;
       let cachedRelayTargetUrl: string | null = null;
       let cachedRelayFailure: { ok: false; error?: string; code?: string; status?: number } | null = null;
       const connectRelayRoute = async (): Promise<{
@@ -456,8 +457,8 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         return res;
       };
 
-      if (!hasMultiOrRelay) {
-        const directUrl = normalizeEffectiveGatewayUrl(candidates[0]!.target);
+      if (!hasMultiCandidate) {
+        let effectiveUrl = normalizeEffectiveGatewayUrl(candidates[0]!.target);
         const routeKind: GatewayRouteKind = toGatewayRouteKind(candidates[0]!.kind);
         if (routeKind === 'relay' && config.relay?.instanceId && desktopApi.relayConnectInstance) {
           const relayConn = await connectRelayRoute();
@@ -470,10 +471,13 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
                 classifyConnectionError(relayConn.error, relayConn.status) !== 'transient',
             };
           }
+          if (relayConn.url) {
+            effectiveUrl = relayConn.url;
+          }
         }
         const password = await deps.resolvePassword(config);
         const res = await desktopApi.authenticateGateway({
-          url: directUrl,
+          url: effectiveUrl,
           username: config.username || '',
           password,
         });
@@ -481,7 +485,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
           const selectedAtMs = now();
           routeSelectedAtByGatewayId.set(config.id, selectedAtMs);
           activeRouteByGatewayId.set(config.id, {
-            url: directUrl,
+            url: effectiveUrl,
             routeKind,
           });
           if (candidates[0]) {
@@ -506,7 +510,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
           version: res.version,
           installId: res.installId,
           activeRouteKind: routeKind,
-          activeEndpointUrl: directUrl,
+          activeEndpointUrl: effectiveUrl,
           authError: !res.ok && detectAuthFailureFlag(res),
         };
       }
@@ -526,6 +530,14 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
           ? cachedRoute.target
           : undefined;
 
+      const isColdRelayConnect =
+        !cachedTarget &&
+        !routeSelectedAtByGatewayId.has(config.id) &&
+        candidates.some((c) => c.kind === 'relay');
+      const effectivePrepareTimeoutMs = isColdRelayConnect
+        ? COLD_RELAY_PREPARE_TIMEOUT_MS
+        : ROUTE_PROBE_DEFAULTS.prepareTimeoutMs;
+
       let arbResult;
       try {
         arbResult = await arbitrateRoute<ProbeMeta>({
@@ -535,7 +547,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
           sampleCount: ROUTE_PROBE_DEFAULTS.sampleCount,
           singleProbeTimeoutMs: ROUTE_PROBE_DEFAULTS.singleProbeTimeoutMs,
           routeTotalTimeoutMs: ROUTE_PROBE_DEFAULTS.routeTotalTimeoutMs,
-          prepareTimeoutMs: ROUTE_PROBE_DEFAULTS.prepareTimeoutMs,
+          prepareTimeoutMs: effectivePrepareTimeoutMs,
           warmup: true,
           prepareCandidate: async (cand, signal, prepTimeoutMs) => {
             if (cand.kind !== 'relay' || !config.relay?.instanceId) {
@@ -598,6 +610,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
               url: normalizedTargetUrl,
               username: config.username || '',
               probeOnly: true,
+              failFastOnMissingCredentials: !password,
               timeoutMs: Math.max(1, totalBudgetMs),
             });
             if (signal.aborted) {
@@ -606,12 +619,54 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
             const latencyMs = typeof res.latency === 'number' ? res.latency : now() - probeStartedAt;
             if (!res.ok) {
               if (cand.kind === 'relay') cachedRelayTargetUrl = null;
-              if (detectAuthFailureFlag(res)) sawAuthRejection = true;
+              if (cand.kind !== 'relay' && config.installId && res.installId && res.installId !== config.installId) {
+                return { ok: false, latencyMs, error: 'Gateway installId mismatch' };
+              }
+              const isAuthErr = detectAuthFailureFlag(res);
+              if (isAuthErr) sawAuthRejection = true;
               if (res.message) lastAuthMessage = res.message;
-              return { ok: false, latencyMs, error: res.message || 'Authentication failed' };
+              const isTerminalAuthReject =
+                isAuthErr &&
+                !isRelayDeviceIdentityError(res.message) &&
+                (res.authRequired === true || /\b401\b/.test(res.message || '') || (res.authError === true && !password));
+              if (isTerminalAuthReject && res.authRequired === true) {
+                setCachedRoute(config.id, {
+                  target: cand.target,
+                  kind: cand.kind,
+                  updatedAtMs: now(),
+                });
+                if (res.installId || res.version) {
+                  deps.onSlotIdentityDiscovered?.(config.id, {
+                    installId: res.installId,
+                    version: res.version,
+                  });
+                }
+              }
+              return {
+                ok: false,
+                latencyMs,
+                error: res.message || 'Authentication failed',
+                ...(isTerminalAuthReject ? { terminal: true } : {}),
+              };
             }
             if (cand.kind !== 'relay' && config.installId && res.installId && res.installId !== config.installId) {
               return { ok: false, latencyMs, error: 'Gateway installId mismatch' };
+            }
+            if (res.authRequired === true && !password && !res.hasReusableSession) {
+              setCachedRoute(config.id, {
+                target: cand.target,
+                kind: cand.kind,
+                updatedAtMs: now(),
+              });
+              if (res.installId || res.version) {
+                deps.onSlotIdentityDiscovered?.(config.id, {
+                  installId: res.installId,
+                  version: res.version,
+                });
+              }
+              sawAuthRejection = true;
+              lastAuthMessage = 'Missing credentials for password-protected gateway';
+              return { ok: false, latencyMs, error: lastAuthMessage, terminal: true };
             }
             return {
               ok: true,

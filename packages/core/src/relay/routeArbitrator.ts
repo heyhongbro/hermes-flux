@@ -13,7 +13,9 @@ export const ROUTE_PROBE_DEFAULTS = {
   cachedRouteTimeoutMs: 1200,
   singleProbeTimeoutMs: 1200,
   routeTotalTimeoutMs: 3000,
-  prepareTimeoutMs: 10_000,
+  prepareTimeoutMs: 3_500,
+  fastWinnerGraceMs: 800,
+  fastWinnerMaxScoreMs: 80,
   sampleCount: 3,
   degradedRttThresholdMs: 600,
   degradedConsecutiveRttCount: 3,
@@ -52,6 +54,7 @@ export interface RouteProbeResult<TMeta = unknown> {
   readonly latencyMs: number;
   readonly error?: string;
   readonly metadata?: TMeta;
+  readonly terminal?: boolean;
 }
 
 export interface RouteQualityProbeResult<TMeta = unknown> {
@@ -60,6 +63,7 @@ export interface RouteQualityProbeResult<TMeta = unknown> {
   readonly metrics?: RouteQualityMetrics;
   readonly metadata?: TMeta;
   readonly error?: string;
+  readonly terminal?: boolean;
 }
 
 export interface RouteArbitrationResult<TMeta = unknown> {
@@ -214,6 +218,7 @@ async function runSingleBoundedProbe<TMeta = unknown>(opts: {
 export interface RoutePrepareResult {
   readonly ok: boolean;
   readonly error?: string;
+  readonly terminal?: boolean;
 }
 
 export async function probeRouteQuality<TMeta = unknown>(opts: {
@@ -276,6 +281,7 @@ export async function probeRouteQuality<TMeta = unknown>(opts: {
           ok: false,
           candidate: opts.candidate,
           error: prepRes.error || 'Route prepare failed',
+          ...(prepRes.terminal ? { terminal: true } : {}),
         };
       }
     } finally {
@@ -318,6 +324,7 @@ export async function probeRouteQuality<TMeta = unknown>(opts: {
           ok: false,
           candidate: opts.candidate,
           error: warmupRes.error || 'Warmup probe failed',
+          ...(warmupRes.terminal ? { terminal: true } : {}),
         };
       }
       if (warmupRes.metadata !== undefined) {
@@ -341,8 +348,18 @@ export async function probeRouteQuality<TMeta = unknown>(opts: {
         if (sampleRes.metadata !== undefined) {
           metadata = sampleRes.metadata;
         }
-      } else if (sampleRes.error) {
-        lastError = sampleRes.error;
+      } else {
+        if (sampleRes.terminal) {
+          return {
+            ok: false,
+            candidate: opts.candidate,
+            error: sampleRes.error || 'Probe failed',
+            terminal: true,
+          };
+        }
+        if (sampleRes.error) {
+          lastError = sampleRes.error;
+        }
       }
     }
 
@@ -378,6 +395,8 @@ export async function arbitrateRoute<TMeta = unknown>(opts: {
   readonly probe: (candidate: RouteCandidate, signal: AbortSignal, timeoutMs?: number) => Promise<RouteProbeResult<TMeta>>;
   readonly prepareCandidate?: (candidate: RouteCandidate, signal: AbortSignal, timeoutMs: number) => Promise<RoutePrepareResult>;
   readonly prepareTimeoutMs?: number;
+  readonly fastWinnerGraceMs?: number;
+  readonly fastWinnerMaxScoreMs?: number;
   readonly cachedTarget?: string;
   readonly cachedRouteTimeoutMs?: number;
   readonly sampleCount?: number;
@@ -422,6 +441,9 @@ export async function arbitrateRoute<TMeta = unknown>(opts: {
               .catch((err: unknown) => settle({ ok: false, error: err instanceof Error ? err.message : String(err) }));
           });
           cachedPrepOk = prepRes.ok;
+          if (!prepRes.ok && prepRes.terminal) {
+            throw new Error(prepRes.error || 'Terminal route prepare failure');
+          }
         } finally {
           if (prepTimer) clearTimeout(prepTimer);
           prepAc.abort();
@@ -445,12 +467,15 @@ export async function arbitrateRoute<TMeta = unknown>(opts: {
             ...(fastRes.metadata !== undefined ? { metadata: fastRes.metadata } : {}),
           };
         }
+        if (fastRes.terminal) {
+          throw new Error(fastRes.error || 'Terminal route probe failure');
+        }
       }
       failedCachedCand = cachedCand;
     }
   }
 
-  const probeCandidate = (candidate: RouteCandidate) =>
+  const probeCandidate = (candidate: RouteCandidate, outerSignal?: AbortSignal) =>
     probeRouteQuality({
       candidate,
       probe: opts.probe,
@@ -460,6 +485,7 @@ export async function arbitrateRoute<TMeta = unknown>(opts: {
       singleProbeTimeoutMs: opts.singleProbeTimeoutMs,
       routeTotalTimeoutMs: opts.routeTotalTimeoutMs,
       warmup: opts.warmup,
+      outerSignal,
     });
 
   // 若缓存路由刚失败，先并发测其余候选（避免失效黑洞 IP 拖累整批）；全挂时再兜底重测该候选
@@ -468,7 +494,50 @@ export async function arbitrateRoute<TMeta = unknown>(opts: {
       ? opts.candidates.filter((c) => c !== failedCachedCand)
       : opts.candidates;
 
-  let allResults = await Promise.all(primaryBatch.map(probeCandidate));
+  const fastWinnerGraceMs = opts.fastWinnerGraceMs ?? ROUTE_PROBE_DEFAULTS.fastWinnerGraceMs;
+  const fastWinnerMaxScoreMs = opts.fastWinnerMaxScoreMs ?? ROUTE_PROBE_DEFAULTS.fastWinnerMaxScoreMs;
+  const batchAc = primaryBatch.length > 1 ? new AbortController() : null;
+  let graceTimer: ReturnType<typeof setTimeout> | null = null;
+  let terminalError: string | null = null;
+  let allResults: RouteQualityProbeResult<TMeta>[];
+  try {
+    allResults = await Promise.all(
+      primaryBatch.map((cand) =>
+        probeCandidate(cand, batchAc?.signal).then((res) => {
+          if (res.terminal) {
+            terminalError = terminalError || res.error || 'Terminal route probe failure';
+            if (graceTimer) {
+              clearTimeout(graceTimer);
+              graceTimer = null;
+            }
+            batchAc?.abort();
+            return res;
+          }
+          if (
+            batchAc &&
+            fastWinnerGraceMs > 0 &&
+            !graceTimer &&
+            !batchAc.signal.aborted &&
+            res.ok &&
+            res.metrics &&
+            res.metrics.lossCount === 0 &&
+            res.metrics.score <= fastWinnerMaxScoreMs
+          ) {
+            graceTimer = setTimeout(() => {
+              graceTimer = null;
+              batchAc.abort();
+            }, fastWinnerGraceMs);
+          }
+          return res;
+        }),
+      ),
+    );
+  } finally {
+    if (graceTimer) clearTimeout(graceTimer);
+  }
+  if (terminalError) {
+    throw new Error(terminalError);
+  }
   let succeeded = allResults.filter(
     (r): r is RouteQualityProbeResult<TMeta> & { readonly ok: true; readonly metrics: RouteQualityMetrics } =>
       r.ok && r.metrics !== undefined,

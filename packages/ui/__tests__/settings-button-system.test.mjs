@@ -482,6 +482,22 @@ test('BotManagerView: sm primary install/add CTAs and sm save dock buttons', () 
   assert.ok(saveMatch?.[0].includes('data-variant="default"') && saveMatch?.[0].includes('h-8'));
 });
 
+test('mobile toolbar actions opt into 32px visuals without shrinking other mobile targets', () => {
+  for (const size of ['sm', 'xs', 'icon-sm', 'icon-xs', 'action', 'toolbar']) {
+    const html = renderToStaticMarkup(React.createElement(Button, { density: 'mobile', size }, 'Edit'));
+    const classes = html.match(/class="([^"]+)"/)[1].split(' ');
+    assert.ok(classes.includes('min-w-11'), size);
+    if (size === 'toolbar') {
+      assert.ok(classes.includes('h-8') && classes.includes('min-h-8'));
+      assert.ok(classes.includes('after:-inset-y-2'));
+      assert.ok(!classes.includes('min-h-11'));
+    } else {
+      assert.ok(classes.includes('min-h-11'), size);
+      assert.ok(!classes.includes('after:-inset-y-2'), size);
+    }
+  }
+});
+
 test('outline uses the theme card surface on both platforms, preserving hover and press feedback', () => {
   for (const density of ['desktop', 'mobile']) {
     const html = renderToStaticMarkup(React.createElement(Button, { density, variant: 'outline', size: 'action' }, 'Refresh'));

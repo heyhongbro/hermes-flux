@@ -224,7 +224,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     runBusy: (task) => getSettingsController().runBusy(task),
     getRelayInstances: () => relayController.getSnapshot().instances,
     onSyncDirectToCloud: (input) => relayController.upsertDirectToCloud(input),
-    onSyncRoutesToCloud: (id, eps, pol) => relayController.actions.onRelayUpdateInstanceRoutes!(id, eps, pol),
+    onSyncRoutesToCloud: (id, eps, pol) => relayController.syncInstanceRoutesToCloud(id, eps, pol, { reconnect: false }),
     onRenameCloudInstance: (id, name) => relayController.actions.onRelayRenameInstance!(id, name),
   });
 

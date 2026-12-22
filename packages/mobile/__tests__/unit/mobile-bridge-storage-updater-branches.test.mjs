@@ -260,3 +260,72 @@ test('capacitor-bridge deduplicates unchanged networkStatusChange events and gua
     globalThis.CustomEvent = prevCustomEvent;
   }
 });
+
+test('capacitor-bridge authenticateGateway handles HTTP 401, probeOnly fail-fast, and mobileBridgeHelpers error/JSON paths', async () => {
+  const prevFetch = globalThis.fetch;
+  const bridge = createCapacitorPlatformBridge({
+    platform: 'android',
+    isPluginAvailable: () => false,
+  });
+
+  try {
+    // HTTP 401 on /api/status marks authError: true
+    globalThis.fetch = async () => new Response('', { status: 401 });
+    const status401 = await bridge.authenticateGateway({
+      url: 'https://gw.example.com',
+      probeOnly: true,
+    });
+    assert.equal(status401.ok, false);
+    assert.equal(status401.authError, true);
+    assert.match(status401.message, /401/);
+
+    // probeOnly + failFastOnMissingCredentials returns authRequired: true / authError: true immediately
+    globalThis.fetch = async () =>
+      new Response(JSON.stringify({ auth_required: true, version: '0.25.0', install_id: 'inst_mob1' }), {
+        status: 200,
+      });
+    const ffRes = await bridge.authenticateGateway({
+      url: 'https://gw.example.com',
+      probeOnly: true,
+      failFastOnMissingCredentials: true,
+    });
+    assert.equal(ffRes.ok, false);
+    assert.equal(ffRes.authError, true);
+    assert.equal(ffRes.authRequired, true);
+    assert.equal(ffRes.hasReusableSession, false);
+    assert.equal(ffRes.version, '0.25.0');
+    assert.equal(ffRes.installId, 'inst_mob1');
+
+    // Non-object JSON body + Error/string/object thrown values cover readJsonObject, readOptionalString, describeError
+    globalThis.fetch = async () => new Response('null', { status: 200 });
+    const nullJson = await bridge.authenticateGateway({
+      url: 'https://gw.example.com',
+      probeOnly: true,
+    });
+    assert.equal(nullJson.ok, true);
+    assert.equal(nullJson.authRequired, false);
+
+    globalThis.fetch = async () => {
+      throw new Error('network boom');
+    };
+    const errRes = await bridge.authenticateGateway({ url: 'https://gw.example.com', probeOnly: true });
+    assert.equal(errRes.ok, false);
+    assert.match(errRes.message, /network boom/);
+
+    globalThis.fetch = async () => {
+      throw 'string boom';
+    };
+    const strRes = await bridge.authenticateGateway({ url: 'https://gw.example.com', probeOnly: true });
+    assert.equal(strRes.ok, false);
+    assert.match(strRes.message, /string boom/);
+
+    globalThis.fetch = async () => {
+      throw { message: 'object boom' };
+    };
+    const objRes = await bridge.authenticateGateway({ url: 'https://gw.example.com', probeOnly: true });
+    assert.equal(objRes.ok, false);
+    assert.match(objRes.message, /object boom/);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});

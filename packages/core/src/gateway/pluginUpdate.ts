@@ -120,6 +120,26 @@ export function formatPluginVersionOrRef(
   return trimmed;
 }
 
+export function isPluginStatusDisabled(status?: string | null): boolean {
+  const norm = (status ?? '').trim().toLowerCase();
+  if (!norm) return false;
+  if (norm === 'enabled' || norm === 'active' || norm === 'loaded' || norm === 'running') {
+    return false;
+  }
+  return (
+    norm === 'disabled' ||
+    norm === 'not enabled' ||
+    norm === 'not_enabled' ||
+    norm === 'not-enabled' ||
+    norm === 'inactive' ||
+    norm === 'off' ||
+    norm === 'unloaded' ||
+    norm === 'installed' ||
+    norm === 'available' ||
+    /^not[\s_-]+enabled\b/.test(norm)
+  );
+}
+
 export function normalizePluginProvenanceClass(
   rawClass?: string | null,
   legacyDetected?: boolean,
