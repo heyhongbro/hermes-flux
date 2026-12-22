@@ -41,7 +41,9 @@ function makeButton({ codeText = 'const x = 1;', preText = 'copy const x = 1;', 
   } : null;
 
   const button = {
-    textContent: '复制',
+    textContent: '',
+    title: '复制',
+    setAttribute(name, value) { this[name] = value; },
     dataset: {},
     closest(selector) {
       if (selector === 'button[data-md-copy="true"]') return button;
@@ -56,6 +58,10 @@ test('MarkdownBlock 必须渲染复制按钮并挂载 onClick 委托', () => {
   const html = renderToStaticMarkup(React.createElement(MarkdownBlock, { content: '```ts\nconst a = 1;\n```' }));
   assert.ok(html.includes('data-md-copy="true"'));
   assert.ok(html.includes('md-codeblock'));
+  assert.match(html, /<button[^>]*data-md-copy="true"[^>]*><svg/);
+  assert.match(html, /<input[^>]*type="range"[^>]*hidden/);
+  assert.match(html, /<pre class="md-pre"><code class="language-ts">/);
+  assert.doesNotMatch(html, /md-codeblock__bar/);
 
   const compiledJs = fs.readFileSync(
     path.resolve(import.meta.dirname, '../dist/components-react/conversation/MarkdownBlock.js'),
@@ -164,12 +170,15 @@ test('handleCodeBlockCopyClick: 边界拦截与成功/恢复状态机', async ()
   }, async () => {
     assert.equal(await handleCodeBlockCopyClick(btn), true);
     assert.equal(written, 'exact-code');
-    assert.equal(btn.textContent, '已复制');
+    assert.equal(btn.textContent, '', '反馈不能替换图标');
+    assert.equal(btn.title, '已复制');
+    assert.equal(btn['aria-label'], '已复制');
     assert.equal(btn.dataset.copied, 'true');
     assert.equal(timers.length, 1);
     assert.equal(timers[0].ms, 1500);
     timers[0].fn();
-    assert.equal(btn.textContent, '复制');
+    assert.equal(btn.title, '复制');
+    assert.equal(btn['aria-label'], '复制');
     assert.equal(btn.dataset.copied, undefined);
   });
 
@@ -184,15 +193,18 @@ test('handleCodeBlockCopyClick: 边界拦截与成功/恢复状态机', async ()
     assert.equal(preWritten, 'only-pre');
   });
 
-  // 剪贴板失败时不改按钮状态
+  // 失败显示错误反馈，绝不标记成功
   const failBtn = makeButton({ codeText: 'abc' });
   await withGlobals({
     navigator: undefined,
     document: undefined,
-    setTimeout: () => { assert.fail('失败时不得触发定时器'); },
+    setTimeout: fn => { timers.push({ fn }); return 2; },
   }, async () => {
     assert.equal(await handleCodeBlockCopyClick(failBtn), false);
-    assert.equal(failBtn.textContent, '复制');
+    assert.match(failBtn.title, /复制失败/);
+    assert.equal(failBtn.dataset.copied, 'false');
+    timers.at(-1).fn();
+    assert.equal(failBtn.title, '复制');
     assert.equal(failBtn.dataset.copied, undefined);
   });
 });

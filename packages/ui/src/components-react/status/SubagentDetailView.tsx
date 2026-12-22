@@ -13,6 +13,7 @@ import { isSyntheticSubagentId } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { ConversationMessageList } from '../conversation/ConversationMessageList.js';
 import { useNow } from '../conversation/useNow.js';
+import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { RightInspectorShell } from '../patterns/RightInspectorShell.js';
 import {
@@ -417,24 +418,28 @@ export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProp
                     : t('statusPod.steerPlaceholder')
                 }
               />
-              <button
+              <Button
                 type="submit"
-                className="subagent-steer__submit sp-btn-xs sp-btn-xs--primary"
+                size="xs"
+                variant="default"
+                className="shrink-0 whitespace-nowrap"
                 data-testid="subagent-steer-submit"
                 disabled={steerDisabled || isSubmittingSteer || !steerInput.trim()}
               >
                 {t('statusPod.steerSend')}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
-                className="subagent-steer__interrupt sp-btn-xs"
+                size="xs"
+                variant="outline"
+                className="shrink-0 whitespace-nowrap"
                 data-testid="subagent-detail-interrupt-btn"
                 disabled={interruptDisabled}
                 title={isSynthetic ? t('statusPod.subagentIdPending') : task.interruptPending ? t('statusPod.interrupting') : t('statusPod.interrupt')}
                 onClick={() => actions.onInterruptSubagent(task.subagentId)}
               >
                 {task.interruptPending ? t('statusPod.interrupting') : t('statusPod.interrupt')}
-              </button>
+              </Button>
             </form>
           </footer>
         ) : (
@@ -443,9 +448,11 @@ export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProp
               {t('statusPod.finishedAt', { time: formatFinishClock(task.completedAt ?? task.updatedAt) })}
             </span>
             <div className="subagent-terminal-actions">
-              <button
+              <Button
                 type="button"
-                className="sp-btn-xs"
+                size="xs"
+                variant="outline"
+                className="shrink-0 whitespace-nowrap"
                 data-testid="subagent-copy-summary-btn"
                 onClick={async () => {
                   if (!summaryPayload) return;
@@ -456,10 +463,12 @@ export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProp
                 }}
               >
                 {copiedSummary ? t('statusPod.copiedSummary') : t('statusPod.copySummary')}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
-                className="sp-btn-xs sp-btn-xs--primary"
+                size="xs"
+                variant="default"
+                className="shrink-0 whitespace-nowrap"
                 data-testid="subagent-quote-btn"
                 onClick={() => {
                   const statusLabel = taskStatusMeta?.label ?? task.lifecycleStatus;
@@ -468,7 +477,7 @@ export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProp
                 }}
               >
                 {t('statusPod.quoteToMain')}
-              </button>
+              </Button>
             </div>
           </footer>
         )

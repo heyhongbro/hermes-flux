@@ -54,6 +54,7 @@ export function McpRemoveConfirmDialog({
           <Button
             variant="outline"
             density="mobile"
+            size="action"
             type="button"
             disabled={busy}
             onClick={onCancel}
@@ -64,6 +65,7 @@ export function McpRemoveConfirmDialog({
           <Button
             variant="destructive"
             density="mobile"
+            size="action"
             type="button"
             disabled={busy}
             onClick={onConfirm}

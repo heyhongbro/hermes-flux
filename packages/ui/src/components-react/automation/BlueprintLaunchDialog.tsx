@@ -1,7 +1,6 @@
 import * as React from 'react';
 import { ChevronDown, ChevronRight, MessageSquarePlus } from 'lucide-react';
 import {
-  CRON_SCHEDULE_PRESETS,
   buildBlueprintSlashCommand,
   createInitialSlotValues,
   renderBlueprintPrompt,
@@ -10,8 +9,8 @@ import {
   type BlueprintItem,
   type CronJobCreateDraft,
 } from '@hermes-flux/core';
-import { t, type I18nKey } from '../../i18n/index.js';
-import { cn } from '../../lib/utils.js';
+import { t } from '../../i18n/index.js';
+import { AutomationForm, CronSchedulePresets } from './AutomationForm.js';
 import { BotSelector } from '../patterns/BotSelector.js';
 import { ModalShell } from '../patterns/ModalShell.js';
 import { Button } from '../primitives/Button.js';
@@ -155,8 +154,31 @@ export function BlueprintLaunchForm({
     onCancel();
   };
 
+  const prefill = (
+    <Button
+      type="button"
+      variant="outline"
+      size={mobile ? 'toolbar' : 'action'}
+      density={density}
+      data-testid="bp-launch-prefill-btn"
+      onClick={handlePrefillChat}
+    >
+      <MessageSquarePlus size={14} aria-hidden="true" />
+      {t('automation.launchSendToChatBtn')}
+    </Button>
+  );
+
   return (
-    <form className="flex flex-col gap-4" onSubmit={handleCreateCron}>
+    <AutomationForm
+      mobile={mobile}
+      onSubmit={handleCreateCron}
+      onCancel={onCancel}
+      submitting={submitting}
+      submitLabel={submitting ? t('automation.creatingBtn') : t('automation.launchCreateCronBtn')}
+      testIdPrefix="bp-launch"
+      desktopAction={mobile ? undefined : prefill}
+      error={errorMsg}
+    >
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <label className="flex flex-col gap-1">
           <span className="text-aux font-medium text-foreground">{t('automation.fieldName')}</span>
@@ -246,24 +268,7 @@ export function BlueprintLaunchForm({
       {/* 周期预设与表达式 */}
       <div className="flex flex-col gap-2">
         <span className="text-aux font-medium text-foreground">{t('automation.fieldSchedule')}</span>
-        <div className="flex flex-wrap gap-2">
-          {CRON_SCHEDULE_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => setSchedule(preset.cron)}
-              className={cn(
-                'rounded-full border px-3 py-1 text-caption transition-colors',
-                mobile ? 'min-h-11' : 'min-h-7',
-                schedule.trim() === preset.cron
-                  ? 'border-primary-border bg-primary-subtle font-medium text-foreground'
-                  : 'border-border-subtle bg-secondary text-secondary-foreground hover:bg-card-hover',
-              )}
-            >
-              {t(preset.labelKey as I18nKey)}
-            </button>
-          ))}
-        </div>
+        <CronSchedulePresets mobile={mobile} schedule={schedule} onSelect={setSchedule} />
         <div className="flex flex-col gap-1">
           <Input
             density={density}
@@ -293,58 +298,30 @@ export function BlueprintLaunchForm({
       </div>
 
       {/* 实时编译提示词预览 */}
-      <div className="flex flex-col gap-2">
-        <button
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-4">
+        <Button
           type="button"
-          className="flex items-center gap-1 self-start rounded-inner bg-transparent px-1 py-1 text-aux font-medium text-secondary-foreground hover:bg-card-hover hover:text-foreground"
+          variant="ghost"
+          density={density}
+          size={mobile ? 'toolbar' : 'xs'}
+          data-testid="bp-launch-preview-btn"
+          aria-expanded={previewOpen}
           onClick={() => setPreviewOpen((v) => !v)}
         >
           {previewOpen ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
           <span>{t('automation.launchPromptPreview')}</span>
-        </button>
-        {previewOpen ? (
-          <div
-            data-testid="bp-launch-prompt-preview"
-            className="rounded-card border border-border-subtle bg-code p-3 font-code text-caption leading-relaxed text-foreground whitespace-pre-wrap break-words"
-          >
-            {compiledPrompt || '—'}
-          </div>
-        ) : null}
+        </Button>
+        {mobile && prefill}
       </div>
-
-      {errorMsg ? (
-        <div className="rounded-card border border-border-strong bg-card p-3 text-aux text-destructive" role="alert">
-          {errorMsg}
+      {previewOpen ? (
+        <div
+          data-testid="bp-launch-prompt-preview"
+          className="rounded-card border border-border-subtle bg-code p-3 font-code text-caption leading-relaxed text-foreground whitespace-pre-wrap break-words"
+        >
+          {compiledPrompt || '—'}
         </div>
       ) : null}
-
-      <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle bg-popover pb-1 pt-3">
-        <Button
-          type="button"
-          variant="outline"
-          size={mobile ? 'default' : 'sm'}
-          data-testid="bp-launch-prefill-btn"
-          onClick={handlePrefillChat}
-        >
-          <MessageSquarePlus size={14} aria-hidden="true" />
-          {t('automation.launchSendToChatBtn')}
-        </Button>
-
-        <div className="flex items-center gap-2">
-          <Button type="button" variant="ghost" size={mobile ? 'default' : 'sm'} disabled={submitting} onClick={onCancel}>
-            {t('automation.cancelBtn')}
-          </Button>
-          <Button
-            type="submit"
-            size={mobile ? 'default' : 'sm'}
-            disabled={submitting}
-            data-testid="bp-launch-submit-btn"
-          >
-            {submitting ? t('automation.creatingBtn') : t('automation.launchCreateCronBtn')}
-          </Button>
-        </div>
-      </div>
-    </form>
+    </AutomationForm>
   );
 }
 

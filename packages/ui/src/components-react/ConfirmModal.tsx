@@ -5,6 +5,7 @@ import { Button } from './primitives/Button.js';
 import { Input } from './primitives/Input.js';
 
 export interface ConfirmModalProps {
+  density?: 'desktop' | 'mobile';
   isOpen: boolean;
   title: string;
   message: string;
@@ -26,6 +27,7 @@ const FOCUSABLE_SELECTOR =
  * 保持 `#flux-confirm-modal-overlay` 等既有 ID 与 `P-029` 顶层焦点/Esc 让位契约。
  */
 export function ConfirmModal({
+  density = 'desktop',
   isOpen,
   title,
   message,
@@ -141,9 +143,9 @@ export function ConfirmModal({
           <Button
             id="btn-confirm-modal-close"
             type="button"
-            density="mobile"
+            density={density}
             variant="ghost"
-            size="icon"
+            size="icon-sm"
             aria-label={cancelText}
             onClick={(e) => {
               e.stopPropagation();
@@ -177,11 +179,12 @@ export function ConfirmModal({
           </div>
         ) : null}
 
-        <div className="flex items-center justify-end gap-2 px-6 pb-5">
+        <div className="flex flex-wrap items-center justify-end gap-2 px-6 pb-5">
           <Button
             id="btn-confirm-modal-cancel"
+            size="action"
             type="button"
-            density="mobile"
+            density={density}
             variant="ghost"
             onClick={(e) => {
               e.stopPropagation();
@@ -192,8 +195,9 @@ export function ConfirmModal({
           </Button>
           <Button
             id="btn-confirm-modal-ok"
+            size="action"
             type="button"
-            density="mobile"
+            density={density}
             variant={isDanger ? 'destructive' : 'default'}
             onClick={(e) => {
               e.stopPropagation();

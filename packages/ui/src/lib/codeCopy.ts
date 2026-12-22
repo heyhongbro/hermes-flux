@@ -17,7 +17,8 @@
 import { t } from '../i18n/index.js';
 
 interface CopyButtonElement {
-  textContent: string | null;
+  title: string;
+  setAttribute: (name: string, value: string) => void;
   dataset: Record<string, string | undefined>;
   closest: (selector: string) => CopyWrapperElement | null;
 }
@@ -34,11 +35,13 @@ function execCommandCopy(text: string): boolean {
   textarea.style.left = '-9999px';
   textarea.style.top = '-9999px';
   document.body.appendChild(textarea);
-  textarea.focus();
-  textarea.select();
-  const ok = document.execCommand('copy');
-  document.body.removeChild(textarea);
-  return ok;
+  try {
+    textarea.focus();
+    textarea.select();
+    return document.execCommand('copy');
+  } finally {
+    document.body.removeChild(textarea);
+  }
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -59,6 +62,8 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
+const feedbackTimers = new WeakMap<CopyButtonElement, ReturnType<typeof setTimeout>>();
+
 export async function handleCodeBlockCopyClick(target: EventTarget | null): Promise<boolean> {
   if (!target) return false;
   const candidate = target as { closest?: (selector: string) => CopyButtonElement | null };
@@ -77,13 +82,17 @@ export async function handleCodeBlockCopyClick(target: EventTarget | null): Prom
   if (!text) return false;
 
   const ok = await copyTextToClipboard(text);
-  if (!ok) return false;
-
-  copyBtn.textContent = t('common.copied');
-  copyBtn.dataset.copied = 'true';
-  globalThis.setTimeout(() => {
-    copyBtn.textContent = t('common.copy');
+  const setLabel = (label: string) => {
+    copyBtn.title = label;
+    copyBtn.setAttribute('aria-label', label);
+  };
+  clearTimeout(feedbackTimers.get(copyBtn));
+  setLabel(ok ? t('common.copied') : t('statusPod.copyFailed'));
+  copyBtn.dataset.copied = String(ok);
+  feedbackTimers.set(copyBtn, globalThis.setTimeout(() => {
+    setLabel(t('common.copy'));
     delete copyBtn.dataset.copied;
-  }, 1500);
-  return true;
+    feedbackTimers.delete(copyBtn);
+  }, 1500));
+  return ok;
 }

@@ -10,6 +10,7 @@
  *   3. Node（SSR/测试）环境无 DOM，DOMPurify 不可用时不静默清空内容，直接返回已解析 HTML。
  */
 
+import { renderCodeBlockHtml } from '../components-react/patterns/CodeBlock.js';
 import { marked, type Tokens } from 'marked';
 import remend from 'remend';
 import DOMPurify from 'dompurify';
@@ -247,13 +248,7 @@ function renderCodeBlock(code: string, rawLang: string | undefined): string {
   // Shiki 覆盖主流语言；不在白名单时回退到轻量词法高亮，最后才纯文本
   const highlighted = isPlain ? null : highlightCode(code, lang);
   const body = highlighted ?? (isPlain ? escapeHtml(code) : highlightCodeSyntax(code));
-  const langLabel = escapeHtml(lang || 'text');
-
-  return `<div class="md-codeblock code-block-wrapper" data-lang="${langLabel}"><button type="button" class="md-codeblock__copy" data-md-copy="true" title="${escapeHtml(
-    t('common.copy')
-  )}" aria-label="${escapeHtml(t('common.copy'))}">${escapeHtml(
-    t('common.copy')
-  )}</button><pre class="md-pre"><code class="language-${langLabel}">${body}</code></pre></div>`;
+  return renderCodeBlockHtml(lang || 'text', body);
 }
 
 const parser = marked.use({
@@ -504,7 +499,7 @@ function healStreamingMarkdown(md: string): string {
 
 const SANITIZE_CONFIG = {
   USE_PROFILES: { html: true, svg: true, svgFilters: true },
-  ADD_TAGS: ['use', 'video', 'audio', 'source', 'picture', 'track'],
+  ADD_TAGS: ['flux-code-block', 'use', 'video', 'audio', 'source', 'picture', 'track'],
   ADD_ATTR: [
     'href',
     'xlink:href',

@@ -57,7 +57,9 @@ for(const mobile of [false,true]){
     }
     const single=renderToStaticMarkup(page(mobile,{...data,theme:'jade-white',gateways:[item],relayAccount:{status:'signed_out'}},{}));
     assert.ok(single.includes('--card:#ffffff'));
-    assert.ok(single.includes('gateway-cloud-login-btn'));
+    const login = single.match(/<button[^>]*data-testid="gateway-cloud-login-btn"[^>]*>/)?.[0];
+    assert.ok(login);
+    assert.match(login, mobile ? /data-action-size="true"/ : /\bh-8\b/);
     assert.doesNotMatch(single,/gateway-default-badge-/);
   });
   test(density+' gateway activation and opening the details of a namesake are independent',async()=>{
@@ -91,7 +93,11 @@ test('mobile gateway forms provide touch-sized password controls and account log
     ...common, snapshot: { ...data, relayAccount: {status: 'signed_out'} }, actions: {},
     isMobile: true, embeddedInSettings: true, onAuthenticated: assert.fail,
   }));
-  assert.match(auth, /<button(?=[^>]*onboard-send-otp-btn)(?=[^>]*data-density="mobile")[^>]*>/);
+  for (const id of ['onboard-send-otp-btn', 'onboard-toggle-auth-mode']) {
+    const button = auth.match(/<button[^>]+>/g).find(tag => tag.includes('data-testid="' + id + '"'));
+    assert.match(button, /data-density="mobile"/);
+    assert.match(button, /data-action-size="true"/);
+  }
 });
 
 test('multiple addresses keep the pinned route, URL and touch actions together on mobile', () => {

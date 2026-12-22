@@ -779,16 +779,22 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
                   onChange={(e) => setRenameDraft(e.target.value)}
                 />
                 <div className="m-settings-btn-row">
-                  <button
+                  <Button
                     type="button"
-                    className="m-secondary-btn"
+                    density="mobile"
+                    size="action"
+                    variant="outline"
+                    data-testid="mobile-action-rename-cancel"
                     onClick={() => setRenameMode(false)}
                   >
                     {t('mobile.actionSheet.cancel')}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
-                    className="m-primary-btn"
+                    density="mobile"
+                    size="action"
+                    variant="default"
+                    data-testid="mobile-action-rename-submit"
                     onClick={() => {
                       const trimmed = renameDraft.trim();
                       if (trimmed) {
@@ -802,7 +808,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
                     }}
                   >
                     {t('mobile.actionSheet.rename')}
-                  </button>
+                  </Button>
                 </div>
               </div>
             ) : sheetStep === 'confirm-done' ? (
@@ -811,16 +817,20 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
                   {t('mobile.actionSheet.confirmDoneMessage', { name: activeSheet.title })}
                 </p>
                 <div className="m-settings-btn-row">
-                  <button
+                  <Button
                     type="button"
-                    className="m-secondary-btn"
+                    density="mobile"
+                    size="action"
+                    variant="outline"
                     onClick={() => setSheetStep('menu')}
                   >
                     {t('mobile.actionSheet.cancel')}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
-                    className="m-primary-btn"
+                    density="mobile"
+                    size="action"
+                    variant="default"
                     data-testid="mobile-action-confirm-done-btn"
                     onClick={() => {
                       if (actions.onActionMarkDone) {
@@ -833,7 +843,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
                     }}
                   >
                     {t('mobile.actionSheet.confirmDoneBtn')}
-                  </button>
+                  </Button>
                 </div>
               </div>
             ) : sheetStep === 'confirm-delete-folder' ? (
@@ -842,16 +852,20 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
                   {t('mobile.actionSheet.confirmDeleteFolder', { name: activeSheet.title })}
                 </p>
                 <div className="m-settings-btn-row">
-                  <button
+                  <Button
                     type="button"
-                    className="m-secondary-btn"
+                    density="mobile"
+                    size="action"
+                    variant="outline"
                     onClick={() => setSheetStep('menu')}
                   >
                     {t('mobile.actionSheet.cancel')}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
-                    className="m-danger-btn"
+                    density="mobile"
+                    size="action"
+                    variant="destructive"
                     data-testid="mobile-action-confirm-delete-folder-btn"
                     onClick={() => {
                       actions.onActionDeleteFolder?.(activeSheet.id);
@@ -860,7 +874,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
                     }}
                   >
                     {t('mobile.actionSheet.deleteFolder')}
-                  </button>
+                  </Button>
                 </div>
               </div>
             ) : sheetStep === 'new-folder' ? (
@@ -874,19 +888,23 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
                   onChange={(e) => setFolderNameDraft(e.target.value)}
                 />
                 <div className="m-settings-btn-row">
-                  <button
+                  <Button
                     type="button"
-                    className="m-secondary-btn"
+                    density="mobile"
+                    size="action"
+                    variant="outline"
                     onClick={() => {
                       setPendingMoveTarget(null);
                       setSheetStep('menu');
                     }}
                   >
                     {t('mobile.actionSheet.cancel')}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
-                    className="m-primary-btn"
+                    density="mobile"
+                    size="action"
+                    variant="default"
                     data-testid="mobile-action-new-folder-submit"
                     disabled={!folderNameDraft.trim()}
                     onClick={() => {
@@ -900,7 +918,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
                     }}
                   >
                     {t('mobile.actionSheet.newFolder')}
-                  </button>
+                  </Button>
                 </div>
               </div>
             ) : sheetStep === 'move-folder' ? (

@@ -364,7 +364,16 @@ test('CronJobDetailPanel, CronJobCreateDialog & BlueprintLaunchDialog cover ever
     assert.ok(txt.includes('watch.py'));
     assert.ok(txt.includes('#1'));
     assert.ok(txt.includes('#3'));
-    assert.ok(String(collect(vb.tree, (n) => n.props?.['data-testid'] === 'cron-detail-run-btn')[0].props.className || '').includes('h-8'));
+    for (const id of ['run', 'edit', 'copy']) {
+      const [button] = collect(vb.tree, (n) => n.props?.['data-testid'] === 'cron-detail-' + id + '-btn');
+      assert.equal(button.props['data-density'], 'mobile');
+      assert.match(button.props.className, /\bh-8\b/);
+      assert.match(button.props.className, /\btext-aux\b/);
+      assert.match(button.props.className, /after:-inset-y-2/);
+    }
+    const [deleteButton] = collect(vb.tree, (n) => n.props?.['data-testid'] === 'cron-detail-delete-btn');
+    assert.match(deleteButton.props.className, /\bmin-h-11\b/);
+    assert.match(deleteButton.props.className, /\btext-action\b/);
     const copyBtn = collect(vb.tree, (n) => n.props?.['data-testid'] === 'cron-detail-copy-btn')[0];
     await copyBtn.props.onClick();
     collect(vb.tree, (n) => n.props?.['data-testid'] === 'cron-detail-edit-btn')[0].props.onClick();

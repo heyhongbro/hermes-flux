@@ -286,7 +286,7 @@ export function MobileModelPickerSheet({
         <div className="m-sheet-empty">
           <p>{t('mobile.stage.modelEmpty')}</p>
           {onRefreshModels ? (
-            <Button type="button" variant="secondary" density="mobile" onClick={onRefreshModels}>
+            <Button type="button" variant="secondary" density="mobile" size="action" onClick={onRefreshModels}>
               {t('bot.retry')}
             </Button>
           ) : null}

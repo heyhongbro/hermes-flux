@@ -17,12 +17,13 @@
  */
 
 import * as React from 'react';
+import { CircleAlert } from 'lucide-react';
 import { classifyToolName } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { extractToolTarget } from '../../lib/text.js';
 import { hasToolOutput, normalizeToolOutput } from '../../lib/toolOutput.js';
 import type { ConversationToolVM } from './types.js';
-import { StreamRow, type StreamRowKind } from './StreamRow.js';
+import { StreamRow, TraceCount, type StreamRowKind } from './StreamRow.js';
 import { FileTypeIcon } from './FileTypeIcon.js';
 import { ToolOutput } from './ToolOutput.js';
 import { useNow } from './useNow.js';
@@ -339,14 +340,15 @@ export function ToolBlocks({
   const runningTool = tools.find((tool) => tool.status === 'running');
   const runningTarget = runningTool ? shortTarget(runningTool.args) : '';
   const statusSummary = hasRunning
-    ? t('tool.executingSummary', {
+    ? t(failedCount ? 'tool.executingWithFailed' : 'tool.executingSummary', {
+        failed: failedCount,
         running: String(runningCount),
         total: String(tools.length),
         completed: String(completedCount),
       })
     : failedCount > 0
     ? t('tool.completedWithFailed', { completed: String(completedCount), failed: String(failedCount) })
-    : t('tool.completedAll', { completed: String(completedCount) });
+    : t('tool.completedAll');
 
   // Multiple packages can share a turn at settlement. Appending calls must keep
   // each package's identity and never drive the reader's native open state.
@@ -374,6 +376,8 @@ export function ToolBlocks({
               >
                 <path d="M21 12a9 9 0 1 1-6.219-8.56" />
               </svg>
+            ) : failedCount ? (
+              <CircleAlert aria-hidden="true" size={16} />
             ) : (
               <svg
                 width="16"
@@ -405,7 +409,7 @@ export function ToolBlocks({
           >
             <polyline points="6 9 12 15 18 9" />
           </svg>
-          <span className="conv-package__title">{t('tool.packageTitle', { count: String(tools.length) })}</span>
+          <span className="conv-package__title">{t('tool.packageTitle')} <TraceCount count={tools.length} /></span>
           {runningTarget ? (
             <span className="conv-package__cmd" title={runningTarget}>
               {runningTarget}

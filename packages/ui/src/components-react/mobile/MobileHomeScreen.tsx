@@ -431,7 +431,7 @@ export function MobileHomeScreen({
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
+                size="action"
                 density="mobile"
                 className="m-home__search-cancel"
                 onClick={onCloseSearch}
@@ -815,10 +815,10 @@ export function MobileHomeScreen({
                     {onRetryDoneSection ? (
                       <Button
                         type="button"
-                        variant="secondary"
-                        size="sm"
+                        variant="outline"
+                        size="action"
                         density="mobile"
-                        className="m-secondary-btn"
+                        className="shrink-0"
                         data-testid="mobile-done-retry"
                         onClick={onRetryDoneSection}
                       >

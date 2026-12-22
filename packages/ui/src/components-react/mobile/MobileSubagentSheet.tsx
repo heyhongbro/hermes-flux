@@ -55,6 +55,7 @@ export function MobileSubagentSheet({
             type="button"
             variant="destructive"
             density="mobile"
+            size="action"
             data-testid="mobile-subagent-interrupt-btn"
             className="w-full"
             onClick={onInterruptTurn}

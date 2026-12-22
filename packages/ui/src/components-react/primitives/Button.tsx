@@ -42,11 +42,11 @@ const buttonVariants = cva('box-border inline-flex items-center justify-center g
     },
   },
   compoundVariants: [
-    // 仅列表工具和离线恢复压缩可见高度，其他移动尺寸沿用 44px 下限。
+    // 行内工具和离线恢复压缩可见高度，其他移动尺寸沿用 44px 下限。
     {
       density: 'mobile',
       size: 'toolbar',
-      className: 'relative min-h-8 after:absolute after:-inset-y-2 after:inset-x-0 after:content-[""]',
+      className: 'relative min-h-8 gap-1 after:absolute after:-inset-y-2 after:inset-x-0 after:content-[""]',
     },
     {
       density: 'mobile',

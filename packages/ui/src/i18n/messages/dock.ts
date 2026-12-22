@@ -73,10 +73,11 @@ export const zhDock = {
   'dock.noticeClose': '关闭提示',
 
   // Tool Packages
+  'tool.executingWithFailed': '执行中 {running}/{total} · 已完成 {completed} · 失败 {failed}',
   'tool.executingSummary': '执行中 {running}/{total} · 已完成 {completed}',
   'tool.completedWithFailed': '已完成 {completed} · 失败 {failed}',
-  'tool.completedAll': '已完成 {completed}',
-  'tool.packageTitle': '工具调用 · {count}',
+  'tool.completedAll': '全部完成',
+  'tool.packageTitle': '工具调用',
   'tool.collapse': '收起 ▴',
   'tool.expand': '展开 ▾',
   // 工具名保持英文技术术语：它们是命令标识而不是自然语言，翻译后反而丢失可检索性
@@ -177,10 +178,11 @@ export const enDock = {
   'dock.noticeClose': 'Dismiss notice',
 
   // Tool Packages
+  'tool.executingWithFailed': 'Running {running}/{total} · {completed} done · {failed} failed',
   'tool.executingSummary': 'Running ({running}/{total}) · {completed} completed',
   'tool.completedWithFailed': '{completed} completed · {failed} failed',
-  'tool.completedAll': '{completed} operations executed',
-  'tool.packageTitle': 'Tool Executions ({count})',
+  'tool.completedAll': 'All done',
+  'tool.packageTitle': 'Tool calls',
   'tool.collapse': 'Collapse ▴',
   'tool.expand': 'Expand ▾',
   'tool.shell': 'Command',

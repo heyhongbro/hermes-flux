@@ -73,6 +73,223 @@ async function checkPage(page, dir, scenario) {
     await page.screenshot({ path: path.join(dir, screen + '-' + width + '-' + theme + '.png'), animations: 'disabled' });
   };
   if (mobile) {
+    const checkTool = async button => {
+      const m = await measure(button);
+      assert.equal(m.height, 32, m.text);
+      assert.equal(m.font, scale === 'large' ? 14 : 12, m.text);
+      assert.ok(m.width >= 44 && m.right <= width && !m.overflow, m.text);
+      assert.ok(await button.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return [r.top - 5, r.bottom + 5].every(y => el.contains(document.elementFromPoint(r.x + r.width / 2, y)));
+      }), 'Unreachable toolbar edge ' + m.text);
+    };
+    await open('automation-detail');
+    await id('mobile-automation-overlay').waitFor();
+    assert.ok(await id('mobile-automation-overlay').evaluate(el =>
+      getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)'), 'Automation overlay needs the mobile theme');
+    for (const tool of ['run', 'edit', 'copy']) {
+      const button = id('cron-detail-' + tool + '-btn');
+      await checkTool(button);
+      const layout = await button.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const icon = el.querySelector('svg').getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(el.lastChild);
+        const text = range.getBoundingClientRect();
+        return {
+          width: icon.width, height: icon.height, gap: text.left - icon.right,
+          centerOffset: icon.top + icon.height / 2 - box.top - box.height / 2,
+          sideDifference: (icon.left - box.left) - (box.right - text.right),
+        };
+      });
+      const iconSize = tool === 'edit' ? 12 : 14;
+      assert.equal(layout.width, iconSize, tool);
+      assert.equal(layout.height, iconSize, tool);
+      assert.equal(layout.centerOffset, 0, tool);
+      assert.ok(Math.abs(layout.gap - 4) < 1 && Math.abs(layout.sideDifference) < 1, JSON.stringify(layout));
+    }
+    await capture('automation-detail');
+    for (const prefix of ['bp-launch', 'cron-create']) {
+      const blueprint = prefix === 'bp-launch';
+      const screen = blueprint ? 'automation-launch' : 'automation-create';
+      await open(screen);
+      const fields = id('automation-form-scroll');
+      const submit = id(prefix + '-submit-btn');
+      const cancel = id(prefix + '-cancel-btn');
+      const initial = await checkAction(submit, 'default', width, scale);
+      const secondary = await checkAction(cancel, 'ghost', width, scale);
+      assert.equal(initial.y, secondary.y);
+      assert.ok(secondary.right < initial.x);
+      assert.ok(initial.y + initial.height <= 900);
+      assert.ok(await fields.evaluate((el, top) => el.getBoundingClientRect().bottom <= top, initial.y));
+      await capture(screen);
+      const preset = id('cron-preset-weekdays_morning');
+      await preset.evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await checkTool(preset);
+      await preset.tap();
+      assert.equal(await preset.getAttribute('aria-pressed'), 'true');
+      await fields.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      if (blueprint) {
+        await checkTool(id('bp-launch-prefill-btn'));
+        await checkTool(id('bp-launch-preview-btn'));
+      }
+      assert.equal((await measure(submit)).y, initial.y);
+      await capture(screen + '-end');
+      if (blueprint) {
+        await id('bp-launch-preview-btn').tap();
+        await id('bp-launch-prompt-preview').waitFor();
+        await fields.evaluate(el => { el.scrollTop = el.scrollHeight; });
+        const preview = await id('bp-launch-prompt-preview').boundingBox();
+        assert.ok(preview.y + preview.height <= initial.y);
+        assert.equal((await measure(submit)).y, initial.y);
+      }
+    }
+  }
+  await open('code-block');
+  const code = page.locator('#demo-code');
+  const bar = code.getByRole('slider');
+  const copy = code.getByRole('button').first();
+  await bar.waitFor();
+  assert.equal(await bar.count(), 1, 'Only the overflowing log needs a scrollbar');
+  assert.equal(await bar.getAttribute('aria-label'), locale === 'zh-CN' ? '横向滚动代码' : 'Scroll code horizontally');
+  const hit = await copy.boundingBox();
+  assert.equal(hit.width, mobile ? 44 : 32);
+  assert.equal(hit.height, hit.width);
+  const glyph = await copy.locator('svg:visible').boundingBox();
+  assert.equal(glyph.width, mobile ? 14 : 16);
+  assert.equal(glyph.height, glyph.width);
+  const log = code.locator('pre').first();
+  const box = await log.boundingBox();
+  assert.ok(box.x + box.width <= hit.x && box.y <= hit.y + hit.height / 2);
+  assert.equal(await code.locator('flux-code-block').last().evaluate(el => el.offsetHeight), scale === 'large' ? 48 : 46);
+  await code.screenshot({ path: path.join(dir, 'code-block-' + width + '-' + theme + '.png'), animations: 'disabled' });
+  const track = await bar.boundingBox();
+  await page.mouse.move(track.x + 12, track.y + track.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2, { steps: 4 });
+  await page.mouse.up();
+  assert.ok(await log.evaluate(el => el.scrollLeft > 0), 'Drag the thumb to scroll');
+  await bar.press('End');
+  assert.ok(await log.evaluate(el => Math.abs(el.scrollLeft + el.clientWidth - el.scrollWidth) < 1));
+  await log.evaluate(el => { el.scrollLeft = 0; });
+  await page.waitForFunction(() => document.querySelector('#demo-code input').value === '0');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async text => { window.copiedCode = text; },
+    } });
+  });
+  if (mobile) await copy.tap();
+  else await copy.click();
+  assert.equal(await copy.getAttribute('aria-label'), locale === 'zh-CN' ? '已复制' : 'Copied');
+  assert.equal(await page.evaluate(() => window.copiedCode), await log.textContent());
+  assert.equal(await copy.locator('svg:visible').count(), 1);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new Error('denied'); };
+    document.execCommand = () => false;
+  });
+  await code.getByRole('button').last().click();
+  assert.equal(await code.getByRole('button').last().getAttribute('data-copied'), 'false');
+  await code.screenshot({ path: path.join(dir, 'code-feedback-' + width + '-' + theme + '.png'), animations: 'disabled' });
+  await code.evaluate(el => {
+    const markup = el.innerHTML;
+    el.replaceChildren();
+    el.innerHTML = markup;
+    el.querySelector('input').hidden = true;
+  });
+  await bar.waitFor();
+  await bar.press('End');
+  assert.ok(await log.evaluate(el => el.scrollLeft > 0));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'code overflow');
+  await open('turn-history');
+  const disclosure = key => page.locator('details[data-tool-id="' + key + '"]');
+  const toggleRow = async key => {
+    const row = disclosure(key).locator(':scope > summary');
+    if (mobile) {
+      assert.ok((await measure(row)).height >= 44);
+      await row.tap();
+    } else await row.click();
+  };
+  const thoughtGroup = 'thought-group:step-0';
+  const toolGroup = 'package:item-0';
+  await disclosure(thoughtGroup).waitFor();
+  const message = page.locator('#conversation-stream .conv-message').first();
+  if (!mobile) await message.hover();
+  const actions = message.getByRole('button').and(message.locator('.msg-action-btn'));
+  assert.equal(await actions.count(), mobile ? 2 : 3);
+  for (const action of await actions.all()) {
+    const bounds = await action.boundingBox();
+    assert.equal(bounds.width, mobile ? 32 : 28);
+    assert.equal(bounds.height, bounds.width);
+    assert.ok(await action.evaluate((button, distance) => {
+      const rect = button.getBoundingClientRect();
+      const cx = rect.x + rect.width / 2;
+      const cy = rect.y + rect.height / 2;
+      return [[0, -distance], [0, distance], [-distance, 0], [distance, 0]]
+        .every(([dx, dy]) => button.contains(document.elementFromPoint(cx + dx, cy + dy)));
+    }, mobile ? 21 : 13), 'Message actions must be reachable on all four edges');
+  }
+  await page.mouse.move(0, 0);
+  const visibleSummaries = page.locator('#conversation-stream summary:visible');
+  assert.equal(await visibleSummaries.count(), 2, 'Interleaved calls should leave only two summaries');
+  for (const key of [thoughtGroup, toolGroup]) {
+    assert.match(await disclosure(key).innerText(), /×84/);
+  }
+  await disclosure(toolGroup).locator('summary').first().waitFor();
+  const cards = page.locator('#conversation-stream .flux-turn-trace:visible');
+  const heights = await cards.evaluateAll(nodes => nodes.map(node => node.offsetHeight));
+  const collapsedHeight = mobile ? 36 : 40;
+  assert.deepEqual(heights, [collapsedHeight, collapsedHeight], 'Single-line trace cards share one height');
+  await page.locator('#conversation-stream .conv-message').screenshot({
+    path: path.join(dir, 'turn-history-' + width + '-' + theme + '.png'), animations: 'disabled',
+  });
+  if (mobile) {
+    const thoughtHit = await visibleSummaries.first().boundingBox();
+    const toolHit = await visibleSummaries.last().boundingBox();
+    assert.ok(thoughtHit.height >= 44 && toolHit.height >= 44);
+    assert.ok(thoughtHit.y + thoughtHit.height <= toolHit.y, 'Touch targets must not overlap');
+    for (const [key, box, y] of [[thoughtGroup, thoughtHit, thoughtHit.y + thoughtHit.height - 1],
+      [toolGroup, toolHit, toolHit.y + 1]]) {
+      await page.touchscreen.tap(box.x + box.width / 2, y);
+      assert.equal(await disclosure(key).evaluate(el => el.open), true, 'Tap near the shared edge');
+      await toggleRow(key);
+    }
+  }
+  await toggleRow(toolGroup);
+  assert.equal(await disclosure(toolGroup).locator('details[data-tool-id^="call:"]').count(), 84);
+  await toggleRow('call:item-83');
+  assert.match(await disclosure('call:item-83').innerText(), /OK/);
+  assert.equal(await disclosure(thoughtGroup).evaluate(el => el.open), false);
+  await open('turn-trace');
+  await disclosure(thoughtGroup).waitFor();
+  assert.equal(await visibleSummaries.count(), 2);
+  const expanded = key => disclosure(key).evaluate(el => el.open);
+  assert.equal(await expanded(thoughtGroup), false);
+  assert.equal(await expanded(toolGroup), false);
+  assert.match(await disclosure(thoughtGroup).innerText(), /×4/);
+  assert.match(await disclosure(toolGroup).innerText(), /×3/);
+  const status = await measure(disclosure(toolGroup).locator('.conv-package__status'));
+  assert.ok(status.height <= 40, 'Tool status must fit within two lines');
+  await capture('turn-collapsed');
+  await toggleRow(thoughtGroup);
+  await toggleRow('thought:step-2');
+  await toggleRow('thought:step-0');
+  await toggleRow(thoughtGroup);
+  if (mobile) assert.equal(await cards.first().evaluate(el => el.offsetHeight), 36, 'Closed group hides open child rows');
+  await toggleRow(thoughtGroup);
+  assert.equal(await expanded('thought:step-0'), true);
+  assert.equal(await expanded('thought:step-2'), true);
+  assert.equal(await expanded('thought:step-1'), false);
+  await toggleRow('thought:step-0');
+  await toggleRow(toolGroup);
+  assert.equal(await expanded('thought:step-2'), true);
+  assert.ok(await disclosure('thought:step-2').locator('.conv-row__thought').isVisible());
+  assert.ok(await page.locator('#conversation-stream summary').evaluateAll(rows =>
+    rows.every(row => row.scrollWidth <= row.clientWidth + 1)));
+  await page.mouse.move(0, 0);
+  await capture('turn-expanded');
+  await toggleRow('call:item-2');
+  assert.match(await disclosure('call:item-2').innerText(), theme === 'dark' ? /Permission denied/ : /OK/);
+  if (mobile) {
     await open('projects');
     const refresh = await checkAction(id('mobile-projects-refresh-btn'), 'outline', width, scale, true);
     const create = await checkAction(id('mobile-projects-open-create-btn'), 'outline', width, scale, true);
@@ -80,6 +297,15 @@ async function checkPage(page, dir, scenario) {
     assert.equal(refresh.y, create.y);
     assert.equal(create.x - refresh.right, 8);
     await capture('projects');
+    await id('mobile-project-delete').tap();
+    const confirm = await checkAction(id('mobile-project-delete-submit'), 'destructive', width, scale);
+    const cancel = await checkAction(id('mobile-project-delete-cancel'), 'ghost', width, scale);
+    assert.equal(confirm.weight, '500');
+    assert.equal(cancel.weight, '400');
+    assert.equal(confirm.height, cancel.height);
+    await capture('project-delete');
+    await id('mobile-project-delete-cancel').tap();
+    await id('mobile-project-delete').waitFor();
     const trigger = id('settings-gateway-select');
     assert.ok((await measure(trigger)).height >= 44);
     await trigger.tap();
@@ -106,6 +332,16 @@ async function checkPage(page, dir, scenario) {
       await checkAction(id(key), 'outline', width, scale, true);
     }
     await capture('gateways');
+    await checkAction(id('gateway-cloud-login-btn'), 'default', width, scale);
+    await id('gateway-cloud-login-btn').tap();
+    await checkAction(id('onboard-send-otp-btn'), 'default', width, scale);
+    const toggleAuth = id('onboard-toggle-auth-mode');
+    await checkAction(toggleAuth, 'outline', width, scale);
+    await capture('cloud-email');
+    await toggleAuth.tap();
+    await checkAction(id('onboard-cloud-login-btn'), 'default', width, scale);
+    await checkAction(toggleAuth, 'outline', width, scale);
+    await capture('cloud-password');
     await open('offline');
     const buttons = id('settings-gateway-offline-guard').getByRole('button');
     await buttons.first().waitFor();

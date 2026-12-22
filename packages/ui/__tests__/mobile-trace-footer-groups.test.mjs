@@ -335,7 +335,7 @@ test('1. 群聊列表为空时桌面端分组左轨与移动端首屏均隐藏�
   assert.equal(assignedDesktop.includes('架构研判群'), true);
 });
 
-test('2. 移动端连续多次推理过程与工具调用合并为单一按时间序分组胶囊，且流式锚点与屏障隔离不被破坏', () => {
+test('2. 移动端连续多次推理过程与工具调用按时间顺序各自分组，且流式锚点与屏障隔离不被破坏', () => {
   setLocale('zh-CN');
 
   // 2.1 复现截图场景：首条思考+工具后紧跟 12 条连续 thought-only，最后落盘正文
@@ -382,11 +382,11 @@ test('2. 移动端连续多次推理过程与工具调用合并为单一按时�
       compactTrace: true,
     }),
   );
-  const pillCount = (html.match(/class="m-trace-pill"/g) ?? []).length;
-  assert.equal(pillCount, 1, '全回合只能渲染 1 枚紧凑轨迹胶囊，严禁叠出十余条已记录推理过程');
+  assert.equal((html.match(/data-tool-id="thought-group:/g) ?? []).length, 1);
+  assert.match(html, /思考.*×13.*data-tool-id="thought:m-0".*工具调用.*×14/s);
   assert.equal(html.includes('已记录推理过程'), false);
   assert.equal(html.includes('0.8s'), false, '无耗时数据时不得伪造 0.8s 假时长');
-  assert.ok(html.includes('已思考 · 执行 14 步操作'));
+  assert.ok(html.includes('全部完成'));
   assert.ok(html.includes('第 1 段推理：先探测服务连通性'));
   assert.ok(html.includes('第 13 段推理：继续排查端口'));
   assert.ok(html.includes('能。而且不用绕腾讯云——直接连也通了，是端口的问题。'));
@@ -404,8 +404,8 @@ test('2. 移动端连续多次推理过程与工具调用合并为单一按时�
       ],
     }),
   );
-  assert.ok(thoughtMultiHtml.includes('已记录 3 段推理过程'));
-  assert.equal((thoughtMultiHtml.match(/class="m-trace-step"/g) ?? []).length, 3);
+  assert.ok(thoughtMultiHtml.includes('×3'));
+  assert.equal((thoughtMultiHtml.match(/data-tool-id="thought:s[123]"/g) ?? []).length, 3);
 
   setLocale('en-US');
   const enThoughtHtml = renderToStaticMarkup(
@@ -419,7 +419,7 @@ test('2. 移动端连续多次推理过程与工具调用合并为单一按时�
       ],
     }),
   );
-  assert.ok(enThoughtHtml.includes('2 reasoning steps'));
+  assert.ok(enThoughtHtml.includes('×2'));
   setLocale('zh-CN');
 
   const timedMultiHtml = renderToStaticMarkup(
@@ -433,7 +433,7 @@ test('2. 移动端连续多次推理过程与工具调用合并为单一按时�
       ],
     }),
   );
-  assert.ok(timedMultiHtml.includes('已思考 2.0s'));
+  assert.ok(timedMultiHtml.includes('2.0s'));
 
   // 2.3 中间夹杂正文与压缩/时间线屏障时分段合并，群聊发送者头像/昵称保留到承接行
   const interleaved = [
@@ -507,14 +507,14 @@ test('2. 移动端连续多次推理过程与工具调用合并为单一按时�
   assert.ok(emptyStreamingHtml.includes('data-mobile-trace-empty="true"'));
   assert.ok(emptyStreamingHtml.includes('id="msg-thought-s-empty"'));
   assert.ok(emptyStreamingHtml.includes('id="msg-tools-s-empty"'));
-  assert.ok(emptyStreamingHtml.includes('activity-pulse-indicator'));
+  assert.ok(emptyStreamingHtml.includes('思考中'));
   assert.equal(emptyStreamingHtml.includes('m-trace-dot'), false);
 
   const runningTool = { id: 'rt-1', name: 'terminal', status: 'running', args: '{"cmd":"ls"}' };
   const completedTool = { id: 'rt-1', name: 'terminal', status: 'completed', args: '{"cmd":"ls"}', output: 'ok' };
   const capsuleDriver = createHookDriver({}, { shallowComponents: [ToolCapsule] });
   let streamingMode = true;
-  let readOnlyMode = true;
+  let readOnlyMode = false;
   let currentTools = [runningTool];
   const subDetailCalls = [];
   const subTool = { id: 'sub-1', name: 'delegate_task', status: 'running', args: '{"role":"Reviewer"}' };
@@ -530,7 +530,7 @@ test('2. 移动端连续多次推理过程与工具调用合并为单一按时�
   );
   const streamingToolsDiv = findAll(capsuleView.tree, (n) => n.props?.id === 'msg-tools-s-run')[0];
   assert.ok(streamingToolsDiv);
-  assert.equal(streamingToolsDiv.key, 'tools-streaming');
+  assert.equal(streamingToolsDiv.key, 'streaming');
   const streamingToolsChildren = Array.isArray(streamingToolsDiv.props.children)
     ? streamingToolsDiv.props.children.filter(Boolean)
     : streamingToolsDiv.props.children
@@ -538,26 +538,21 @@ test('2. 移动端连续多次推理过程与工具调用合并为单一按时�
       : [];
   assert.equal(streamingToolsChildren.length, 0, '流式态 #msg-tools-* 必须保持零 React 子节点以免撞车 toolPatchQueue');
 
-  // 折叠切换与子代理点击交互
-  const tracePill = findAll(capsuleView.tree, (n) => n.props?.className === 'm-trace-pill')[0];
-  assert.equal(tracePill.props['aria-expanded'], false);
-  tracePill.props.onClick();
-  capsuleView.rerender();
-  assert.equal(findAll(capsuleView.tree, (n) => n.props?.className === 'm-trace-pill')[0].props['aria-expanded'], true);
-  assert.equal(findAll(capsuleView.tree, (n) => n.props?.className === 'm-trace-capsule')[0].props['data-open'], 'true');
-
+  // Native disclosures do not intercept the mobile delegation action.
   findAll(capsuleView.tree, (n) => n.props?.className === 'm-subagent-bar')[0].props.onClick();
   assert.equal(subDetailCalls.length, 1);
   assert.equal(subDetailCalls[0].messageId, 's-run');
   assert.equal(subDetailCalls[0].tools[0].id, 'sub-1');
 
-  // 流式收口后 key 从 tools-streaming 切换到 tools-settled 且透传 readOnly
   streamingMode = false;
   currentTools = [completedTool];
   capsuleView.rerender();
   const settledToolsDiv = findAll(capsuleView.tree, (n) => n.props?.id === 'msg-tools-s-run')[0];
-  assert.equal(settledToolsDiv.key, 'tools-settled');
-  const settledCapsules = findAll(settledToolsDiv, (n) => n.type === ToolCapsule);
+  assert.equal(settledToolsDiv.key, 'settled');
+  readOnlyMode = true;
+  capsuleView.rerender();
+  assert.equal(findAll(capsuleView.tree, n => n.props?.id === 'msg-tools-s-run').length, 0);
+  const settledCapsules = findAll(capsuleView.tree, (n) => n.type === ToolCapsule);
   assert.equal(settledCapsules.length, 1);
   assert.equal(settledCapsules[0].props.actionEnabled, false, 'readOnly=true 时必须传入 actionEnabled=false');
 
@@ -779,7 +774,7 @@ test('3 & 5. 移动端紧凑页脚（时间+复制+...浮层）、全新回滚/F
   assert.match(mobileCss, /\.m-shell\s+\.conv-footer__menu-item[\s\S]*min-height:\s*44px/);
   assert.match(mobileCss, /\.m-shell\s+\.conv-message__actions\s*\{[\s\S]*gap:\s*12px/);
   assert.match(mobileCss, /\.m-shell\s+\.conv-message__actions\s*>\s*\.msg-action-btn[\s\S]*width:\s*32px/);
-  assert.match(mobileCss, /\.m-shell\s+\.conv-footer__more-btn::before[\s\S]*inset:\s*-6px/);
+  assert.match(mobileCss, /\.m-shell\s+\.conv-footer__more-btn::before[\s\S]*inset:\s*-7px/);
   assert.match(mobileCss, /\.m-stage__rollback-cancel[\s\S]*min-height:\s*44px/);
   assert.equal(mobileCss.includes('.m-trace-dot'), false);
   assert.equal(mobileCss.includes('@keyframes m-pulse-dot'), false);

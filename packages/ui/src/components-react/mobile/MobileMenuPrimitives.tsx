@@ -163,7 +163,7 @@ export function MobileBotSaveBar({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
+          size="action"
           density="mobile"
           data-testid="mobile-bot-save-reset"
           disabled={(!choosingModel && !dirty) || saving}
@@ -174,7 +174,7 @@ export function MobileBotSaveBar({
         <Button
           type="button"
           variant="default"
-          size="sm"
+          size="action"
           density="mobile"
           data-testid="mobile-bot-save-submit"
           disabled={!dirty || saving}

@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { t } from '../../i18n/index.js';
-import { renderMarkdown, type SideAgentCapsuleView } from '../../lib/middlePodHelpers.js';
+import { MarkdownBlock } from '../conversation/MarkdownBlock.js';
+import type { SideAgentCapsuleView } from '../../lib/middlePodHelpers.js';
 
 export interface SideAgentCapsuleProps {
   capsule: SideAgentCapsuleView;
@@ -73,11 +74,7 @@ export function SideAgentCapsule({ capsule }: SideAgentCapsuleProps): React.Reac
         </div>
       ) : null}
       {capsule.answer ? (
-        <div
-          className="capsule-answer prose-block"
-          style={{ fontSize: 'var(--fs-body)', color: 'var(--foreground)' }}
-          dangerouslySetInnerHTML={{ __html: renderMarkdown(capsule.answer) }}
-        />
+        <MarkdownBlock className="capsule-answer prose-block" content={capsule.answer} />
       ) : null}
       {capsule.notice ? (
         <div style={{ fontSize: 'var(--fs-caption)', color: 'var(--muted-foreground)' }}>

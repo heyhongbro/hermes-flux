@@ -8,7 +8,7 @@
  *   3. 零宋体回退，中英文混排优先 Windows 高清无衬线（Segoe UI + 微软雅黑）；
  *   4. 杜绝单词腰斩（word-break: normal + overflow-wrap: break-word）；
  *   5. OpenChamber 原版行内代码小药丸（4px 微圆角、柔和微透衬底）；
- *   6. OpenChamber 原版代码块（圆角外壳、顶部语言栏、无边框微图标复制按钮）；
+ *   6. OpenChamber 原版代码块（圆角外壳、按需横向滚动、图标复制按钮）；
  *   7. 思考行与工具行纯净呈现，无生肉 Markdown 语法泄露；
  *   8. 全局样式沙盒化，绝不污染外层左侧边栏、头像栏与设置中心。
  */
@@ -1374,69 +1374,114 @@ details[open] > summary > .tool-row__expand {
   word-break: break-word;
 }
 
-/* 代码块容器：无表头、极细边框、零阴影
-   【设计意图 (Why)】顶部语言条会让每段代码多一条横墙，打断纵向阅读节奏；
-     边框与阴影都在抢注意力，代码本身才是主体。
-   【约束与规则 (Rules)】复制按钮是容器直接子元素并绝对定位，不得新增会撑高的横向条。 */
+/* Markdown 代码框。两端共用静态 Markdown，热区由所在 Flux surface 提供。 */
 .md-codeblock,
 [data-component="markdown-code"] {
+  --copy-hit: var(--flux-hit, 32px);
+  --copy-inset: calc((44px - var(--copy-hit)) / 2);
+  display: block;
   position: relative;
+  min-width: 0;
   margin: 0 0 var(--conv-para-margin);
-  border: 1px solid color-mix(in srgb, var(--foreground) 9%, transparent);
-  border-radius: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
   overflow: hidden;
-  background: var(--conv-code-block-bg);
+  background: var(--code);
   box-shadow: none;
 }
 
-/* 右上角复制按钮：低对比常驻，hover 提亮，不占文档流 */
 .md-codeblock__copy {
   position: absolute;
-  top: 6px;
-  right: 8px;
-  z-index: 1;
-  padding: 2px 6px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--muted-foreground);
-  font-family: var(--conv-font-sans);
-  font-size: var(--conv-micro-size);
-  line-height: 16px;
-  cursor: pointer;
-  opacity: 0.35;
-  transition: opacity 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+  top: var(--copy-inset);
+  right: var(--copy-inset);
+  min-width: var(--copy-hit);
+  min-height: var(--copy-hit);
+  padding: 0;
 }
 
-.md-codeblock:hover .md-codeblock__copy {
-  opacity: 1;
+.md-codeblock__copy::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  width: 1px;
+  height: 20px;
+  background: var(--border);
 }
 
-.md-codeblock__copy:hover {
-  color: var(--foreground);
-  background: color-mix(in srgb, var(--foreground) 6%, transparent);
-}
+.md-codeblock__copy:not([data-copied]) svg:not(:first-child),
+.md-codeblock__copy[data-copied="true"] svg:not(:nth-child(2)),
+.md-codeblock__copy[data-copied="false"] svg:not(:last-child) { display: none; }
+.md-codeblock__copy svg:first-child { color: var(--muted-foreground); }
+.md-codeblock__copy:focus-visible { outline: 2px solid var(--ring); outline-offset: -3px; }
 
-.md-codeblock__copy[data-copied="true"] {
-  color: var(--success);
-  opacity: 1;
-}
-
-/* 代码块主体：右上角按钮需要呼吸空间，右侧留白略大于左侧 */
-.md-pre {
-  margin: 0;
-  padding: 12px 52px 12px 14px;
+.md-codeblock .md-pre {
+  margin: 0 calc(var(--copy-hit) + var(--copy-inset) + 8px) 0 12px;
+  padding: 12px 0;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  direction: ltr;
+  white-space: pre;
 }
 
 .md-pre code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
   font-family: var(--conv-font-mono);
   font-size: var(--conv-code-size);
-  line-height: var(--conv-code-lh);
+  line-height: max(20px, var(--conv-code-lh), 1.6em);
   color: var(--foreground);
   padding: 0;
   background: transparent;
   border-radius: 0;
+}
+
+/* 保留原生横滑；仅在自定义滚动条生效后隐藏系统条。 */
+.md-codeblock[data-gesture-ignore] .md-pre {
+  scrollbar-width: none;
+  padding-bottom: 0;
+  mask-image: linear-gradient(to right, transparent, black var(--fade-left, 0px),
+    black calc(100% - var(--fade-right, 0px)), transparent);
+}
+.md-pre.has-left { --fade-left: 8px; }
+.md-pre.has-right { --fade-right: 8px; }
+.md-codeblock[data-gesture-ignore] .md-pre::-webkit-scrollbar { display: none; }
+
+.md-codeblock__scroll[hidden] { display: none; }
+.md-codeblock__scroll:not([hidden]) {
+  --thumb: color-mix(in srgb, var(--muted-foreground) 70%, transparent);
+  display: block;
+  appearance: none;
+  cursor: pointer;
+  touch-action: pan-y;
+  direction: ltr;
+  width: calc(100% - 24px);
+  margin: 0 12px;
+}
+.md-codeblock__scroll:focus-visible { outline: 2px solid var(--ring); }
+.md-codeblock__scroll::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: var(--radius-inner);
+  background: var(--border);
+}
+.md-codeblock__scroll::-webkit-slider-thumb {
+  appearance: none;
+  width: max(32px, var(--thumb-width, 32px));
+  height: 4px;
+  border-radius: var(--radius-inner);
+  background: var(--thumb);
+}
+.md-codeblock__scroll::-moz-range-track {
+  height: 4px;
+  border-radius: var(--radius-inner);
+  background: var(--border);
+}
+.md-codeblock__scroll::-moz-range-thumb {
+  width: max(32px, var(--thumb-width, 32px));
+  height: 4px;
+  border: 0;
+  border-radius: var(--radius-inner);
+  background: var(--thumb);
 }
 
 /* ==========================================================================
@@ -1640,17 +1685,6 @@ details[open] > summary > .tool-row__expand {
    不再使用整块高亮补丁，避免深色主题下出现一排小方块。 */
 .msg-action-btn {
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  background: transparent;
-  border: none;
-  border-radius: 6px;
-  color: var(--muted-foreground);
-  cursor: pointer;
   opacity: 0.75;
   transition: color 0.12s ease, background-color 0.12s ease, opacity 0.12s ease, transform 0.12s ease;
 }
@@ -1699,8 +1733,6 @@ details[open] > summary > .tool-row__expand {
 }
 
 .msg-action-btn:hover {
-  color: var(--foreground);
-  background: color-mix(in srgb, var(--foreground) 5%, transparent);
   opacity: 1;
 }
 
@@ -1718,7 +1750,6 @@ details[open] > summary > .tool-row__expand {
 }
 
 .msg-action-btn:focus-visible {
-  color: var(--foreground);
   opacity: 1;
   outline: 2px solid color-mix(in srgb, var(--primary) 45%, transparent);
   outline-offset: 1px;
@@ -1756,6 +1787,11 @@ details[open] > summary > .tool-row__expand {
 }
 
 .conv-footer__menu-item {
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  background: transparent;
+  cursor: pointer;
   width: 100%;
   height: auto;
   min-width: 0;
@@ -9280,7 +9316,9 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   color: var(--foreground);
 }
 
-.flux-doc-markdown .md-codeblock,
+.flux-doc-markdown .md-codeblock { margin: 12px 0; }
+
+
 .flux-doc-markdown pre:not(.md-pre) {
   margin: 12px 0;
   border-radius: var(--radius-inner);

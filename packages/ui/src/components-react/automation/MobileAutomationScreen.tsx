@@ -204,7 +204,7 @@ export function MobileAutomationScreen({
             : onChangeOverlay(null)
         }
       />
-      <div className="m-bot-subpage__scroll">
+      <div className={overlay.kind === 'detail' ? 'm-bot-subpage__scroll' : 'contents'}>
         {overlay.kind === 'detail' && activeDetailJob ? (
           <CronJobDetailPanel
             job={activeDetailJob}
@@ -532,6 +532,7 @@ export function MobileAutomationScreen({
           <Button
             type="button"
             density="mobile"
+            size="action"
             data-testid="mobile-auto-filter-done"
             className="w-full"
             onClick={() => setFilterSheetOpen(false)}
@@ -547,7 +548,7 @@ export function MobileAutomationScreen({
           ) : snapshot.jobsState.status === 'error' ? (
             <div className="m-bot-banner m-bot-banner--error" role="alert">
               <span className="m-bot-banner__text">{snapshot.jobsState.message}</span>
-              <Button type="button" variant="secondary" density="mobile" onClick={actions.onRefresh}>
+              <Button type="button" variant="secondary" density="mobile" size="action" onClick={actions.onRefresh}>
                 {t('automation.retryBtn')}
               </Button>
             </div>
@@ -562,6 +563,7 @@ export function MobileAutomationScreen({
                     type="button"
                     variant="secondary"
                     density="mobile"
+                    size="action"
                     onClick={() => setTab('blueprints')}
                   >
                     <Layers size={15} aria-hidden="true" />
@@ -570,6 +572,7 @@ export function MobileAutomationScreen({
                   <Button
                     type="button"
                     density="mobile"
+                    size="action"
                     disabled={!snapshot.gatewayConnected}
                     onClick={() => onChangeOverlay({ kind: 'create' })}
                   >

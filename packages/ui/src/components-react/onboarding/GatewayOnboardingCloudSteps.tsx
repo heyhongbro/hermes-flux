@@ -58,6 +58,7 @@ export function OnboardingCloudAuthStep({
   onAuthenticated,
 }: OnboardingCloudAuthStepProps): React.ReactElement {
   const density = isMobile ? 'mobile' : 'desktop';
+  const actionSize = isMobile ? 'action' : 'lg';
   const relay = snapshot.relayAccount;
   const [authMode, setAuthMode] = React.useState<'otp' | 'password'>('otp');
   const [otpStep, setOtpStep] = React.useState<'email' | 'verify'>('email');
@@ -275,7 +276,7 @@ export function OnboardingCloudAuthStep({
           density={density}
           type="button"
           variant="default"
-          size="lg"
+          size={actionSize}
           className="w-full"
           disabled={busy || joined.length < OTP_LENGTH}
           data-testid="onboard-verify-otp-btn"
@@ -380,7 +381,7 @@ export function OnboardingCloudAuthStep({
               density={density}
               type="submit"
               variant="default"
-              size="lg"
+              size={actionSize}
               className="w-full"
               disabled={busy || !email.trim()}
               data-testid="onboard-send-otp-btn"
@@ -391,7 +392,7 @@ export function OnboardingCloudAuthStep({
               density={density}
               type="button"
               variant="outline"
-              size="lg"
+              size={actionSize}
               className="w-full"
               data-testid="onboard-toggle-auth-mode"
               onClick={() => {
@@ -452,7 +453,7 @@ export function OnboardingCloudAuthStep({
               density={density}
               type="submit"
               variant="default"
-              size="lg"
+              size={actionSize}
               className="w-full"
               disabled={busy || !email.trim() || !password}
               data-testid="onboard-cloud-login-btn"
@@ -463,7 +464,7 @@ export function OnboardingCloudAuthStep({
               density={density}
               type="button"
               variant="outline"
-              size="lg"
+              size={actionSize}
               className="w-full"
               data-testid="onboard-toggle-auth-mode"
               onClick={() => {

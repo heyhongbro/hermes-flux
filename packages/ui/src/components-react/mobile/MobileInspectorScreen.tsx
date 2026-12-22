@@ -332,6 +332,7 @@ export function MobileInspectorScreen({
               type="button"
               variant="secondary"
               density="mobile"
+              size="action"
               onClick={() => onLoadFileTree(true)}
             >
               {t('inspector.fileTreeRetry')}
@@ -815,6 +816,7 @@ export function MobileInspectorScreen({
             <Button
               type="button"
               density="mobile"
+              size="action"
               onClick={onDownloadInspectorFile}
             >
               <Download size={16} aria-hidden="true" />
@@ -834,6 +836,7 @@ export function MobileInspectorScreen({
             <Button
               type="button"
               density="mobile"
+              size="action"
               onClick={onDownloadInspectorFile}
             >
               <Download size={16} aria-hidden="true" />
@@ -856,6 +859,7 @@ export function MobileInspectorScreen({
             <Button
               type="button"
               density="mobile"
+              size="action"
               onClick={onDownloadInspectorFile}
             >
               <Download size={16} aria-hidden="true" />
@@ -893,6 +897,7 @@ export function MobileInspectorScreen({
               <Button
                 type="button"
                 density="mobile"
+                size="action"
                 onClick={onDownloadInspectorFile}
               >
                 <Download size={16} aria-hidden="true" />
@@ -933,6 +938,7 @@ export function MobileInspectorScreen({
               <Button
                 type="button"
                 density="mobile"
+                size="action"
                 onClick={onDownloadInspectorFile}
               >
                 <Download size={16} aria-hidden="true" />

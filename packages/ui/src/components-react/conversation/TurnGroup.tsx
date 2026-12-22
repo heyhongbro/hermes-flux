@@ -23,10 +23,7 @@ import {
   type DeliverableMessageInput,
 } from '@hermes-flux/core';
 import type { ConversationMessageVM, ConversationMode, ConversationToolVM } from './types.js';
-import {
-  consolidateMobileTurnTraces,
-  type ConsolidatedMobileTurnRow,
-} from './CompactTraceCapsule.js';
+import { consolidateTurnTraces } from './CompactTraceCapsule.js';
 import { MessageRow } from './MessageRow.js';
 import { TurnDeliverables } from './TurnDeliverables.js';
 import type { MediaLightboxItem } from './MediaLightbox.js';
@@ -136,30 +133,6 @@ const areEqual = (prev: TurnGroupProps, next: TurnGroupProps): boolean => {
   return true;
 };
 
-/**
- * 回合内工具收敛
- * 【设计意图 (Why)】网关历史把每一轮「模型输出 + 工具调用」落成独立的 assistant 行，
- * 历史回放时每个工具各占一行、散落在正文之间；实时流式只有一个 message，天然收敛成
- * 一个执行清单。这里把同一回合的工具合并到首条消息，让历史与实时形态一致。
- * 【防范的历史坑 (Pitfall)】正在流式的回合不聚合：工具区仍靠 #msg-tools-<id> 增量直写，
- * 合并会让锚点与消息错位。
- * 【约束与规则 (Rules)】只做视图变换，不改入参；单工具或非 assistant 回合原样返回。
- */
-function aggregateTurnTools(
-  messages: ConversationMessageVM[],
-  isStreaming: boolean
-): ConversationMessageVM[] {
-  if (isStreaming || messages.length <= 1 || messages[0]?.role !== 'assistant') return messages;
-  const merged: ConversationToolVM[] = [];
-  for (const message of messages) {
-    if (message.toolCalls?.length) merged.push(...message.toolCalls);
-  }
-  if (merged.length <= 1) return messages;
-  return messages.map((message, index) =>
-    index === 0 ? { ...message, toolCalls: merged } : { ...message, toolCalls: [] }
-  );
-}
-
 function toDeliverableInputs(messages: readonly ConversationMessageVM[]): DeliverableMessageInput[] {
   return messages.map((m) => ({
     id: m.id,
@@ -238,12 +211,9 @@ export const TurnGroup = React.memo(function TurnGroup({
   onDownloadDeliverables,
   onShareDeliverables,
 }: TurnGroupProps): React.ReactElement {
-  const renderedRows = React.useMemo<ConsolidatedMobileTurnRow[]>(() => {
-    if (compactTrace) {
-      return consolidateMobileTurnTraces(messages, isStreaming);
-    }
-    return aggregateTurnTools(messages, isStreaming).map((message) => ({ message }));
-  }, [messages, isStreaming, compactTrace]);
+  const renderedRows = React.useMemo(
+    () => consolidateTurnTraces(messages, isStreaming), [messages, isStreaming],
+  );
   const lastIndex = renderedRows.length - 1;
   const isAssistantTurn = messages[0]?.role === 'assistant';
 
