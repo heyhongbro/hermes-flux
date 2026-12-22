@@ -1,7 +1,10 @@
 import {
+  PLUGIN_CHECK_TIMEOUT_MS,
   PLUGIN_MANAGE_TIMEOUT_MS,
   PLUGIN_UPDATE_CHECK_TTL_MS,
   RELAY_PLUGIN_NAME,
+  createCheckFailedPluginUpdateState,
+  createCheckingPluginUpdateState,
   createNotInstalledPluginUpdateState,
   evaluatePluginUpdateFromGatewayData,
   fetchLatestPluginManifest,
@@ -168,11 +171,19 @@ export function createGatewayPluginUpdateService(
     client: PluginUpdateRpcClient,
   ): Promise<{ row: AgentPluginRow | null; legacyDetected: boolean }> => {
     try {
-      const listRes = await client.request<PluginsManagePayload>('plugins.manage', { action: 'list' });
+      const listRes = await client.request<PluginsManagePayload>(
+        'plugins.manage',
+        { action: 'list' },
+        PLUGIN_CHECK_TIMEOUT_MS,
+      );
       return { row: extractRelayPluginRow(listRes?.plugins), legacyDetected: false };
     } catch (err) {
       if (!isMethodNotFoundError(err)) throw err;
-      const legacyRes = await client.request<PluginsManagePayload>('plugins.list', {});
+      const legacyRes = await client.request<PluginsManagePayload>(
+        'plugins.list',
+        {},
+        PLUGIN_CHECK_TIMEOUT_MS,
+      );
       return { row: extractRelayPluginRow(legacyRes?.plugins), legacyDetected: true };
     }
   };
@@ -215,6 +226,9 @@ export function createGatewayPluginUpdateService(
       existing.phase !== 'updating' &&
       existing.phase !== 'reconnecting' &&
       existing.phase !== 'restarting' &&
+      existing.phase !== 'failed' &&
+      existing.phase !== 'checking' &&
+      existing.checkedAtMs > 0 &&
       nowFn() - existing.checkedAtMs < PLUGIN_UPDATE_CHECK_TTL_MS
     ) {
       return existing;
@@ -227,6 +241,8 @@ export function createGatewayPluginUpdateService(
     task = (async (): Promise<GatewayPluginUpdateState | undefined> => {
       if (existing && existing.installed) {
         setStateAndNotify(gatewayId, { ...existing, phase: 'checking', errorMessage: null });
+      } else {
+        setStateAndNotify(gatewayId, createCheckingPluginUpdateState(gatewayId));
       }
       try {
         const { row, legacyDetected } = await fetchPluginRow(client);
@@ -239,13 +255,31 @@ export function createGatewayPluginUpdateService(
           return empty;
         }
 
+        if (!existing?.installed) {
+          const interim = evaluatePluginUpdateFromGatewayData({
+            gatewayId,
+            row,
+            checkRow: null,
+            legacyDetected,
+            latestManifest: null,
+            nowMs: 0,
+          });
+          setStateAndNotify(gatewayId, { ...interim, phase: 'checking', checkedAtMs: 0 });
+        }
+
+        const eagerManifest = Boolean(opts?.force) || legacyDetected || row.source === 'user';
+        // gate-degrade: 官网 latest.json 兜底失败时返回 null，不影响原生 RPC 检测结果
+        const manifestPromise = eagerManifest
+          ? Promise.resolve().then(() => fetchManifestFn()).catch(() => null)
+          : null;
+
         let checkRow: PluginCheckRow | null = null;
         if (!legacyDetected) {
           try {
             const checkRes = await client.request<PluginsManagePayload>(
               'plugins.manage',
               { action: 'check' },
-              PLUGIN_MANAGE_TIMEOUT_MS,
+              PLUGIN_CHECK_TIMEOUT_MS,
             );
             checkRow =
               checkRes?.check_results?.find((entry) => entry.name === RELAY_PLUGIN_NAME) ?? null;
@@ -256,14 +290,16 @@ export function createGatewayPluginUpdateService(
         }
 
         const needsManifestFallback =
-          Boolean(opts?.force) ||
-          legacyDetected ||
           !checkRow ||
           checkRow.class === 'manual' ||
           checkRow.class === 'self_cloned' ||
-          row.source === 'user' ||
           Boolean(checkRow.needs_fixing);
-        const latestManifest = needsManifestFallback ? await fetchManifestFn() : null;
+        const latestManifest = manifestPromise
+          ? await manifestPromise
+          : needsManifestFallback
+            // gate-degrade: 官网 latest.json 兜底失败时返回 null，不影响原生 RPC 检测结果
+            ? await Promise.resolve().then(() => fetchManifestFn()).catch(() => null)
+            : null;
         if (disposed || inFlightUpdates.has(gatewayId)) return states.get(gatewayId);
 
         const evaluated = evaluatePluginUpdateFromGatewayData({
@@ -285,10 +321,15 @@ export function createGatewayPluginUpdateService(
           );
         }
         return evaluated;
-      // gate-degrade: 检查失败保留现有或 idle 状态，不阻塞主对话
-      } catch {
+      // gate-degrade: 检查失败保留现有状态或记录可重试的 failed 状态，不阻塞主对话
+      } catch (err) {
         if (existing && existing.installed && states.get(gatewayId)?.phase === 'checking') {
           setStateAndNotify(gatewayId, existing);
+        } else if ((!existing || !existing.installed) && !inFlightUpdates.has(gatewayId)) {
+          setStateAndNotify(
+            gatewayId,
+            createCheckFailedPluginUpdateState(gatewayId, 0, extractErrorText(err) || null),
+          );
         }
         if (opts?.force && deps.showToast) {
           deps.showToast(

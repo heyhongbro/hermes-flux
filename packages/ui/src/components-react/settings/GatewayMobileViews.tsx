@@ -21,9 +21,15 @@ import {
   Smartphone,
   Zap,
 } from 'lucide-react';
-import { formatPluginVersionOrRef, isDirectRelayInstallEligible, isRelayDeviceIdentityError } from '@hermes-flux/core';
+import {
+  formatPluginVersionOrRef,
+  isDirectRelayInstallEligible,
+  isPluginConfirmedNotInstalled,
+  isRelayDeviceIdentityError,
+} from '@hermes-flux/core';
 import { cn } from '../../lib/utils.js';
 import { t } from '../../i18n/index.js';
+import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Switch } from '../primitives/Switch.js';
@@ -450,7 +456,8 @@ export function MobileGatewayManageView({
 
   const isConnected = isEnabled && gateway.status === 'connected';
   const pluginInstalled = Boolean(gateway.pluginUpdate?.installed);
-  const pluginExplicitlyMissing = gateway.pluginUpdate?.installed === false;
+  const pluginExplicitlyMissing = isPluginConfirmedNotInstalled(gateway.pluginUpdate);
+  const pluginCheckFailed = !pluginInstalled && gateway.pluginUpdate?.phase === 'failed';
   const canSelectRelay = Boolean(hasRelay && cloudSignedIn);
   const canSelectDirect = directEndpointCount > 0;
   const isPinnedRoute = routePolicy.startsWith('pinned:');
@@ -1010,40 +1017,89 @@ export function MobileGatewayManageView({
                 <span>{pluginChecking ? t('settings.pluginUpdateStatusChecking') : t('settings.pluginUpdateBtnCheck')}</span>
               </Button>
             </>
-          ) : !hasRelay && cloudSignedIn ? (
-            <Button
-              density="mobile"
-              type="button"
-              variant="default"
-              size="action"
-              data-testid="gateway-manage-bind-relay-btn"
-              onClick={() => {
-                setPluginSheetOpen(false);
-                if (canDirectInstall) setRouteSheetView('direct-install');
-                else if (manualInstall) setRouteSheetView('manual');
-                else onBindRelay();
-              }}
-            >
-              <Cloud size={14} aria-hidden="true" />
-              <span>{t('settings.gatewayMobileRelayGuideStep2Cta')}</span>
-            </Button>
-          ) : !hasRelay && onOpenCloudLogin ? (
-            <Button
-              density="mobile"
-              type="button"
-              variant="default"
-              size="action"
-              data-testid="gateway-plugin-sheet-login-btn"
-              onClick={() => {
-                setPluginSheetOpen(false);
-                onOpenCloudLogin();
-              }}
-            >
-              <Cloud size={14} aria-hidden="true" />
-              <span>{t('settings.gatewayMobileRelayGuideStep1Cta')}</span>
-            </Button>
           ) : (
-            <p className="text-aux text-muted-foreground">{t('settings.gatewayMobilePluginUnbound')}</p>
+            <>
+              {(pluginChecking || pluginCheckFailed || hasRelay) ? (
+                <div className="flex items-center justify-between gap-2 rounded-panel border border-border-subtle bg-secondary/40 px-4 py-3">
+                  <span className="font-code text-body font-medium text-foreground">
+                    {t('settings.pluginUpdatePluginName')}
+                  </span>
+                  <Badge
+                    variant={pluginCheckFailed ? 'destructive' : pluginChecking ? 'secondary' : 'outline'}
+                    data-testid="gateway-plugin-status-badge"
+                  >
+                    {pluginSummaryLabel}
+                  </Badge>
+                </div>
+              ) : null}
+              {isConnected &&
+              actions.onCheckGatewayPluginUpdate &&
+              (pluginChecking || pluginCheckFailed || !pluginExplicitlyMissing || hasRelay) ? (
+                <Button
+                  density="mobile"
+                  type="button"
+                  variant="outline"
+                  size="action"
+                  disabled={pluginChecking}
+                  data-testid="gateway-plugin-check-btn"
+                  onClick={() => void actions.onCheckGatewayPluginUpdate?.(gateway.id, { force: true })}
+                >
+                  <RefreshCw size={14} className={pluginChecking ? 'animate-spin' : undefined} aria-hidden="true" />
+                  <span>
+                    {pluginChecking
+                      ? t('settings.pluginUpdateStatusChecking')
+                      : pluginCheckFailed
+                        ? t('settings.pluginCheckBtnRetry')
+                        : t('settings.pluginCheckBtn')}
+                  </span>
+                </Button>
+              ) : null}
+              {!hasRelay && cloudSignedIn ? (
+                <Button
+                  density="mobile"
+                  type="button"
+                  variant="default"
+                  size="action"
+                  data-testid="gateway-manage-bind-relay-btn"
+                  onClick={() => {
+                    setPluginSheetOpen(false);
+                    if (canDirectInstall) setRouteSheetView('direct-install');
+                    else if (manualInstall) setRouteSheetView('manual');
+                    else onBindRelay();
+                  }}
+                >
+                  <Cloud size={14} aria-hidden="true" />
+                  <span>{t('settings.gatewayMobileRelayGuideStep2Cta')}</span>
+                </Button>
+              ) : !hasRelay && onOpenCloudLogin ? (
+                <Button
+                  density="mobile"
+                  type="button"
+                  variant="default"
+                  size="action"
+                  data-testid="gateway-plugin-sheet-login-btn"
+                  onClick={() => {
+                    setPluginSheetOpen(false);
+                    onOpenCloudLogin();
+                  }}
+                >
+                  <Cloud size={14} aria-hidden="true" />
+                  <span>{t('settings.gatewayMobileRelayGuideStep1Cta')}</span>
+                </Button>
+              ) : hasRelay ? (
+                <p className="text-aux text-muted-foreground">
+                  {t(
+                    pluginChecking
+                      ? 'settings.gatewayDesktopPluginHintChecking'
+                      : pluginCheckFailed
+                        ? 'settings.gatewayDesktopPluginHintCheckFailed'
+                        : 'settings.gatewayDesktopPluginHintRelayUnchecked',
+                  )}
+                </p>
+              ) : (
+                <p className="text-aux text-muted-foreground">{t('settings.gatewayMobilePluginUnbound')}</p>
+              )}
+            </>
           )}
         </div>
       </ModalShell>

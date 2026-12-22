@@ -1,8 +1,147 @@
 import * as React from 'react';
+import { RefreshCw } from 'lucide-react';
+import { isPluginConfirmedNotInstalled, type GatewayPluginUpdateState } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { Badge } from '../primitives/Badge.js';
+import { Button } from '../primitives/Button.js';
 import { SettingField, SettingRow, SettingSection } from './SettingRow.js';
 import { SettingsSectionHeading } from './SettingsSectionHeading.js';
+
+export function resolveMissingPluginLabel(pluginUpdate?: GatewayPluginUpdateState | null): string {
+  if (!pluginUpdate?.installed && pluginUpdate?.phase === 'checking') {
+    return t('settings.pluginUpdateStatusChecking');
+  }
+  if (!pluginUpdate?.installed && pluginUpdate?.phase === 'failed') {
+    return t('settings.pluginCheckStatusFailed');
+  }
+  return isPluginConfirmedNotInstalled(pluginUpdate)
+    ? t('settings.gatewayMobilePluginNotInstalled')
+    : t('settings.gatewayPluginUnknown');
+}
+
+export function GatewayPluginMissingSection({
+  hideBackHeader,
+  density,
+  gatewayId,
+  connected,
+  hasRelay,
+  cloudSignedIn,
+  canOpenDirectInstall,
+  pluginUpdate,
+  onCheck,
+  onOpenLogin,
+  onInstall,
+}: {
+  hideBackHeader: boolean;
+  density: 'desktop' | 'mobile';
+  gatewayId: string;
+  connected: boolean;
+  hasRelay: boolean;
+  cloudSignedIn: boolean;
+  canOpenDirectInstall: boolean;
+  pluginUpdate?: GatewayPluginUpdateState | null;
+  onCheck?: (gatewayId: string, opts?: { force?: boolean }) => Promise<void> | void;
+  onOpenLogin?: () => void;
+  onInstall: () => void;
+}): React.ReactElement {
+  const checking = !pluginUpdate?.installed && pluginUpdate?.phase === 'checking';
+  const failed = !pluginUpdate?.installed && pluginUpdate?.phase === 'failed';
+  const confirmedMissing = isPluginConfirmedNotInstalled(pluginUpdate);
+  const missingLabel = resolveMissingPluginLabel(pluginUpdate);
+  const badgeVariant: React.ComponentProps<typeof Badge>['variant'] = failed
+    ? 'destructive'
+    : checking
+      ? 'secondary'
+      : 'outline';
+  const hintKey: Parameters<typeof t>[0] = checking
+    ? 'settings.gatewayDesktopPluginHintChecking'
+    : failed
+      ? 'settings.gatewayDesktopPluginHintCheckFailed'
+      : hasRelay
+        ? 'settings.gatewayDesktopPluginHintRelayUnchecked'
+        : !cloudSignedIn
+          ? 'settings.gatewayDesktopPluginHintSignedOut'
+          : canOpenDirectInstall
+            ? 'settings.gatewayDesktopPluginHintDirectOnline'
+            : 'settings.gatewayDesktopPluginHintOffline';
+  const showCheckBtn =
+    connected && Boolean(onCheck) && (checking || failed || !confirmedMissing || hasRelay);
+
+  return (
+    <GatewayPluginSection
+      hideBackHeader={hideBackHeader}
+      compactSingleRow
+      titleKey="settings.gatewayMobilePluginRow"
+      hintKey={hintKey}
+      summary={{
+        currentLabel: null,
+        versionHint: missingLabel,
+        badgeVariant,
+        statusText: missingLabel,
+        pluginBusy: checking,
+        actionButtons: (
+          <div className="flex flex-wrap items-center gap-2">
+            {showCheckBtn ? (
+              <Button
+                density={density}
+                type="button"
+                variant="outline"
+                size="xs"
+                className="hf-press"
+                disabled={checking}
+                data-testid="gateway-plugin-check-btn"
+                onClick={() => void onCheck?.(gatewayId, { force: true })}
+              >
+                <RefreshCw size={12} className={checking ? 'animate-spin' : undefined} aria-hidden="true" />
+                <span>
+                  {checking
+                    ? t('settings.pluginUpdateStatusChecking')
+                    : failed
+                      ? t('settings.pluginCheckBtnRetry')
+                      : t('settings.pluginCheckBtn')}
+                </span>
+              </Button>
+            ) : null}
+            {!hasRelay ? (
+              !cloudSignedIn && onOpenLogin ? (
+                <Button
+                  density={density}
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  className="hf-press"
+                  data-testid="gateway-plugin-login-btn"
+                  onClick={onOpenLogin}
+                >
+                  <span>{t('settings.gatewayMobileRelayGuideStep2Cta')}</span>
+                </Button>
+              ) : (
+                <Button
+                  density={density}
+                  type="button"
+                  variant={canOpenDirectInstall ? 'default' : 'outline'}
+                  size="xs"
+                  className="hf-press"
+                  data-testid="gateway-plugin-install-btn"
+                  onClick={onInstall}
+                >
+                  <span>
+                    {canOpenDirectInstall
+                      ? t('settings.gatewayDesktopPluginCtaDirectInstall')
+                      : t('settings.directInstallManualBtn')}
+                  </span>
+                </Button>
+              )
+            ) : null}
+          </div>
+        ),
+        stripNode: null,
+        mobileBadge: null,
+        mobileInlineSlot: null,
+      }}
+    />
+  );
+}
 
 export interface GatewayPluginSummaryView {
   currentLabel: string | null;

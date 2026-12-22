@@ -1275,3 +1275,156 @@ test('createRendererPluginServices prefers hermesDesktop.fetchRelayPluginLatestM
   }
 });
 
+test('first check emits checking immediately, hydrates version after list before check settles, uses 12s timeout, runs manifest in parallel, and marks failures retryable', async () => {
+  const snapshots = [];
+  const timeoutLog = [];
+  let resolveList;
+  let resolveCheck;
+  let failList = false;
+  let legacyFallback = false;
+  let manifestStarts = 0;
+  let manifestCallsBeforeCheckResolved = 0;
+  let checkSettled = false;
+  let rejectManifest = false;
+
+  let service;
+  service = createGatewayPluginUpdateService({
+    getGateways: () => [{ id: 'gw_first', name: 'First GW', enabled: true, hasRelay: true, status: 'connected' }],
+    getClient: () => ({
+      async request(method, params, timeoutMs) {
+        timeoutLog.push({ method, action: params?.action ?? null, timeoutMs });
+        if (method === 'plugins.manage' && params?.action === 'list') {
+          if (failList) throw new Error('RPC timeout');
+          if (legacyFallback) {
+            const err = new Error('Method not found');
+            err.code = -32601;
+            throw err;
+          }
+          return await new Promise((resolve) => { resolveList = resolve; });
+        }
+        if (method === 'plugins.list') {
+          return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.10' }] };
+        }
+        if (method === 'plugins.manage' && params?.action === 'check') {
+          const res = await new Promise((resolve) => { resolveCheck = resolve; });
+          checkSettled = true;
+          return res;
+        }
+        return {};
+      },
+    }),
+    restProxy: async () => ({}),
+    waitForGatewayReady: async () => true,
+    fetchLatestManifest: async () => {
+      manifestStarts += 1;
+      if (!checkSettled) manifestCallsBeforeCheckResolved += 1;
+      if (rejectManifest) throw new Error('manifest offline');
+      return { version: '0.1.13', tag: 'v0.1.13' };
+    },
+    onStateChange: () => {
+      const st = service?.getState('gw_first');
+      if (st) snapshots.push(st);
+    },
+    t: (k) => k,
+  });
+
+  try {
+    // 1. Progressive first check with force=true starts manifest in parallel with check
+    const checkPromise = service.checkGateway('gw_first', { force: true });
+    assert.equal(snapshots[0]?.phase, 'checking', 'first check must immediately emit checking');
+    assert.equal(snapshots[0]?.installed, false);
+    assert.equal(timeoutLog[0]?.timeoutMs, 12_000, 'list must use 12s check timeout');
+
+    // Wait one microtask tick so list promise is registered
+    while (!resolveList) await Promise.resolve();
+    resolveList({ plugins: [{ name: 'hermes-flux-relay', version: '0.1.12', source: 'git' }] });
+
+    while (!resolveCheck) await Promise.resolve();
+    await Promise.resolve();
+    const interim = snapshots.at(-1);
+    assert.equal(interim?.installed, true, 'must hydrate installed=true immediately after list');
+    assert.equal(interim?.currentVersion, '0.1.12', 'must hydrate currentVersion before check finishes');
+    assert.equal(interim?.phase, 'checking');
+    assert.equal(interim?.checkedAtMs, 0);
+    assert.equal(timeoutLog[1]?.action, 'check');
+    assert.equal(timeoutLog[1]?.timeoutMs, 12_000, 'check must use 12s check timeout');
+    assert.equal(manifestCallsBeforeCheckResolved, 1, 'force check must start latest.json in parallel with check');
+
+    resolveCheck({
+      check_results: [{ name: 'hermes-flux-relay', class: 'git', current: '0.1.12', latest: '0.1.12', update_available: false }],
+    });
+    const finalState = await checkPromise;
+    assert.equal(finalState?.installed, true);
+    assert.equal(finalState?.updateAvailable, true);
+    assert.equal(finalState?.latestVersion, '0.1.13');
+    assert.ok(manifestStarts >= 1);
+
+    // 2. Fresh service where first list fails -> explicit failed state, checkedAtMs=0, non-force retry bypasses TTL
+    const failSnaps = [];
+    const failTimeouts = [];
+    let shouldFail = true;
+    let manifestFallbackThrow = true;
+    let failSvc;
+    failSvc = createGatewayPluginUpdateService({
+      getGateways: () => [{ id: 'gw_retry', name: 'Retry GW', enabled: true, hasRelay: true, status: 'connected' }],
+      getClient: () => ({
+        async request(method, params, timeoutMs) {
+          failTimeouts.push({ method, action: params?.action ?? null, timeoutMs });
+          if (method === 'plugins.manage' && params?.action === 'list') {
+            if (shouldFail) throw new Error('network dropped');
+            return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.11', source: 'git' }] };
+          }
+          if (method === 'plugins.manage' && params?.action === 'check') {
+            throw new Error('check unreachable');
+          }
+          return {};
+        },
+      }),
+      restProxy: async () => ({}),
+      waitForGatewayReady: async () => true,
+      fetchLatestManifest: async () => {
+        if (manifestFallbackThrow) throw new Error('site down');
+        return { version: '0.1.12' };
+      },
+      onStateChange: () => {
+        const st = failSvc?.getState('gw_retry');
+        if (st) failSnaps.push(st);
+      },
+      t: (k) => k,
+    });
+    try {
+      const failed = await failSvc.checkGateway('gw_retry');
+      assert.equal(failed?.phase, 'failed');
+      assert.equal(failed?.installed, false);
+      assert.equal(failed?.checkedAtMs, 0);
+      assert.equal(failed?.errorMessage, 'network dropped');
+      assert.equal(failSnaps[0]?.phase, 'checking');
+
+      // Subsequent non-force check bypasses TTL because phase === 'failed' & checkedAtMs === 0
+      shouldFail = false;
+      const recovered = await failSvc.checkGateway('gw_retry');
+      assert.equal(recovered?.installed, true);
+      assert.equal(recovered?.currentVersion, '0.1.11');
+      assert.equal(recovered?.phase, 'up_to_date');
+      assert.equal(failTimeouts.at(-1)?.action, 'check');
+      assert.equal(failTimeouts.at(-1)?.timeoutMs, 12_000);
+      manifestFallbackThrow = false;
+    } finally {
+      failSvc.dispose();
+    }
+
+    // 3. Legacy fallback plugins.list also passes 12s timeout
+    legacyFallback = true;
+    rejectManifest = true;
+    timeoutLog.length = 0;
+    const legacyState = await service.checkGateway('gw_first', { force: true });
+    assert.equal(legacyState?.provenanceClass, 'legacy');
+    assert.deepEqual(
+      timeoutLog.map((entry) => [entry.method, entry.timeoutMs]),
+      [['plugins.manage', 12_000], ['plugins.list', 12_000]],
+    );
+  } finally {
+    service.dispose();
+  }
+});
+

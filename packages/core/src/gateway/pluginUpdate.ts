@@ -5,6 +5,7 @@ export const RELAY_PLUGIN_NAME = 'hermes-flux-relay';
 export const RELAY_PLUGIN_REPO_URL = 'https://github.com/heyhongbro/hermes-flux-relay-plugin';
 export const RELAY_PLUGIN_LATEST_JSON_URL = 'https://www.hermesflux.com/releases/relay/latest/latest.json';
 export const PLUGIN_UPDATE_CHECK_TTL_MS = 30 * 60 * 1000;
+export const PLUGIN_CHECK_TIMEOUT_MS = 12_000;
 export const PLUGIN_MANAGE_TIMEOUT_MS = 120_000;
 
 export type PluginUpdateProvenanceClass =
@@ -233,6 +234,64 @@ export function createNotInstalledPluginUpdateState(
     provenanceClass: 'unknown',
     manualCommand: null,
   };
+}
+
+export function createCheckingPluginUpdateState(
+  gatewayId: string,
+  checkedAtMs = 0,
+): GatewayPluginUpdateState {
+  return {
+    gatewayId,
+    installed: false,
+    checkedAtMs,
+    phase: 'checking',
+    currentVersion: null,
+    currentSha: null,
+    latestVersion: null,
+    latestSha: null,
+    updateTarget: null,
+    updateAvailable: false,
+    autoUpdateSupported: false,
+    pluginStatus: null,
+    provenanceClass: 'unknown',
+    manualCommand: null,
+    errorMessage: null,
+  };
+}
+
+export function createCheckFailedPluginUpdateState(
+  gatewayId: string,
+  checkedAtMs = 0,
+  errorMessage?: string | null,
+): GatewayPluginUpdateState {
+  return {
+    gatewayId,
+    installed: false,
+    checkedAtMs,
+    phase: 'failed',
+    currentVersion: null,
+    currentSha: null,
+    latestVersion: null,
+    latestSha: null,
+    updateTarget: null,
+    updateAvailable: false,
+    autoUpdateSupported: false,
+    pluginStatus: null,
+    provenanceClass: 'unknown',
+    manualCommand: null,
+    errorMessage: errorMessage ?? null,
+  };
+}
+
+export function isPluginConfirmedNotInstalled(
+  state?: GatewayPluginUpdateState | null,
+): boolean {
+  return Boolean(
+    state &&
+      state.installed === false &&
+      state.phase !== 'checking' &&
+      state.phase !== 'failed',
+  );
 }
 
 export function evaluatePluginUpdateFromGatewayData(input: {
