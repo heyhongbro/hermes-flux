@@ -8,9 +8,7 @@
  *   使复杂的设置中心领域逻辑与 UI 调度脱离宿主 DOM，具备高内聚性、可单测性与单向依赖纯度。
  *
  * 【防范的历史坑 (Pitfall)】
- *   1. 订阅与 Auth 共享 Profile 语义：订阅是账号级来源，登录态落在共享 auth，
- *      由 share_auth 回落到首个 profile；登录、轮询、退出都必须作用于 subscriptionProfileName，
- *      否则会把令牌签进一个不参与共享的 profile，导致其他 Agent 无法使用；
+ *   1. 订阅按目标 BOT 授权。登录会话固定网关与 profile，继承关系由网关返回。
  *   2. 统一提供商表原始行落盘：端点与订阅的原始行必须落进快照，供编辑表单读取 base_url / has_api_key；
  *      若用归并后的视图反推，将导致编辑弹窗无法打开或选项缺失；
  *   3. 勾选 / 取消勾选某 Agent 绑定：判定全部交给 core 的 planBindingToggle，
@@ -43,7 +41,7 @@ import {
 } from '@hermes-flux/ui';
 import { reportStorageFailure, resolveBotRoster, resolveProfileAvatarFromState } from './settingsStorageHelpers.js';
 import { createProviderAdminRest } from '../providerAdminRest.js';
-import { createProviderAdminController, planDeleteTarget } from '../providerAdminController.js';
+import { createProviderAdminController } from '../providerAdminController.js';
 import { createSettingsController } from '../settingsController.js';
 import { createBotManagementController, createBotWizardController } from '../botManagementController.js';
 import { loadProviderCatalog } from '../providerCatalog.js';
@@ -173,6 +171,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
   let desktopOnboardingVisible = false;
   let onboardingChrome: DesktopOnboardingChromeCallbacks | undefined;
   let settingsController: ReturnType<typeof createSettingsController> | null = null;
+  let providerScope = '';
   let providerAdminController: ReturnType<typeof createProviderAdminController> | null = null;
   let botManagementController: ReturnType<typeof createBotManagementController> | null = null;
 
@@ -341,30 +340,40 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     setLocale(state.lang === 'en' ? 'en-US' : 'zh-CN');
   }
   function getProviderAdminController(): ReturnType<typeof createProviderAdminController> {
-    if (providerAdminController) return providerAdminController;
+    const gateway = resolveSelectedGatewayId();
+    const url = deps.getEffectiveUrl(resolveSettingsGatewayUrl());
+    const scope = JSON.stringify([gateway, url]);
+    if (providerAdminController && providerScope === scope) return providerAdminController;
+    providerScope = scope;
+    const current = () => gateway === resolveSelectedGatewayId() &&
+      url === deps.getEffectiveUrl(resolveSettingsGatewayUrl()) && controller === providerAdminController;
     const desktopApi = deps.getDesktopApi?.();
     const rest = createProviderAdminRest({
-      baseUrl: () => deps.getEffectiveUrl(resolveSettingsGatewayUrl()),
-      ticket: () => resolveSettingsTicket(),
+      baseUrl: () => {
+        if (!current()) throw new Error(deps.t('settings.notConnected'));
+        return url;
+      },
+      ticket: resolveSettingsTicket,
       proxy: (options) => {
         if (!desktopApi?.httpProxy) throw new Error('Desktop REST proxy is unavailable');
         return desktopApi.httpProxy(options);
       },
     });
-    providerAdminController = createProviderAdminController({
+    const controller: ReturnType<typeof createProviderAdminController> = createProviderAdminController({
       rest,
       render: () => renderSettingsSurface(),
       describeError: (error) => deps.describeRpcError(error),
       getEndpoints: () => deps.getState().settingsCustomEndpoints,
-      setEndpoints: (value) => { deps.getState().settingsCustomEndpoints = value; },
+      setEndpoints: (value) => { if (current()) deps.getState().settingsCustomEndpoints = value; },
       getOauth: () => deps.getState().settingsSubscriptionCatalog,
-      setOauth: (value) => { deps.getState().settingsSubscriptionCatalog = value; },
-      setBusy: (busy) => { deps.getState().settingsProviderAdminBusy = busy; },
+      setOauth: (value) => { if (current()) deps.getState().settingsSubscriptionCatalog = value; },
+      setBusy: (busy) => { if (current()) deps.getState().settingsProviderAdminBusy = busy; },
       notify: (message) => deps.showToast(message),
       warn: (message, meta) => deps.bootLog.warn(message, typeof meta === 'object' && meta ? meta as Record<string, unknown> : undefined),
-      onCatalogChanged: () => { void deps.fetchModelOptions({ clearNotice: false }); },
+      onCatalogChanged: () => { if (current()) void deps.fetchModelOptions({ clearNotice: false }); },
     });
-    return providerAdminController;
+    providerAdminController = controller;
+    return controller;
   }
 
   async function reloadProviderCatalog(): Promise<void> {
@@ -672,6 +681,8 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       botDraftsByGateway.delete(prevKey);
     }
     state.settingsGatewayId = nextGatewayId;
+    providerAdminController = null;
+    state.settingsProviderAdminBusy = false;
     const nextKey = resolveGatewayBucketKey(nextGatewayId);
     state.botDrafts = botDraftsByGateway.get(nextKey) ?? {};
     providerCatalogGen += 1;
@@ -1021,6 +1032,8 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       ...createSettingsProviderActions({
         getState: deps.getState,
         getProviderAdminController,
+        gatewayId: resolveSelectedGatewayId,
+        render: deps.render,
         inFlightProviderBindings,
         scopedProfileName,
         botRoster,
@@ -1029,67 +1042,6 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         showToast: deps.showToast,
         t: deps.t,
       }),
-      onLogoutProvider: (providerId) =>
-        new Promise((resolve) => {
-          const controller = getProviderAdminController();
-          const profileAtOpen = subscriptionProfileName();
-          const target = planDeleteTarget(
-            profileAtOpen,
-            botRoster().find((bot) => bot.profile === profileAtOpen)?.displayName ?? profileAtOpen,
-          );
-          const view = state.settingsProviderViews.status === 'ready'
-            ? state.settingsProviderViews.data.find((item) => item.id === providerId)
-            : undefined;
-          const nonDisconnectable = view?.disconnectable === false || Boolean(view?.manualHint);
-          if (nonDisconnectable) {
-            const cmd = view?.disconnectCommand || view?.manualHint;
-            const message = view?.disconnectCommand
-              ? deps.t('settings.logoutManual', { command: view.disconnectCommand })
-              : view?.disconnectHint
-                ? view.disconnectHint
-                : cmd
-                  ? deps.t('settings.logoutManual', { command: cmd })
-                  : deps.t('settings.logoutNotDisconnectable');
-            state.confirmModal = {
-              title: deps.t('settings.logoutConfirmTitle'),
-              message,
-              confirmLabel: deps.t('settings.close'),
-              cancelLabel: deps.t('settings.cancel'),
-              isDanger: false,
-              onConfirm: async () => resolve({ ok: false, cancelled: true }),
-              onCancel: () => resolve({ ok: false, cancelled: true }),
-            };
-            deps.render();
-            return;
-          }
-          const targetProfiles = view?.logoutProfiles && view.logoutProfiles.length > 0
-            ? view.logoutProfiles
-            : [target.profile];
-          const targetLabel = targetProfiles
-            .map((prof) => botRoster().find((bot) => bot.profile === prof)?.displayName ?? prof)
-            .join('、');
-          state.confirmModal = {
-            title: deps.t('settings.logoutConfirmTitle'),
-            message: deps.t('settings.logoutConfirmMessage', { bot: targetLabel || target.displayName, name: view?.name || providerId }),
-            confirmLabel: deps.t('settings.providerLogout'),
-            cancelLabel: deps.t('settings.cancel'),
-            isDanger: true,
-            onConfirm: async () => {
-              const result = targetProfiles.length === 1
-                ? await controller.logoutOauth(targetProfiles[0], providerId)
-                : await controller.logoutOauthProfiles(targetProfiles, providerId);
-              if (result.ok) {
-                deps.showToast(deps.t('settings.logoutDone', { name: view?.name || providerId }));
-                await reloadProviderCatalog();
-              } else if (result.message) {
-                deps.showToast(result.message);
-              }
-              resolve(result);
-            },
-            onCancel: () => resolve({ ok: false, cancelled: true }),
-          };
-          deps.render();
-        }),
       onStartLogin: (providerId) => getProviderAdminController().startLogin(subscriptionProfileName(), providerId),
       onPollLogin: (providerId, sessionId) =>
         getProviderAdminController().pollLogin(subscriptionProfileName(), providerId, sessionId),
@@ -1163,6 +1115,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
             cancelLabel: deps.t('settings.cancel'),
             isDanger: true,
             onConfirm: async () => {
+              if (controller !== getProviderAdminController()) return resolve({ ok: false, cancelled: true });
               const result = await controller.remove(plan.profiles, view.id);
               if (result.ok) {
                 deps.showToast(deps.t('settings.providerDeleted', { name: view.name }));

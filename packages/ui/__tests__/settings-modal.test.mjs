@@ -1090,8 +1090,8 @@ test('提供商页：订阅与自定义混排成一张表，同一行同时给�
 function agentCell(html, profile) {
   const at = html.indexOf(`data-agent-profile="${profile}"`);
   if (at < 0) return '';
-  const open = html.lastIndexOf('<label', at);
-  const end = html.indexOf('</label>', at);
+  const open = html.lastIndexOf('<article', at);
+  const end = html.indexOf('</article>', at);
   return html.slice(open, end);
 }
 
@@ -1122,20 +1122,20 @@ test('生效范围是每个 Agent 一个格子：头像 + 名称 + 勾选框，�
   assert.equal(html.includes(t('settings.providerScopeAll')), false, '不得再用"所有 BOT 都在用"这类计数代替');
 
   const active = agentCell(html, 'default');
-  assert.ok(active.includes('checked'), '当前使用中同样处于已开启状态');
-  assert.equal(active.includes('disabled'), false, '当前使用的 BOT 头像不静默锁定，允许点击后弹出切换默认窗口');
+  assert.ok(active.includes('aria-checked="true"'), '当前使用中同样处于已开启状态');
+  assert.equal(active.includes('disabled=""'), false, '当前使用的 BOT 头像不静默锁定，允许点击后弹出切换默认窗口');
   assert.ok(active.includes(t('settings.providerBindingDefault')));
 
   const ready = agentCell(html, 'aura');
-  assert.ok(ready.includes('checked'), '已开启必须勾选');
-  assert.equal(ready.includes('disabled'), false, '已开启但非当前使用中：可以取消开启');
+  assert.ok(ready.includes('aria-checked="true"'), '已开启必须勾选');
+  assert.equal(ready.includes('disabled=""'), false, '已开启但非当前使用中：可以取消开启');
 
   const absent = agentCell(html, 'codeboy');
-  assert.equal(absent.includes('checked'), false, '未开启不得勾选');
+  assert.equal(absent.includes('aria-checked="true"'), false, '未开启不得勾选');
   assert.equal(/data-profile-slot=/.test(html), false, '不得再出现首字母头像槽位');
 });
 
-test('Agent 绑定列表：36px 头像、整行状态、常规名完整展示但 title 保留全名，不再绘默认绿环', () => {
+test('Agent 绑定列表：BOT 头像、整行状态、常规名完整展示但 title 保留全名，不再绘默认绿环', () => {
   setLocale('zh-CN');
   const longName = 'auralis-infrastructure-ops';
   const html = renderProviderDetail(providerSnapshot({
@@ -1153,15 +1153,14 @@ test('Agent 绑定列表：36px 头像、整行状态、常规名完整展示但
     },
   }));
   assert.ok(html.includes('data-testid="provider-access"'));
-  assert.ok(html.includes('min-h-16 w-full items-center'), '整行显示绑定状态和可选操作');
-  assert.ok(html.includes('size-9'), '头像使用 36px');
+  assert.ok(html.includes('class="provider-line"'), '整行显示绑定状态和可选操作');
+  assert.ok(html.includes('data-avatar-face="true"'), '显示 BOT 头像');
   assert.ok(html.includes(t('flow.assigned')));
   const longNameCell = agentCell(html, 'default');
   assert.ok(
-    /class="[^"]*\btext-caption\b[^"]*"[^>]*>auralis-infrast/.test(longNameCell),
-    '名称字号必须走 text-caption 语义档，与其余说明文字同源',
+    longNameCell.includes('font-semibold') && longNameCell.includes('truncate'),
+    '名称使用独立字重并支持长名称省略',
   );
-  assert.equal(longNameCell.includes('font-size'), false, '名称不得再用内联 fontSize 覆写字号档');
   assert.ok(longNameCell.includes('>' + longName + '<'), '横排名称保留原文，由可用宽度决定是否省略');
   assert.ok(html.includes('>基础设施运维助手<'), '8 个汉字以内中文名完整显示，不再腰斩');
   assert.ok(html.includes('>基础设施运维保障团队助手<'), '中文名称仍可完整复制');
@@ -1188,26 +1187,23 @@ test('Agent 成员网格：普通勾选与当前默认以名字旁微标区分�
   const ready = agentCell(html, 'aura');
   assert.ok(active.includes('data-bot-badge="default"'), '当前默认提供方应渲染克制的默认角标');
   assert.equal((active.match(/data-bot-badge="default"/g) ?? []).length, 1, '默认微标只能出现在名字旁一次，不得重复输出到头像角标');
-  assert.ok(active.includes('bg-primary text-primary-foreground'), '可编辑的当前默认成员仍保留主色对号角标');
-  assert.ok(active.includes('lucide-check'), '可编辑默认成员必须保留勾选对号图标');
-  const defaultBadgeTag = active.match(/<span[^>]*data-bot-badge="default"[^>]*>/);
-  assert.ok(defaultBadgeTag, '必须找到默认微标节点');
-  assert.ok(defaultBadgeTag[0].includes('text-muted-foreground'), '默认标识用次要文字色，不抢主信息');
-  assert.equal(defaultBadgeTag[0].includes('border'), false, '默认标识不再画描边胶囊');
+  assert.ok(active.includes('data-atom="switch"'));
+  assert.ok(active.includes('aria-checked="true"'));
+  assert.ok(active.includes('bg-secondary'));
   assert.ok(active.includes(`>${t('settings.agentDefault')}<`), '默认角标应展示简明「默认」标签');
   // 「默认」标签位于名字容器内（size-9 头像包裹之后），不得压在 36px 头像脸部
-  const faceImgPos = active.indexOf('size-9');
+  const faceImgPos = active.indexOf('data-avatar-face');
   const defaultBadgePos = active.indexOf('data-bot-badge="default"');
   const namePos = active.indexOf('>default<');
   assert.ok(faceImgPos > 0 && namePos > faceImgPos && defaultBadgePos > namePos, '默认微标应放在 BOT 名称旁，不得遮挡头像');
-  assert.ok(ready.includes('data-bot-badge="checked"'), '已开启的非默认成员应渲染对号角标');
-  assert.ok(ready.includes('bg-primary text-primary-foreground'), '已开启勾选使用主色对号角标');
+  assert.ok(ready.includes('aria-checked="true"'));
+  assert.equal(ready.includes('data-bot-badge="default"'), false);
   assert.equal(active.includes('border-success bg-success'), false, '不得再用绿色实底对号区分当前模型');
   assert.equal(active.includes('ring-success'), false, '不得再渲染默认模型绿环');
   assert.equal(html.includes('开启于'), false, '列表中不应再单独渲染突兀的「开启于」行');
-  assert.ok(html.includes('2/2 BOT'), '顶栏应融入 BOT 开启范围统计');
+  assert.ok(html.includes(t('settings.providerBindingScopeAll')), '顶栏应融入 BOT 开启范围统计');
   assert.equal(html.includes('绿环'), false, '列表页不得再出现绿环图例');
-  assert.equal(html.includes('默认模型'), false, '列表页不得再混入默认模型说明');
+  assert.ok(html.includes(t('settings.providerCustomHint')), '详情提示用户关闭当前默认前需要选择替代模型');
   assert.equal(html.includes('勾选 = 已配置'), false, '已配置的解释按用户要求删除');
 });
 
@@ -1282,7 +1278,8 @@ test('Agent 成员网格点击分发：点默认成员走 onRequestSwitchDefault
       })],
     },
   }));
-  assert.ok(/<span[^>]*text-caption[^>]*>·<\/span>/.test(withModelsHtml), '同时有模型数与范围时必须渲染 text-caption 分隔圆点');
+  assert.ok(withModelsHtml.includes('M1 · M2'));
+  assert.ok(withModelsHtml.includes(t('directory.available')));
 });
 
 test('添加端点：成员选择与列表页同一套头像语义，不传 lockedProfile 时全员自由开关', () => {
@@ -1427,7 +1424,7 @@ test('厂商图标：React 设置页与输入舱字符串模板必须同构、�
   }
 });
 
-test('提供商行：名称/类型/模型数同排，URL 与配置文件路径退出列表', () => {
+test('提供方列表按类型分组展示名称和模型数，URL 与配置文件路径退出列表', () => {
   setLocale('zh-CN');
   const html = render(providerSnapshot({
     providerViews: {
@@ -1451,11 +1448,8 @@ test('提供商行：名称/类型/模型数同排，URL 与配置文件路径�
   assert.ok(html.includes('SuperGrok'), '订阅套餐仍要保留');
   assert.ok(html.includes(t('settings.providerModels', { count: 2 })), '模型数量必须展示');
   const title = html.slice(html.indexOf('data-provider-key="custom:fn"'));
-  assert.ok(title.indexOf('>fn<') < title.indexOf(t('settings.providerKindCustom')), '顺序：名称 → 类型');
-  assert.ok(
-    title.indexOf(t('settings.providerKindCustom')) < title.indexOf(t('settings.providerModels', { count: 2 })),
-    '顺序：类型 → 模型数（同一排，不再单独占一行）',
-  );
+  assert.ok(html.indexOf(t('directory.custom')) < html.indexOf('data-provider-key="custom:fn"'));
+  assert.ok(title.indexOf('>fn<') >= 0 && title.indexOf('>fn<') < title.indexOf(t('settings.providerModels', {count:2})));
 });
 
 test('describeDetail：自定义端点整段隐藏，订阅只去掉 URL/路径并保留套餐', () => {
@@ -1631,7 +1625,7 @@ test('某个 Agent 读取失败：格子锁定并带原始原因，不得折进"
   assert.ok(html.includes('data-agent-state="error"'), '读取失败必须是独立状态');
 
   const broken = agentCell(html, 'aura');
-  assert.ok(broken.includes('disabled'), '读不到的 Agent 不能让人去勾选或取消');
+  assert.ok(broken.includes('disabled=""'), '读不到的 Agent 不能让人去勾选或取消');
   assert.ok(broken.includes('HTTP 500'), '格子自身要带原因，不能只靠列表上方的汇总');
 });
 
@@ -2249,7 +2243,7 @@ test('B 策略在界面上先挡一道：有 Agent 正在用，删除按钮必�
   assert.equal(isDisabled(deleteTag(idle)), false, '没有任何 Agent 在用时，删除必须可点');
 });
 
-test('订阅默认对所有 Agent 生效：格子只读，不能逐 Agent 取消', () => {
+test('订阅按 BOT 展示实际登录范围，不显示自定义端点开关', () => {
   setLocale('zh-CN');
   const html = renderProviderDetail(providerSnapshot({
     providerViews: {
@@ -2270,23 +2264,12 @@ test('订阅默认对所有 Agent 生效：格子只读，不能逐 Agent 取消
     },
   }));
   const boss = agentCell(html, 'boss');
-  const bossInput = boss.match(/<input[^>]*>/);
-  assert.ok(bossInput && bossInput[0].includes('checked'), '订阅行当前默认成员 input 必须保留已启用无障碍态');
-  assert.ok(bossInput && bossInput[0].includes('disabled'), '订阅行当前默认成员 input 必须保留只读禁用态');
-  assert.ok(boss.includes('data-bot-badge="default"'), '订阅行当前默认成员仍需在名字旁展示默认微标');
-  assert.equal(boss.includes('data-bot-badge="checked"'), false, '只读订阅默认头像不得渲染可点击勾选角标');
-  assert.equal(boss.includes('bg-primary text-primary-foreground'), false, '只读订阅默认头像不得渲染主色对号圆圈');
-
-  const ready = agentCell(html, 'default');
-  assert.ok(ready.includes('checked'), '订阅默认对所有 Agent 生效，格子必须保留已启用无障碍态');
-  assert.ok(ready.includes('disabled'), '订阅没有按 Agent 可写的绑定，不能逐 Agent 取消');
-  assert.equal(ready.includes('data-bot-badge="checked"'), false, '只读订阅头像不再渲染容易误以为可点击的勾选小圆圈');
-  assert.ok(ready.includes(t('settings.providerBindingSubscriptionAll')), 'title 必须说明订阅对所有 Agent 生效');
-  assert.ok(html.includes(t('settings.providerBindingScopeAll')), '订阅行顶栏必须说明全部 BOT 生效');
-  assert.equal(html.includes('开启于'), false, '订阅行不得再渲染「开启于 · 全部 BOT（只读）」');
-  assert.equal(html.includes('（只读）'), false, '订阅行不应暴露（只读）开发术语');
-  const absent = agentCell(html, 'aura');
-  assert.ok(absent.includes('disabled'), '订阅格子一律只读');
+  assert.ok(boss.includes('data-bot-badge="default"'));
+  assert.equal(html.includes('data-atom="switch"'), false);
+  assert.ok(agentCell(html,'default').includes(t('directory.signed')));
+  assert.ok(html.includes(t('settings.providerBindingScopeCount',{enabled:2,total:4})));
+  assert.equal(html.includes(t('settings.providerBindingScopeAll')),false);
+  assert.ok(agentCell(html,'aura').includes(t('settings.loginUnsupportedFlow')));
 });
 
 test('设置中心弹窗尺寸：按主窗口视口自适应放大，不再写死 900×680 小窗', () => {
@@ -2718,7 +2701,7 @@ test('术语基准：设置中心统一 BOT / Bot，技能与 MCP 服务器不�
   // 硬编码期望值：与组件同时调 t() 会形成循环自证，字典丢 key 时两边一起退化。
   assert.equal(t('settings.presenceTitle'), 'BOT 状态');
   assert.equal(t('settings.providerScopeAll'), '所有 BOT 都在用');
-  assert.equal(t('settings.providerBindingHint'), '点击 BOT 头像即可开启或关闭该提供商');
+  assert.equal(t('settings.providerBindingHint'), '用开关为各 BOT 开启或关闭访问权限');
   assert.equal(t('settings.gatewayProfile'), '默认配置');
   assert.equal(t('settings.sectionProvidersDesc'), '提供商、密钥与可用模型');
   assert.equal(t('bot.skillsTitle'), '技能');
@@ -2730,7 +2713,7 @@ test('术语基准：设置中心统一 BOT / Bot，技能与 MCP 服务器不�
   setLocale('en-US');
   assert.equal(t('settings.presenceTitle'), 'BOT status');
   assert.equal(t('settings.providerScopeAll'), 'Used by every BOT');
-  assert.equal(t('settings.providerBindingHint'), 'Click a BOT avatar to enable or turn off this provider');
+  assert.equal(t('settings.providerBindingHint'), 'Use the switch to enable or disable access for each BOT');
   assert.equal(t('bot.skillsTitle'), 'Skills');
   assert.equal(t('bot.mcpTitle'), 'MCP servers');
   assert.equal(t('rail.pinnedBots'), 'Bots');

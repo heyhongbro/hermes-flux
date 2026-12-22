@@ -93,6 +93,7 @@ test.describe('L3 15 · Mobile (390x844) Providers OAuth, Multi-GW Projects, Aut
       await expect(mobSubRow).toBeVisible({ timeout: 10_000 });
       await mobSubRow.click();
       await page.getByTestId('provider-row-logout-mob-sub').click();
+      await page.getByTestId('provider-disconnect-default').click();
       await page.locator('#btn-confirm-modal-ok').click();
       await expect(mobSubRow).toHaveCount(0, { timeout: 10_000 });
 
@@ -106,7 +107,7 @@ test.describe('L3 15 · Mobile (390x844) Providers OAuth, Multi-GW Projects, Aut
       await page.getByTestId('provider-probe-btn').click();
       await page.getByTestId('provider-next-model').click();
       await page.getByTestId('provider-next-bots').click();
-      await page.getByTestId('custom-endpoint-make-default-switch').click();
+      await expect(page.getByTestId('custom-endpoint-make-default-switch')).toHaveAttribute('aria-checked', 'false');
       await page.getByTestId('provider-save-btn').click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveCount(0, { timeout: 10_000 });
 

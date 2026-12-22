@@ -243,6 +243,7 @@ export function ModelPickerDialog({
   busy = false,
   presentation = 'dialog',
   pageDensity = 'mobile',
+  pageQuery,
   onPick,
 }: {
   open: boolean;
@@ -255,6 +256,7 @@ export function ModelPickerDialog({
   busy?: boolean;
   presentation?: 'dialog' | 'page';
   pageDensity?: 'desktop' | 'mobile';
+  pageQuery?: string;
   /** 传入后列表项可点击选择；省略时退化为只读模型列表展示。 */
   onPick?: (model: string, confirmExpensive: boolean) => Promise<{
     ok: boolean;
@@ -280,8 +282,8 @@ export function ModelPickerDialog({
 
   if (!open) return null;
 
-  const showSearch = models.length > 6;
-  const needle = query.trim().toLowerCase();
+  const showSearch = pageQuery === undefined && models.length > 6;
+  const needle = (pageQuery ?? query).trim().toLowerCase();
   const filteredModels = needle
     ? models.filter((model) => {
         const displayName = presentModel(model, providerName).name.toLowerCase();
@@ -333,7 +335,7 @@ export function ModelPickerDialog({
             providerName={providerName}
             meta={metaLabel}
             current={isCurrent}
-            selected={isCurrent}
+            selected={isPage && onPick && pendingModel ? pendingModel === model : isCurrent}
             pending={isPending}
             size="comfortable"
           />
@@ -347,7 +349,13 @@ export function ModelPickerDialog({
               disabled={busy || pending}
               data-model-id={model}
               data-current={isCurrent ? 'true' : 'false'}
-              onClick={() => { void pick(model, false); }}
+              aria-pressed={isPage ? pendingModel === model : undefined}
+              onClick={() => {
+                if (!isPage) { void pick(model, false); return; }
+                setWarning('');
+                setError('');
+                setPendingModel(model);
+              }}
               className={cn(
                 'flex w-full items-center justify-between gap-2 rounded-panel border border-transparent px-3 text-left transition-colors hover:bg-card-hover disabled:opacity-60',
                 isPage ? 'min-h-11 py-2' : 'min-h-10',
@@ -392,7 +400,7 @@ export function ModelPickerDialog({
             <div className="min-w-0 flex-1">
               <div className="truncate text-section font-semibold text-foreground">{title}</div>
               {subtitle ? (
-                <div className="mt-1 truncate text-caption text-muted-foreground">{subtitle}</div>
+                <div className="mt-1 break-words text-aux text-muted-foreground">{subtitle}</div>
               ) : null}
             </div>
           </div>
@@ -429,17 +437,15 @@ export function ModelPickerDialog({
           {modelsListBody}
         </div>
 
-        {confirmPending ? (
-          <Button
-            size="default"
-            density={pageDensity}
-            type="button"
-            className="w-full justify-center"
-            disabled={busy || pending}
-            onClick={() => { void pick(pendingModel, true); }}
-          >
-            {t('settings.providerUseAnyway')}
-          </Button>
+        {onPick ? (
+          <div className="flux-flow-actions mt-auto">
+            <Button variant="ghost" density={pageDensity} disabled={pending} onClick={onClose}>{t('directory.cancel')}</Button>
+            <Button className={pageDensity === 'mobile' ? 'flex-1' : undefined} density={pageDensity} size={pageDensity === 'mobile' ? 'action' : 'default'}
+              disabled={busy || pending || !filteredModels.includes(pendingModel)}
+              data-testid="provider-confirm-model" onClick={() => { void pick(pendingModel, Boolean(confirmPending)); }}>
+              {t(confirmPending ? 'settings.providerUseAnyway' : 'directory.set')}
+            </Button>
+          </div>
         ) : null}
       </div>
     );

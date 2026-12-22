@@ -88,7 +88,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await page.locator('#provider-endpoint-key').fill('sk-real-e2e-key');
       if (MOCK_OPENAI_URL) {
         await page.getByTestId('provider-probe-btn').click();
-        await expect(page.getByTestId('provider-add-dialog')).toContainText(/l3-mock-model|Connected|可用/i, {
+        await expect(page.getByTestId('provider-add-dialog').getByRole('status')).toContainText(/Connected|连接正常/i, {
           timeout: 15_000,
         });
       }
@@ -96,9 +96,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       if (!MOCK_OPENAI_URL) await page.getByPlaceholder('gpt-5.4').fill('l3-mock-model');
       await page.getByTestId('provider-next-bots').click();
       const makeDefaultSwitch = page.getByTestId('custom-endpoint-make-default-switch');
-      if ((await makeDefaultSwitch.getAttribute('aria-checked')) === 'true') {
-        await makeDefaultSwitch.click();
-      }
+      await expect(makeDefaultSwitch).toHaveAttribute('aria-checked', 'false');
       await page.getByTestId('provider-save-btn').click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveCount(0, { timeout: 15_000 });
 
@@ -317,7 +315,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await page.locator('#provider-endpoint-key').fill('sk-mob-real-key');
       if (MOCK_OPENAI_URL) {
         await page.getByTestId('provider-probe-btn').click();
-        await expect(page.getByTestId('provider-add-dialog')).toContainText(/l3-mock-model|Connected|可用/i, {
+        await expect(page.getByTestId('provider-add-dialog').getByRole('status')).toContainText(/Connected|连接正常/i, {
           timeout: 15_000,
         });
       }
@@ -325,9 +323,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       if (!MOCK_OPENAI_URL) await page.getByPlaceholder('gpt-5.4').fill('l3-mock-model');
       await page.getByTestId('provider-next-bots').click();
       const makeDefaultSwitch = page.getByTestId('custom-endpoint-make-default-switch');
-      if ((await makeDefaultSwitch.getAttribute('aria-checked')) === 'true') {
-        await makeDefaultSwitch.click();
-      }
+      await expect(makeDefaultSwitch).toHaveAttribute('aria-checked', 'false');
       await expect(page.getByTestId('provider-save-btn')).toBeEnabled({ timeout: 10_000 });
       await page.getByTestId('provider-save-btn').click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveCount(0, { timeout: 15_000 });

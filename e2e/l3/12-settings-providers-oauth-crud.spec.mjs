@@ -100,8 +100,8 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
       );
       await page.getByTestId('provider-login-dismiss').click();
       // Close AddProviderDialog via Esc or Close button
-      await page.getByTestId('provider-step-back').click();
-      await page.getByTestId('provider-step-back').click();
+      await page.getByTestId('provider-page-back').click();
+      await page.getByTestId('provider-page-back').click();
       await expect(addDialog).toHaveCount(0);
 
       // Verify logged-in row renders in main list
@@ -117,13 +117,14 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
 
       // 6. Logout confirm modal: cancel preserves row, confirm logs out
       await page.getByTestId('provider-row-logout-approve-sub').click();
+      await page.getByTestId('provider-disconnect-default').click();
       const confirmOverlay = page.locator('#flux-confirm-modal-overlay');
       await expect(confirmOverlay).toBeVisible();
       await page.locator('#btn-confirm-modal-cancel').click();
       await expect(confirmOverlay).toHaveCount(0);
       await expect(approveRow).toBeVisible();
 
-      await page.getByTestId('provider-row-logout-approve-sub').click();
+      await page.getByTestId('provider-disconnect-default').click();
       await expect(confirmOverlay).toBeVisible();
       await page.locator('#btn-confirm-modal-ok').click();
       await expect(confirmOverlay).toHaveCount(0);
@@ -213,18 +214,16 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
       await page.getByTestId('provider-next-model').click();
       await page.getByTestId('provider-next-bots').click();
       // Toggle Researcher on then off in FanOutMemberList (keeps default only so step 2 tests auto env reveal),
-      // and exercise makeDefault switch (starts checked=true -> off -> back on) before saving.
+      // and exercise makeDefault switch (off by default, explicitly opt in) before saving.
       const fanoutResearcher = page
         .getByTestId('provider-add-dialog')
         .locator('[data-agent-profile="researcher"]');
       await fanoutResearcher.click();
-      await expect(fanoutResearcher.locator('input')).toBeChecked();
+      await expect(fanoutResearcher.getByRole('switch')).toBeChecked();
       await fanoutResearcher.click();
-      await expect(fanoutResearcher.locator('input')).not.toBeChecked();
+      await expect(fanoutResearcher.getByRole('switch')).not.toBeChecked();
 
       const makeDefaultSwitch = page.getByTestId('custom-endpoint-make-default-switch');
-      await expect(makeDefaultSwitch).toHaveAttribute('aria-checked', 'true');
-      await makeDefaultSwitch.click();
       await expect(makeDefaultSwitch).toHaveAttribute('aria-checked', 'false');
       await makeDefaultSwitch.click();
       await expect(makeDefaultSwitch).toHaveAttribute('aria-checked', 'true');
@@ -243,7 +242,7 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
       // 2. Bot Avatar Binding Grid: bind Researcher to corp-ai -> succeeds automatically via /api/env/reveal
       await corpRow.locator('[data-agent-profile="researcher"]').click();
       await expect(corpRow.locator('[data-agent-state="ready"][data-agent-profile], [data-agent-profile="researcher"]')).toBeVisible();
-      await expect(corpRow.locator('[data-agent-profile="researcher"] input')).toBeChecked({ timeout: 10_000 });
+      await expect(corpRow.locator('[data-agent-profile="researcher"] [role="switch"]')).toBeChecked({ timeout: 10_000 });
 
       // 3. Edit corp-ai: clear stored key? Wait — let's test Edit modal + save name/key flow on spare-ep first,
       // and test InlineStrip on spare-ep for researcher (where SPARE_EP_API_KEY is missing in /api/env/reveal!)
@@ -310,7 +309,7 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
     }
   });
 
-  test('12C · logging out active Grok (xai-oauth) subscription removes provider row even when gateway keeps configured-current unauthenticated row', async ({
+  test('12C · protect the default Grok subscription, change the default explicitly, then sign out and verify persistence', async ({
     page,
   }) => {
     const gw = await createEphemeralGateway({
@@ -318,6 +317,7 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
       initialProvider: 'xai-oauth',
       initialModel: 'grok-4.20',
       oauthProviders: [
+        { id:'backup', name:'Backup', flow:'device_code', models:['backup-chat'],status:{logged_in:true} },
         {
           id: 'xai-oauth',
           name: 'xAI Grok OAuth (SuperGrok / Premium+)',
@@ -342,8 +342,19 @@ test.describe('L3 12 · Settings Providers & Built-in OAuth Subscription CRUD', 
       await page.getByTestId('provider-manage-xai-oauth').click();
       await expect(grokRow.locator('[data-agent-state="active"] [data-agent-profile="default"]')).toBeVisible();
 
-      // 退出当前默认使用的 Grok 订阅登录
       await page.getByTestId('provider-row-logout-xai-oauth').click();
+      await expect(page.getByTestId('provider-disconnect-default')).toBeDisabled();
+      await page.getByTestId('provider-page-back').click();
+      await page.getByTestId('provider-page-back').click();
+      await page.getByTestId('provider-manage-backup').click();
+      await page.getByTestId('provider-select-default').click();
+      await page.locator('[data-model-id="backup-chat"]').click();
+      await page.getByTestId('provider-confirm-model').click();
+      await page.getByTestId('provider-row-logout-backup').waitFor();
+      await page.getByTestId('provider-page-back').click();
+      await page.getByTestId('provider-manage-xai-oauth').click();
+      await page.getByTestId('provider-row-logout-xai-oauth').click();
+      await page.getByTestId('provider-disconnect-default').click();
       const confirmOverlay = page.locator('#flux-confirm-modal-overlay');
       await expect(confirmOverlay).toBeVisible();
       await page.locator('#btn-confirm-modal-ok').click();

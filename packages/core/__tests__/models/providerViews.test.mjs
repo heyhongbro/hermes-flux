@@ -582,3 +582,27 @@ test('mergeProviderViews：subscriptionsByProfile 精准区分副 Bot 独立登�
   assert.deepEqual(minimax.agents.map((a) => [a.profile, a.state]), [['default', 'ready'], ['researcher', 'ready']]);
   assert.deepEqual(minimax.logoutProfiles, ['default'], '继承态只能断开宿主 default，不得对继承方发 DELETE');
 });
+
+test('subscriptions keep each BOT’s models, login mechanism and credential ownership separate', () => {
+  const base = { id: 'demo', name: 'Demo', flow: 'pkce', loggedIn: true };
+  const [view] = mergeProviderViews({
+    roster, endpoints: [], subscriptions: [base],
+    options: [options('default', [row('demo', ['alpha','extra'], false, false)]),
+      options('aura', [row('demo', ['beta'], false, false)]), options('codeboy', [])],
+    subscriptionsByProfile: [
+      {profile:'default', rows:[base]}, {profile:'aura', rows:[{...base,inherited:true}]},
+      {profile:'codeboy', rows:[{...base,flow:'external',cliCommand:'cli login'}]},
+    ],
+  });
+  assert.deepEqual(view.models,['alpha','extra','beta']);
+  assert.deepEqual(collectReplacementModels([view], 'old', 'aura')[0].models, ['beta']);
+  assert.deepEqual(collectReplacementModels([view], 'old', 'codeboy'), []);
+  assert.deepEqual(view.logoutProfiles, ['default']);
+  assert.equal(view.agents[1].subscription.inherited, true);
+  assert.equal(view.agents[2].subscription.cliCommand, 'cli login');
+  const [partial] = mergeProviderViews({roster, endpoints: [], subscriptions:[base],
+    options:roster.map(({profile})=>options(profile, [])),
+    subscriptionsByProfile:[{profile:'default',rows:[{...base,loggedIn:false}]},{profile:'aura',rows:[],error:'offline'}]});
+  assert.deepEqual(partial.agents.map(a=>a.state), ['absent','error','error']);
+  assert.equal(partial.agents[1].detail,'offline');
+});

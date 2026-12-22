@@ -63,7 +63,7 @@ export interface ProviderCatalogResult {
    */
   endpointFailures: Array<{ profile: string; displayName: string; message: string }>;
   /** 订阅目录原始行（含未登录项），添加弹框的唯一数据源。 */
-  subscriptions: OauthProviderRow[];
+  subscriptions: Array<OauthProviderRow & { targets: Array<{ profile: string; row: OauthProviderRow }> }>;
   /** 拉取失败的 Agent，界面必须显式提示，不能折进"未配置"。 */
   failed: Array<{ profile: string; displayName: string; message: string }>;
   /** 订阅目录是否成功拉到；失败时添加弹框里没有可登录项。 */
@@ -172,7 +172,16 @@ export async function loadProviderCatalog(options: LoadProviderCatalogOptions): 
     }
   });
 
-  const subscriptions = primarySubscriptions ?? fallbackSubscriptions ?? [];
+  // 登录目录取并集，具体登录方式和可用性必须来自目标 BOT。
+  const catalog = new Map<string, ProviderCatalogResult['subscriptions'][number]>();
+  for (const entry of subscriptionsByProfile) {
+    for (const row of entry.rows) {
+      const item = catalog.get(row.id) ?? { ...row, targets: [] };
+      item.targets.push({ profile: entry.profile, row });
+      catalog.set(row.id, item);
+    }
+  }
+  const subscriptions = [...catalog.values()];
   const subscriptionsOk = Boolean(primarySubscriptions ?? fallbackSubscriptions);
   const subscriptionsError = subscriptionsOk ? undefined : firstOauthError;
 
@@ -180,7 +189,7 @@ export async function loadProviderCatalog(options: LoadProviderCatalogOptions): 
     views: mergeProviderViews({
       roster: agents,
       options: profileOptions,
-      subscriptions,
+      subscriptions: primarySubscriptions ?? fallbackSubscriptions ?? [],
       subscriptionsByProfile: subscriptionsByProfile.length > 0 ? subscriptionsByProfile : undefined,
       endpoints: endpoints.map((entry) => entry.row),
     }),
