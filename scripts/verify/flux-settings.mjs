@@ -72,6 +72,79 @@ async function checkPage(page, dir, scenario) {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), screen + ' overflow');
     await page.screenshot({ path: path.join(dir, screen + '-' + width + '-' + theme + '.png'), animations: 'disabled' });
   };
+  if (mobile) {
+    const checkTool = async button => {
+      const m = await measure(button);
+      assert.equal(m.height, 32, m.text);
+      assert.equal(m.font, scale === 'large' ? 14 : 12, m.text);
+      assert.ok(m.width >= 44 && m.right <= width && !m.overflow, m.text);
+      assert.ok(await button.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return [r.top - 5, r.bottom + 5].every(y => el.contains(document.elementFromPoint(r.x + r.width / 2, y)));
+      }), 'Unreachable toolbar edge ' + m.text);
+    };
+    await open('automation-detail');
+    await id('mobile-automation-overlay').waitFor();
+    assert.ok(await id('mobile-automation-overlay').evaluate(el =>
+      getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)'), 'Automation overlay needs the mobile theme');
+    for (const tool of ['run', 'edit', 'copy']) {
+      const button = id('cron-detail-' + tool + '-btn');
+      await checkTool(button);
+      const layout = await button.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const icon = el.querySelector('svg').getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(el.lastChild);
+        const text = range.getBoundingClientRect();
+        return {
+          width: icon.width, height: icon.height, gap: text.left - icon.right,
+          centerOffset: icon.top + icon.height / 2 - box.top - box.height / 2,
+          sideDifference: (icon.left - box.left) - (box.right - text.right),
+        };
+      });
+      const iconSize = tool === 'edit' ? 12 : 14;
+      assert.equal(layout.width, iconSize, tool);
+      assert.equal(layout.height, iconSize, tool);
+      assert.equal(layout.centerOffset, 0, tool);
+      assert.ok(Math.abs(layout.gap - 4) < 1 && Math.abs(layout.sideDifference) < 1, JSON.stringify(layout));
+    }
+    await capture('automation-detail');
+    for (const prefix of ['bp-launch', 'cron-create']) {
+      const blueprint = prefix === 'bp-launch';
+      const screen = blueprint ? 'automation-launch' : 'automation-create';
+      await open(screen);
+      const fields = id('automation-form-scroll');
+      const submit = id(prefix + '-submit-btn');
+      const cancel = id(prefix + '-cancel-btn');
+      const initial = await checkAction(submit, 'default', width, scale);
+      const secondary = await checkAction(cancel, 'ghost', width, scale);
+      assert.equal(initial.y, secondary.y);
+      assert.ok(secondary.right < initial.x);
+      assert.ok(initial.y + initial.height <= 900);
+      assert.ok(await fields.evaluate((el, top) => el.getBoundingClientRect().bottom <= top, initial.y));
+      await capture(screen);
+      const preset = id('cron-preset-weekdays_morning');
+      await preset.evaluate(el => el.scrollIntoView({ block: 'center' }));
+      await checkTool(preset);
+      await preset.tap();
+      assert.equal(await preset.getAttribute('aria-pressed'), 'true');
+      await fields.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      if (blueprint) {
+        await checkTool(id('bp-launch-prefill-btn'));
+        await checkTool(id('bp-launch-preview-btn'));
+      }
+      assert.equal((await measure(submit)).y, initial.y);
+      await capture(screen + '-end');
+      if (blueprint) {
+        await id('bp-launch-preview-btn').tap();
+        await id('bp-launch-prompt-preview').waitFor();
+        await fields.evaluate(el => { el.scrollTop = el.scrollHeight; });
+        const preview = await id('bp-launch-prompt-preview').boundingBox();
+        assert.ok(preview.y + preview.height <= initial.y);
+        assert.equal((await measure(submit)).y, initial.y);
+      }
+    }
+  }
   await open('code-block');
   const code = page.locator('#demo-code');
   const bar = code.getByRole('slider');
@@ -139,6 +212,23 @@ async function checkPage(page, dir, scenario) {
   const thoughtGroup = 'thought-group:step-0';
   const toolGroup = 'package:item-0';
   await disclosure(thoughtGroup).waitFor();
+  const message = page.locator('#conversation-stream .conv-message').first();
+  if (!mobile) await message.hover();
+  const actions = message.getByRole('button').and(message.locator('.msg-action-btn'));
+  assert.equal(await actions.count(), mobile ? 2 : 3);
+  for (const action of await actions.all()) {
+    const bounds = await action.boundingBox();
+    assert.equal(bounds.width, mobile ? 32 : 28);
+    assert.equal(bounds.height, bounds.width);
+    assert.ok(await action.evaluate((button, distance) => {
+      const rect = button.getBoundingClientRect();
+      const cx = rect.x + rect.width / 2;
+      const cy = rect.y + rect.height / 2;
+      return [[0, -distance], [0, distance], [-distance, 0], [distance, 0]]
+        .every(([dx, dy]) => button.contains(document.elementFromPoint(cx + dx, cy + dy)));
+    }, mobile ? 21 : 13), 'Message actions must be reachable on all four edges');
+  }
+  await page.mouse.move(0, 0);
   const visibleSummaries = page.locator('#conversation-stream summary:visible');
   assert.equal(await visibleSummaries.count(), 2, 'Interleaved calls should leave only two summaries');
   for (const key of [thoughtGroup, toolGroup]) {
@@ -207,6 +297,15 @@ async function checkPage(page, dir, scenario) {
     assert.equal(refresh.y, create.y);
     assert.equal(create.x - refresh.right, 8);
     await capture('projects');
+    await id('mobile-project-delete').tap();
+    const confirm = await checkAction(id('mobile-project-delete-submit'), 'destructive', width, scale);
+    const cancel = await checkAction(id('mobile-project-delete-cancel'), 'ghost', width, scale);
+    assert.equal(confirm.weight, '500');
+    assert.equal(cancel.weight, '400');
+    assert.equal(confirm.height, cancel.height);
+    await capture('project-delete');
+    await id('mobile-project-delete-cancel').tap();
+    await id('mobile-project-delete').waitFor();
     const trigger = id('settings-gateway-select');
     assert.ok((await measure(trigger)).height >= 44);
     await trigger.tap();
@@ -233,6 +332,16 @@ async function checkPage(page, dir, scenario) {
       await checkAction(id(key), 'outline', width, scale, true);
     }
     await capture('gateways');
+    await checkAction(id('gateway-cloud-login-btn'), 'default', width, scale);
+    await id('gateway-cloud-login-btn').tap();
+    await checkAction(id('onboard-send-otp-btn'), 'default', width, scale);
+    const toggleAuth = id('onboard-toggle-auth-mode');
+    await checkAction(toggleAuth, 'outline', width, scale);
+    await capture('cloud-email');
+    await toggleAuth.tap();
+    await checkAction(id('onboard-cloud-login-btn'), 'default', width, scale);
+    await checkAction(toggleAuth, 'outline', width, scale);
+    await capture('cloud-password');
     await open('offline');
     const buttons = id('settings-gateway-offline-guard').getByRole('button');
     await buttons.first().waitFor();

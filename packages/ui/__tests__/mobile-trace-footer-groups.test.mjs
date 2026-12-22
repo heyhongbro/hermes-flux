@@ -774,7 +774,7 @@ test('3 & 5. 移动端紧凑页脚（时间+复制+...浮层）、全新回滚/F
   assert.match(mobileCss, /\.m-shell\s+\.conv-footer__menu-item[\s\S]*min-height:\s*44px/);
   assert.match(mobileCss, /\.m-shell\s+\.conv-message__actions\s*\{[\s\S]*gap:\s*12px/);
   assert.match(mobileCss, /\.m-shell\s+\.conv-message__actions\s*>\s*\.msg-action-btn[\s\S]*width:\s*32px/);
-  assert.match(mobileCss, /\.m-shell\s+\.conv-footer__more-btn::before[\s\S]*inset:\s*-6px/);
+  assert.match(mobileCss, /\.m-shell\s+\.conv-footer__more-btn::before[\s\S]*inset:\s*-7px/);
   assert.match(mobileCss, /\.m-stage__rollback-cancel[\s\S]*min-height:\s*44px/);
   assert.equal(mobileCss.includes('.m-trace-dot'), false);
   assert.equal(mobileCss.includes('@keyframes m-pulse-dot'), false);

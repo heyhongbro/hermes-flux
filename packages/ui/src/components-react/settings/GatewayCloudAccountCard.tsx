@@ -123,7 +123,7 @@ export function GatewayCloudAccountCard({
           density={density}
           type="button"
           variant="default"
-          size="sm"
+          size={mobileSheet ? 'action' : 'sm'}
           className="hf-press w-full justify-center sm:w-auto sm:shrink-0"
           data-testid="gateway-cloud-login-btn"
           onClick={onOpenCloudLogin}

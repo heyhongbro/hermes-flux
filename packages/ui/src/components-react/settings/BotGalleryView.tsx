@@ -76,7 +76,7 @@ export function BotGalleryView({
             <h1 data-testid="mobile-bot-list-title" className="text-title font-semibold">{t('flow.bots')}</h1>
             {gateways.length > 0 && <p className="text-aux text-muted-foreground">{t('flow.from', { count: gateways.length })}</p>}
           </div>
-          {onCreate && <Button type="button" variant="outline" size="sm" density="mobile" className="shrink-0" data-testid="mobile-bot-create-trigger" onClick={onCreate}>
+          {onCreate && <Button type="button" variant="outline" size="action" density="mobile" className="shrink-0" data-testid="mobile-bot-create-trigger" onClick={onCreate}>
             <Plus size={14} aria-hidden="true" />{t('flow.newBot')}
           </Button>}
         </div>

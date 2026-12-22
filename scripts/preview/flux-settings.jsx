@@ -1,6 +1,8 @@
 // Offline rendering fixture for the production settings components. No gateway or account required.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import { BUILTIN_BLUEPRINTS } from '../../packages/core/src/automation/blueprintCatalog.js';
+import { MobileAutomationScreen } from '../../packages/ui/src/components-react/automation/MobileAutomationScreen.js';
 import { MarkdownBlock } from '../../packages/ui/src/components-react/conversation/MarkdownBlock.js';
 import { TurnGroup } from '../../packages/ui/src/components-react/conversation/TurnGroup.js';
 import { renderToolCapsuleSlot } from '../../packages/ui/src/lib/middlePodHelpers.js';
@@ -45,9 +47,10 @@ function ProjectSettings() {
       gateway, gateways: [{ ...gateway, status: auth ? 'auth_error' : gateway.status },
         { ...gateway, id: 'work', name: 'Work', isDefault: false, url: 'https://work.example.test' }],
       selectedGatewayId: selected, theme, fontPrefs: { sizeScale }, busy: false,
-      providerViews: { status: 'ready', data: [] }, projects: { status: 'ready', data: [] },
+      providerViews: { status: 'ready', data: [] },
+      projects: { status: 'ready', data: [{ id: 'sample', name: 'Sample', path: '/workspace/sample' }] },
     }}
-    settingsActions={{ onSelectSettingsGateway: select, onAddGateway: noop, onRefreshProjects: noop, onCreateProject: noop, onConnectGatewayInstance: noop }}
+    settingsActions={{ onSelectSettingsGateway: select, onAddGateway: noop, onRefreshProjects: noop, onCreateProject: noop, onDeleteProject: noop, onConnectGatewayInstance: noop }}
     onClose={noop} onSelectSubpage={noop} onSetAppearancePreference={noop}
   />;
 }
@@ -81,7 +84,32 @@ function GatewayDetail() {
   return <GatewayManageSubpage gateway={current} cloudSignedIn hideBackHeader={mobile} mobileSheet={mobile}
     showDefaultOption onBack={noop} onBindRelay={noop} onOpenCloudLogin={noop} actions={actions} />;
 }
-if (screen === 'code-block') {
+if (screen?.startsWith('automation-')) {
+  const job = {
+    jobId: 'sample', profile: 'default', name: 'AQI · 07:30 / 15:30', schedule: '30 7,15 * * *',
+    enabled: true, status: 'active', noAgent: true, deliver: 'origin', repeat: null, continuity: false,
+  };
+  const snapshot = {
+    activeTab: 'jobs', profiles: [{ id: 'default', name: 'default', displayName: 'Studio' }],
+    jobsState: { status: 'ready', data: [job] }, runStatesByJobId: {}, pendingJobIds: [],
+    blueprintsState: { status: 'ready', data: BUILTIN_BLUEPRINTS },
+    gatewayConnected: true, gateways: [gateway], profileFilter: 'all',
+  };
+  const overlay = screen === 'automation-launch' ? { kind: 'launch', blueprint: BUILTIN_BLUEPRINTS[0] }
+    : screen === 'automation-create' ? { kind: 'create' } : { kind: 'detail', jobKey: 'default::sample' };
+  // The overlay resolves its portal host during render, before React mounts children.
+  slot.className = 'm-shell';
+  slot.dataset.fluxIsland = '';
+  slot.dataset.fluxDensity = 'mobile';
+  slot.dataset.variant = fluxAppearance(theme);
+  for (const [name, value] of Object.entries(fluxSurface(theme, density, sizeScale))) {
+    slot.style.setProperty(name, value);
+  }
+  createRoot(slot).render(
+    <MobileAutomationScreen snapshot={snapshot} actions={{}} overlay={overlay}
+      onChangeOverlay={noop} onOpenSettingsGateway={noop} />
+  );
+} else if (screen === 'code-block') {
   const logs = [
     '15:22:49  WARN gateway token mint failed: control plane request timed out while waiting for the upstream response after 30000 ms',
     '15:39:09  WARN initial authorized devices sync failed: control plane temporarily unavailable',
@@ -118,6 +146,7 @@ if (screen === 'code-block') {
     }
   }
   createRoot(slot).render(<div data-flux-island="" data-flux-density={density} data-variant={fluxAppearance(theme)}
+    className={mobile ? 'm-shell' : 'flux-body-container'}
     style={{ ...fluxSurface(theme, density, sizeScale), background: 'var(--card)', color: 'var(--foreground)',
       '--chat-text-meta': 'var(--fs-action)', '--chat-text-micro': 'var(--fs-aux)', padding: 16 }}>
     <div id="conversation-stream" style={{ maxWidth: 840, margin: 'auto' }}>

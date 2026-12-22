@@ -62,6 +62,8 @@ export function CronJobDetailPanel({
 }: CronJobDetailPanelProps): React.ReactElement {
   const isMobile = variant === 'mobile';
   const density = isMobile ? 'mobile' : 'desktop';
+  const toolSize = isMobile ? 'toolbar' : 'xs';
+  const toolIconSize = isMobile ? 14 : 13;
   const sectionPadX = isMobile ? 'px-0' : variant === 'docked' ? 'px-3' : 'px-4';
   const profileLabel = profileOption?.displayName || job.profile;
   const profileAvatarHtml = React.useMemo(
@@ -229,7 +231,7 @@ export function CronJobDetailPanel({
               <Button
                 type="button"
                 variant="outline"
-                size="xs"
+                size={toolSize}
                 density={density}
                 data-testid="cron-detail-cancel-run-btn"
                 onClick={() => {
@@ -243,44 +245,47 @@ export function CronJobDetailPanel({
         </div>
       ) : null}
 
-      {/* 紧凑单行 Linear 操作条：双端统一贴合内容尺寸，告别大块砖头按钮 */}
-      <div className={cn('flex flex-wrap items-center gap-2', sectionPadX)}>
+      {/* 手机工具换行时为上下两行的触控区留出间距 */}
+      <div className={cn('flex flex-wrap items-center gap-2', isMobile && 'gap-y-4', sectionPadX)}>
         <Button
           type="button"
-          size={isMobile ? 'sm' : 'xs'}
+          size={toolSize}
+          density={density}
           disabled={busy || isRunningNow}
           data-testid="cron-detail-run-btn"
           onClick={() => {
             void onRunNow(job);
           }}
         >
-          <Play size={13} aria-hidden="true" />
+          <Play size={toolIconSize} aria-hidden="true" />
           {t('automation.runNowBtn')}
         </Button>
 
         <Button
           type="button"
-          variant="secondary"
-          size={isMobile ? 'sm' : 'xs'}
+          variant={isMobile ? 'outline' : 'secondary'}
+          size={toolSize}
+          density={density}
           disabled={busy || !onEdit}
           data-testid="cron-detail-edit-btn"
           onClick={handleEditClick}
         >
-          <Pencil size={13} aria-hidden="true" />
+          <Pencil size={isMobile ? 12 : toolIconSize} aria-hidden="true" />
           {t('automation.editBtn')}
         </Button>
 
         <Button
           type="button"
           variant="ghost"
-          size={isMobile ? 'sm' : 'xs'}
+          size={toolSize}
+          density={density}
           data-testid="cron-detail-copy-btn"
           aria-label={t('automation.copyCronCmdBtn')}
           onClick={() => {
             void handleCopyCommand();
           }}
         >
-          <Copy size={13} aria-hidden="true" />
+          <Copy size={toolIconSize} aria-hidden="true" />
           {isMobile ? t('automation.copyShortBtn') : t('automation.copyCronCmdBtn')}
         </Button>
       </div>
@@ -419,7 +424,8 @@ export function CronJobDetailPanel({
         <Button
           type="button"
           variant="destructive"
-          size={isMobile ? 'sm' : 'xs'}
+          size={isMobile ? 'action' : 'xs'}
+          density={density}
           disabled={busy}
           data-testid="cron-detail-delete-btn"
           onClick={() => setConfirmOpen(true)}
@@ -444,7 +450,7 @@ export function CronJobDetailPanel({
             <Button
               type="button"
               variant="ghost"
-              size="sm"
+              size="action"
               density={density}
               disabled={deleting}
               onClick={() => setConfirmOpen(false)}
@@ -454,7 +460,7 @@ export function CronJobDetailPanel({
             <Button
               type="button"
               variant="destructive"
-              size="sm"
+              size="action"
               density={density}
               disabled={deleting}
               data-testid="cron-confirm-delete-btn"

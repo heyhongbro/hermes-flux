@@ -584,7 +584,7 @@ export function MobileBotSubpagePanel({
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
+                    size="action"
                     density="mobile"
                     data-testid="mobile-bot-subpage-action"
                     onClick={onOpenGateway}
@@ -608,7 +608,7 @@ export function MobileBotSubpagePanel({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
+                  size="action"
                   density="mobile"
                   data-testid="mobile-bot-subpage-action"
                   onClick={settingsActions.onRetryBotList}
@@ -632,7 +632,7 @@ export function MobileBotSubpagePanel({
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
+                    size="action"
                     density="mobile"
                     data-testid="mobile-bot-subpage-action"
                     onClick={() => settingsActions.onSelectBotSettle(targetBotId)}
@@ -857,6 +857,7 @@ export function MobileBotSubpagePanel({
             type="button"
             variant="ghost"
             density="mobile"
+            size="action"
             data-testid="mobile-bot-manage-providers"
             className="self-start"
             onClick={onOpenProviders}
@@ -994,7 +995,7 @@ export function MobileBotSubpagePanel({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
+                size="action"
                 density="mobile"
                 data-testid="mobile-bot-cap-action"
                 onClick={() => setSkillHubOpen(true)}
@@ -1080,7 +1081,7 @@ export function MobileBotSubpagePanel({
                   </p>
                 </div>
                 {settingsActions.onTestMcpServer && (
-                  <Button density="mobile" variant="outline" aria-label={t('bot.mcpTestBtn')}
+                  <Button density="mobile" size="action" variant="outline" aria-label={t('bot.mcpTestBtn')}
                     disabled={saving || Boolean(testingMcpId)} onClick={() => handleTestMcp(service.id)}>
                     {t('mobile.botHub.testConnection')}
                   </Button>
@@ -1104,7 +1105,7 @@ export function MobileBotSubpagePanel({
             </MobileMenuCard>
             {probe?.error && <p role="alert" className="break-words text-aux text-destructive">{probe.error}</p>}
             {settingsActions.onRemoveMcpServer && (
-              <Button density="mobile" variant="ghost" aria-label={t('bot.mcpRemoveBtn')}
+              <Button density="mobile" size="action" variant="ghost" aria-label={t('bot.mcpRemoveBtn')}
                 disabled={saving || removingMcp} onClick={() => setConfirmRemoveMcp(service.id)}>
                 <Trash2 size={16} aria-hidden="true" />{t('bot.mcpRemoveBtn')}
               </Button>
@@ -1122,7 +1123,7 @@ export function MobileBotSubpagePanel({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
+                size="action"
                 density="mobile"
                 data-testid="mobile-bot-cap-action"
                 onClick={() => setMcpAddOpen(true)}
@@ -1175,7 +1176,7 @@ export function MobileBotSubpagePanel({
             <Button
               type="button"
               variant="default"
-              size="sm"
+              size="action"
               density="mobile"
               data-testid="mobile-bot-memory-open-chat"
               className="w-full"

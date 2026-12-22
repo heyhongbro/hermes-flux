@@ -409,6 +409,12 @@ test('SubagentDetailView：自绘切换菜单、单色状态点文本、degraded
   assert.match(terminalDetailHtml, /2m05s/);
   assert.match(terminalDetailHtml, /data-testid="subagent-footer-terminal"/);
   assert.match(terminalDetailHtml, /data-testid="subagent-copy-summary-btn"/);
+  for (const id of ['subagent-copy-summary-btn', 'subagent-quote-btn']) {
+    const tag = terminalDetailHtml.match(new RegExp('<button[^>]*data-testid="' + id + '"[^>]*>'))?.[0] ?? '';
+    assert.match(tag, /\bh-7\b/, id);
+    assert.match(tag, /\btext-aux\b/, id);
+    assert.match(tag, /data-density="desktop"/, id);
+  }
   assert.match(terminalDetailHtml, /data-testid="subagent-quote-btn"/);
   assert.equal(terminalDetailHtml.includes('id="msg-content-sub-msg-1"'), false, 'readOnly 详情流禁止复用主对话流式锚点 ID');
   assert.equal(terminalDetailHtml.includes('id="msg-tools-sub-msg-1"'), false);

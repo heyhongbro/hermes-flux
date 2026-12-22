@@ -1074,7 +1074,7 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     findAll(view.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('m-matte-input'))[0]?.props.onChange({ target: { value: '核心群' } });
     findAll(view.tree, (n) => n.props?.['data-newchat-member-row'] === 'true').forEach((r) => r.props.onClick());
     findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-confirm-group-members')[0]?.props.onClick();
-    findAll(view.tree, (n) => n.props?.className === 'm-back-btn')[0]?.props.onClick();
+    findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-new-chat-back-step')[0]?.props.onClick();
     snapshot.newChatStep = 'compose';
     view.rerender();
 
@@ -1239,7 +1239,7 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
         renameInput?.props.onChange({ target: { value: '新名字' } });
         view.rerender();
         findAll(view.tree, (n) => n.props?.className === 'm-action-sheet__rename')
-          .flatMap((x) => findAll(x, (y) => y.props?.className === 'm-primary-btn'))[0]
+          .flatMap((x) => findAll(x, (y) => y.props?.['data-testid'] === 'mobile-action-rename-submit'))[0]
           ?.props.onClick();
       } else {
         findAll(view.tree, (n) => n.props?.className === 'm-sheet-option').forEach((opt) => opt.props.onClick());
@@ -1502,8 +1502,6 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
         settingsActions: actions.settingsActions,
       }),
     );
-    findAll(sView.tree, (n) => n.props?.className === 'm-secondary-btn')[0]?.props.onClick();
-    findAll(sView.tree, (n) => n.props?.className === 'm-primary-btn')[0]?.props.onClick();
     sView.unmount();
     const d2Conn = createReactHookDriver();
     const sConnView = d2Conn.mount(() =>
@@ -1518,7 +1516,6 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
         settingsActions: actions.settingsActions,
       }),
     );
-    findAll(sConnView.tree, (n) => n.props?.className === 'm-danger-btn')[0]?.props.onClick();
     sConnView.unmount();
 
     // MobileMorphingComposer: autoFocus=true, 非受控 modelPicker, availableModels=[], empty/disabled submit, blur stays focused
@@ -1674,14 +1671,17 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     findAll(renameBoxEmpty, (n) => typeof n.props?.className === 'string' && n.props.className.includes('m-matte-input'))[0]?.props.onChange({ target: { value: '   ' } });
     s2.rerender();
     const renameBoxBlank = findAll(s2.tree, (n) => n.props?.className === 'm-action-sheet__rename')[0];
-    findAll(renameBoxBlank, (n) => n.props?.className === 'm-primary-btn')[0]?.props.onClick(); // 空白名忽略保存
+    findAll(renameBoxBlank, (n) => n.props?.['data-testid'] === 'mobile-action-rename-submit')[0]?.props.onClick(); // 空白名忽略保存
     assert.equal(log.some(([k]) => k === 'onActionRename'), false);
     findAll(renameBoxBlank, (n) => typeof n.props?.className === 'string' && n.props.className.includes('m-matte-input'))[0]?.props.onChange({ target: { value: '新名字' } });
     s2.rerender();
     const renameBoxValid = findAll(s2.tree, (n) => n.props?.className === 'm-action-sheet__rename')[0];
-    findAll(renameBoxValid, (n) => n.props?.className === 'm-primary-btn')[0]?.props.onClick(); // 有效保存
+    const [saveRename] = findAll(renameBoxValid, (n) => n.props?.['data-testid'] === 'mobile-action-rename-submit');
+    assert.equal(saveRename.props['data-density'], 'mobile');
+    assert.match(saveRename.props.className, /\btext-action\b/);
+    saveRename.props.onClick(); // 有效保存
     assert.ok(log.some(([k, , title]) => k === 'onActionRename' && title === '新名字'));
-    findAll(renameBoxValid, (n) => n.props?.className === 'm-secondary-btn')[0]?.props.onClick(); // 取消重命名
+    findAll(renameBoxValid, (n) => n.props?.['data-testid'] === 'mobile-action-rename-cancel')[0]?.props.onClick(); // 取消重命名
     // ActionSheet 解散群聊 (group) 与背景/关闭按钮
     snapshot.actionSheet = { kind: 'group', id: 'room-1', title: '架构群' };
     s2.rerender();
@@ -1929,8 +1929,6 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
         settingsActions: actions.settingsActions,
       }),
     );
-    findAll(setEmptyView.tree, (n) => n.props?.className === 'm-secondary-btn')[0]?.props.onClick();
-    findAll(setEmptyView.tree, (n) => n.props?.className === 'm-primary-btn')[0]?.props.onClick();
     setEmptyView.unmount();
 
     // MobileMorphingComposer onBlur -> 立即 onFocus 清除定时器（不坍塌）与 unmount 清理
@@ -2406,7 +2404,8 @@ test('MobileBotHubScreen、MobileBotSubpage、MobileSettingsPage 分级菜单与
     const createBot = findAll(homeView.tree, n => n.props?.['data-testid'] === 'mobile-bot-create-trigger')[0];
     assert.equal(createBot.props['data-variant'], 'outline');
     assert.equal(createBot.props['data-density'], 'mobile');
-    assert.match(createBot.props.className, /\bpx-3\b/);
+    assert.match(createBot.props.className, /\bpx-4\b/);
+    assert.match(createBot.props.className, /\btext-action\b/);
     createBot.props.onClick();
     assert.ok(log.some(([k, v]) => k === 'settings.onOpenBotWizard' && v === 'blank'));
     homeView.unmount();

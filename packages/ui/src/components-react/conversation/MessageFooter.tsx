@@ -20,6 +20,7 @@
  */
 
 import * as React from 'react';
+import { Button } from '../primitives/Button.js';
 import { MoreHorizontal } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { flashCopyButtonSuccess } from '../../lib/messageCopyFeedback.js';
@@ -107,20 +108,25 @@ const CLOCK_ICON_14 = (
 
 function ActionButton({
   action,
+  compact = false,
   message,
   label,
   onClick,
   children,
 }: {
   action: 'copy-msg' | 'rollback-msg' | 'fork-msg';
+  compact?: boolean;
   message: ConversationMessageVM;
   label: string;
   onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   children: React.ReactNode;
 }): React.ReactElement {
   return (
-    <button
+    <Button
       type="button"
+      variant="ghost"
+      size={compact ? 'icon-sm' : 'icon-xs'}
+      density={compact ? 'mobile' : 'desktop'}
       className="msg-action-btn"
       data-action={action}
       data-msg-id={message.id}
@@ -131,7 +137,7 @@ function ActionButton({
       onClick={onClick}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 
@@ -205,8 +211,11 @@ function CompactMoreActionsMenu({
       className="conv-footer__more-wrap m-no-swipe"
       data-open={menuOpen ? 'true' : 'false'}
     >
-      <button
+      <Button
         type="button"
+        size="icon-sm"
+        density="mobile"
+        variant="ghost"
         className="msg-action-btn conv-footer__more-btn"
         data-testid="msg-more-actions-btn"
         aria-label={t('chat.moreActions')}
@@ -215,7 +224,7 @@ function CompactMoreActionsMenu({
         onClick={() => setMenuOpen((prev) => !prev)}
       >
         <MoreHorizontal size={14} strokeWidth={1.85} aria-hidden="true" />
-      </button>
+      </Button>
       {menuOpen ? (
         <div
           className="conv-footer__menu m-no-swipe"
@@ -278,6 +287,7 @@ export function ConversationMessageFooter({
   const actions = compactActions ? (
     <span className="conv-message__actions conv-footer__actions">
       <ActionButton
+        compact
         action="copy-msg"
         message={message}
         label={t('chat.copy')}

@@ -419,6 +419,13 @@ test('CronJobCard, CronJobDetailPanel, CronJobCreateDialog, BlueprintCard, and B
     '',
   );
 
+  for (const variant of ['mobile', 'desktop']) {
+    const panel = renderToStaticMarkup(React.createElement(CronJobDetailPanel, { job, variant }));
+    const editIcon = panel.match(/data-testid="cron-detail-edit-btn"[^>]*><svg\b[^>]*>/)?.[0] ?? '';
+    const size = variant === 'mobile' ? 12 : 13;
+    assert.ok(editIcon.includes('width="' + size + '"') && editIcon.includes('height="' + size + '"'), variant);
+  }
+
   // Additional card & detail states (busy, neverRun, repeat, completed, queued, failed, cancelled)
   const completedCardHtml = renderToStaticMarkup(
     React.createElement(CronJobCard, {
@@ -658,6 +665,17 @@ test('Desktop InspectionPod right-rail, MobileHomeScreen ❖ hub menu, MobileBot
   );
   assert.match(mobileOverlayHtml, /data-testid="mobile-automation-overlay"/);
   assert.match(mobileOverlayHtml, /data-testid="bp-launch-submit-btn"/);
+  for (const id of ['bp-launch-submit-btn', 'bp-launch-cancel-btn', 'bp-launch-prefill-btn', 'bp-launch-preview-btn']) {
+    const tag = mobileOverlayHtml.match(new RegExp('<button[^>]*data-testid="' + id + '"[^>]*>'))?.[0] ?? '';
+    assert.match(tag, /data-density="mobile"/, id);
+    if (id === 'bp-launch-prefill-btn' || id === 'bp-launch-preview-btn') {
+      assert.match(tag, /\btext-aux\b/, id);
+      assert.match(tag, /after:-inset-y-2/, id);
+    } else {
+      assert.match(tag, /\btext-action\b/, id);
+      assert.match(tag, /\bmin-h-11\b/, id);
+    }
+  }
 
   for (const overlay of [
     { kind: 'create' },
@@ -678,6 +696,9 @@ test('Desktop InspectionPod right-rail, MobileHomeScreen ❖ hub menu, MobileBot
       }),
     );
     assert.match(html, /data-testid="mobile-automation-overlay"/);
+    if (overlay.kind === 'create') {
+      assert.match(html, /<button[^>]*text-action[^>]*data-density="mobile"[^>]*data-testid="cron-create-submit-btn"/);
+    }
   }
 
   const mobileEmptyStates = [

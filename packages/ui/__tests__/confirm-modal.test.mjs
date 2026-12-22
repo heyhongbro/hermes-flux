@@ -109,7 +109,13 @@ test('ConfirmModal renders closed, normal, danger, and escaped input variants', 
   assert.ok(normalHtml.includes('aria-modal="true"'));
   assert.ok(normalHtml.includes(t('common.confirm')));
   assert.ok(normalHtml.includes('btn-tint-primary'));
-  assert.equal((normalHtml.match(/<button[^>]*min-h-11/g) ?? []).length, 3);
+  const actions = normalHtml.match(/<button[^>]*data-action-size="true"[^>]*>/g) ?? [];
+  assert.equal(actions.length, 2);
+  for (const action of actions) {
+    assert.match(action, /data-density="desktop"/);
+    assert.match(action, /\bh-8\b/);
+    assert.doesNotMatch(action, /min-h-11/);
+  }
   assert.equal(normalHtml.includes('id="flux-confirm-modal-input"'), false);
 
   const dangerInputHtml = renderToStaticMarkup(

@@ -1,17 +1,15 @@
 import * as React from 'react';
 import {
-  CRON_SCHEDULE_PRESETS,
   computeNextCronRuns,
   validateCronJobDraft,
   type CronJobCreateDraft,
   type CronJobItem,
   type CronJobValidationErrors,
 } from '@hermes-flux/core';
-import { t, type I18nKey } from '../../i18n/index.js';
-import { cn } from '../../lib/utils.js';
+import { t } from '../../i18n/index.js';
+import { AutomationForm, CronSchedulePresets } from './AutomationForm.js';
 import { BotSelector } from '../patterns/BotSelector.js';
 import { ModalShell } from '../patterns/ModalShell.js';
-import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Switch } from '../primitives/Switch.js';
 import { Textarea } from '../primitives/Textarea.js';
@@ -140,7 +138,17 @@ export function CronJobCreateForm({
   };
 
   return (
-    <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
+    <AutomationForm
+      mobile={mobile}
+      onSubmit={handleSubmit}
+      onCancel={onCancel}
+      submitting={submitting}
+      submitLabel={submitting
+        ? t(editingJob ? 'automation.savingBtn' : 'automation.creatingBtn')
+        : t(editingJob ? 'automation.saveChangesBtn' : 'automation.createSubmitBtn')}
+      testIdPrefix="cron-create"
+      error={submitError}
+    >
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <label className="flex flex-col gap-1">
           <span className="text-aux font-medium text-foreground">{t('automation.fieldName')}</span>
@@ -177,31 +185,14 @@ export function CronJobCreateForm({
 
       <div className="flex flex-col gap-2">
         <span className="text-aux font-medium text-foreground">{t('automation.fieldSchedule')}</span>
-        <div className="flex flex-wrap gap-2">
-          {CRON_SCHEDULE_PRESETS.map((preset) => {
-            const active = schedule.trim() === preset.cron;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                data-testid={`cron-preset-${preset.id}`}
-                onClick={() => {
-                  setSchedule(preset.cron);
-                  if (errors.schedule) setErrors((prev) => ({ ...prev, schedule: undefined }));
-                }}
-                className={cn(
-                  'rounded-full border px-3 py-1 text-caption transition-colors',
-                  mobile ? 'min-h-11' : 'min-h-7',
-                  active
-                    ? 'border-primary-border bg-primary-subtle font-medium text-foreground'
-                    : 'border-border-subtle bg-secondary text-secondary-foreground hover:bg-card-hover',
-                )}
-              >
-                {t(preset.labelKey as I18nKey)}
-              </button>
-            );
-          })}
-        </div>
+        <CronSchedulePresets
+          mobile={mobile}
+          schedule={schedule}
+          onSelect={(cron) => {
+            setSchedule(cron);
+            if (errors.schedule) setErrors((prev) => ({ ...prev, schedule: undefined }));
+          }}
+        />
         <Input
           density={density}
           data-testid="cron-create-schedule"
@@ -290,29 +281,7 @@ export function CronJobCreateForm({
         </div>
         <Switch density={density} checked={continuity} onCheckedChange={setContinuity} />
       </div>
-
-      {submitError ? (
-        <div className="rounded-card border border-border-strong bg-card p-3 text-aux text-destructive" role="alert">
-          {submitError}
-        </div>
-      ) : null}
-
-      <div className="flex items-center justify-end gap-2 pt-2">
-        <Button type="button" variant="ghost" size={mobile ? 'default' : 'sm'} disabled={submitting} onClick={onCancel}>
-          {t('automation.cancelBtn')}
-        </Button>
-        <Button
-          type="submit"
-          size={mobile ? 'default' : 'sm'}
-          disabled={submitting}
-          data-testid="cron-create-submit-btn"
-        >
-          {submitting
-            ? t(editingJob ? 'automation.savingBtn' : 'automation.creatingBtn')
-            : t(editingJob ? 'automation.saveChangesBtn' : 'automation.createSubmitBtn')}
-        </Button>
-      </div>
-    </form>
+    </AutomationForm>
   );
 }
 

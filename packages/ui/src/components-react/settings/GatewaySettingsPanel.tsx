@@ -823,7 +823,7 @@ export function GatewaySettingsPanel({
                         onClick={() => void actions.onRelayReauthorizeDevice?.()}
                         data-testid="relay-reauthorize-device-btn"
                       >
-                        <KeyRound size={12} aria-hidden="true" />
+                        <KeyRound size={14} aria-hidden="true" />
                         <span>
                           {relayAccount?.busy
                             ? t('settings.cloudDeviceReauthorizingBtn')

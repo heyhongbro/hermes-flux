@@ -117,83 +117,6 @@
   transform: scale(0.92);
 }
 
-.m-back-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 8px 0 2px;
-  border: none;
-  background: transparent;
-  box-shadow: none;
-  color: var(--foreground);
-  font-size: var(--fs-section);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.m-back-btn:active {
-  opacity: 0.6;
-}
-
-.m-primary-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 44px;
-  padding: 0 16px;
-  border: none;
-  border-radius: var(--radius-panel);
-  background: var(--primary);
-  color: var(--primary-foreground);
-  font-size: var(--fs-section);
-  font-weight: 600;
-  cursor: pointer;
-  transition: opacity 0.15s ease;
-}
-
-.m-primary-btn:disabled {
-  opacity: 0.38;
-  cursor: not-allowed;
-}
-
-.m-shell .m-secondary-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 44px;
-  padding: 0 16px;
-  border: none;
-  border-radius: var(--radius-panel);
-  background: var(--card);
-  color: var(--foreground);
-  font-size: var(--fs-section);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.m-danger-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 44px;
-  padding: 0 16px;
-  border: none;
-  border-radius: var(--radius-panel);
-  background: color-mix(in oklab, var(--destructive) 14%, transparent);
-  color: var(--destructive);
-  font-size: var(--fs-body);
-  font-weight: 600;
-  cursor: pointer;
-}
-
 .m-matte-input {
   width: 100%;
   min-height: 44px;
@@ -1031,12 +954,12 @@
   border-radius: var(--radius-card);
 }
 
-/* 保留紧凑视觉排布同时向外扩展 6px 隐形触控热区，宽高均达 44px 且零交叠 */
+/* 伪元素从内边框起算，跨过 Button 的 1px 边框后再向外扩展 6px，热区为 44px。 */
 .m-shell .conv-message__actions > .msg-action-btn::before,
 .m-shell .conv-footer__more-btn::before {
   content: '';
   position: absolute;
-  inset: -6px;
+  inset: -7px;
 }
 
 .m-shell .msg-action-btn::after {
@@ -2764,6 +2687,7 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+  text-align: center;
 }
 
 /* ---------------- Bot Hub 页与子页专属样式 ---------------- */
@@ -2956,11 +2880,6 @@
   justify-content: space-between;
 }
 
-.m-bot-banner--error .m-secondary-btn {
-  width: auto;
-  flex-shrink: 0;
-}
-
 .m-bot-banner--warn {
   border-color: var(--warning);
   color: var(--warning);
@@ -2972,6 +2891,7 @@
   word-break: break-word;
 }
 
+.m-automation-actions,
 .m-bot-save-bar {
   flex: none;
   display: flex;
@@ -2980,6 +2900,16 @@
   gap: 8px;
   border-top: 1px solid var(--border-subtle);
   background: var(--background);
+}
+
+.m-automation-actions {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  text-align: center;
+}
+
+.m-bot-subpage__scroll.m-automation-fields {
+  padding-bottom: 20px;
 }
 
 .m-bot-chat-footer:has(+ .m-bot-save-bar) { padding-bottom: 12px; }

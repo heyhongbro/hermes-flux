@@ -598,8 +598,9 @@ export function MobileSettingsPage({
                       <Button
                         type="button"
                         variant="destructive"
-                        size="sm"
+                        size="action"
                         density="mobile"
+                        data-testid="mobile-project-delete-submit"
                         disabled={projectBusy}
                         onClick={() => void handleDeleteProject(proj.id)}
                       >
@@ -608,8 +609,9 @@ export function MobileSettingsPage({
                       <Button
                         type="button"
                         variant="ghost"
-                        size="sm"
+                        size="action"
                         density="mobile"
+                        data-testid="mobile-project-delete-cancel"
                         disabled={projectBusy}
                         onClick={() => setConfirmDeleteProjectId(null)}
                       >
@@ -660,6 +662,7 @@ export function MobileSettingsPage({
                           size="icon-sm"
                           density="mobile"
                           aria-label={t('mobile.settings.projectsDelete')}
+                          data-testid="mobile-project-delete"
                           disabled={projectBusy || !isConnected}
                           onClick={() => {
                             setEditingProjectId(null);

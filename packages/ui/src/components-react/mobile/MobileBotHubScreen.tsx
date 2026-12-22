@@ -116,8 +116,8 @@ export function MobileBotHubScreen(props: MobileBotHubScreenProps): React.ReactE
       <div className="m-bot-hub flux-settings" data-flux-island="" data-testid="mobile-bot-hub">
         {navigation}
         <div className="m-bot-hub__scroll flex min-h-0 flex-col">
-          {showOfflineBanner && <Button className="m-home__offline-banner" density="mobile" variant="outline" onClick={onOpenSettingsGateway}>{t('mobile.botHub.offlineHint')}</Button>}
-          {view.status.status === 'list_error' && <Button density="mobile" variant="outline" onClick={settingsActions.onRetryBotList}>{t('bot.retry')}</Button>}
+          {showOfflineBanner && <Button className="m-home__offline-banner" density="mobile" size="action" variant="outline" onClick={onOpenSettingsGateway}>{t('mobile.botHub.offlineHint')}</Button>}
+          {view.status.status === 'list_error' && <Button density="mobile" size="action" variant="outline" onClick={settingsActions.onRetryBotList}>{t('bot.retry')}</Button>}
           {!roster.length && !settingsSnapshot.botDirectory?.length && !settingsSnapshot.gateways?.length ? (
             <div className="flex flex-col items-center gap-4 px-4 py-8 text-center">
               <p className="text-aux text-muted-foreground">{t('mobile.botHub.emptyBots')}</p>
@@ -125,6 +125,7 @@ export function MobileBotHubScreen(props: MobileBotHubScreenProps): React.ReactE
                 type="button"
                 variant="outline"
                 density="mobile"
+                size="action"
                 data-testid="mobile-bot-create-trigger"
                 onClick={() => settingsActions.onOpenBotWizard('blank')}
               >
@@ -256,13 +257,13 @@ export function MobileBotOverview({
           <div className="m-bot-banner m-bot-banner--warn" role="status">
             <span className="m-bot-banner__text">{view.confirmPending.message || t('bot.confirmRequired')}</span>
             <div className="m-settings-btn-row">
-              <Button type="button" variant="outline" size="sm" density="mobile" onClick={settingsActions.onDismissBotConfirm}>
+              <Button type="button" variant="outline" size="action" density="mobile" onClick={settingsActions.onDismissBotConfirm}>
                 {t('bot.confirmDismiss')}
               </Button>
               <Button
                 type="button"
                 variant="default"
-                size="sm"
+                size="action"
                 density="mobile"
                 onClick={() => void settingsActions.onSaveBotConfig(current.id, { confirmExpensive: true })}
               >
@@ -278,7 +279,7 @@ export function MobileBotOverview({
             <Button
               type="button"
               variant="outline"
-              size="sm"
+              size="action"
               density="mobile"
               onClick={() => settingsActions.onSelectBotSettle(current.id)}
             >

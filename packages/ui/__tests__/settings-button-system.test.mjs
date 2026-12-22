@@ -487,6 +487,7 @@ test('mobile toolbar actions opt into 32px visuals without shrinking other mobil
     const html = renderToStaticMarkup(React.createElement(Button, { density: 'mobile', size }, 'Edit'));
     const classes = html.match(/class="([^"]+)"/)[1].split(' ');
     assert.ok(classes.includes('min-w-11'), size);
+    assert.ok(classes.includes(size === 'toolbar' ? 'gap-1' : 'gap-2'), size);
     if (size === 'toolbar') {
       assert.ok(classes.includes('h-8') && classes.includes('min-h-8'));
       assert.ok(classes.includes('after:-inset-y-2'));
@@ -496,6 +497,8 @@ test('mobile toolbar actions opt into 32px visuals without shrinking other mobil
       assert.ok(!classes.includes('after:-inset-y-2'), size);
     }
   }
+  const desktop = renderToStaticMarkup(React.createElement(Button, { density: 'desktop', size: 'toolbar' }, 'Edit'));
+  assert.match(desktop, /\bgap-2\b/);
 });
 
 test('outline uses the theme card surface on both platforms, preserving hover and press feedback', () => {

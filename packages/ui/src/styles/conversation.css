@@ -1685,17 +1685,6 @@ details[open] > summary > .tool-row__expand {
    不再使用整块高亮补丁，避免深色主题下出现一排小方块。 */
 .msg-action-btn {
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  background: transparent;
-  border: none;
-  border-radius: 6px;
-  color: var(--muted-foreground);
-  cursor: pointer;
   opacity: 0.75;
   transition: color 0.12s ease, background-color 0.12s ease, opacity 0.12s ease, transform 0.12s ease;
 }
@@ -1744,8 +1733,6 @@ details[open] > summary > .tool-row__expand {
 }
 
 .msg-action-btn:hover {
-  color: var(--foreground);
-  background: color-mix(in srgb, var(--foreground) 5%, transparent);
   opacity: 1;
 }
 
@@ -1763,7 +1750,6 @@ details[open] > summary > .tool-row__expand {
 }
 
 .msg-action-btn:focus-visible {
-  color: var(--foreground);
   opacity: 1;
   outline: 2px solid color-mix(in srgb, var(--primary) 45%, transparent);
   outline-offset: 1px;
@@ -1801,6 +1787,11 @@ details[open] > summary > .tool-row__expand {
 }
 
 .conv-footer__menu-item {
+  display: inline-flex;
+  align-items: center;
+  border: none;
+  background: transparent;
+  cursor: pointer;
   width: 100%;
   height: auto;
   min-width: 0;

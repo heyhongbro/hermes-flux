@@ -524,14 +524,17 @@ export function MobileNewChatSheet({
           {/* Step 2: 发起多智能体群聊 —— 选择参会智能体 */}
           <div className="m-newchat__step" data-active={step === 'group-members' ? 'true' : 'false'}>
             <header className="m-newchat__header m-newchat__header--step2">
-              <button
+              <Button
                 type="button"
-                className="m-back-btn"
+                variant="ghost"
+                density="mobile"
+                size="action"
+                data-testid="mobile-new-chat-back-step"
                 onClick={() => onSetStep('compose')}
               >
                 <ChevronLeft size={18} strokeWidth={2} />
                 <span>{t('mobile.newChat.backStep')}</span>
-              </button>
+              </Button>
               <span className="m-newchat__step-title">{t('mobile.newChat.pickMembersTitle')}</span>
               <span className="m-newchat__step-spacer" />
             </header>
@@ -578,6 +581,7 @@ export function MobileNewChatSheet({
               <Button
                 type="button"
                 density="mobile"
+                size="action"
                 className="w-full"
                 data-testid="mobile-confirm-group-members"
                 disabled={groupMembers.length < 2}

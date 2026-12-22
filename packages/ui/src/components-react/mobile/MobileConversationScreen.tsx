@@ -294,7 +294,7 @@ export function MobileConversationScreen({
           <div className="m-stage__offline-card">
             <p className="m-stage__offline-title">{t('mobile.home.offlineTitle')}</p>
             <p className="m-stage__offline-hint">{t('mobile.stage.offlineHint')}</p>
-            <Button type="button" density="mobile" variant="default" size="sm" onClick={onOpenSettings}>
+            <Button type="button" density="mobile" variant="default" size="action" onClick={onOpenSettings}>
               {t('mobile.stage.openSettings')}
             </Button>
           </div>

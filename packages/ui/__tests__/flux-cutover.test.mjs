@@ -171,7 +171,8 @@ test('static islands use the shared input and confirmation button contracts', as
   const { renderToStaticMarkup } = await import('react-dom/server');
   const { ConfirmModal } = await import('../dist/components-react/ConfirmModal.js');
   for (const isDanger of [true, false]) {
-    const html = renderToStaticMarkup(createElement(ConfirmModal, { isOpen: true, title: '', message: '', isDanger, inputLabel: 'A < B', inputDefaultValue: '"><script>' }));
+    const html = renderToStaticMarkup(createElement(ConfirmModal, { density: 'mobile', isOpen: true, title: '', message: '', isDanger, inputLabel: 'A < B', inputDefaultValue: '"><script>' }));
+    assert.equal((html.match(/<button[^>]*text-action/g) ?? []).length, 2);
     assert.equal((html.match(/<button[^>]*min-h-11/g) ?? []).length, 3);
     assert.match(html, /<input[^>]*min-h-11/);
     assert.match(html, /aria-label="A &lt; B"/);
