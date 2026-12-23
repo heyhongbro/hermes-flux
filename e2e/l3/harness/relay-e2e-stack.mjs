@@ -147,9 +147,69 @@ async function startRelayInstancePop(spec) {
   const installId = spec.installId ?? spec.gatewayOptions?.installId ?? `install_${instanceId}`;
 
   const defaultWorkspaceCwd = spec.gatewayOptions?.defaultWorkspaceCwd ?? `/workspace/${gwTag}`;
+  const relayPluginInstalled = spec.relayPluginInstalled !== false;
+  const relayPluginVersion = spec.relayPluginVersion ?? '0.1.17';
+  const userCustomRpcHandler = spec.gatewayOptions?.customRpcHandler;
   const gw = await createEphemeralGateway({
     defaultWorkspaceCwd,
     ...(spec.gatewayOptions || {}),
+    customRpcHandler: (method, params, replyOk, replyError) => {
+      if (userCustomRpcHandler && userCustomRpcHandler(method, params, replyOk, replyError) === true) {
+        return true;
+      }
+      if (method === 'plugins.manage') {
+        const action = String(params?.action || '');
+        if (action === 'list') {
+          replyOk({
+            plugins: relayPluginInstalled
+              ? [
+                  {
+                    name: 'hermes-flux-relay',
+                    version: relayPluginVersion,
+                    enabled: true,
+                    status: 'enabled',
+                    source: 'git',
+                  },
+                ]
+              : [],
+          });
+          return true;
+        }
+        if (action === 'check') {
+          replyOk({
+            check_results: relayPluginInstalled
+              ? [
+                  {
+                    name: 'hermes-flux-relay',
+                    current: relayPluginVersion,
+                    latest: relayPluginVersion,
+                    class: 'git',
+                    update_available: false,
+                  },
+                ]
+              : [],
+          });
+          return true;
+        }
+      }
+      if (method === 'plugins.list') {
+        replyOk({
+          plugins: relayPluginInstalled
+            ? [
+                {
+                  name: 'hermes-flux-relay',
+                  version: relayPluginVersion,
+                  enabled: true,
+                  status: 'enabled',
+                  source: 'git',
+                },
+              ]
+            : [],
+        });
+        return true;
+      }
+      return false;
+    },
     tag: gwTag,
     installId,
     username: gatewayUsername,
