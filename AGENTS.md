@@ -5,7 +5,7 @@
 - **One-way monorepo layering**: `packages/core` (platform-agnostic) -> `packages/ui` (React components, design tokens, i18n) -> `packages/desktop` & `packages/mobile` (thin shells). Never add DOM/Electron imports in `core` or desktop imports in `ui`.
 - **Strict typing & explicit errors**: Forbid `as any` and `: any`. Never swallow errors in an empty `catch {}` — degraded catches require `// gate-degrade: <reason>`.
 - **Real test coverage**: Every behavior change in `packages/*/src/` must add or update unit tests (no fake assertions, no real `setTimeout` sleeps in unit tests, `<= 1500` lines/file, `npm run coverage:new` at >=90% when executable TS lines change).
-- **Tiered workflow & verification (`T0`–`T3`)**: Follow the unified `dev-rules.md` grading for Red-to-Green, feature-tree updates, sub-agent reviews, and test depth; do not duplicate workflow ceremony here.
+- **Entry-point branch tests & workflow**: For every behavior change or bug fix, reproduce with a failing test first (Red-to-Green), test from public entry points covering all affected `if/else`, early-return, error, and multi-flag branches with positive and negative assertions, update affected `docs/feature-trees/*.md`, and run independent full-diff review on cross-package or high-risk changes.
 - **Zero secrets or PII**: Never commit `.env`, API keys, signing credentials, private local paths, or personal emails/names.
 - **Single source of truth**: `package-lock.json` is the sole lockfile. Never weaken gate rules or expand `scripts/gates/.baseline.json`. Always regenerate `docs/invariants.md` (`npm run invariants:render`) and `docs/gateway/*.md` (`npm run contract:doc`).
 - **E2E layering (L2 vs L3 vs L4)**:
@@ -25,7 +25,7 @@
 
 ## 2. Local Verification Commands & CI Split
 
-> Workflow tiering (`T0`–`T3`), Red-to-Green, and sub-agent review thresholds are governed solely by `dev-rules.md` (typical local command mapping: `T3 -> S`, `T2` / single-package `T1 -> M`, `T0` / cross-package `T1 -> L`).
+> Match local verification depth to change scope (docs-only -> S, single-package -> M, cross-package / FSM / RPC contract -> L).
 
 | Tier | Scope | Local Commands |
 | --- | --- | --- |

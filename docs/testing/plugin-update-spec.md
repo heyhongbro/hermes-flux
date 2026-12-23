@@ -1,7 +1,7 @@
 # 测试设计与反假绿校验规范：客户端插件版本提醒与原生网关更新（v2）
 
 > 对应功能树：[`docs/feature-trees/plugin-update.md`](../feature-trees/plugin-update.md)。
-> 执行规则：`flux-cloud-platform/.agents/rules/dev-rules.md`（先红后绿、最小粒度实测、全内容交叉评审）与 `hermes-flux/AGENTS.md`（零 `setTimeout` 盲等、零静默跳过、`>= 90%` 新代码覆盖率）。
+> 执行规则：遵循 `hermes-flux/AGENTS.md`（先红后绿、入口全分支正反断言、零 `setTimeout` 盲等、零静默跳过、`>= 90%` 新代码覆盖率、跨模块改动全量独立评审）。
 
 ---
 
