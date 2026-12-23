@@ -1382,3 +1382,38 @@ test('RelayTunnelClient.fetch respects AbortSignal pre-abort and mid-flight abor
   assert.equal(streams.size, 0);
   mgr.disposeAll();
 });
+
+test('validatePopWsUrl and RelayTunnelClient allow plaintext ws:// IP POPs and reject invalid schemes or credentials', async () => {
+  const { validatePopWsUrl, RelayTunnelClient } = await import('../../dist/index.js');
+  assert.equal(typeof validatePopWsUrl, 'function');
+  assert.equal(validatePopWsUrl('ws://203.0.113.10:14443'), 'ws://203.0.113.10:14443');
+  assert.equal(validatePopWsUrl('wss://us1.relay.hermesflux.com:443'), 'wss://us1.relay.hermesflux.com:443');
+  for (const bad of [
+    '',
+    'http://203.0.113.10:14443',
+    'https://us1.relay.hermesflux.com:443',
+    'file:///etc/passwd',
+    'not-a-url',
+    'ws://user:pass@203.0.113.10:14443',
+    'ws://:pass@203.0.113.10:14443',
+    'ws://:14443',
+  ]) {
+    assert.throws(() => validatePopWsUrl(bad), `expected reject for ${bad}`);
+  }
+
+  let dialedUrl = '';
+  const badClient = new RelayTunnelClient({
+    instanceId: 'inst_bad_url',
+    popWsUrl: 'http://203.0.113.10:14443',
+    popTicket: Uint8Array.of(1),
+    clientPrivKey: new Uint8Array(32).fill(1),
+    clientPubKey: new Uint8Array(32).fill(2),
+    gwPubKey: new Uint8Array(32).fill(3),
+    transportFactory: (u) => {
+      dialedUrl = u;
+      throw new Error('should not dial');
+    },
+  });
+  await assert.rejects(() => badClient.connect(), /ws:\/\/|wss:\/\/|POP WebSocket URL/i);
+  assert.equal(dialedUrl, '');
+});

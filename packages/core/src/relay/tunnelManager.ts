@@ -52,6 +52,23 @@ export interface IBinaryWsTransport {
 
 export type BinaryWsTransportFactory = (url: string) => IBinaryWsTransport;
 
+export function validatePopWsUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || '').trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid POP WebSocket URL: "${trimmed}"`);
+  }
+  if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
+    throw new Error(`POP WebSocket URL must use ws:// or wss://: "${trimmed}"`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('POP WebSocket URL must not embed credentials');
+  }
+  return trimmed;
+}
+
 export function createGlobalBinaryWsTransport(url: string): IBinaryWsTransport {
   if (typeof WebSocket === 'undefined') {
     throw new Error('WebSocket runtime is unavailable for Relay transport');
@@ -279,8 +296,9 @@ export class RelayTunnelClient {
     this.sendCreditBytes = 0;
     this.uplinkHandshakeBytes = 0;
     this.wakeSendCreditWaiters();
+    const validatedPopUrl = validatePopWsUrl(this.config.popWsUrl);
     const factory = this.config.transportFactory ?? createGlobalBinaryWsTransport;
-    const ws = factory(this.config.popWsUrl);
+    const ws = factory(validatedPopUrl);
     this.ws = ws;
 
     const tunnelKind = this.config.tunnelKind ?? 'client_admin';
