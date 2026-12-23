@@ -31,8 +31,9 @@ test('pre-commit-plan · empty 与 PRECOMMIT_FULL=1 边界', () => {
     npmCmd: 'npm',
   });
   assert.equal(full.mode, 'full');
-  assert.equal(full.gates.length, 10);
+  assert.equal(full.gates.length, 11);
   assert.equal(hasCmd(full, 'npm run verify:formal'), true);
+  assert.equal(hasCmd(full, 'scripts/verify/test-quality-diff.mjs --staged'), true);
 });
 
 test('pre-commit-plan · docs 档位按文档域最小运行，不触发编译与单测', () => {
@@ -43,6 +44,7 @@ test('pre-commit-plan · docs 档位按文档域最小运行，不触发编译�
   assert.equal(plainDocs.mode, 'docs');
   assert.equal(plainDocs.gates.length, 1);
   assert.equal(hasCmd(plainDocs, 'scripts/gates/run.mjs --staged'), true);
+  assert.equal(hasCmd(plainDocs, 'scripts/verify/test-quality-diff.mjs --staged'), false);
 
   const agentsOnly = planPreCommitGates(['AGENTS.md'], {
     npmCmd: 'npm',
@@ -86,6 +88,7 @@ test('pre-commit-plan · tests 档位只跑暂存存在单测、过滤已删除�
   assert.equal(hasCmd(onlyUnit, 'npm run build:ui'), false);
   assert.equal(hasCmd(onlyUnit, '--test-concurrency=6 packages/core/__tests__/session/deliverables.test.mjs'), true);
   assert.equal(hasCmd(onlyUnit, 'removed.test.mjs'), false);
+  assert.equal(hasCmd(onlyUnit, 'scripts/verify/test-quality-diff.mjs --staged'), true);
   assert.equal(hasCmd(onlyUnit, 'npm run gates:allow'), true);
 
   const gatewayFixture = planPreCommitGates(
@@ -120,6 +123,7 @@ test('pre-commit-plan · scoped 档位按变更包精确缩放构建、类型检
   assert.equal(hasCmd(coreOnly, 'deliverables.test.mjs'), true);
   assert.equal(hasCmd(coreOnly, 'ws-fsm-formal.test.mjs'), true);
   assert.equal(hasCmd(coreOnly, 'render-coordinator.test.mjs'), false);
+  assert.equal(hasCmd(coreOnly, 'scripts/verify/test-quality-diff.mjs --staged'), true);
 
   const uiWithDesktop = planPreCommitGates(['packages/ui/src/tokens/skins.ts', 'packages/desktop/src/renderer/styles.css'], {
     unitFiles: SAMPLE_UNITS,
@@ -143,6 +147,7 @@ test('pre-commit-plan · scoped 档位按变更包精确缩放构建、类型检
   });
   assert.equal(hasCmd(wfOnly, 'npm run gates:ci'), true);
   assert.equal(hasCmd(wfOnly, 'npm run typecheck'), false);
+  assert.equal(hasCmd(wfOnly, 'scripts/verify/test-quality-diff.mjs --staged'), false);
   assert.equal(hasCmd(wfOnly, 'verify-ci-workflow.test.mjs'), true);
 
   const covScript = planPreCommitGates(['scripts/verify/new-code-coverage.mjs'], {

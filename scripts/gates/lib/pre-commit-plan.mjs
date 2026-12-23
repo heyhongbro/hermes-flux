@@ -113,6 +113,7 @@ function fullGatePlan(npmCmd) {
       { label: 'Gate 2b · 形式化安全不变量检验', command: npmCmd, args: ['run', 'verify:formal'] },
       { label: 'Gate 2c · 不变量映射表（Markdown 与 JSON 一致）', command: npmCmd, args: ['run', 'gates:invariants'] },
       { label: 'Gate 2d · 豁免敞口预算', command: npmCmd, args: ['run', 'gates:allow'] },
+      { label: 'Gate 2i · 测试质量与分支变更防漏检（反浅测/空断言）', command: 'node', args: ['scripts/verify/test-quality-diff.mjs', '--staged'] },
       { label: 'Gate 2g · 增量覆盖率拦截自证（行与分支覆盖杀伤力）', command: npmCmd, args: ['run', 'gates:coverage-proof'] },
     ],
   };
@@ -214,6 +215,7 @@ export function planPreCommitGates(stagedFiles = [], opts = {}) {
       });
     }
 
+    gates.push({ label: 'Gate 2i · 测试质量与分支变更防漏检（反浅测/空断言）', command: 'node', args: ['scripts/verify/test-quality-diff.mjs', '--staged'] });
     gates.push({ label: 'Gate 2d · 豁免敞口预算', command: npmCmd, args: ['run', 'gates:allow'] });
     return { mode: 'tests', summary: `测试与夹具改动 (${files.length} 个文件)`, gates };
   }
@@ -243,6 +245,9 @@ export function planPreCommitGates(stagedFiles = [], opts = {}) {
   }
   if (hasInvariant) {
     gates.push({ label: 'Gate 2c · 不变量映射表（Markdown 与 JSON 一致）', command: npmCmd, args: ['run', 'gates:invariants'] });
+  }
+  if (hasProductSrc || files.some(isTestOrFixture)) {
+    gates.push({ label: 'Gate 2i · 测试质量与分支变更防漏检（反浅测/空断言）', command: 'node', args: ['scripts/verify/test-quality-diff.mjs', '--staged'] });
   }
   gates.push({ label: 'Gate 2d · 豁免敞口预算', command: npmCmd, args: ['run', 'gates:allow'] });
 

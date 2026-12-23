@@ -144,6 +144,10 @@ jobs:
         if: github.event_name == 'pull_request'
         run: node scripts/verify/new-code-coverage.mjs --lcov-file=${{ runner.temp }}/unit.lcov
 
+      - name: Gate 2i · PR fast static anti-shallow-test & branch-diff check
+        if: github.event_name == 'pull_request'
+        run: node scripts/verify/test-quality-diff.mjs
+
       - name: Gate 2b · Gate engine mutation check
         run: npm run gates:mutation
 

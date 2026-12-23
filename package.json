@@ -73,6 +73,7 @@
     "gates:invariants": "node scripts/verify/invariant-map.mjs --check",
     "gates:self-proof": "node scripts/verify/gate-self-proof.mjs",
     "gates:fake-tests": "node scripts/verify/fake-test-killer.mjs",
+    "gates:test-quality": "node scripts/verify/test-quality-diff.mjs",
     "invariants:render": "node scripts/verify/invariant-map.mjs --render",
     "coverage:new": "node scripts/verify/new-code-coverage.mjs",
     "gates:coverage-proof": "node --test scripts/__tests__/gate-coverage-interceptor.test.mjs",
