@@ -2,8 +2,8 @@
  * 移动端即发新建会话页 (MobileNewChatSheet)
  *
  * 【设计意图 (Why)】
- *   1:1 遵循用户提供参考图交互架构：点击首屏 `＋` 后，底部升起圆角 Page Sheet：
- *   1. 第一步 (`compose`)：左上角 `[ 头像 智能体名 ⌄ ]` 纯哑光切换胶囊，下拉可选任意 Bot 或点击
+ *   点击首屏 `＋` 打开全屏对话页，底部抽屉仅用于选择对话对象、项目或模型。
+ *   1. 第一步 (`compose`)：左上角 `[ 头像 智能体名 ⌄ ]` 切换胶囊，抽屉中可选任意 Bot 或点击
  *      「发起多智能体群聊 ›」横向滑入第二步；中部居中留白舞台展示 78px 大圆头像/群拼贴、
  *      名称、简介与 `Plugins · MCP · Skills` 能力统计；底部直接放 `MobileMorphingComposer`，
  *      输入首条消息即自动建单聊或建群并平滑进入对话舞台；
@@ -76,6 +76,7 @@ export interface MobileNewChatSheetProps {
   forceModelPickerOpen?: boolean;
   onModelPickerOpenChange?: (open: boolean) => void;
   externalModelPicker?: boolean;
+  targetPicker?: { open: boolean; onOpenChange: (open: boolean) => void };
   forceProjectPickerOpen?: boolean;
   onProjectPickerOpenChange?: (open: boolean) => void;
 }
@@ -115,11 +116,23 @@ export function MobileNewChatSheet({
   forceModelPickerOpen,
   onModelPickerOpenChange,
   externalModelPicker,
+  targetPicker,
   forceProjectPickerOpen,
   onProjectPickerOpenChange,
 }: MobileNewChatSheetProps): React.ReactElement | null {
-  const [pickerOpen, setPickerOpen] = React.useState(false);
+  const [localTargetOpen, setLocalTargetOpen] = React.useState(false);
+  const pickerOpen = targetPicker?.open ?? localTargetOpen;
+  const setPickerOpen = targetPicker?.onOpenChange ?? setLocalTargetOpen;
   const [localProjectPickerOpen, setLocalProjectPickerOpen] = React.useState(false);
+  const targetRef = React.useRef<HTMLButtonElement>(null);
+  const memberTitleRef = React.useRef<HTMLHeadingElement>(null);
+
+  // 抽屉卸载后把焦点留在当前步骤，避免聚焦输入框唤起键盘。
+  React.useLayoutEffect(() => {
+    if (pickerOpen) return;
+    const destination = step === 'compose' ? targetRef : memberTitleRef;
+    destination.current?.focus({ preventScroll: true });
+  }, [pickerOpen, step]);
 
   const projectPickerControlled = typeof forceProjectPickerOpen === 'boolean';
   const isProjectPickerOpen = projectPickerControlled
@@ -134,7 +147,7 @@ export function MobileNewChatSheet({
 
   React.useEffect(() => {
     if (!open) {
-      setPickerOpen(false);
+      setLocalTargetOpen(false);
       setLocalProjectPickerOpen(false);
     }
   }, [open]);
@@ -214,17 +227,14 @@ export function MobileNewChatSheet({
   const toggleMember = (profile: LeftRailProfile): void => {
     const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
     const rowGw = meta.gatewayId || '';
-    if (groupMembers.length === 0) {
-      onSetGroupMembers([profile.name], rowGw);
-      return;
-    }
-    if (isMultiGateway && lockedGroupGatewayId && rowGw !== lockedGroupGatewayId) return;
+    if (lockedGroupGatewayId && rowGw !== lockedGroupGatewayId) return;
     const exists = groupMembers.includes(profile.name);
     const next = exists ? groupMembers.filter((m) => m !== profile.name) : [...groupMembers, profile.name];
-    onSetGroupMembers(next, next.length === 0 ? '' : lockedGroupGatewayId);
+    // 单网关增删成员不改变当前实例。仅多网关在取消最后一人时解锁。
+    onSetGroupMembers(next, isMultiGateway ? (next.length ? rowGw : '') : undefined);
   };
 
-  const botDropdownOptions: BotSelectorOption[] = sortedProfiles.map((profile) => {
+  const targetOptions: BotSelectorOption[] = sortedProfiles.map((profile) => {
     const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
     const selected =
       !isGroupMode &&
@@ -235,9 +245,11 @@ export function MobileNewChatSheet({
       id: profile.name,
       displayName: profile.displayName || profile.name,
       avatar: profile.avatar,
+      subtitle: profile.description || undefined,
       disabled: !meta.connected,
       selected,
       dataAttributes: {
+        'aria-current': selected ? 'true' : undefined,
         'data-gateway-id': meta.gatewayId,
         'data-newchat-target-item': 'true',
       },
@@ -245,7 +257,7 @@ export function MobileNewChatSheet({
         isMultiGateway && meta.gatewayLabel ? (
           <EntityGatewayBadgePill
             badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
-            className="max-w-28"
+            className="max-w-full"
           />
         ) : undefined,
     };
@@ -276,7 +288,7 @@ export function MobileNewChatSheet({
         isMultiGateway && meta.gatewayLabel ? (
           <EntityGatewayBadgePill
             badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
-            className="max-w-28"
+            className="max-w-full"
           />
         ) : undefined,
     };
@@ -286,29 +298,39 @@ export function MobileNewChatSheet({
     <ModalShell
       open
       onOpenChange={(next) => {
-        if (!next) onClose();
+        if (next) return;
+        // Esc may reach the page before the nested dialog finishes registering.
+        if (pickerOpen) setPickerOpen(false);
+        else onClose();
       }}
       portal
-      mobileSheet
       hideHeader
       scrollableBody={false}
       maxHeight="none"
       title={t('mobile.newChat.sheetTitle')}
       srDescription={t('mobile.newChat.sheetTitle')}
       data-testid="mobile-new-chat-sheet"
-      contentClassName="m-page-sheet m-no-swipe"
+      contentClassName="m-page-sheet m-no-swipe h-full max-w-none"
       contentDataAttrs={{ 'data-step': step }}
       bodyClassName="flex min-h-0 flex-1 flex-col p-0"
     >
         <div className="m-newchat__track" data-step={step}>
           {/* Step 1: 选定对象 + 中央人物舞台 + 底部即发输入框 */}
-          <div className="m-newchat__step" data-active={step === 'compose' ? 'true' : 'false'}>
+          <div
+            className="m-newchat__step"
+            data-active={step === 'compose'}
+            inert={step !== 'compose'}
+            aria-hidden={step !== 'compose'}
+          >
             <header className="m-newchat__header">
               <button
+                ref={targetRef}
                 type="button"
                 className="m-target-pill"
+                data-testid="mobile-newchat-switch-target"
+                aria-haspopup="dialog"
                 aria-expanded={pickerOpen}
-                onClick={() => setPickerOpen((prev) => !prev)}
+                onClick={() => setPickerOpen(true)}
               >
                 <span
                   className="m-target-pill__avatar"
@@ -330,7 +352,6 @@ export function MobileNewChatSheet({
                 variant="ghost"
                 size="icon"
                 density="mobile"
-                className="m-icon-btn"
                 aria-label={t('mobile.newChat.closeAria')}
                 onClick={onClose}
               >
@@ -338,58 +359,73 @@ export function MobileNewChatSheet({
               </Button>
             </header>
 
-            {pickerOpen ? (
-              <div className="m-target-dropdown" role="menu">
-                <div className="m-target-dropdown__title">{t('mobile.newChat.switchTarget')}</div>
-                <BotSelector
-                  variant="list"
-                  listStyle="cards"
-                  listRole="group"
-                  mode="single"
-                  density="mobile"
-                  avatarSize={28}
-                  includeAll={false}
-                  value={activeProfile.name}
-                  ariaLabel={t('mobile.newChat.switchTarget')}
-                  stripTestId="mobile-newchat-target-list"
-                  chipTestIdPrefix="mobile-newchat-bot"
-                  className="m-target-dropdown__list"
-                  profiles={botDropdownOptions}
-                  onChange={() => {}}
-                  onSelectOption={(opt) => {
-                    const pickedProfile = sortedProfiles.find((p) => makeNewChatProfileKey(p) === opt.key);
-                    const meta = pickedProfile
-                      ? resolveNewChatProfileGatewayMeta(pickedProfile, gateways, gatewayConnected)
-                      : undefined;
-                    onSelectBot(opt.id, meta?.gatewayId);
-                    setPickerOpen(false);
-                  }}
-                />
-                <button
-                  type="button"
-                  className="m-target-dropdown__group-btn"
-                  data-testid="mobile-newchat-start-group"
-                  onClick={() => {
-                    setPickerOpen(false);
-                    if (!isMultiGateway && groupMembers.length === 0) {
-                      const seed = allProfiles.slice(0, 2).map((p) => p.name);
-                      onSetGroupMembers(seed);
-                    }
-                    onSetStep('group-members');
-                  }}
-                >
-                  <Users size={15} aria-hidden="true" />
-                  <span>{t('mobile.newChat.startGroup')}</span>
-                  <ChevronRight size={15} aria-hidden="true" />
-                </button>
-              </div>
-            ) : null}
+            <ModalShell
+              open={pickerOpen}
+              onOpenChange={setPickerOpen}
+              portal
+              mobileSheet
+              size="flow"
+              maxHeight="none"
+              scrollableBody={false}
+              title={<span className="flex min-h-11 items-center">{t('mobile.newChat.switchTarget')}</span>}
+              srDescription={t('mobile.newChat.switchTarget')}
+              closeAriaLabel={t('mobile.common.close')}
+              data-testid="mobile-newchat-target-picker"
+              contentClassName="m-newchat-target-sheet m-no-swipe"
+              bodyClassName="flex min-h-0 flex-col gap-2 px-4 pb-3 pt-2"
+            >
+              <BotSelector
+                variant="list"
+                listStyle="filled"
+                listRole="group"
+                mode="single"
+                density="mobile"
+                avatarSize={36}
+                includeAll={false}
+                value={activeProfile.name}
+                ariaLabel={t('mobile.newChat.switchTarget')}
+                stripTestId="mobile-newchat-target-list"
+                chipTestIdPrefix="mobile-newchat-bot"
+                className="min-h-0 overflow-y-auto overscroll-contain"
+                profiles={targetOptions}
+                onChange={() => {}}
+                onSelectOption={(opt) => {
+                  const pickedProfile = sortedProfiles.find((p) => makeNewChatProfileKey(p) === opt.key);
+                  const meta = pickedProfile
+                    ? resolveNewChatProfileGatewayMeta(pickedProfile, gateways, gatewayConnected)
+                    : undefined;
+                  onSelectBot(opt.id, meta?.gatewayId);
+                  setPickerOpen(false);
+                }}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="action"
+                density="mobile"
+                fullWidth
+                className="shrink-0"
+                data-testid="mobile-newchat-start-group"
+                onClick={() => {
+                  setPickerOpen(false);
+                  if (!isMultiGateway && groupMembers.length === 0) {
+                    const seed = allProfiles.slice(0, 2).map((p) => p.name);
+                    onSetGroupMembers(seed);
+                  }
+                  onSetStep('group-members');
+                }}
+              >
+                <Users size={15} aria-hidden="true" />
+                <span className="min-w-0 flex-1 text-left">{t('mobile.newChat.startGroup')}</span>
+                <ChevronRight size={15} aria-hidden="true" />
+              </Button>
+            </ModalShell>
 
             {!effectiveGatewayConnected ? (
               <div
                 data-testid="mobile-new-chat-offline-hint"
-                className="m-newchat__hint"
-                style={{ paddingInline: '16px', color: 'var(--warning)' }}
+                role="status"
+                className="pt-2 text-aux text-warning"
               >
                 {t('mobile.newChat.gatewayOfflineHint')}
               </div>
@@ -419,9 +455,12 @@ export function MobileNewChatSheet({
                 </div>
               ) : null}
               {activeProjects.length > 0 ? (
-                <button
+                <Button
                   type="button"
-                  className="m-newchat__project-chip"
+                  variant="outline"
+                  size="sm"
+                  density="mobile"
+                  className="m-newchat__project-chip mt-2 max-w-full shrink-0"
                   data-testid="mobile-newchat-project-chip"
                   aria-label={t('mobile.newChat.projectLabel')}
                   aria-expanded={isProjectPickerOpen}
@@ -431,11 +470,11 @@ export function MobileNewChatSheet({
                   }}
                 >
                   <Folder size={13} aria-hidden="true" />
-                  <span>
+                  <span className="truncate">
                     {selectedProject ? selectedProject.name : t('mobile.newChat.projectChipDefault')}
                   </span>
                   <ChevronDown size={13} aria-hidden="true" />
-                </button>
+                </Button>
               ) : null}
             </div>
 
@@ -522,7 +561,12 @@ export function MobileNewChatSheet({
           </div>
 
           {/* Step 2: 发起多智能体群聊 —— 选择参会智能体 */}
-          <div className="m-newchat__step" data-active={step === 'group-members' ? 'true' : 'false'}>
+          <div
+            className="m-newchat__step"
+            data-active={step === 'group-members'}
+            inert={step !== 'group-members'}
+            aria-hidden={step !== 'group-members'}
+          >
             <header className="m-newchat__header m-newchat__header--step2">
               <Button
                 type="button"
@@ -535,8 +579,9 @@ export function MobileNewChatSheet({
                 <ChevronLeft size={18} strokeWidth={2} />
                 <span>{t('mobile.newChat.backStep')}</span>
               </Button>
-              <span className="m-newchat__step-title">{t('mobile.newChat.pickMembersTitle')}</span>
-              <span className="m-newchat__step-spacer" />
+              <h2 ref={memberTitleRef} tabIndex={-1} className="m-newchat__step-title">
+                {t('mobile.newChat.pickMembersTitle')}
+              </h2>
             </header>
 
             <div className="m-newchat__group-body">
@@ -545,6 +590,7 @@ export function MobileNewChatSheet({
                 density="mobile"
                 className="m-matte-input"
                 value={groupName}
+                aria-label={t('mobile.newChat.groupNamePlaceholder')}
                 placeholder={t('mobile.newChat.groupNamePlaceholder')}
                 onChange={(e) => onSetGroupName(e.target.value)}
               />
@@ -556,7 +602,7 @@ export function MobileNewChatSheet({
 
               <BotSelector
                 variant="list"
-                listStyle="cards"
+                listStyle="filled"
                 listRole="group"
                 mode="multi"
                 density="mobile"
@@ -567,7 +613,6 @@ export function MobileNewChatSheet({
                 ariaLabel={t('mobile.newChat.pickMembersTitle')}
                 stripTestId="mobile-newchat-member-list"
                 chipTestIdPrefix="mobile-newchat-member"
-                className="m-newchat__member-list"
                 profiles={groupMemberOptions}
                 onChange={() => {}}
                 onSelectOption={(opt) => {

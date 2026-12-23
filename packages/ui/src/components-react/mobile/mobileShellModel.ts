@@ -582,6 +582,7 @@ export interface MobileBackNavState {
   botWizardOpen?: boolean;
   newChatOpen: boolean;
   newChatStep: MobileNewChatStep;
+  newChatTargetPickerOpen?: boolean;
   newChatProjectPickerOpen?: boolean;
   searchOpen: boolean;
   hubMenuOpen?: boolean;
@@ -603,6 +604,7 @@ export type MobileBackAction =
   | { handled: true; effect: 'closeSubagentSheet' }
   | { handled: true; effect: 'collapseInteractiveDock' }
   | { handled: true; effect: 'closeBotWizard' }
+  | { handled: true; effect: 'closeNewChatTargetPicker' }
   | { handled: true; effect: 'closeNewChatProjectPicker' }
   | { handled: true; effect: 'newChatBackToCompose' }
   | { handled: true; effect: 'closeNewChatSheet' }
@@ -637,6 +639,9 @@ export function reduceMobileBackAction(state: MobileBackNavState): MobileBackAct
   if (state.hasSubagentSheet) return { handled: true, effect: 'closeSubagentSheet' };
   if (state.botWizardOpen) return { handled: true, effect: 'closeBotWizard' };
   if (state.newChatOpen) {
+    if (state.newChatTargetPickerOpen) {
+      return { handled: true, effect: 'closeNewChatTargetPicker' };
+    }
     if (state.newChatProjectPickerOpen) {
       return { handled: true, effect: 'closeNewChatProjectPicker' };
     }

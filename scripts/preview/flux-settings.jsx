@@ -12,6 +12,8 @@ import { fluxAppearance, fluxSurface } from '../../packages/ui/src/tokens/flux.j
 import { MobileBotHubScreen } from '../../packages/ui/src/components-react/mobile/MobileBotHubScreen.js';
 import { MobileBotSubpagePanel } from '../../packages/ui/src/components-react/mobile/MobileBotSubpage.js';
 import { MobileSettingsPage } from '../../packages/ui/src/components-react/mobile/MobileSettingsPage.js';
+import { MobileNewChatSheet } from '../../packages/ui/src/components-react/mobile/MobileNewChatSheet.js';
+import { NewChatDialog } from '../../packages/ui/src/components-react/NewChatDialog.js';
 import { GatewayManageSubpage } from '../../packages/ui/src/components-react/settings/GatewayManageSubpage.js';
 import { SettingsModal } from '../../packages/ui/src/components-react/settings/SettingsModal.js';
 import { draftFromDetail } from '../../packages/core/src/profile/botManagement.js';
@@ -288,7 +290,85 @@ function BotPreview({ mode }) {
     </div>
   );
 }
-if (screen?.startsWith('automation-')) {
+function NewChatPreview() {
+  const [open, setOpen] = React.useState(true);
+  const [step, setStep] = React.useState('compose');
+  const [members, setMembers] = React.useState([]);
+  const [name, setName] = React.useState('');
+  const [bot, setBot] = React.useState('default');
+  const [gateway, setGateway] = React.useState(screen === 'new-chat-ten' ? 'studio' : '');
+  const [group, setGroup] = React.useState(false);
+  const [project, setProject] = React.useState('');
+  const en = locale === 'en-US';
+  const offline = screen === 'new-chat-offline';
+  const profiles = [
+    { name: 'default', isDefault: true, displayName: 'Atlas', description: en ? 'Research, planning and writing' : '整理资料、规划任务与撰写文档' },
+    { name: 'pixel', displayName: 'Pixel', description: en ? 'Interface design and prototyping' : '界面设计与原型制作' },
+    { name: 'echo', displayName: 'Echo', description: en ? 'Code review and debugging' : '代码审查与问题排查' },
+  ];
+  const longNames = screen === 'new-chat-long';
+  if (screen === 'new-chat-ten' || longNames) {
+    for (const [id, zh, english] of [
+      ['Beacon', '跟踪产品动态和行业趋势', 'Product and industry trends'],
+      ['Iris', '图片分析与视觉创意', 'Image analysis and visual ideas'],
+      ['Luna', '多语言翻译与润色', 'Translation and copy editing'],
+      ['Nova', '处理表格与分析数据', 'Spreadsheets and data analysis'],
+      ['Orbit', '拆解目标与安排计划', 'Goal setting and planning'],
+      ['Sage', '检索资料与核对来源', 'Research and fact checking'],
+      ['Zen', '整理会议纪要和待办', 'Meeting notes and follow-ups'],
+    ]) profiles.push({ name: id.toLowerCase(), displayName: id, description: en ? english : zh });
+  }
+  const gateways = longNames ? [
+    { id: 'studio', label: 'International Studio', connected: true },
+    { id: 'remote', label: 'Remote Studio', connected: true },
+  ] : screen === 'new-chat-ten' ? [{ id: 'studio', label: 'Studio', connected: true }] : [];
+  if (longNames) {
+    profiles.forEach((profile, i) => {
+      profile.gatewayId = gateways[i % 2].id;
+      profile.displayName = 'International Studio · Product Research · ' + profile.displayName;
+    });
+  } else if (screen === 'new-chat-ten') {
+    profiles.forEach(profile => { profile.gatewayId = 'studio'; });
+  }
+  const selectGateway = gw => {
+    if (gw === undefined || gw === gateway) return;
+    setGateway(gw);
+    setProject('');
+    setMembers([]);
+  };
+  const projects = [{ id: 'studio', name: 'Studio', path: '/workspace/studio' }];
+  const close = () => setOpen(false);
+  if (!mobile) return <NewChatDialog snapshot={{ isOpen: open, initialMode: 'solo', profiles, projects,
+    selectedProfile: bot, gateways, gatewayConnected: !offline }} actions={{ onClose: close,
+    onSubmit: () => ({ ok: false, error: en ? 'Connection interrupted. Please try again.' : '连接中断，请重试。' }) }} />;
+  return <MobileNewChatSheet open={open} step={step} onClose={close}
+    onSetStep={next => { setStep(next); if (next === 'group-members' && members.length >= 2) setGroup(true); }}
+    targetKind={group ? 'group' : 'bot'} targetBot={bot} allProfiles={profiles} gateways={gateways} selectedGatewayId={gateway}
+    groupMembers={members} groupName={name} onSetGroupName={setName}
+    onSetGroupMembers={(next, gw) => {
+      selectGateway(gw);
+      setMembers(next);
+      if (next.length >= 2) setGroup(true);
+    }}
+    onSelectBot={(id, gw) => {
+      setBot(id);
+      setGroup(false);
+      selectGateway(gw);
+    }} projects={projects}
+    selectedProjectId={project} onSelectProject={setProject} gatewayConnected={!offline}
+    stats={{ pluginsCount: 3, mcpCount: 2, skillsCount: 12 }} attachments={[]}
+    selectedModel="studio" availableModels={['studio']} modelDetails={[]} onSelectModel={noop}
+    onOpenAttachmentPicker={noop} onRemoveAttachment={noop} onSubmitFirstMessage={close} />;
+}
+
+if (screen === 'new-chat' || screen === 'new-chat-offline' || screen === 'new-chat-ten' || screen === 'new-chat-long') {
+  const root = document.documentElement;
+  for (const [key, value] of Object.entries(fluxSurface(theme, density, sizeScale))) root.style.setProperty(key, value);
+  root.dataset.appearance = fluxAppearance(theme);
+  root.dataset.fluxDensity = density;
+  document.body.style.background = 'var(--background)';
+  createRoot(slot).render(<NewChatPreview />);
+} else if (screen?.startsWith('automation-')) {
   const job = {
     jobId: 'sample', profile: 'default', name: 'AQI · 07:30 / 15:30', schedule: '30 7,15 * * *',
     enabled: true, status: 'active', noAgent: true, deliver: 'origin', repeat: null, continuity: false,

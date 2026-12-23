@@ -960,7 +960,12 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
     onSelectNewChatBot: (botName, gatewayId) => {
       newChatTargetKind = 'bot';
       newChatTargetBot = botName || 'default';
-      if (gatewayId !== undefined && gatewayId !== newChatGatewayId) { newChatGatewayId = gatewayId; newChatProjectId = undefined; }
+      if (gatewayId !== undefined && gatewayId !== newChatGatewayId) {
+        newChatGatewayId = gatewayId;
+        newChatProjectId = undefined;
+        // 成员只存名称，切换网关后不能把同名 Agent 当成原来的成员。
+        newChatGroupMembers = [];
+      }
       deps.render();
     },
     onSetNewChatGroupMembers: (members, gatewayId) => {

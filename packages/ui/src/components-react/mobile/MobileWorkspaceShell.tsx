@@ -90,6 +90,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
   const [modelPickerOpen, setModelPickerOpen] = React.useState(false);
   const [approvalPickerOpen, setApprovalPickerOpen] = React.useState(false);
   const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
+  const [targetPickerOpen, setTargetPickerOpen] = React.useState(false);
   const [automationOverlay, setAutomationOverlay] = React.useState<MobileAutomationOverlayState>(null);
   const [hubMenuOpen, setHubMenuOpen] = React.useState(false);
   const hubDetailBack = React.useRef<(() => void) | null>(null);
@@ -138,6 +139,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
 
   React.useEffect(() => {
     if (!snapshot.newChatOpen) {
+      setTargetPickerOpen(false);
       setProjectPickerOpen(false);
     }
   }, [snapshot.newChatOpen]);
@@ -182,6 +184,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         botWizardOpen,
         newChatOpen: snapshot.newChatOpen,
         newChatStep: snapshot.newChatStep,
+        newChatTargetPickerOpen: targetPickerOpen,
         newChatProjectPickerOpen: projectPickerOpen,
         searchOpen: snapshot.searchOpen,
         hubMenuOpen,
@@ -224,6 +227,9 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
           if (!snapshot.settingsSnapshot.botManagement?.wizard?.busy) {
             actions.settingsActions.onCloseBotWizard();
           }
+          break;
+        case 'closeNewChatTargetPicker':
+          setTargetPickerOpen(false);
           break;
         case 'closeNewChatProjectPicker':
           setProjectPickerOpen(false);
@@ -273,7 +279,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
 
     window.addEventListener('hermes-mobile-back', handleMobileBack);
     return () => window.removeEventListener('hermes-mobile-back', handleMobileBack);
-  }, [snapshot, actions, modelPickerOpen, approvalPickerOpen, hasExpandedInteractiveDock, projectPickerOpen, sheetStep, botWizardOpen, automationOverlay, hubMenuOpen, hasSettingsNestedBack, hasBotNestedBack]);
+  }, [snapshot, actions, modelPickerOpen, approvalPickerOpen, hasExpandedInteractiveDock, targetPickerOpen, projectPickerOpen, sheetStep, botWizardOpen, automationOverlay, hubMenuOpen, hasSettingsNestedBack, hasBotNestedBack]);
 
   const isMobileOnboardingActive =
     !snapshot.gatewayConnected &&
@@ -616,6 +622,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         forceModelPickerOpen={snapshot.newChatOpen ? modelPickerOpen : false}
         onModelPickerOpenChange={setModelPickerOpen}
         externalModelPicker={true}
+        targetPicker={{ open: targetPickerOpen, onOpenChange: setTargetPickerOpen }}
         forceProjectPickerOpen={snapshot.newChatOpen ? projectPickerOpen : false}
         onProjectPickerOpenChange={setProjectPickerOpen}
       />

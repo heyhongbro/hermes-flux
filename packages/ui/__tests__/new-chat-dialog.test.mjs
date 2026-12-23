@@ -63,6 +63,23 @@ const NOOP_ACTIONS = {
   onSubmit: () => {},
 };
 
+test('桌面新建会话在第 5 位 Agent 时扩宽，单聊和群聊保持相同布局与顺序', () => {
+  for (const initialMode of ['solo', 'group']) {
+    for (const count of [4, 5, 10]) {
+      const profiles = Array.from({ length: count }, (_, i) => ({ name: 'agent-' + i }));
+      const html = renderToStaticMarkup(React.createElement(NewChatDialog, {
+        snapshot: { isOpen: true, initialMode, profiles, projects: [], gatewayConnected: true },
+        actions: NOOP_ACTIONS,
+      }));
+      const dialog = html.match(/role="dialog"[^>]+/)[0];
+      assert.match(dialog, count < 5 ? /max-w-flow/ : /max-w-180/);
+      assert.equal(html.includes('md:grid-cols-2'), count >= 5);
+      assert.deepEqual(Array.from(html.matchAll(/data-new-chat-(?:member|bot)="([^"]+)"/g), match => match[1]),
+        profiles.map(profile => profile.name));
+    }
+  }
+});
+
 test('newChatModel 纯函数：默认 BOT、初始群成员、勾选去重、自动群名生成与提交载荷构造', () => {
   assert.equal(resolveDefaultBotName(PROFILES, 'ARCH-WANG'), 'arch-wang');
   assert.equal(resolveDefaultBotName(PROFILES, 'nonexistent'), 'default');
@@ -178,6 +195,8 @@ test('NewChatDialog 渲染：两步极简选角/建群工作流（无手填名�
   );
   assert.ok(soloWithProjects.includes('data-testid="new-chat-dialog"'));
   assert.ok(soloWithProjects.includes('data-mode="solo"'));
+  assert.match(soloWithProjects, /role="dialog"[^>]*\bmax-w-flow\b/);
+  assert.match(soloWithProjects, /<footer[^>]*>[\s\S]*data-testid="new-chat-start-group"[\s\S]*<\/footer>/);
   assert.ok(soloWithProjects.includes('data-new-chat-bot="default"'));
   assert.ok(soloWithProjects.includes('data-new-chat-bot="arch-wang"'));
   assert.ok(soloWithProjects.includes('data-testid="new-chat-start-group"'), '单聊列表底部必须提供发起多智能体群聊入口');
@@ -227,6 +246,8 @@ test('NewChatDialog 渲染：两步极简选角/建群工作流（无手填名�
     }),
   );
   assert.ok(groupView.includes('data-mode="group"'));
+  assert.match(groupView, /role="dialog"[^>]*\bmax-w-flow\b/);
+  assert.match(groupView, /<button[^>]*data-variant="outline"[^>]*data-action-size="true"[^>]*>取消<\/button>/);
   assert.ok(groupView.includes('data-testid="new-chat-back-btn"'), '群聊步必须提供返回上一步按钮');
   assert.ok(groupView.includes('data-tooltip="返回"'), '返回按钮必须消费 Tooltip');
   assert.ok(groupView.includes('data-tooltip="关闭新建窗口"'), '群聊关闭按钮必须消费 Tooltip');
@@ -840,7 +861,7 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
     .map((n) => n.props['data-new-chat-bot']);
   assert.deepEqual(rerenderBotOrder, ['a', 'b'], '显示名从 Alpha 改为 Zeta 后锁定顺序仍必须保持 [a, b]');
 
-  const t2 = renderOnce({
+  const dialogProps = {
     snapshot: {
       isOpen: true,
       initialMode: 'solo',
@@ -854,10 +875,12 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
       onClose: () => {},
       onSubmit: async (payload) => {
         submitted.push(payload);
+        if (payload.mode === 'group') return { ok: false, error: 'Group creation failed' };
         return { ok: true };
       },
     },
-  });
+  };
+  const t2 = renderOnce(dialogProps);
   const nodeBBot = collectElements(
     t2,
     (n) => n.props?.['data-new-chat-bot'] === 'default' && n.props?.['data-gateway-id'] === 'gw-2',
@@ -866,4 +889,48 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
   await nodeBBot.props.onClick();
   assert.equal(submitted[0].agent, 'default');
   assert.equal(submitted[0].gatewayId, 'gw-2');
+
+  const byId = id => collectElements(renderOnce(dialogProps), n => n.props?.['data-testid'] === id)[0];
+  const member = name => collectElements(renderOnce(dialogProps),
+    n => n.props?.['data-new-chat-member'] === name && n.props?.['data-gateway-id'] === 'gw-2')[0];
+  byId('new-chat-start-group').props.onClick();
+  member('default').props.onClick();
+  assert.equal(byId('new-chat-submit-btn').props.disabled, true);
+  member('arch').props.onClick();
+  const disconnected = dialogProps.snapshot.gateways.find(g => g.id === 'gw-2');
+  disconnected.connected = false;
+  assert.equal(byId('new-chat-submit-btn').props.disabled, true);
+  assert.ok(byId('new-chat-offline-hint'));
+  assert.equal(member('arch').props['aria-checked'], true);
+  const scrollArea = collectElements(renderOnce(dialogProps), n => n.props?.className?.includes('scrollbar-thin'))[0];
+  assert.ok(scrollArea);
+  assert.equal(collectElements(scrollArea, n => n.props?.['data-testid'] === 'new-chat-offline-hint').length, 0);
+  byId('new-chat-back-btn').props.onClick();
+  assert.equal(byId('new-chat-offline-hint'), undefined);
+  const alternate = collectElements(renderOnce(dialogProps),
+    n => n.props?.['data-new-chat-bot'] === 'default' && n.props?.['data-gateway-id'] === 'gw-1')[0];
+  assert.equal(alternate.props.disabled, false);
+  byId('new-chat-start-group').props.onClick();
+  assert.ok(byId('new-chat-offline-hint'));
+  disconnected.connected = true;
+  assert.equal(byId('new-chat-offline-hint'), undefined);
+  assert.equal(member('default').props['aria-checked'], true);
+  assert.equal(member('arch').props['aria-checked'], true);
+  assert.equal(submitted.length, 1);
+  const submit = byId('new-chat-submit-btn');
+  assert.equal(submit.props.children, '确认创建 (2)');
+  assert.equal(submit.props.disabled, false);
+  submit.props.onClick();
+  assert.equal(byId('new-chat-submit-btn').props.disabled, true);
+  assert.equal(byId('new-chat-back-btn').props.disabled, true);
+  assert.equal(submitted.length, 2);
+  assert.deepEqual(submitted[1].members, ['default', 'arch']);
+  assert.equal(submitted[1].gatewayId, 'gw-2');
+  assert.equal(submitted[1].title, '大总管 · 架构师');
+  await Promise.resolve();
+  assert.equal(byId('new-chat-error').props.children, 'Group creation failed');
+  assert.equal(byId('new-chat-submit-btn').props.disabled, false);
+  byId('new-chat-back-btn').props.onClick();
+  assert.equal(byId('new-chat-error'), undefined);
+  assert.equal(submitted.length, 2);
 });
