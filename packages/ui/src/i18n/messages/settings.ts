@@ -736,6 +736,8 @@ export const zhSettings = {
   'settings.pluginUpdateRestartManualHint': '插件文件已更新，但远程重启接口未授权或不可用；请在主机终端执行 `hermes gateway restart`。',
   'settings.pluginUpdateReconnectTimeout': '已发送重启指令，但等待 Gateway 恢复连接超时；请稍候或运行 `hermes gateway status` 检查。',
   'settings.pluginUpdateFailedGeneric': '插件更新失败，请查看详情或使用原生命令重试。',
+  'settings.pluginUpdateKeepAliveNoticeDesktop': '更新与重启进行中，可切换应用内其他页面，但请勿关闭或刷新应用，否则可能跳过自动重启。',
+  'settings.pluginUpdateKeepAliveNoticeMobile': '更新与重启进行中，请保持应用在前台且勿锁屏或切到后台，否则系统会挂起进程并中断重启与重连。',
 };
 
 export const enSettings = {
@@ -1467,4 +1469,6 @@ export const enSettings = {
   'settings.pluginUpdateRestartManualHint': 'Plugin files updated, but remote Gateway restart is unauthorized or unavailable. Run `hermes gateway restart` on the host.',
   'settings.pluginUpdateReconnectTimeout': 'Restart sent, but Gateway did not reconnect in time. Check `hermes gateway status` on the host.',
   'settings.pluginUpdateFailedGeneric': 'Plugin update failed. Review details or use the CLI command.',
+  'settings.pluginUpdateKeepAliveNoticeDesktop': 'Update and restart in progress. You may switch pages within the app, but do not close or refresh it or automatic restart may be skipped.',
+  'settings.pluginUpdateKeepAliveNoticeMobile': 'Update and restart in progress. Keep this app in the foreground without switching apps or locking the screen, or the OS may suspend the process and interrupt restart.',
 };

@@ -806,6 +806,22 @@
       "symbol": "GroupLogPollerManager.executeRound",
       "test": "packages/core/__tests__/formal/interactive-prompts-formal.test.mjs",
       "failure": "Waiting on human approval exhausts maxStagnantRounds/maxRounds and falsely fails the room"
+    },
+    {
+      "id": "INV-RELAY-01",
+      "topic": "Cloud Relay route lock and missing-plugin install/login CTA remain single-source and consistent across all states",
+      "source": "packages/core/src/gateway/relayInstall.ts",
+      "symbol": "evaluateGatewayRelayAccess",
+      "test": "packages/core/__tests__/formal/relay-install-access-formal.test.mjs",
+      "failure": "Stale hasRelay unlocks Cloud Relay or hides install/login CTA when plugin is confirmed missing, or falsely prompts install while checking/failed"
+    },
+    {
+      "id": "INV-RELAY-02",
+      "topic": "Direct one-click relay install stays eligible when plugin is confirmed missing even with stale hasRelay",
+      "source": "packages/core/src/gateway/relayInstall.ts",
+      "symbol": "isDirectRelayInstallEligible",
+      "test": "packages/core/__tests__/formal/relay-install-access-formal.test.mjs",
+      "failure": "A previously paired gateway whose relay plugin was uninstalled gets blocked as already_relay instead of offering one-click reinstall"
     }
   ]
 }

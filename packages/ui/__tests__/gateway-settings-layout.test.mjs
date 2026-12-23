@@ -275,6 +275,24 @@ test('desktop GatewayRouteSection splits route policy and direct addresses acros
   }));
   assert.match(s4, /已检测到中继插件，但尚未绑定到当前云账号/);
 
+  // 4b) Signed in + stale hasRelay + confirmed missing plugin -> MUST lock relay and offer direct install
+  const s4b = renderToStaticMarkup(React.createElement(GatewayRouteSection, {
+    ...baseProps,
+    cloudSignedIn: true,
+    hasRelay: true,
+    gateway: {
+      ...baseProps.gateway,
+      hasRelay: true,
+      pluginUpdate: { installed: false, nativeManageSupported: true, phase: 'up_to_date' },
+    },
+  }));
+  assert.match(s4b, /data-testid="gateway-desktop-relay-unavail-hint"/);
+  assert.match(s4b, /该网关尚未安装中继插件/);
+  assert.match(s4b, /直接安装插件/);
+  const s4bRelayBtn = s4b.match(/<button[^>]*data-testid="gateway-desktop-route-opt-relay-only"[^>]*>.*?<\/button>/)?.[0] ?? '';
+  assert.match(s4bRelayBtn, /aria-disabled="true"/);
+  assert.match(s4bRelayBtn, /lucide-lock/);
+
   // 5) Pure cloud (0 direct endpoints)
   const s5 = renderToStaticMarkup(React.createElement(GatewayRouteSection, {
     ...baseProps,

@@ -4,11 +4,13 @@ import {
   RELAY_PLUGIN_REPO_URL,
   buildRelayInstallTargetKey,
   classifyRelayEnrollError,
+  compareSemver,
   evaluatePluginUpdateFromGatewayData,
   fetchLatestPluginManifest,
   isDirectRelayInstallEligible,
   isPluginStatusDisabled,
   isRelaySyntheticUrl,
+  isValidSemver,
   normalizeGatewayOriginUrl,
   normalizeScanFindings,
   type AgentPluginRow,
@@ -69,6 +71,7 @@ export interface GatewayRelayInstallServiceDeps {
   readonly getClient: (gatewayId: string) => PluginUpdateRpcClient | null;
   readonly restProxy: (gatewayId: string, request: GatewayRestProxyRequest) => Promise<unknown>;
   readonly pluginUpdateService?: Pick<GatewayPluginUpdateService, 'getState' | 'checkGateway'>;
+  readonly waitForGatewayReady?: (gatewayId: string, timeoutMs: number) => Promise<boolean>;
   readonly fetchLatestManifest?: () => Promise<PluginLatestManifestInfo | null>;
   readonly onStateChange: () => void;
   readonly t: (key: I18nKey, params?: Record<string, string | number>) => string;
@@ -1081,13 +1084,32 @@ export function createGatewayRelayInstallService(
 
       const failedDashboardApis = collectDashboardApiFailures(installRes);
       const updateWasUnchanged = didRunUpdate && installRes?.unchanged === true;
-      const needsRestart = updateWasUnchanged && statusProbedOk && !toggleRestartRequired
+      const baseNeedsRestart = updateWasUnchanged && statusProbedOk && !toggleRestartRequired
         ? false
         : Boolean(installRes?.restart_required) ||
           installRes?.gateway_reloaded === false ||
           failedDashboardApis.includes(RELAY_PLUGIN_NAME) ||
           !statusProbedOk ||
           (didRunUpdate && !updateWasUnchanged);
+
+      let staleGatewayRegistry = false;
+      const diskVersion = (statusRes?.pluginVersion ?? '').trim();
+      if (!baseNeedsRestart && statusProbedOk && diskVersion && isValidSemver(diskVersion)) {
+        const postStep1Listed = await probeInstalledPluginViaList(client);
+        const listedVersion = (postStep1Listed?.row?.version ?? '').trim();
+        if (listedVersion && isValidSemver(listedVersion) && compareSemver(diskVersion, listedVersion) > 0) {
+          staleGatewayRegistry = true;
+          current = setState(key, {
+            ...current,
+            technicalLog: appendLog(
+              current.technicalLog,
+              `plugins.manage list still reports stale version ${listedVersion} vs /status ${diskVersion}; forcing gateway restart`,
+            ),
+            updatedAtMs: nowFn(),
+          });
+        }
+      }
+      const needsRestart = baseNeedsRestart || staleGatewayRegistry;
 
       if (needsRestart) {
         current = setState(key, {
@@ -1148,7 +1170,7 @@ export function createGatewayRelayInstallService(
               Boolean(preRestartPluginVersion) &&
               Boolean(polledStatus?.pluginVersion) &&
               polledStatus?.pluginVersion !== preRestartPluginVersion;
-            if (!preRestartStatusOk || restartActionCompleted || sawDowntime || versionChanged) {
+            if (!statusProbedOk || restartActionCompleted || sawDowntime || versionChanged) {
               statusRes = polledStatus;
               ready = true;
               break;
@@ -1177,6 +1199,37 @@ export function createGatewayRelayInstallService(
           technicalLog: appendLog(current.technicalLog, 'gateway restart ready (/status 200)'),
           updatedAtMs: nowFn(),
         });
+        if (deps.waitForGatewayReady) {
+          await deps.waitForGatewayReady(initialGw.id, Math.min(restartPollBudgetMs, 15_000));
+          if (disposed) return undefined;
+        }
+        const targetDiskVer = (statusRes?.pluginVersion ?? '').trim();
+        if (targetDiskVer && isValidSemver(targetDiskVer)) {
+          const postClient = deps.getClient(initialGw.id);
+          if (postClient) {
+            const postRestartListed = await probeInstalledPluginViaList(postClient);
+            const postVer = (postRestartListed?.row?.version ?? '').trim();
+            if (postVer && isValidSemver(postVer) && compareSemver(targetDiskVer, postVer) > 0) {
+              current = setState(key, {
+                ...current,
+                technicalLog: appendLog(
+                  current.technicalLog,
+                  `post-restart plugins.manage list still reports stale version ${postVer} vs /status ${targetDiskVer}`,
+                ),
+                updatedAtMs: nowFn(),
+              });
+              if (deps.pluginUpdateService) {
+                try {
+                  await deps.pluginUpdateService.checkGateway(initialGw.id, { force: true });
+                // gate-degrade: best-effort refresh before surfacing RESTART_STALE_VERSION
+                } catch {
+                  // ignore
+                }
+              }
+              return fail('restart', 'RESTART_STALE_VERSION', deps.t('settings.pluginUpdateRestartManualHint'));
+            }
+          }
+        }
       } else {
         current = setState(key, {
           ...current,

@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLocale } from '../dist/index.js';
@@ -700,4 +703,297 @@ test('desktop and mobile plugin sections surface checking, failed, and relay-unc
   });
   assert.doesNotMatch(mobConfirmedMissing, /gateway-plugin-check-btn/);
   assert.match(mobConfirmedMissing, /gateway-manage-bind-relay-btn/);
+});
+
+test('stale hasRelay with confirmed-missing plugin locks cloud relay and shows install/login CTA on desktop and mobile', () => {
+  setLocale('zh-CN');
+  const staleRelayMissingGw = {
+    ...directGw,
+    hasRelay: true,
+    relayOnline: false,
+    pluginUpdate: { installed: false, nativeManageSupported: true, phase: 'up_to_date', checkedAtMs: 1_000 },
+  };
+  const actions = { onStartDirectRelayInstall: async () => {}, onCheckGatewayPluginUpdate: async () => {} };
+
+  // Desktop signed in: route locked + hint + plugin install button + opening direct install modal
+  const deskDriver = createHookDriver({}, { shallowComponents: [Switch] });
+  const deskView = deskDriver.mount(() => React.createElement(GatewayManageSubpage, {
+    gateway: staleRelayMissingGw,
+    cloudSignedIn: true,
+    onBindRelay: () => {},
+    onOpenCloudLogin: () => {},
+    actions,
+  }));
+  try {
+    const deskHtml = renderToStaticMarkup(deskView.tree);
+    assert.match(deskHtml, /data-testid="gateway-desktop-relay-unavail-hint"/);
+    assert.match(deskHtml, /data-testid="gateway-plugin-install-btn"/);
+    const deskRelayOpt = findByTestId(deskView.tree, 'gateway-desktop-route-opt-relay-only');
+    assert.equal(deskRelayOpt.props['aria-disabled'], true);
+    assert.match(renderToStaticMarkup(deskRelayOpt), /lucide-lock/);
+
+    deskRelayOpt.props.onClick();
+    deskView.rerender();
+    assert.ok(findByTestId(deskView.tree, 'gateway-direct-install-dialog'));
+    assert.match(renderToStaticMarkup(findByTestId(deskView.tree, 'gateway-direct-install-dialog')), /一键安装并开启/);
+
+    // Reset by clicking cancel, then verify plugin section install button also opens direct install modal
+    findByTestId(deskView.tree, 'gateway-direct-install-cancel-btn').props.onClick();
+    deskView.rerender();
+    findByTestId(deskView.tree, 'gateway-plugin-install-btn').props.onClick();
+    deskView.rerender();
+    assert.ok(findByTestId(deskView.tree, 'gateway-direct-install-dialog'));
+  } finally {
+    deskView.unmount();
+  }
+
+  // Mobile signed in: route picker locks relay-only + opens direct install sheet; plugin sheet shows install CTA
+  const mobDriver = createHookDriver({}, { shallowComponents: [Switch] });
+  const mobView = mobDriver.mount(() => React.createElement(GatewayManageSubpage, {
+    gateway: staleRelayMissingGw,
+    cloudSignedIn: true,
+    mobileSheet: true,
+    onBindRelay: () => {},
+    onOpenCloudLogin: () => {},
+    actions,
+  }));
+  try {
+    findByTestId(mobView.tree, 'gateway-manage-route-policy-row').props.onClick();
+    mobView.rerender();
+    const pickerHtml = renderToStaticMarkup(findByTestId(mobView.tree, 'gateway-mobile-route-picker-sheet'));
+    assert.match(pickerHtml, /data-testid="gateway-mobile-relay-unavail-hint"/);
+    assert.equal(findByTestId(mobView.tree, 'gateway-route-opt-relay-only').props['data-option-disabled'], 'true');
+    findByTestId(mobView.tree, 'gateway-route-opt-relay-only').props.onClick();
+    mobView.rerender();
+    const installSheetHtml = renderToStaticMarkup(findByTestId(mobView.tree, 'gateway-mobile-direct-install-sheet'));
+    assert.match(installSheetHtml, /一键安装并开启/);
+
+    findByTestId(mobView.tree, 'gateway-mobile-plugin-row').props.onClick();
+    mobView.rerender();
+    const pluginSheetHtml = renderToStaticMarkup(findByTestId(mobView.tree, 'gateway-mobile-plugin-sheet'));
+    assert.match(pluginSheetHtml, /data-testid="gateway-manage-bind-relay-btn"/);
+    assert.match(pluginSheetHtml, /安装插件/);
+    assert.doesNotMatch(pluginSheetHtml, /该网关已接入云端中继/);
+  } finally {
+    mobView.unmount();
+  }
+
+  // Signed out + stale hasRelay + confirmed missing -> login CTA on both Desktop and Mobile
+  const deskOutHtml = renderToStaticMarkup(React.createElement(GatewayManageSubpage, {
+    gateway: staleRelayMissingGw,
+    cloudSignedIn: false,
+    onBindRelay: () => {},
+    onOpenCloudLogin: () => {},
+    actions,
+  }));
+  assert.match(deskOutHtml, /data-testid="gateway-desktop-relay-unavail-hint"/);
+  assert.match(deskOutHtml, /data-testid="gateway-plugin-login-btn"/);
+
+  const mobOutDriver = createHookDriver({}, { shallowComponents: [Switch] });
+  const mobOutView = mobOutDriver.mount(() => React.createElement(GatewayManageSubpage, {
+    gateway: staleRelayMissingGw,
+    cloudSignedIn: false,
+    mobileSheet: true,
+    onBindRelay: () => {},
+    onOpenCloudLogin: () => {},
+    actions,
+  }));
+  try {
+    findByTestId(mobOutView.tree, 'gateway-mobile-plugin-row').props.onClick();
+    mobOutView.rerender();
+    assert.ok(findByTestId(mobOutView.tree, 'gateway-plugin-sheet-login-btn'));
+    findByTestId(mobOutView.tree, 'gateway-manage-route-policy-row').props.onClick();
+    mobOutView.rerender();
+    assert.match(renderToStaticMarkup(findByTestId(mobOutView.tree, 'gateway-mobile-route-picker-sheet')), /data-testid="gateway-mobile-relay-unavail-hint"/);
+  } finally {
+    mobOutView.unmount();
+  }
+
+  // Signed out + stale hasRelay + confirmed missing WITHOUT onOpenCloudLogin must not show relay-unchecked hint
+  const mobOutNoLoginDriver = createHookDriver({}, { shallowComponents: [Switch] });
+  const mobOutNoLoginView = mobOutNoLoginDriver.mount(() => React.createElement(GatewayManageSubpage, {
+    gateway: staleRelayMissingGw,
+    cloudSignedIn: false,
+    mobileSheet: true,
+    onBindRelay: () => {},
+    actions,
+  }));
+  try {
+    findByTestId(mobOutNoLoginView.tree, 'gateway-mobile-plugin-row').props.onClick();
+    mobOutNoLoginView.rerender();
+    const sheetHtml = renderToStaticMarkup(findByTestId(mobOutNoLoginView.tree, 'gateway-mobile-plugin-sheet'));
+    assert.doesNotMatch(sheetHtml, /该网关已接入云端中继/);
+    assert.match(sheetHtml, /登录 Hermes Flux Cloud/);
+  } finally {
+    mobOutNoLoginView.unmount();
+  }
+
+  // MobileRoutePickerSheet honors normalized hasRelay when gateway.hasRelay is undefined and relayInstanceId is set
+  const inferredRelayGw = {
+    ...directGw,
+    hasRelay: undefined,
+    relayInstanceId: 'inst_inferred_1',
+    pluginUpdate: undefined,
+  };
+  const pickerHtml = renderToStaticMarkup(React.createElement(MobileRoutePickerSheet, {
+    view: 'direct-install',
+    onViewChange: () => {},
+    gateway: inferredRelayGw,
+    cloudSignedIn: true,
+    busy: false,
+    normalizedPolicy: 'auto',
+    canSelectDirect: true,
+    canSelectRelay: true,
+    pluginInstalled: false,
+    routeNotices: [],
+    actions: { onStartDirectRelayInstall: async () => {} },
+    onChangePolicy: () => {},
+    onOpenAddresses: () => {},
+    onBindRelay: () => {},
+  }));
+  assert.doesNotMatch(pickerHtml, /data-testid="gateway-direct-install-back-btn"[^>]*disabled/);
+  // Verify parent passes normalized hasRelay=true to MobileRoutePickerSheet (so it doesn't diverge)
+  const inferredDriver = createHookDriver({}, { shallowComponents: [Switch, MobileRoutePickerSheet] });
+  const inferredView = inferredDriver.mount(() => React.createElement(GatewayManageSubpage, {
+    gateway: inferredRelayGw,
+    cloudSignedIn: true,
+    mobileSheet: true,
+    onBindRelay: () => {},
+    actions,
+  }));
+  try {
+    const sheet = findAll(inferredView.tree, (n) => n.type === MobileRoutePickerSheet)[0];
+    assert.ok(sheet);
+    assert.equal(sheet.props.hasRelay, true);
+  } finally {
+    inferredView.unmount();
+  }
+});
+
+test('UI anti-drift contract: all gateway relay settings components delegate access gating to evaluateGatewayRelayAccess', () => {
+  const settingsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/components-react/settings');
+  const files = [
+    'GatewayRouteSection.tsx',
+    'GatewayPluginSection.tsx',
+    'GatewayManageSubpage.tsx',
+    'GatewayMobileViews.tsx',
+    'MobileRoutePickerSheet.tsx',
+  ];
+  for (const name of files) {
+    const src = fs.readFileSync(path.join(settingsDir, name), 'utf8');
+    assert.match(src, /import\s*\{[^}]*\bevaluateGatewayRelayAccess\b[^}]*\}\s*from\s*'@hermes-flux\/core'/, `${name} must import evaluateGatewayRelayAccess from @hermes-flux/core`);
+    assert.doesNotMatch(src, /(?:gateway\.)?hasRelay\s*&&\s*cloudSignedIn|cloudSignedIn\s*&&\s*(?:gateway\.)?hasRelay/, `${name} must not hand-roll hasRelay && cloudSignedIn`);
+    assert.doesNotMatch(src, /\{\s*!hasRelay\s*\?\s*\(/, `${name} must not gate install/login CTAs on raw !hasRelay`);
+  }
+});
+
+test('GatewayDirectInstallModal and MobileRoutePickerSheet render platform-aware keep-alive warnings only while running', () => {
+  setLocale('zh-CN');
+  const runningPhases = ['installing', 'restarting', 'enrolling'];
+  for (const phase of runningPhases) {
+    const relayInstall = {
+      targetKey: 'url:x',
+      gatewayId: 'gw_local',
+      updatedAtMs: 0,
+      phase,
+      mode: 'install_and_bind',
+      steps: { install: phase === 'installing' ? 'active' : 'done', restart: phase === 'restarting' ? 'active' : 'pending', enroll: phase === 'enrolling' ? 'active' : 'pending' },
+    };
+    const desktopHdr = resolveDirectInstallHeader(phase, false, relayInstall, directGw, 'desktop');
+    const mobileHdr = resolveDirectInstallHeader(phase, false, relayInstall, directGw, 'mobile');
+    assert.match(desktopHdr.description, /请勿关闭或刷新应用/);
+    assert.match(mobileHdr.description, /前台|后台|锁屏/);
+
+    const desktopHtml = renderToStaticMarkup(React.createElement(GatewayDirectInstallModal, {
+      open: true,
+      presentation: 'modal',
+      density: 'desktop',
+      gateway: { ...directGw, relayInstall },
+      actions: {},
+      onClose: () => {},
+      onSwitchToManualInstall: () => {},
+      onSwitchPolicy: () => {},
+    }));
+    assert.match(desktopHtml, /data-testid="gateway-direct-install-keepalive-notice"/);
+    assert.match(desktopHtml, /role="status"/);
+    assert.match(desktopHtml, /关闭或刷新应用/);
+
+    const mobileHtml = renderToStaticMarkup(React.createElement(GatewayDirectInstallModal, {
+      open: true,
+      presentation: 'inline-sheet',
+      density: 'mobile',
+      gateway: { ...directGw, relayInstall },
+      actions: {},
+      onClose: () => {},
+      onSwitchToManualInstall: () => {},
+      onSwitchPolicy: () => {},
+    }));
+    assert.match(mobileHtml, /data-testid="gateway-direct-install-keepalive-notice"/);
+    assert.match(mobileHtml, /切勿切换到后台|锁屏/);
+
+    const pickerHtml = renderToStaticMarkup(React.createElement(MobileRoutePickerSheet, {
+      view: 'direct-install',
+      onViewChange: () => {},
+      gateway: { ...directGw, relayInstall },
+      cloudSignedIn: true,
+      busy: false,
+      normalizedPolicy: 'auto',
+      canSelectDirect: true,
+      canSelectRelay: false,
+      pluginInstalled: false,
+      routeNotices: [],
+      actions: { onStartDirectRelayInstall: async () => {} },
+      onChangePolicy: () => {},
+      onOpenAddresses: () => {},
+      onBindRelay: () => {},
+    }));
+    assert.match(pickerHtml, /请保持应用在前台/);
+  }
+
+  for (const phase of ['ready', 'bind_only', 'done', 'failed']) {
+    const relayInstall = {
+      targetKey: 'url:x',
+      gatewayId: 'gw_local',
+      updatedAtMs: 0,
+      phase,
+      mode: phase === 'bind_only' ? 'bind_only' : 'install_and_bind',
+      steps: { install: 'pending', restart: 'pending', enroll: 'pending' },
+    };
+    const html = renderToStaticMarkup(React.createElement(GatewayDirectInstallModal, {
+      open: true,
+      presentation: 'modal',
+      density: 'desktop',
+      gateway: { ...directGw, relayInstall },
+      actions: {},
+      onClose: () => {},
+      onSwitchToManualInstall: () => {},
+      onSwitchPolicy: () => {},
+    }));
+    assert.doesNotMatch(html, /data-testid="gateway-direct-install-keepalive-notice"/, `phase ${phase} must not show keep-alive notice`);
+  }
+
+  setLocale('en-US');
+  const enMobileHtml = renderToStaticMarkup(React.createElement(GatewayDirectInstallModal, {
+    open: true,
+    presentation: 'inline-sheet',
+    density: 'mobile',
+    gateway: {
+      ...directGw,
+      relayInstall: {
+        targetKey: 'url:x',
+        gatewayId: 'gw_local',
+        updatedAtMs: 0,
+        phase: 'installing',
+        mode: 'install_and_bind',
+        steps: { install: 'active', restart: 'pending', enroll: 'pending' },
+      },
+    },
+    actions: {},
+    onClose: () => {},
+    onSwitchToManualInstall: () => {},
+    onSwitchPolicy: () => {},
+  }));
+  assert.match(enMobileHtml, /foreground/i);
+  assert.match(enMobileHtml, /locking the screen/i);
+  setLocale('zh-CN');
 });

@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGatewayPluginUpdateService } from '../../dist/renderer/services/gatewayPluginUpdateService.mjs';
 import { createSettingsDataService } from '../../dist/renderer/services/settingsDataService.mjs';
+import {
+  bindRendererBeforeUnloadGuard,
+  hasActivePluginOrRelayOperation,
+} from '../../dist/renderer/services/pluginUpdateSummaryHelper.mjs';
 
 function createBaseService(overrides = {}) {
   const rpcCalls = [];
@@ -713,4 +717,49 @@ test('finalizeUpdatedState blocks false updated toast when observed semver lags 
   } finally {
     ctx.service.dispose();
   }
+});
+
+test('hasActivePluginOrRelayOperation and bindRendererBeforeUnloadGuard protect active updates and installs', () => {
+  const makeSvc = (entries) => ({ getStatesMap: () => new Map(entries) });
+
+  assert.equal(hasActivePluginOrRelayOperation(undefined, undefined), false);
+  for (const phase of ['up_to_date', 'checking', 'available', 'consent_required', 'failed']) {
+    assert.equal(hasActivePluginOrRelayOperation(makeSvc([['gw', { phase }]]), makeSvc([])), false);
+  }
+  for (const phase of ['ready', 'done', 'failed', 'consent_required']) {
+    assert.equal(hasActivePluginOrRelayOperation(makeSvc([]), makeSvc([['k', { phase }]])), false);
+  }
+  for (const phase of ['updating', 'restarting', 'reconnecting']) {
+    assert.equal(hasActivePluginOrRelayOperation(makeSvc([['gw', { phase }]]), undefined), true);
+  }
+  for (const phase of ['installing', 'restarting', 'enrolling']) {
+    assert.equal(hasActivePluginOrRelayOperation(undefined, makeSvc([['k', { phase }]])), true);
+  }
+
+  // beforeunload guard blocks unload without disposing while active, and disposes once on pagehide or idle unload
+  const listeners = new Map();
+  const win = {
+    addEventListener: (type, fn) => {
+      const list = listeners.get(type) ?? [];
+      list.push(fn);
+      listeners.set(type, list);
+    },
+  };
+  let active = true;
+  let disposedCount = 0;
+  bindRendererBeforeUnloadGuard(win, () => active, () => { disposedCount += 1; });
+
+  let prevented = false;
+  const ev = { preventDefault() { prevented = true; }, returnValue: undefined };
+  listeners.get('beforeunload')[0](ev);
+  assert.equal(prevented, true);
+  assert.equal(ev.returnValue, '');
+  assert.equal(disposedCount, 0);
+
+  active = false;
+  listeners.get('beforeunload')[0]({ preventDefault() {}, returnValue: undefined });
+  assert.equal(disposedCount, 1);
+
+  listeners.get('pagehide')[0]();
+  assert.equal(disposedCount, 1, 'dispose must run at most once');
 });

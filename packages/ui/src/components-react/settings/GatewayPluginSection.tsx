@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { RefreshCw } from 'lucide-react';
-import { isPluginConfirmedNotInstalled, type GatewayPluginUpdateState } from '@hermes-flux/core';
+import { evaluateGatewayRelayAccess, isPluginConfirmedNotInstalled, type GatewayPluginUpdateState } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
@@ -44,9 +44,17 @@ export function GatewayPluginMissingSection({
   onOpenLogin?: () => void;
   onInstall: () => void;
 }): React.ReactElement {
-  const checking = !pluginUpdate?.installed && pluginUpdate?.phase === 'checking';
-  const failed = !pluginUpdate?.installed && pluginUpdate?.phase === 'failed';
-  const confirmedMissing = isPluginConfirmedNotInstalled(pluginUpdate);
+  const access = evaluateGatewayRelayAccess({
+    cloudSignedIn,
+    hasRelay,
+    status: connected ? 'connected' : 'offline',
+    pluginUpdate,
+    hasDirectInstallAction: canOpenDirectInstall,
+  });
+  const checking = access.pluginChecking;
+  const failed = access.pluginCheckFailed;
+  const confirmedMissing = access.pluginConfirmedNotInstalled;
+  const needsInstall = access.needsPluginInstallOrBind;
   const missingLabel = resolveMissingPluginLabel(pluginUpdate);
   const badgeVariant: React.ComponentProps<typeof Badge>['variant'] = failed
     ? 'destructive'
@@ -57,7 +65,7 @@ export function GatewayPluginMissingSection({
     ? 'settings.gatewayDesktopPluginHintChecking'
     : failed
       ? 'settings.gatewayDesktopPluginHintCheckFailed'
-      : hasRelay
+      : !needsInstall
         ? 'settings.gatewayDesktopPluginHintRelayUnchecked'
         : !cloudSignedIn
           ? 'settings.gatewayDesktopPluginHintSignedOut'
@@ -65,7 +73,7 @@ export function GatewayPluginMissingSection({
             ? 'settings.gatewayDesktopPluginHintDirectOnline'
             : 'settings.gatewayDesktopPluginHintOffline';
   const showCheckBtn =
-    connected && Boolean(onCheck) && (checking || failed || !confirmedMissing || hasRelay);
+    connected && Boolean(onCheck) && (checking || failed || !confirmedMissing);
 
   return (
     <GatewayPluginSection
@@ -103,7 +111,7 @@ export function GatewayPluginMissingSection({
                 </span>
               </Button>
             ) : null}
-            {!hasRelay ? (
+            {needsInstall ? (
               !cloudSignedIn && onOpenLogin ? (
                 <Button
                   density={density}

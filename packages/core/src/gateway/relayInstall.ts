@@ -1,4 +1,9 @@
-import { isPluginStatusDisabled, type GatewayPluginUpdateState, type PluginScanFindingView } from './pluginUpdate.js';
+import {
+  isPluginConfirmedNotInstalled,
+  isPluginStatusDisabled,
+  type GatewayPluginUpdateState,
+  type PluginScanFindingView,
+} from './pluginUpdate.js';
 import { isRelaySyntheticUrl } from '../relay/origin.js';
 import { normalizeGatewayOriginUrl } from './types.js';
 
@@ -121,9 +126,10 @@ export function isDirectRelayInstallEligible(input: {
   hasRelay?: boolean;
   url?: string;
   activeEndpointUrl?: string;
-  pluginUpdate?: GatewayPluginUpdateState;
+  pluginUpdate?: GatewayPluginUpdateState | null;
 }): DirectRelayInstallEligibility {
-  if (input.hasRelay) {
+  const pluginConfirmedNotInstalled = isPluginConfirmedNotInstalled(input.pluginUpdate);
+  if (input.hasRelay && !pluginConfirmedNotInstalled) {
     return { eligible: false, mode: 'install_and_bind', reason: 'already_relay' };
   }
   if (input.status !== 'connected' || input.activeRouteKind === 'relay') {
@@ -142,6 +148,98 @@ export function isDirectRelayInstallEligible(input: {
       ? 'bind_only'
       : 'install_and_bind';
   return { eligible: true, mode };
+}
+
+export type GatewayRelayUnavailableReason =
+  | 'not_signed_in'
+  | 'not_signed_in_only'
+  | 'offline'
+  | 'not_bound'
+  | 'no_plugin'
+  | 'manual_fallback';
+
+export interface GatewayRelayAccessInput {
+  readonly cloudSignedIn: boolean;
+  readonly hasRelay: boolean;
+  readonly status?: string;
+  readonly activeRouteKind?: string;
+  readonly routeKind?: string;
+  readonly url?: string;
+  readonly activeEndpointUrl?: string;
+  readonly pluginUpdate?: GatewayPluginUpdateState | null;
+  readonly hasDirectInstallAction?: boolean;
+}
+
+export interface GatewayRelayAccessDecision {
+  readonly pluginInstalled: boolean;
+  readonly pluginConfirmedNotInstalled: boolean;
+  readonly pluginChecking: boolean;
+  readonly pluginCheckFailed: boolean;
+  readonly canSelectRelay: boolean;
+  readonly needsPluginInstallOrBind: boolean;
+  readonly directInstallEligibility: DirectRelayInstallEligibility;
+  readonly canDirectInstall: boolean;
+  readonly unavailableReason: GatewayRelayUnavailableReason | null;
+}
+
+/**
+ * Single source of truth for Cloud Relay route gating and install/login CTA decisions
+ * across Desktop and Mobile UI.
+ */
+export function evaluateGatewayRelayAccess(
+  input: GatewayRelayAccessInput,
+): GatewayRelayAccessDecision {
+  const pluginInstalled = Boolean(input.pluginUpdate?.installed);
+  const pluginConfirmedNotInstalled = isPluginConfirmedNotInstalled(input.pluginUpdate);
+  const pluginChecking = !pluginInstalled && input.pluginUpdate?.phase === 'checking';
+  const pluginCheckFailed = !pluginInstalled && input.pluginUpdate?.phase === 'failed';
+  const directInstallEligibility = isDirectRelayInstallEligible({
+    status: input.status,
+    activeRouteKind: input.activeRouteKind,
+    routeKind: input.routeKind,
+    hasRelay: input.hasRelay,
+    url: input.url,
+    activeEndpointUrl: input.activeEndpointUrl,
+    pluginUpdate: input.pluginUpdate,
+  });
+  const canDirectInstall = Boolean(
+    input.cloudSignedIn &&
+      directInstallEligibility.eligible &&
+      input.hasDirectInstallAction !== false,
+  );
+  const canSelectRelay = Boolean(
+    input.hasRelay && input.cloudSignedIn && !pluginConfirmedNotInstalled,
+  );
+  const needsPluginInstallOrBind = !input.hasRelay || pluginConfirmedNotInstalled;
+
+  let unavailableReason: GatewayRelayUnavailableReason | null = null;
+  if (!canSelectRelay) {
+    if (!input.cloudSignedIn) {
+      unavailableReason = pluginInstalled ? 'not_signed_in_only' : 'not_signed_in';
+    } else if (input.status !== 'connected') {
+      unavailableReason = 'offline';
+    } else if (pluginInstalled) {
+      unavailableReason = 'not_bound';
+    } else if (directInstallEligibility.eligible) {
+      unavailableReason = 'no_plugin';
+    } else if (directInstallEligibility.reason === 'offline') {
+      unavailableReason = 'offline';
+    } else {
+      unavailableReason = 'manual_fallback';
+    }
+  }
+
+  return {
+    pluginInstalled,
+    pluginConfirmedNotInstalled,
+    pluginChecking,
+    pluginCheckFailed,
+    canSelectRelay,
+    needsPluginInstallOrBind,
+    directInstallEligibility,
+    canDirectInstall,
+    unavailableReason,
+  };
 }
 
 export type RelayEnrollErrorKind =
