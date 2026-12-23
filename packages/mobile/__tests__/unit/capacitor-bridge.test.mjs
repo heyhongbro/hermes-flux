@@ -646,6 +646,25 @@ test('iOS Keyboard 生命周期、resize-before-willShow 竞态、Mobile Web vis
     'cover',
     'capacitor.config.json 必须声明 SystemBars.initialViewportFitValueHint="cover"',
   );
+
+  // Plaintext POP / non-HTTPS mobile configuration parity guards
+  assert.match(manifest, /android:usesCleartextTraffic="true"/);
+  const configsToCheck = [['capacitor.config.json', capConfig]];
+  const androidCapConfigPath = path.resolve(
+    here,
+    '../../android/app/src/main/assets/capacitor.config.json',
+  );
+  if (fs.existsSync(androidCapConfigPath)) {
+    configsToCheck.push([
+      'android/app/src/main/assets/capacitor.config.json',
+      JSON.parse(fs.readFileSync(androidCapConfigPath, 'utf8')),
+    ]);
+  }
+  for (const [label, cfg] of configsToCheck) {
+    assert.equal(cfg?.server?.iosScheme, 'capacitor', `${label} server.iosScheme must be "capacitor"`);
+    assert.equal(cfg?.server?.androidScheme, 'https', `${label} server.androidScheme must remain "https"`);
+    assert.equal(cfg?.android?.allowMixedContent, true, `${label} android.allowMixedContent must be true`);
+  }
 });
 
 test('hapticSelection 与 saveFile remoteUrl 下载导出契约', async () => {
