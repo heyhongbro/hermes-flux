@@ -49,6 +49,7 @@ import { EmptyState } from '../patterns/EmptyState.js';
 import { fluxAppearance, fluxSurface } from '../../tokens/flux.js';
 import { AppearanceSettingsPanel } from '../settings/AppearanceSettingsPanel.js';
 import { GeneralSettingsPanel } from '../settings/GeneralSettingsPanel.js';
+import { Search } from 'lucide-react';
 import { ProvidersAdminPanel } from '../settings/ProvidersAdminPanel.js';
 import { UpdatePanel } from '../settings/UpdatePanel.js';
 import { CreateProjectDialog } from '../settings/CreateProjectDialog.js';
@@ -98,7 +99,7 @@ const SUBPAGE_TITLE_KEY: Record<Exclude<MobileSettingsSubpage, null>, I18nKey> =
   projects: 'mobile.settings.rowProjects',
   gateway: 'mobile.settings.rowGateway',
   cloud: 'mobile.settings.rowGateway',
-  providers: 'mobile.settings.rowProviders',
+  providers: 'settings.sectionProviders',
   about: 'mobile.settings.rowAbout',
 };
 
@@ -124,11 +125,18 @@ export function MobileSettingsPage({
   const [editingProjectName, setEditingProjectName] = React.useState('');
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = React.useState<string | null>(null);
   const [testedGatewayDraft, setTestedGatewayDraft] = React.useState<GatewayDraft | null>(null);
+  const [providerQuery, setProviderQuery] = React.useState<string | null>(null);
+  const [modelQuery, setModelQuery] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    setProviderQuery(null);
+    setModelQuery(null);
+  }, [open, subpage, snapshot.selectedGatewayId]);
   const [nestedNav, setNestedNav] = React.useState<{
     title: string;
     onBack: () => void;
     backDisabled?: boolean;
     rightAction?: React.ReactNode;
+    searchable?: boolean;
   } | null>(null);
   const [rootHeaderAction, setRootHeaderAction] = React.useState<React.ReactNode>(null);
   const [resetEpoch, setResetEpoch] = React.useState(0);
@@ -170,6 +178,7 @@ export function MobileSettingsPage({
     onBack: () => void;
     backDisabled?: boolean;
     rightAction?: React.ReactNode;
+    searchable?: boolean;
   } | null = React.useMemo(() => {
     if (!open) return null;
     if (subpage === 'projects' && createProjectOpen) {
@@ -184,7 +193,13 @@ export function MobileSettingsPage({
     return null;
   }, [open, subpage, createProjectOpen, supportsChildNestedNav, nestedNav, handleCloseCreateProject]);
 
+  const searchingRoot = subpage === 'providers' && !activeNestedNav && providerQuery !== null;
+  const searchingModels = !!activeNestedNav?.searchable && modelQuery !== null;
   React.useEffect(() => {
+    if (open && (searchingRoot || searchingModels)) {
+      onNestedBackStateChange?.(() => searchingModels ? setModelQuery(null) : setProviderQuery(null));
+      return () => onNestedBackStateChange?.(null);
+    }
     if (!activeNestedNav) {
       onNestedBackStateChange?.(null);
       return;
@@ -193,14 +208,15 @@ export function MobileSettingsPage({
     return () => {
       onNestedBackStateChange?.(null);
     };
-  }, [activeNestedNav, onNestedBackStateChange]);
+  }, [activeNestedNav, onNestedBackStateChange, open, searchingRoot, searchingModels]);
 
+  React.useEffect(() => { if (!activeNestedNav?.searchable) setModelQuery(null); }, [activeNestedNav?.searchable]);
   const hasActiveNestedNav = Boolean(activeNestedNav);
   React.useEffect(() => {
-    if (scrollRef.current) {
+    if (scrollRef.current && !(subpage === 'providers' && !hasActiveNestedNav)) {
       scrollRef.current.scrollTop = 0;
     }
-  }, [open, subpage, hasActiveNestedNav]);
+  }, [open, subpage, hasActiveNestedNav, activeNestedNav?.title, activeNestedNav?.searchable]);
 
   const subpageNestedNav = React.useMemo(
     () => ({ onNestedNavChange: setNestedNav, onHeaderActionChange: setRootHeaderAction }),
@@ -353,7 +369,7 @@ export function MobileSettingsPage({
           />
           <MobileMenuRow
             icon={<KeyRound size={18} strokeWidth={1.85} />}
-            title={t('mobile.settings.rowProviders')}
+            title={t('settings.sectionProviders')}
             summary={providersCount > 0 ? t('mobile.settings.providersCount', { count: providersCount }) : undefined}
             testId="mobile-settings-row-providers"
             onClick={() => onSelectSubpage('providers')}
@@ -703,7 +719,7 @@ export function MobileSettingsPage({
   const renderProvidersSubpage = (): React.ReactElement =>
     wrapScope(
       <div className="flux-settings m-settings-embedded-panel" data-testid="mobile-settings-providers">
-        <ProvidersAdminPanel
+        <ProvidersAdminPanel mobileQuery={providerQuery ?? ''} modelQuery={modelQuery ?? ''}
           key={`providers-${resetEpoch}-${snapshot.selectedGatewayId}`}
           snapshot={snapshot}
           actions={settingsActions}
@@ -800,6 +816,10 @@ export function MobileSettingsPage({
   const title = subpage ? t(SUBPAGE_TITLE_KEY[subpage]) : t('mobile.settings.title');
 
   const activeTitle = activeNestedNav?.title || title;
+  const canSearch = subpage === 'providers' && (!activeNestedNav || activeNestedNav.searchable);
+  const query = activeNestedNav ? modelQuery : providerQuery;
+  const updateQuery = activeNestedNav ? setModelQuery : setProviderQuery;
+  const searchLabel = t(activeNestedNav ? 'settings.providerModelSearchPlaceholder' : 'flow.providerSearch');
 
   return (
     <aside
@@ -813,8 +833,16 @@ export function MobileSettingsPage({
       role="dialog"
       aria-label={activeTitle}
     >
-      <MobileFloatingBackBar
-        title={subpage === 'providers' && !activeNestedNav ? t('mobile.settings.title') : activeTitle}
+      {canSearch && query !== null ? <div className="m-float-back-bar">
+        <div className="pointer-events-auto flex w-full items-center gap-2">
+          <Input type="search" density="mobile" autoFocus value={query} data-testid="provider-search-input"
+            aria-label={searchLabel} placeholder={searchLabel} onChange={event => updateQuery(event.target.value)}
+            onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) updateQuery(null); }} />
+          <Button density="mobile" size="sm" variant="ghost" data-testid="provider-search-cancel"
+            onClick={() => updateQuery(null)}>{t('directory.cancel')}</Button>
+        </div>
+      </div> : <MobileFloatingBackBar
+        title={activeTitle}
         backDisabled={Boolean(activeNestedNav?.backDisabled)}
         onBack={() => {
           if (activeNestedNav) {
@@ -827,8 +855,11 @@ export function MobileSettingsPage({
         }}
         backAriaLabel={t('mobile.settings.backAria')}
         backTestId="mobile-settings-back"
-        rightAction={activeNestedNav ? activeNestedNav.rightAction : rootHeaderAction}
-      />
+        rightAction={canSearch ? <Button type="button" variant="ghost" size="icon-sm" density="mobile"
+          aria-label={searchLabel} data-testid="provider-search-open" onClick={() => updateQuery('')}>
+          <Search aria-hidden size={20} />
+        </Button> : activeNestedNav ? activeNestedNav.rightAction : rootHeaderAction}
+      />}
 
       <div ref={scrollRef} className="m-settings-page__scroll">{renderContent()}</div>
     </aside>

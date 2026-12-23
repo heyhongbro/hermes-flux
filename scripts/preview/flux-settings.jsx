@@ -100,6 +100,41 @@ function GatewayDetail() {
   return <GatewayManageSubpage gateway={current} cloudSignedIn hideBackHeader={mobile} mobileSheet={mobile}
     showDefaultOption onBack={noop} onBindRelay={noop} onOpenCloudLogin={noop} actions={actions} />;
 }
+function ProviderPreview() {
+  const [selected, select] = React.useState('lab');
+  const bots = ['Atlas','Pixel','Echo','Nova'].map(displayName => ({profile:displayName.toLowerCase(),displayName}));
+  const data = [
+    ['openai-codex','ChatGPT','Plus',1,['gpt-5.2','gpt-5.2-codex','gpt-5.1','gpt-5-mini']],
+    ['gemini','Gemini','Google AI Pro',4,['gemini-3-pro','gemini-3-flash','gemini-2.5-pro']],
+    ['studio','Studio API','',3,['studio-large','studio-small','studio-code']],
+    ['openai','OpenAI','',2,['gpt-5.2','gpt-4.1','gpt-4o','o3']],
+    ['inference',locale === 'zh-CN' ? '推理服务' : 'Self-hosted inference and development gateway', '',2,['local-1','local-2']],
+    ['local','Local Lab','',1,['local-preview','research']],
+  ].map(([id,name,detail,count,models]) => ({
+    id, key:id, name, detail, models, kind:detail ? 'subscription':'custom',
+    availability:count > 1 ? 'active':'ready', logoutProfiles:['atlas'],
+    agents:bots.map((bot,i) => ({...bot, models:i<count ? models:[],
+      state:screen==='provider-error' && i===2 ? 'error' : i<count ? i===0 && !detail ? 'active':'ready' : 'absent',
+      subscription: detail ? {id,name,loggedIn:i<count,flow:'device_code',inherited:i>0 && i<count}:undefined,
+    })),
+  }));
+  const snapshot = {
+    isOpen:true,section:'providers',theme,locale,fontPrefs:{sizeScale},bots,scopedProfile:'atlas',
+    gateway, gateways:[gateway,{...gateway,name:'Work',id:'work',isDefault:false}],selectedGatewayId:selected,
+    providerViews:{status:'ready',data}, subscriptionCatalog:{status:'ready',data:data.slice(0,2).map(v=>({
+      ...v.agents[0].subscription, targets:v.agents.map(a=>({profile:a.profile,row:a.subscription})),
+    }))},
+  };
+  const actions = {onClose:noop,onSelectSection:noop,onSelectSettingsGateway:select,onReloadProviders:noop,
+    bindSubscription:target=>({
+      onStartLogin: async () => ({ok:true,userCode:target.profile,sessionId:'preview',verificationUrl:'https://example.test',flow:'device_code'}),
+      onPollLogin:async()=>({status:'pending'}),onCancelLogin:noop,onReloadProviders:noop,
+    }),
+  };
+  return mobile ? <MobileSettingsPage open subpage="providers" appearancePref={dark?'dark':'light'} snapshot={snapshot}
+    onClose={noop} onSelectSubpage={noop} onSetAppearancePreference={noop} settingsActions={actions} />
+    : <SettingsModal snapshot={snapshot} actions={actions} />;
+}
 function BotPreview({ mode }) {
   const en = locale === 'en-US';
   const gateways = [
@@ -340,6 +375,8 @@ if (screen?.startsWith('automation-')) {
   createRoot(slot).render(<BotPreview mode={screen === 'bot-desktop' ? 'desktop' : 'mobile'} />);
 } else if (screen === 'general' || screen === 'appearance') {
   createRoot(slot).render(<DesktopPreferences />);
+} else if (screen === 'providers' || screen === 'provider-error') {
+  createRoot(slot).render(<ProviderPreview />);
 } else if (['projects', 'offline', 'gateways'].includes(screen)) {
   createRoot(slot).render(<ProjectSettings />);
 } else {

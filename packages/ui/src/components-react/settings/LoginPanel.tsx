@@ -126,7 +126,7 @@ export function LoginPanel({
                 setCopied(true);
               }}
             >
-              {copied ? t('common.copied') : t('settings.loginCopyCommand')}
+              {copied ? t('common.copied') : t('settings.loginCopyCode')}
             </Button>
           </div>
         </>

@@ -20,7 +20,65 @@
 
 .flux-settings [data-bot-view="gallery"] { container: roster / inline-size; }
 
-.flux-providers .flux-resource-icon { color: var(--foreground); background: var(--secondary); }
+.flux-providers .flux-resource-icon {
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid var(--border-subtle);
+}
+.flux-providers .flux-resource-icon:has(.vendor-icon--badge) {
+  background: var(--primary-subtle);
+  border-color: transparent;
+}
+.flux-providers .vendor-icon--badge {
+  font-size: var(--fs-section);
+  background: transparent;
+  box-shadow: none;
+}
+.flux-provider-row > div:first-child .flux-resource-icon {width:44px;height:44px}
+.flux-providers .provider-line {
+  position:relative;
+  display:flex;
+  width:100%;
+  min-height:64px;
+  align-items:center;
+  gap:12px;
+  padding:12px 8px;
+  font-size:var(--fs-body);
+  text-align:start;
+  color:var(--foreground);
+  overflow-wrap:anywhere;
+}
+.provider-line + .provider-line::before,
+.provider-group article + article .provider-line::before {
+  position:absolute;
+  content:"";
+  inset:0 0 auto 0;
+  border-top:1px solid var(--border-subtle);
+}
+button.provider-line {cursor:pointer;transition:background-color 120ms}
+button.provider-line:disabled {cursor:default}
+button.provider-line:focus-visible {outline:2px solid var(--ring);outline-offset:-2px}
+@media (hover:hover) {
+  button.provider-line:enabled:hover {background:var(--card-hover)}
+}
+.flux-providers[data-density=mobile] .provider-group {
+  border:1px solid var(--border-subtle);
+  border-radius:var(--radius-panel);
+  background:var(--card);
+  overflow:hidden;
+}
+.flux-providers[data-density=mobile] .provider-line {
+  padding-inline:12px;
+  font-size:var(--fs-body);
+}
+.flux-providers[data-density=mobile] .provider-line::before {left:56px}
+.m-settings-page__scroll:has([data-testid="mobile-settings-providers"]) {
+  padding-inline:16px;
+  padding-top:calc(env(safe-area-inset-top,0px) + 72px);
+}
+@media (prefers-reduced-motion:reduce) {
+  button.provider-line {transition:none}
+}
 .flux-providers .flux-provider-row { border-radius: var(--radius-panel); }
 
 /* A single reading surface runs from the title bar to the composer. */
@@ -277,3 +335,30 @@ html[data-appearance="light"][data-flux-density="desktop"] :is(.flux-main-block,
 .flux-confirm-modal-card {
   max-width: 420px;
 }
+
+/* Let short forms fill the available pane, and allow longer forms to scroll above their actions. */
+.m-settings-page__scroll:has([data-testid="mobile-settings-providers"] .flux-flow-actions) {
+  padding-bottom:0;
+}
+.m-settings-page__scroll > .flux-settings:has([data-testid="mobile-settings-providers"] .flux-flow-actions),
+[data-testid="mobile-settings-providers"]:has(.flux-flow-actions),
+[data-settings-scroll]:has([data-settings-anchor="providers-list"] .flux-flow-actions) > div,
+[data-settings-anchor="providers-list"]:has(.flux-flow-actions),
+.flux-settings .flux-flow-page:has(.flux-flow-actions),
+.flux-settings [data-testid="provider-models-page"]:has(.flux-flow-actions) {
+  display:flex;
+  flex-direction:column;
+  flex:1 0 auto;
+  padding-bottom:0;
+}
+[data-settings-scroll]:has([data-settings-anchor="providers-list"] .flux-flow-actions) {
+  display:flex;
+  flex-direction:column;
+  padding-bottom:0;
+}
+[data-testid="mobile-settings-providers"] .flux-flow-actions {
+  margin-inline:-16px;
+  max-width:none;
+  padding:12px 16px calc(12px + var(--m-bottom-inset,0px));
+}
+.flux-providers label.provider-line { cursor:pointer }

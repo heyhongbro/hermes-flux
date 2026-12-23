@@ -269,7 +269,8 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       expect(scrollAfterOpen).toBe(0);
 
       // 过滤前校验 >=44px 热区、单行底栏按钮首屏 <=844px 可达且非 sticky、底部 beta-1 可点，随后测空态搜索、过滤与三档视口几何
-      const searchInput = swPage.locator('input[type="text"], input[type="search"]').first();
+      await page.getByTestId('provider-search-open').click();
+      const searchInput = page.getByTestId('provider-search-input');
       await expect(searchInput).toBeVisible();
       const preFilterAudit = await page.evaluate(() => {
         const footerBtns = Array.from(
@@ -321,7 +322,7 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
 
       await searchInput.fill('alt-expensive');
       await expect(swPage.locator('[data-replacement-model="alt-expensive"]')).toBeVisible();
-      const clearBtn = swPage.locator('button[aria-label*="Clear"], button[aria-label*="清除"], button[aria-label*="清空"]').first();
+      const clearBtn = page.getByTestId('provider-search-cancel');
       await expect(clearBtn).toBeVisible();
       const clearBox = await clearBtn.boundingBox();
       expect(clearBox && clearBox.height).toBeGreaterThanOrEqual(44);
@@ -371,7 +372,7 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await expect(page.getByTestId('switch-default-dialog')).toHaveCount(0);
       await expect(page.getByTestId('mobile-settings-providers')).toBeVisible();
 
-      // 校验 AddProviderDialog 订阅与自定义双 Tab 的全屏 L1 Surface 卡片规范
+      // 订阅列表使用 L1 卡片，自定义端点在画布上直接排版，输入框保留移动端触控高度。
       await page.getByTestId('mobile-settings-back').click();
       await page.getByTestId('provider-add-btn').click();
       const addPage = page.getByTestId('provider-add-dialog');
@@ -380,7 +381,13 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await assertMobileSurfaceCards(page, '[data-testid="provider-add-dialog"]', '.m-settings-page__scroll');
       await page.getByTestId('mobile-settings-back').click();
       await page.getByTestId('provider-tab-custom').click();
-      await assertMobileSurfaceCards(page, '[data-testid="provider-add-dialog"]', '.m-settings-page__scroll');
+      await expect(addPage).toHaveAttribute('data-step','connection');
+      await expect(addPage.locator('[data-atom="surface"]')).toHaveCount(0);
+      for (const field of ['name','id','url','key']) {
+        const input = addPage.locator('#provider-endpoint-' + field);
+        await expect(input).toBeVisible();
+        expect((await input.boundingBox()).height).toBeGreaterThanOrEqual(44);
+      }
       await page.getByTestId('mobile-settings-back').click();
       await expect(page.getByTestId('provider-tab-custom')).toBeVisible();
       await page.getByTestId('mobile-settings-back').click();

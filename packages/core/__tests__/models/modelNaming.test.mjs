@@ -98,6 +98,8 @@ test('resolveProviderVendorId - provider 维度判定', async (t) => {
   await t.test('slug 命中厂商', () => {
     assert.equal(resolveProviderVendorId('xai-oauth', 'xAI Grok OAuth'), 'xai');
     assert.equal(resolveProviderVendorId('anthropic'), 'anthropic');
+    assert.equal(resolveProviderVendorId('gemini-cli', 'Gemini'), 'gemini');
+    assert.equal(resolveProviderVendorId('gemini-compatible'), '');
     assert.equal(resolveProviderVendorId('openrouter', 'OpenRouter'), 'openrouter');
   });
 

@@ -886,3 +886,21 @@ test('PKCE LoginPanel submits callback code & unknown flow renders unsupported n
     globalThis.window = prevWin;
   }
 });
+
+test('PKCE approval is terminal even when an earlier poll returns pending later', async () => {
+  const pending = Promise.withResolvers();
+  const states = [];
+  const timers = [];
+  const flow = createOAuthLoginCoordinator({
+    onStateChange: s => states.push(s), setTimeout: fn => timers.push(fn), clearTimeout: () => timers.pop(),
+    onStartLogin: async () => ({ok:true, flow:'pkce',sessionId:'demo'}),
+    onSubmitLoginCallback: async () => ({ok:true,status:'approved'}),
+    onCancelLogin: async () => {}, onPollLogin: () => pending.promise, onReloadProviders: () => {},
+  });
+  await flow.start('demo');
+  await flow.submitCallback('callback');
+  pending.resolve({status:'pending'});
+  await pending.promise;
+  assert.equal(states.at(-1).status,'approved');
+  assert.equal(timers.length,0);
+});
