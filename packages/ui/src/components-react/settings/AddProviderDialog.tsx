@@ -10,8 +10,10 @@ import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { ModalShell } from '../patterns/ModalShell.js';
 import { Tooltip } from '../primitives/Tooltip.js';
+import { ProviderMark } from './ProviderDirectory.js';
 import { FanOutMemberList } from './FanOutMemberList.js';
 import { LoadBoundary } from './LoadBoundary.js';
+import { BotSelector } from '../patterns/BotSelector.js';
 import { LoginPanel, type LoginState } from './LoginPanel.js';
 import { ModelPickerField } from './ModelPicker.js';
 import {
@@ -125,6 +127,9 @@ export function AddProviderDialog({
   presentation = 'dialog',
   density,
   pageBack,
+  embeddedHeader,
+  onStepTitle,
+  loginTarget,
 }: {
   open: boolean;
   onClose: () => void;
@@ -137,6 +142,9 @@ export function AddProviderDialog({
   defaultTab?: AddProviderTab;
   presentation?: 'dialog' | 'page';
   density?: 'mobile' | 'desktop';
+  embeddedHeader?: boolean;
+  onStepTitle?: (title: string) => void;
+  loginTarget?: {providerId: string; profile: string};
   pageBack?: React.MutableRefObject<(() => void) | null>;
 }): React.ReactElement | null {
   const isEditing = Boolean(editing);
@@ -146,12 +154,19 @@ export function AddProviderDialog({
   const firstStep = editing || initialTab === 'custom' ? 'connection' : initialTab === 'subscription' ? 'subscription' : 'choice';
   const [step, setStep] = React.useState<'choice'|'connection'|'subscription'|'models'|'assign'>(firstStep);
   const [tab, setTab] = React.useState<AddProviderTab>(() => (editing ? 'custom' : defaultTab));
+  React.useEffect(() => {
+    onStepTitle?.(step === 'assign' ? t('flow.bind') : step === 'models' ? t('flow.models')
+      : step === 'connection' && !editing ? t('settings.addTabCustom') : step === 'subscription' ? t('settings.addTabSubscription') : '');
+  }, [step, editing, onStepTitle]);
   const [login, setLogin] = React.useState<LoginState | null>(null);
   const [showKey, setShowKey] = React.useState(false);
   const [form, dispatchForm] = React.useReducer(
     formReducer,
     undefined,
-    () => initialFormState(editing, editingProfiles, bots, defaultProfile),
+    () => {
+      const initial = initialFormState(editing, editingProfiles, bots, defaultProfile);
+      return isPage ? {...initial, makeDefault:false} : initial;
+    },
   );
 
   // 用 ref 读取最新动作回调，避免匿名函数引用变化导致轮询器重建或卸载错杀。
@@ -161,21 +176,36 @@ export function AddProviderDialog({
   initInputsRef.current = { bots, defaultProfile, editing, editingProfiles, defaultTab };
 
   const oauthRef = React.useRef<OAuthLoginCoordinator | null>(null);
-  if (!oauthRef.current) {
+  const [loginProfile, setLoginProfile] = React.useState(loginTarget?.profile ?? defaultProfile);
+  const targetBot = bots.find(b => b.profile === loginProfile);
+  const startLogin = React.useCallback((id: string) => {
+    oauthRef.current?.dispose();
+    const bound = actionsRef.current.bindSubscription?.({
+      gatewayId: snapshot.selectedGatewayId ?? '', profile: loginProfile,
+    }, id) ?? actionsRef.current;
     oauthRef.current = createOAuthLoginCoordinator({
       setTimeout: (fn, ms) => window.setTimeout(fn, ms),
       clearTimeout: (id) => window.clearTimeout(id),
-      onStartLogin: (providerId) => actionsRef.current.onStartLogin(providerId),
-      onPollLogin: (providerId, sessionId) => actionsRef.current.onPollLogin(providerId, sessionId),
-      onSubmitLoginCallback: (providerId, sessionId, code) =>
-        actionsRef.current.onSubmitLoginCallback
-          ? actionsRef.current.onSubmitLoginCallback(providerId, sessionId, code)
-          : Promise.resolve({ ok: false, status: 'failed' }),
-      onCancelLogin: (sessionId) => actionsRef.current.onCancelLogin(sessionId),
-      onReloadProviders: () => actionsRef.current.onReloadProviders(),
-      onStateChange: (next) => setLogin(next),
+      onStartLogin: bound.onStartLogin,
+      onPollLogin: bound.onPollLogin,
+      onSubmitLoginCallback: bound.onSubmitLoginCallback ?? (() => Promise.resolve({ ok: false, status: 'failed' })),
+      onCancelLogin: bound.onCancelLogin,
+      onReloadProviders: bound.onReloadProviders,
+      onStateChange: setLogin,
     });
-  }
+    void oauthRef.current.start(id);
+  }, [loginProfile, snapshot.selectedGatewayId]);
+
+  const selected = snapshot.subscriptionCatalog?.status === 'ready'
+    ? snapshot.subscriptionCatalog.data.find(row => row.id === loginTarget?.providerId) : undefined;
+  const flow = selected?.targets ? selected.targets.find(entry => entry.profile === loginProfile)?.row.flow : selected?.flow;
+  React.useEffect(() => {
+    if (!open || !loginTarget || (flow !== 'device_code' && flow !== 'pkce')) return;
+    // Only initiate after mount, including React's development remount cycle.
+    let mounted = true;
+    queueMicrotask(() => { if (mounted) startLogin(loginTarget.providerId); });
+    return () => { mounted = false; };
+  }, [open, loginTarget, flow, startLogin]);
 
   /** 保护在途 `probe` / `save` 的代数令牌，关闭或重开后作废迟滞回写。 */
   const opEpochRef = React.useRef(0);
@@ -183,6 +213,7 @@ export function AddProviderDialog({
     if (action.type === 'field' && !action.patch.models &&
         ('baseUrl' in action.patch || 'apiKey' in action.patch || 'id' in action.patch)) opEpochRef.current++;
     dispatchForm(action);
+    if (isPage && action.type === 'initAdd') dispatchForm({type:'setMakeDefault',makeDefault:false});
   };
   const prevSessionKeyRef = React.useRef<string>(
     open ? (editing ? `edit:${editing.id}` : 'add') : 'closed',
@@ -235,6 +266,7 @@ export function AddProviderDialog({
 
   const goBack = (): void => {
     if (form.savePending || snapshot.providerAdminBusy) return;
+    if (loginTarget) { closeWithCleanup(); return; }
     if (login) { oauthRef.current?.dispose(); setLogin(null); return; }
     if (step === 'choice' || (step === 'connection' && isEditing)) { closeWithCleanup(); return; }
     setShowKey(false);
@@ -390,13 +422,17 @@ export function AddProviderDialog({
 
   const subscriptionBody = (
     <div className="flex flex-col gap-3">
+      {loginTarget || login ? <p className="text-body font-semibold">{t('directory.target', {bot:targetBot?.displayName ?? loginProfile})}</p>
+        : bots.length > 1 && <BotSelector profiles={bots.map(b => ({id:b.profile,displayName:b.displayName,avatar:b.avatar}))}
+          value={loginProfile} onChange={setLoginProfile} density={controlDensity} mode="single" variant="select"
+          ariaLabel={t('flow.bind')} includeAll={false} selectTestId="subscription-bot" />}
       {login ? (
         <LoginPanel
           state={login}
           surface={isPage ? 'card' : 'raised'}
           density={controlDensity}
-          onCancel={() => oauthRef.current?.dispose()}
-          onDismiss={() => oauthRef.current?.clear()}
+          onCancel={loginTarget ? closeWithCleanup : () => oauthRef.current?.dispose()}
+          onDismiss={loginTarget ? closeWithCleanup : () => oauthRef.current?.clear()}
           onSubmitCallback={(code) => { void oauthRef.current?.submitCallback(code); }}
           onCopy={(text) => {
             void Promise.resolve(actionsRef.current.onCopy(text)).then((ok) => {
@@ -405,7 +441,7 @@ export function AddProviderDialog({
           }}
         />
       ) : null}
-      <LoadBoundary
+      {(!login || !loginTarget) && <LoadBoundary
         state={snapshot.subscriptionCatalog}
         onRetry={actionsRef.current.onReloadProviders}
         emptyLabel={t('settings.addSubscriptionEmpty')}
@@ -413,7 +449,11 @@ export function AddProviderDialog({
         surface={isPage ? 'card' : 'none'}
       >
         {(rows) => {
-          const available = rows.filter((row) => !row.loggedIn);
+          const available = rows.flatMap(row => {
+            if (loginTarget && row.id !== loginTarget.providerId) return [];
+            const target = row.targets ? row.targets.find(entry => entry.profile === loginProfile)?.row : row;
+            return target && !target.loggedIn ? [target] : [];
+          });
           if (available.length === 0) {
             const emptyNode = <EmptyState size="compact" title={t('settings.addSubscriptionEmpty')} />;
             return isPage ? (
@@ -471,7 +511,7 @@ export function AddProviderDialog({
                       type="button"
                       data-testid={`provider-sub-login-${row.id}`}
                       disabled={loginInFlight || busy}
-                      onClick={() => { void oauthRef.current?.start(row.id); }}
+                      onClick={() => startLogin(row.id)}
                     >
                       {t('settings.providerLogin')}
                     </Button>
@@ -506,7 +546,7 @@ export function AddProviderDialog({
             </Surface>
           );
         }}
-      </LoadBoundary>
+      </LoadBoundary>}
     </div>
   );
 
@@ -669,13 +709,13 @@ export function AddProviderDialog({
             </span>
           </div>
           <Surface
-            level={isPage ? 'card' : 'raised'}
+            level={isPage ? 'flat' : 'raised'}
             padding="none"
-            bordered={isPage}
-            specular={isPage}
-            className="px-3 py-2"
+            bordered={false}
+            specular={false}
+            className={isPage ? undefined : 'px-3 py-2'}
           >
-            <FanOutMemberList
+            <FanOutMemberList pageDensity={isPage ? controlDensity : undefined} disabled={disabled}
               bots={bots}
               selected={form.selectedProfiles}
               onToggle={(profile) => dispatch({ type: 'toggleProfile', profile })}
@@ -691,11 +731,9 @@ export function AddProviderDialog({
 
       {!isEditing ? (
         <Surface
-          level={isPage ? 'card' : 'raised'}
-          padding="none"
-          bordered={isPage}
-          specular={isPage}
-          className="flex items-center justify-between gap-3 px-3 py-2"
+          level={isPage ? 'flat' : 'raised'}
+          padding="none" bordered={false} specular={false}
+          className="flex min-h-16 items-center justify-between gap-3 px-3 py-2"
         >
           <label
             htmlFor="custom-endpoint-make-default"
@@ -726,21 +764,29 @@ export function AddProviderDialog({
     const title = choosing ? t('flow.method') : step === 'subscription' ? t('settings.addTabSubscription') :
       connection ? t('flow.connection') : choosingModel ? t('flow.models') : t('flow.bind');
     const stepIndex = connection ? 1 : choosingModel ? 2 : 3;
-    const total = isEditing ? 2 : 3;
+    const labels = [t('flow.connection'),t('directory.models'),t('flow.bind')].slice(0,isEditing ? 2 : 3);
+    const gatewayName = snapshot.gateways?.find(g => g.id === snapshot.selectedGatewayId)?.name;
+    const custom = !choosing && tab === 'custom';
     return (
-      <section data-testid="provider-add-dialog" data-presentation="page" data-step={step} className="flux-flow-page">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {(!pageBack || controlDensity === 'desktop') && <Button variant="ghost" density={controlDensity} type="button" size="sm"
+      <section data-testid="provider-add-dialog" data-presentation="page" data-step={step} className="flux-flow-page flux-providers text-foreground" data-density={controlDensity}>
+        <div className="flex flex-wrap items-center justify-between gap-3 empty:hidden">
+          {!embeddedHeader && <Button variant="ghost" density={controlDensity} type="button" size="sm"
             disabled={disabled} data-testid="provider-step-back" onClick={goBack}>
             <ArrowLeft size={16} aria-hidden />{t('flow.back')}
           </Button>}
-          {!choosing && tab === 'custom' ? <span className="text-caption text-muted-foreground">
-            {t(isEditing ? 'settings.editTitle' : 'settings.addTabCustom')} · {stepIndex} / {total}
-          </span> : null}
+          {controlDensity === 'mobile' && gatewayName && <p className="truncate text-aux text-muted-foreground">{gatewayName}</p>}
         </div>
-        {!choosing && tab === 'custom' ? <progress className="flux-flow-progress" value={stepIndex} max={total} /> : null}
+        {custom && <ol className="flex gap-2">
+          {labels.map((label,index) => (
+            <li key={label} aria-current={index + 1 === stepIndex ? 'step' : undefined}
+              className={index < stepIndex ? 'flex flex-1 items-center gap-1 border-b-2 border-primary pb-2 text-aux text-primary'
+                : 'flex flex-1 items-center gap-1 border-b-2 border-border pb-2 text-aux text-muted-foreground'}>
+              {index + 1 < stepIndex ? <Check size={12} aria-hidden /> : index + 1} {label}
+            </li>
+          ))}
+        </ol>}
         <div key={step} className="flex min-w-0 flex-col gap-5">
-          <h3 className="text-title font-semibold">{title}</h3>
+          <h3 className={custom ? 'sr-only' : 'text-title font-semibold'}>{loginTarget ? selected?.name ?? loginTarget.providerId : title}</h3>
           {choosing ? (
             <div className="flux-choice-list">
               <button type="button" data-testid="provider-tab-subscription" onClick={() => { setTab('subscription'); setStep('subscription'); }}>
@@ -752,26 +798,30 @@ export function AddProviderDialog({
             </div>
           ) : tab === 'subscription' ? subscriptionBody : (
             <>
-              {connection ? <p className="text-caption text-muted-foreground">{headerHint}</p> : null}
-              {step === 'assign' ? <p className="break-words text-body text-secondary-foreground">{draft.name} · {draft.model}</p> : null}
-              <Surface level="card" padding="normal" bordered>{customFormBody}</Surface>
+              {step === 'assign' && <div className="flex min-w-0 items-center gap-3">
+                <ProviderMark view={{id:draft.id,name:draft.name}} />
+                <div className="min-w-0"><strong className="block truncate">{draft.name}</strong>
+                  <p className="truncate text-aux text-muted-foreground">{draft.model}</p>
+                </div>
+              </div>}
+              {customFormBody}
               {footerNoticeNode}
               {footerLeftNode}
             </>
           )}
         </div>
         {!choosing && tab === 'custom' ? (
-          <div className="flux-flow-actions">
+          <div className="flux-flow-actions mt-auto">
             <Button variant="ghost" density={controlDensity} type="button" disabled={disabled} data-testid="provider-cancel-btn" onClick={closeWithCleanup}>{t('settings.cancel')}</Button>
             {last ? (
-              <Button density={controlDensity} type="button" data-testid="provider-save-btn" disabled={saveDisabled} onClick={() => { void save(); }}>
+              <Button density={controlDensity} type="button" className={controlDensity === 'mobile' ? 'flex-1' : undefined} data-testid="provider-save-btn" disabled={saveDisabled} onClick={() => { void save(); }}>
                 {form.savePending ? t('settings.customEndpointSaving') : t('settings.customEndpointSave')}
               </Button>
             ) : (
-              <Button density={controlDensity} type="button" data-testid={connection ? 'provider-next-model' : 'provider-next-bots'}
+              <Button density={controlDensity} type="button" className={controlDensity === 'mobile' ? 'flex-1' : undefined} data-testid={connection ? 'provider-next-model' : 'provider-next-bots'}
                 disabled={disabled || form.probePending || (connection ? keyMissing || !draft.name.trim() || !draft.baseUrl.trim() : !draft.model.trim())}
                 onClick={() => { setShowKey(false); setStep(connection ? 'models' : 'assign'); }}>
-                {t(connection ? 'flow.models' : 'flow.bind')}<ArrowRight aria-hidden size={16} />
+                {t('flow.next')}<ArrowRight aria-hidden size={16} />
               </Button>
             )}
           </div>

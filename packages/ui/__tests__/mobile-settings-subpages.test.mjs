@@ -662,6 +662,14 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
   view.rerender();
 
   assert.ok(findByTestId(view.tree, 'settings-gateway-scope-bar'));
+  assert.equal(findByTestId(view.tree, 'provider-search-input'), null);
+  findByTestId(view.tree, 'provider-search-open').props.onClick();
+  view.rerender();
+  findByTestId(view.tree, 'provider-search-input').props.onChange({ target: { value: 'no-match' } });
+  view.rerender();
+  assert.equal(findByTestId(view.tree, 'provider-manage-fn'), null);
+  findByTestId(view.tree, 'provider-search-cancel').props.onClick();
+  view.rerender();
   const viewModelsBtn = findByTestId(view.tree, 'provider-manage-fn');
   assert.equal(viewModelsBtn.props['aria-haspopup'], undefined, '移动端查看模型按钮不得声明 aria-haspopup=dialog');
 
@@ -742,7 +750,9 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
   );
   assert.equal(findAll(modelsPage, (n) => Boolean(n.props?.['data-model-id'])).length, 8);
 
-  const searchInput = findAll(modelsPage, (n) => n.props?.placeholder === t('settings.providerModelSearchPlaceholder'))[0];
+  findByTestId(view.tree,'provider-search-open').props.onClick();
+  view.rerender();
+  const searchInput = findByTestId(view.tree,'provider-search-input');
   searchInput.props.onChange({ target: { value: 'gpt-5.3' } });
   view.rerender();
   assert.equal(findAll(findByTestId(view.tree, 'provider-models-page'), (n) => Boolean(n.props?.['data-model-id'])).length, 1);
@@ -751,6 +761,11 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
   view.rerender();
   assert.ok(textContent(findByTestId(view.tree, 'provider-models-page')).includes(t('settings.providerModelSearchEmpty')));
 
+  // 系统返回先收起搜索，再返回提供方详情。
+  nestedBackCalls.at(-1)();
+  view.rerender();
+  assert.ok(findByTestId(view.tree, 'provider-models-page'));
+  assert.equal(findByTestId(view.tree,'provider-search-input'),null);
   const modelsBack = nestedBackCalls[nestedBackCalls.length - 1];
   assert.equal(typeof modelsBack, 'function');
   modelsBack();
@@ -784,6 +799,9 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
     }),
   );
   findAll(pickerView.tree, (n) => n.props?.['data-model-id'] === 'openai/gpt-5.4')[0].props.onClick();
+  pickerView.rerender();
+  assert.deepEqual(pickedLog, []);
+  findByTestId(pickerView.tree, 'provider-confirm-model').props.onClick();
   await flushMicrotasks();
   pickerView.rerender();
   assert.ok(textContent(pickerView.tree).includes('High price warning'));
@@ -797,7 +815,7 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
   assert.ok(textContent(pickerView.tree).includes('Upstream rejected'));
 
   pickOutcome = { ok: true };
-  findAll(pickerView.tree, (n) => n.props?.['data-model-id'] === 'openai/gpt-5.4')[0].props.onClick();
+  findByTestId(pickerView.tree, 'provider-confirm-model').props.onClick();
   await flushMicrotasks();
   pickerView.rerender();
   assert.equal(closeCount, 1);

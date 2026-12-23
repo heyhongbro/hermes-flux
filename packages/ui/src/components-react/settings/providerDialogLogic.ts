@@ -29,7 +29,7 @@ import type { SettingsActions, SettingsBotRow } from './settingsModel.js';
  *
  * 【约束与规则 (Rules)】
  *   1. 零 DOM、零 React；所有定时器通过注入的 `setTimeout`/`clearTimeout` 调度；
- *   2. 新增与编辑保存的 `makeDefault` 恒为 `false`，绝不改动任何 BOT 的当前默认模型；
+ *   2. 编辑不会改动默认模型，新增根据用户的开关选择写入；
  *   3. `dispose()` 后任何未决的 `onStartLogin`/`onPollLogin` 返回一律作废，其中刚创建的
  *      `sessionId` 必须主动调用 `onCancelLogin` 清理。
  */
@@ -279,6 +279,7 @@ export function createOAuthLoginCoordinator<TTimer = ReturnType<typeof setTimeou
       next = await deps.onPollLogin(providerId, sid);
     } catch (error: unknown) {
       if (runEpoch !== epoch) return;
+      epoch += 1;
       if (pendingSessionId === sid) pendingSessionId = '';
       if (activeState && activeState.sessionId === sid) {
         emit({
@@ -291,6 +292,7 @@ export function createOAuthLoginCoordinator<TTimer = ReturnType<typeof setTimeou
     }
     if (runEpoch !== epoch) return;
     if (next.status !== 'pending' && pendingSessionId === sid) {
+      epoch += 1;
       pendingSessionId = '';
     }
     if (activeState && activeState.sessionId === sid) {
@@ -375,7 +377,7 @@ export function createOAuthLoginCoordinator<TTimer = ReturnType<typeof setTimeou
 
   const submitCallback = async (rawCode: string): Promise<void> => {
     const code = rawCode.trim();
-    if (!code || !deps.onSubmitLoginCallback || !activeState || !activeState.sessionId || activeState.status !== 'pending') {
+    if (!code || !deps.onSubmitLoginCallback || !activeState || activeState.submittingCallback || !activeState.sessionId || activeState.status !== 'pending') {
       return;
     }
     const runEpoch = epoch;
@@ -389,6 +391,7 @@ export function createOAuthLoginCoordinator<TTimer = ReturnType<typeof setTimeou
       const outcome = await deps.onSubmitLoginCallback(providerId, sid, code);
       if (runEpoch !== epoch) return;
       if (outcome.status === 'approved' || (outcome.ok && !outcome.status)) {
+        epoch += 1;
         clearTimer();
         if (pendingSessionId === sid) pendingSessionId = '';
         if (activeState && activeState.sessionId === sid) {
@@ -404,6 +407,7 @@ export function createOAuthLoginCoordinator<TTimer = ReturnType<typeof setTimeou
         return;
       }
       if (outcome.status === 'cancelled') {
+        epoch += 1;
         clearTimer();
         if (pendingSessionId === sid) pendingSessionId = '';
         if (activeState && activeState.sessionId === sid) {

@@ -597,7 +597,7 @@ export interface SettingsSnapshot {
   /** 读取失败的 Agent；必须显式提示，不能折进"未配置"。 */
   providerFailures: Array<{ profile: string; displayName: string; message: string }>;
   /** 添加面板需要但主列表不需要的富信息：订阅目录（含未登录项）。 */
-  subscriptionCatalog: SettingsLoadable<OauthProviderRow[]>;
+  subscriptionCatalog: SettingsLoadable<Array<OauthProviderRow & { targets?: Array<{profile: string; row: OauthProviderRow}> }>>;
   /** 端点表单编辑用的原始端点行（含 base_url / has_api_key）。 */
   customEndpoints: SettingsLoadable<CustomEndpointRow[]>;
   /**
@@ -806,6 +806,8 @@ export interface McpOauthPollViewResult {
   authUrl?: string;
   message?: string;
 }
+
+export interface SubscriptionTarget { gatewayId: string; profile: string }
 
 export interface SettingsActions {
   onClose: () => void;
@@ -1034,9 +1036,12 @@ export interface SettingsActions {
     providerId: string,
     model: string,
     confirmExpensive?: boolean,
+    target?: SubscriptionTarget,
   ) => Promise<SettingsActionResult & { confirmRequired?: boolean }>;
 
-  /** 发起订阅登录，作用于共享 auth；登录成功后所有 Agent 默认可用。 */
+  /** 登录前固定本次会话的网关、BOT 和提供方。 */
+  bindSubscription?: (target: SubscriptionTarget, providerId: string) => Pick<SettingsActions,
+    'onStartLogin' | 'onPollLogin' | 'onSubmitLoginCallback' | 'onCancelLogin' | 'onReloadProviders'>;
   onStartLogin: (providerId: string) => Promise<{ ok: boolean; flow?: string; sessionId?: string; userCode?: string; verificationUrl?: string; message?: string }>;
   /** 轮询一次登录会话。 */
   onPollLogin: (providerId: string, sessionId: string) => Promise<{ status: 'pending' | 'approved' | 'failed' | 'cancelled'; message?: string }>;
@@ -1044,8 +1049,8 @@ export interface SettingsActions {
   onSubmitLoginCallback?: (providerId: string, sessionId: string, code: string) => Promise<{ ok: boolean; status?: 'pending' | 'approved' | 'failed' | 'cancelled'; message?: string }>;
   /** 取消登录会话。 */
   onCancelLogin: (sessionId: string) => Promise<void>;
-  /** 退出订阅登录：作用于共享 auth，退出后所有 Agent 一起失去该订阅。 */
-  onLogoutProvider: (providerId: string) => Promise<SettingsActionResult>;
+  /** 只退出所选 BOT 持有的凭据，继承此授权的 BOT 可能同时受影响。 */
+  onLogoutProvider: (providerId: string, target?: SubscriptionTarget) => Promise<SettingsActionResult>;
 
   /** 轻量用户提示（复制成功等），不改变任何业务状态。 */
   onNotify: (message: string) => void;

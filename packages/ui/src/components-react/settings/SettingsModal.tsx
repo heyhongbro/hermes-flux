@@ -404,15 +404,17 @@ export function ProjectsPanel({
  *   同一件事说两遍、口径还不一致。现在只有 ProvidersAdminPanel 一处。
  */
 function ProvidersPanel({
+  onHeaderChange,
   snapshot,
   actions,
 }: {
   snapshot: SettingsSnapshot;
   actions: SettingsActions;
+  onHeaderChange?: (header: BotHeaderOverride | null) => void;
 }): React.ReactElement {
   return (
     <div data-settings-anchor="providers-list" className="flex flex-col">
-      <ProvidersAdminPanel key={snapshot.selectedGatewayId} snapshot={snapshot} actions={actions} />
+      <ProvidersAdminPanel onHeaderChange={onHeaderChange} key={snapshot.selectedGatewayId} snapshot={snapshot} actions={actions} />
     </div>
   );
 }
@@ -499,17 +501,17 @@ function renderPanel(
 ): React.ReactElement {
   const hasMultiGatewayScope = Boolean(snapshot.gateways && snapshot.gateways.length >= 2);
   const wrapGatewayScope = (node: React.ReactNode, fillHeight = false): React.ReactElement => {
-    if (!hasMultiGatewayScope) return <>{node}</>;
+    if (!hasMultiGatewayScope && section !== 'providers') return <>{node}</>;
     return (
       <div className={fillHeight ? 'flex h-full min-h-0 flex-col' : 'flex flex-col gap-4'}>
-        <GatewaySwitcher
+        {section !== 'providers' && <GatewaySwitcher
           gateways={snapshot.gateways}
           selectedGatewayId={snapshot.selectedGatewayId}
           onSelectGateway={actions.onSelectSettingsGateway}
           variant="bar"
           className={fillHeight ? 'px-6 py-2 shrink-0' : 'py-2'}
           selectClassName="max-w-56"
-        />
+        />}
         <GatewayScopeGuard
           gateways={snapshot.gateways}
           selectedGatewayId={snapshot.selectedGatewayId}
@@ -547,7 +549,7 @@ function renderPanel(
     case 'projects':
       return wrapGatewayScope(<ProjectsPanel snapshot={snapshot} actions={actions} />);
     case 'providers':
-      return wrapGatewayScope(<ProvidersPanel snapshot={snapshot} actions={actions} />);
+      return wrapGatewayScope(<ProvidersPanel onHeaderChange={onBotHeaderChange} snapshot={snapshot} actions={actions} />);
     case 'agents':
       return (
         <BotManagerView
@@ -607,7 +609,7 @@ export function SettingsModal({
   const dialogRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
-    if (!snapshot.isOpen || snapshot.section !== 'agents') {
+    if (!snapshot.isOpen || (snapshot.section !== 'agents' && snapshot.section !== 'providers')) {
       setBotHeader(null);
     }
   }, [snapshot.isOpen, snapshot.section]);
@@ -797,6 +799,11 @@ export function SettingsModal({
             event.preventDefault();
             return;
           }
+          if (snapshot.section === 'providers' && botHeader) {
+            event.preventDefault();
+            if (!botHeader.backDisabled) botHeader.onBack();
+            return;
+          }
           // Radix 在捕获阶段处理 Esc，网关或 BOT 名称行内编辑需要先自行取消。
           if (
             event.target instanceof Element &&
@@ -933,13 +940,14 @@ export function SettingsModal({
 
         <section className="flex min-w-0 flex-1 flex-col">
           <header className={cn('flex shrink-0 items-center justify-between px-6 pb-2 pt-4', wideGutter)}>
-            {snapshot.section === 'agents' && botHeader ? (
+            {(snapshot.section === 'agents' || snapshot.section === 'providers') && botHeader ? (
               <div className="flex min-w-0 items-center gap-2">
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  data-bot-subpage-back="true"
+                  data-bot-subpage-back={snapshot.section === 'agents' || undefined}
+                  data-testid={snapshot.section === 'providers' ? 'provider-page-back' : undefined}
                   disabled={botHeader.backDisabled}
                   aria-label={t('flow.back')}
                   onClick={botHeader.onBack}
@@ -951,6 +959,14 @@ export function SettingsModal({
               </div>
             ) : (
               <h2 className="text-title font-semibold text-foreground">{t(active.titleKey)}</h2>
+            )}
+            {snapshot.section === 'providers' && !!snapshot.gateways?.length && (
+              <div className="ml-auto mr-3 min-w-0">
+                {botHeader || snapshot.gateways.length === 1 ? <span className="block truncate text-aux text-muted-foreground">
+                  {snapshot.gateways.find(g => g.id === snapshot.selectedGatewayId)?.name}
+                </span> : <GatewaySwitcher gateways={snapshot.gateways} selectedGatewayId={snapshot.selectedGatewayId}
+                  onSelectGateway={actions.onSelectSettingsGateway} variant="toolbar" />}
+              </div>
             )}
             <DialogDescription className="sr-only">{t(active.descKey)}</DialogDescription>
             <Tooltip content={t('settings.close')} placement="bottom">
@@ -966,7 +982,7 @@ export function SettingsModal({
               </Button>
             </Tooltip>
           </header>
-          <div className={snapshot.section === 'agents' ? cn('flex-1 min-h-0 px-6 pb-6', wideGutter) : cn('flex-1 overflow-y-auto px-6 py-4 scrollbar-thin', wideGutter)}>
+          <div data-settings-scroll="" className={snapshot.section === 'agents' ? cn('flex-1 min-h-0 px-6 pb-6', wideGutter) : cn('flex-1 overflow-y-auto px-6 py-4 scrollbar-thin', wideGutter)}>
             {renderPanel(snapshot.section, snapshot, actions, gatewayForm, botFocusAnchor, gatewayFocusRequest, setBotHeader)}
           </div>
         </section>

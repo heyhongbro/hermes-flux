@@ -9,7 +9,7 @@
 import type { AppState } from '../state/appState.js';
 import { normalizeEndpointId } from '@hermes-flux/core';
 import type { I18nKey, SettingsActions, ToggleProviderAgentResult } from '@hermes-flux/ui';
-import type { createProviderAdminController } from '../providerAdminController.js';
+import { planDeleteTarget, type createProviderAdminController } from '../providerAdminController.js';
 
 export type ProviderAdminController = ReturnType<typeof createProviderAdminController>;
 
@@ -19,6 +19,8 @@ export type BindingFlightResult = ToggleProviderAgentResult & {
 };
 
 export interface SettingsProviderActionsDeps {
+  readonly gatewayId: () => string;
+  readonly render: () => void;
   readonly getState: () => AppState;
   readonly getProviderAdminController: () => ProviderAdminController;
   readonly inFlightProviderBindings: Map<
@@ -37,9 +39,67 @@ export function createSettingsProviderActions(
   deps: SettingsProviderActionsDeps,
 ): Pick<
   SettingsActions,
-  'onSaveEndpoint' | 'onActivateProvider' | 'onSwitchDefaultAndDisableProvider'
+  'bindSubscription' | 'onLogoutProvider' | 'onSaveEndpoint' | 'onActivateProvider' | 'onSwitchDefaultAndDisableProvider'
 > {
+  const subscription = (id: string) => {
+    const views = deps.getState().settingsProviderViews;
+    return views.status === 'ready' ? views.data.find(v => v.id === id && v.kind === 'subscription') : undefined;
+  };
+  const stale = () => ({ ok: false, message: deps.t('settings.providerToggleFailed') });
   return {
+    bindSubscription: ({ gatewayId, profile }, providerId) => {
+      const controller = deps.getProviderAdminController();
+      const valid = (id: string) => id === providerId && gatewayId === deps.gatewayId() &&
+        controller === deps.getProviderAdminController() && deps.botRoster().some(b => b.profile === profile);
+      return {
+        onStartLogin: async id => valid(id) ? controller.startLogin(profile, id) : stale(),
+        onPollLogin: async (id, sid) => valid(id) ? controller.pollLogin(profile, id, sid) : { status: 'cancelled' },
+        onSubmitLoginCallback: async (id, sid, code) => valid(id)
+          ? controller.submitLoginCallback(profile, id, sid, code) : { ...stale(), status: 'cancelled' },
+        onCancelLogin: async sid => { if (valid(providerId)) await controller.cancelLogin(profile, sid); },
+        onReloadProviders: () => { if (valid(providerId)) void deps.reloadProviderCatalog(); },
+      };
+    },
+    onLogoutProvider: (id, scope) => new Promise(resolve => {
+      const state = deps.getState();
+      const view = subscription(id);
+      const profile = scope?.profile ?? view?.logoutProfiles?.[0] ?? deps.scopedProfileName();
+      const target = planDeleteTarget(profile, deps.botRoster().find(b => b.profile === profile)?.displayName ?? profile);
+      const controller = deps.getProviderAdminController();
+      const valid = () => {
+        const latest = subscription(id);
+        return latest && (!scope || scope.gatewayId === deps.gatewayId()) &&
+          controller === deps.getProviderAdminController() && latest.logoutProfiles?.includes(target.profile) &&
+          latest.agents.some(a => a.profile === target.profile && a.state === 'ready') &&
+          !latest.agents.some(a => a.state === 'active' && a.subscription?.inherited);
+      };
+      const manual = view?.disconnectCommand || view?.manualHint || view?.disconnectHint;
+      const blockers = view?.agents.filter(a => a.state === 'active' && (a.profile === profile || a.subscription?.inherited));
+      if (!manual && blockers?.length) return resolve({ ok:false,
+        message:deps.t('settings.providerSignOutBlocked',{bots:blockers.map(a=>a.displayName).join(', ')}) });
+      if (!manual && !valid()) return resolve(stale());
+      const inheritors = view?.agents.filter(a => a.subscription?.inherited).map(a => a.displayName) ?? [];
+      const message = deps.t('settings.logoutConfirmMessage', { bot: target.displayName, name: view?.name ?? id });
+      state.confirmModal = {
+        title: deps.t('settings.logoutConfirmTitle'),
+        message: manual ? deps.t('settings.logoutManual', { command: manual })
+          : message + (inheritors.length ? ' ' + deps.t('settings.providerInheritedWarning', { bots: inheritors.join(', ') }) : ''),
+        confirmLabel: deps.t(manual ? 'settings.close' : 'settings.providerLogout'),
+        cancelLabel: deps.t('settings.cancel'), isDanger: !manual,
+        onCancel: () => resolve({ ok: false, cancelled: true }),
+        onConfirm: async () => {
+          if (manual) return resolve({ ok: false, cancelled: true });
+          if (!valid()) return resolve(stale());
+          const result = await controller.logoutOauth(profile, id);
+          if (controller === deps.getProviderAdminController()) {
+            if (result.ok) deps.showToast(deps.t('settings.logoutDone', {name:view?.name ?? id}));
+            await deps.reloadProviderCatalog();
+          }
+          resolve(result);
+        },
+      };
+      deps.render();
+    }),
     onSaveEndpoint: async (draft, options) => {
       const controller = deps.getProviderAdminController();
       const targets = options.targetProfiles?.filter(Boolean) ?? [];
@@ -75,25 +135,31 @@ export function createSettingsProviderActions(
       void deps.reloadProviderCatalog();
       return { ok: true, fanOut: [outcome.current, ...outcome.fanOut] };
     },
-    onActivateProvider: async (providerId, model, confirmExpensive) => {
+    onActivateProvider: async (providerId, model, confirmExpensive, target) => {
       const state = deps.getState();
       const controller = deps.getProviderAdminController();
-      const profile = deps.scopedProfileName();
+      const profile = target?.profile ?? deps.scopedProfileName();
       const view = state.settingsProviderViews.status === 'ready'
         ? state.settingsProviderViews.data.find((item) => item.id === providerId)
         : undefined;
+      if (target) {
+        const agent = subscription(providerId)?.agents.find(a => a.profile === profile);
+        if (target.gatewayId !== deps.gatewayId() || !agent?.models?.includes(model) ||
+            (agent.state !== 'active' && agent.state !== 'ready')) return stale();
+      }
       const result = await controller.useMainModel(profile, {
         provider: providerId,
         model,
         baseUrl: view?.kind === 'custom' ? view.detail : undefined,
         confirmExpensive,
       });
+      if (controller !== deps.getProviderAdminController()) return stale();
       if (result.ok) {
         deps.showToast(deps.t('settings.providerUsed', { name: view?.name || providerId }));
         void deps.fetchProfiles({ refresh: true });
         void deps.reloadProviderCatalog();
       }
-      return result;
+      return result.confirmRequired ? { ...result, message: result.confirmMessage || result.message } : result;
     },
     onSwitchDefaultAndDisableProvider: async ({
       profile,
@@ -116,7 +182,9 @@ export function createSettingsProviderActions(
         return { ok: false, step: 'disable', message: deps.t('settings.providerToggleFailed') };
       }
       const model = newModel.trim();
-      if (!model || disableTargetId === newTargetId) {
+      const binding = newView.agents.find(a => a.profile === profile);
+      if (!model || disableTargetId === newTargetId || !binding ||
+          !['active', 'ready'].includes(binding.state) || !(binding.models ?? newView.models).includes(model)) {
         return { ok: false, step: 'switch', message: deps.t('settings.providerToggleFailed') };
       }
 
@@ -151,6 +219,7 @@ export function createSettingsProviderActions(
           };
         }
 
+        if (controller !== deps.getProviderAdminController()) return stale();
         const removeResult = await controller.remove([profile], disableView.id);
         await deps.reloadProviderCatalog();
         void deps.fetchProfiles();
