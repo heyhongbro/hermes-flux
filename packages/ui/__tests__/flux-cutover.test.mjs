@@ -173,7 +173,8 @@ test('static islands use the shared input and confirmation button contracts', as
   for (const isDanger of [true, false]) {
     const html = renderToStaticMarkup(createElement(ConfirmModal, { density: 'mobile', isOpen: true, title: '', message: '', isDanger, inputLabel: 'A < B', inputDefaultValue: '"><script>' }));
     assert.equal((html.match(/<button[^>]*text-action/g) ?? []).length, 2);
-    assert.equal((html.match(/<button[^>]*min-h-11/g) ?? []).length, 3);
+    assert.equal((html.match(/<button[^>]*min-h-11/g) ?? []).length, 1);
+    assert.equal((html.match(/<button[^>]*min-h-8[^>]*after:-inset-y-2/g) ?? []).length, 2);
     assert.match(html, /<input[^>]*min-h-11/);
     assert.match(html, /aria-label="A &lt; B"/);
     assert.doesNotMatch(html, /<script>/);
@@ -239,6 +240,9 @@ test('mobile cloud login, bind and skip controls meet touch density', async () =
   for (const id of ['user-input', 'pass-input', 'bind-new-btn', 'submit-btn', 'skip-auth-btn']) {
     const tag = html.match(new RegExp('<[^>]+data-testid="onboard-gw-' + id + '"[^>]*>'));
     assert.ok(tag, id);
-    assert.match(tag[0], /min-h-11/, id);
+    if (id === 'bind-new-btn') {
+      assert.match(tag[0], /min-h-8/);
+      assert.match(tag[0], /after:-inset-y-2/);
+    } else assert.match(tag[0], /min-h-11/, id);
   }
 });

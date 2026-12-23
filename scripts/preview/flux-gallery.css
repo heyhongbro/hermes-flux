@@ -38,7 +38,7 @@ code {font-family:var(--font-mono);overflow-wrap:anywhere}
 .target svg,.record svg {color:var(--muted-foreground)}
 .record {color:var(--secondary-foreground)}
 .record + .record {border-top:1px solid var(--border-subtle)}
-.actions {flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.actions {flex-wrap:wrap;gap:16px 8px;margin-bottom:12px}
 .field {min-height:60px;padding-right:12px}
 .picker {width:56%}
 .result {margin-top:12px}

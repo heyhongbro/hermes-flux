@@ -221,7 +221,10 @@ test('Delete Session Focus & InputDock Snapshot Invariants', async (t) => {
     assert.ok(normalHtml.includes('id="btn-confirm-modal-cancel"'), '必须包含取消按钮');
     assert.ok(normalHtml.includes('id="btn-confirm-modal-close"'), '必须包含顶部关闭按钮');
     assert.equal((normalHtml.match(/<button[^>]*data-density="desktop"[^>]*>/g) ?? []).length, 3, '桌面端默认渲染 3 个 desktop 密度按钮');
-    assert.equal((mobileHtml.match(/<button[^>]*min-h-11[^>]*>/g) ?? []).length, 3, '移动端所有交互按钮热区必须严格保持 >= 44px/44pt');
+    assert.equal((mobileHtml.match(/<button[^>]*data-density="mobile"[^>]*>/g) ?? []).length, 3, '移动端默认渲染 3 个 mobile 密度按钮');
+    assert.equal((mobileHtml.match(/<button[^>]*min-w-11[^>]*>/g) ?? []).length, 3, '移动端所有交互按钮水平热区必须保持 >= 44px');
+    assert.equal((mobileHtml.match(/<button[^>]*min-h-11[^>]*>/g) ?? []).length, 1, '移动端纯图标关闭按钮保持 44px 实体高度');
+    assert.equal((mobileHtml.match(/<button[^>]*min-h-8[^>]*after:-inset-y-2[^>]*>/g) ?? []).length, 2, '移动端弹窗并排确认/取消按钮视觉 32px 且通过 ::after 扩展到 >= 44px 触控热区');
     assert.ok(normalHtml.includes('aria-labelledby="flux-confirm-modal-title"'), 'ConfirmModal 必须绑定 aria-labelledby');
     assert.ok(normalHtml.includes('aria-describedby="flux-confirm-modal-desc"'), 'ConfirmModal 必须绑定 aria-describedby');
     assert.ok(normalHtml.includes('btn-tint-destructive'), '危险确认按钮必须应用 btn-tint-destructive 语义类');

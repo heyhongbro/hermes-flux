@@ -259,7 +259,6 @@ export function GatewayDirectInstallModal({
       ];
 
   const isInlineMobile = presentation === 'inline-sheet';
-  const btnWidthClass = isInlineMobile ? 'w-full justify-center' : undefined;
 
   const manualButton = (
     <Button
@@ -267,7 +266,8 @@ export function GatewayDirectInstallModal({
       type="button"
       variant={isInlineMobile && phase === 'failed' ? 'outline' : 'ghost'}
       size="action"
-      className={cn(btnWidthClass, !isInlineMobile && 'px-2')}
+      fullWidth={isInlineMobile}
+      className={isInlineMobile ? undefined : 'px-2'}
       disabled={isRunning}
       data-testid="gateway-direct-install-manual-btn"
       onClick={onSwitchToManualInstall}
@@ -284,7 +284,7 @@ export function GatewayDirectInstallModal({
       type="button"
       variant="outline"
       size="action"
-      className={btnWidthClass}
+      fullWidth={isInlineMobile}
       disabled={isRunning}
       data-testid="gateway-direct-install-cancel-btn"
       onClick={isConsent ? reset : handleClose}
@@ -299,7 +299,7 @@ export function GatewayDirectInstallModal({
       type="button"
       variant="ghost"
       size="action"
-      className="w-full justify-center"
+      fullWidth
       disabled={isRunning}
       data-testid="gateway-direct-install-back-btn"
       onClick={onBack}
@@ -316,7 +316,7 @@ export function GatewayDirectInstallModal({
         type="button"
         variant="default"
         size="action"
-        className={btnWidthClass}
+        fullWidth={isInlineMobile}
         data-testid="gateway-direct-install-start-btn"
         onClick={() => void actions.onStartDirectRelayInstall?.(gateway.id)}
       >
@@ -328,7 +328,7 @@ export function GatewayDirectInstallModal({
         type="button"
         variant="default"
         size="action"
-        className={btnWidthClass}
+        fullWidth={isInlineMobile}
         data-testid="gateway-direct-install-consent-confirm-btn"
         onClick={() =>
           void actions.onConfirmDirectRelayInstall?.(gateway.id, { acceptCapabilities: true })
@@ -342,7 +342,7 @@ export function GatewayDirectInstallModal({
         type="button"
         variant="destructive"
         size="action"
-        className={btnWidthClass}
+        fullWidth={isInlineMobile}
         data-testid="gateway-direct-install-scan-force-btn"
         onClick={() =>
           void actions.onConfirmDirectRelayInstall?.(gateway.id, {
@@ -359,7 +359,7 @@ export function GatewayDirectInstallModal({
         type="button"
         variant="default"
         size="action"
-        className={btnWidthClass}
+        fullWidth={isInlineMobile}
         data-testid="gateway-direct-install-retry-btn"
         onClick={() => void actions.onRetryDirectRelayInstall?.(gateway.id)}
       >
@@ -371,7 +371,7 @@ export function GatewayDirectInstallModal({
         type="button"
         variant="default"
         size="action"
-        className={btnWidthClass}
+        fullWidth={isInlineMobile}
         data-testid="gateway-direct-install-conflict-ack-btn"
         onClick={handleClose}
       >
@@ -383,7 +383,7 @@ export function GatewayDirectInstallModal({
         type="button"
         variant="outline"
         size="action"
-        className={btnWidthClass}
+        fullWidth={isInlineMobile}
         onClick={handleClose}
       >
         {t('settings.directInstallCloseBtn')}
@@ -394,7 +394,7 @@ export function GatewayDirectInstallModal({
         type="button"
         variant="default"
         size="action"
-        className={btnWidthClass}
+        fullWidth={isInlineMobile}
         data-testid="gateway-direct-install-keep-auto-btn"
         onClick={() => {
           onSwitchPolicy('auto');
@@ -409,7 +409,7 @@ export function GatewayDirectInstallModal({
         type="button"
         variant="ghost"
         size="action"
-        className={btnWidthClass}
+        fullWidth={isInlineMobile}
         disabled
         data-testid="gateway-direct-install-running-btn"
       >
@@ -424,7 +424,7 @@ export function GatewayDirectInstallModal({
       type="button"
       variant="outline"
       size="action"
-      className={btnWidthClass}
+      fullWidth={isInlineMobile}
       data-testid="gateway-direct-install-conflict-back-btn"
       onClick={() => actions.onResetDirectRelayInstall?.(gateway.id)}
     >
@@ -443,7 +443,7 @@ export function GatewayDirectInstallModal({
           type="button"
           variant="outline"
           size="action"
-          className={btnWidthClass}
+          fullWidth={isInlineMobile}
           disabled={!canSwitchRelay}
           data-testid="gateway-direct-install-switch-relay-btn"
           onClick={() => {
@@ -734,7 +734,8 @@ export function GatewayDirectInstallModal({
             type="button"
             variant="ghost"
             size={isInlineMobile ? 'action' : 'xs'}
-            className="w-full justify-between px-0"
+            fullWidth
+            className="justify-between px-0"
             aria-expanded={techOpen}
             data-testid="gateway-direct-install-tech-toggle"
             onClick={() => setTechOpen((prev) => !prev)}
@@ -764,14 +765,14 @@ export function GatewayDirectInstallModal({
   );
 
   const backToInstall = manualContent && onBack ? (
-    <Button density={density} size="action" variant="ghost" className={btnWidthClass}
+    <Button density={density} size="action" variant="ghost" fullWidth={isInlineMobile}
       data-testid="gateway-manual-return" onClick={onBack}>
       <ChevronLeft size={14} aria-hidden="true" />
       {t('settings.directInstallManualBack')}
     </Button>
   ) : null;
   const manualDone = (
-    <Button density={density} size="action" variant="outline" className={btnWidthClass}
+    <Button density={density} size="action" variant="outline" fullWidth={isInlineMobile}
       data-testid="gateway-manual-done" onClick={onClose}>
       {t('settings.directInstallManualCheck')}
     </Button>

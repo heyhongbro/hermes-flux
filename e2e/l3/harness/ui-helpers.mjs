@@ -82,6 +82,29 @@ export function attachPageErrorGuard(page, options = {}) {
   };
 }
 
+// An inline action has a 32px visible surface and a separate 44px minimum hit target.
+export async function assertMobileInlineButton(locator) {
+  await expect(locator).toBeVisible();
+  await locator.scrollIntoViewIfNeeded();
+  await expect(async () => {
+    const metrics = await locator.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const x = rect.left + rect.width / 2;
+      const halo = getComputedStyle(el, '::after');
+      return {
+        height: rect.height, width: rect.width,
+        reach: Math.min(-parseFloat(halo.top), -parseFloat(halo.bottom)) - el.clientTop,
+        ownsEdges: el.matches(':disabled') ||
+          [rect.top - 5, rect.bottom + 5].every(y => el.contains(document.elementFromPoint(x, y))),
+      };
+    });
+    expect(metrics.height).toBe(32);
+    expect(metrics.width).toBeGreaterThanOrEqual(44);
+    expect(metrics.reach).toBeGreaterThanOrEqual(6);
+    expect(metrics.ownsEdges).toBe(true);
+  }).toPass({ timeout: 5000 });
+}
+
 export async function assertNoHorizontalOverflow(page) {
   const metrics = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,

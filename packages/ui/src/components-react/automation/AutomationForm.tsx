@@ -76,7 +76,7 @@ export function CronSchedulePresets({ mobile, schedule, onSelect }: {
           onClick: () => onSelect(preset.cron),
         };
         return mobile ? (
-          <Button key={preset.id} type="button" density="mobile" size="toolbar"
+          <Button key={preset.id} type="button" density="mobile" size="sm"
             variant={selected ? 'default' : 'outline'} className="rounded-full" {...props}>
             {label}
           </Button>

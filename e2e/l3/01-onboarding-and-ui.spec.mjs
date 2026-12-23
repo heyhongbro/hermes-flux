@@ -5,6 +5,7 @@ import {
   startEphemeralBrowserLive,
 } from './harness/ephemeral-gateway-harness.mjs';
 import {
+  assertMobileInlineButton,
   assertNoHorizontalOverflow,
   attachPageErrorGuard,
 } from './harness/ui-helpers.mjs';
@@ -418,12 +419,11 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
       expect(afterCounts.login).toBe(beforeCounts.login);
       expect(afterCounts.httpRequests.length).toBe(beforeCounts.httpRequests.length);
 
-      // Mobile ws:// warning + >= 44px convert button
+      // Mobile ws:// warning + compact conversion action with a 44px touch target
       await hostInput.fill('ws://127.0.0.1:9119');
       const convertBtn = page.getByTestId('onboard-convert-ws-btn');
       await expect(convertBtn).toBeVisible();
-      const convertBox = await convertBtn.boundingBox();
-      expect(convertBox.height).toBeGreaterThanOrEqual(44);
+      await assertMobileInlineButton(convertBtn);
       await convertBtn.click();
       await expect(hostInput).toHaveValue('http://127.0.0.1:9119');
 

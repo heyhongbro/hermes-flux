@@ -212,15 +212,15 @@ export function AgentBindingGrid({
                   aria-expanded={isAttachTarget || undefined} aria-controls={isAttachTarget ? stripId : undefined}
                   checked={checked} disabled={disabled || failed} onCheckedChange={next => change(agent,next)} />
               ) : access && checked && (agent.models ?? view.models).length ? (
-                <Button density={density} variant="ghost" size="toolbar" disabled={disabled}
+                <Button density={density} variant="ghost" size="sm" disabled={disabled}
                   data-testid={`provider-select-${agent.profile}`} aria-label={t('directory.setFor',{bot:agent.displayName})}
                   onClick={() => access.select(agent)}>{t('flow.models')}</Button>
               ) : access && !checked && canLogin ? (
-                <Button density={density} variant="outline" size="toolbar" disabled={disabled}
+                <Button density={density} variant="outline" size="sm" disabled={disabled}
                   data-testid={`provider-login-${agent.profile}`} aria-label={t('directory.target',{bot:agent.displayName})}
                   onClick={() => access.login(agent)}>{t('settings.providerLogin')}</Button>
               ) : access && !checked && row ? (
-                <Button density={density} variant="ghost" size="toolbar" disabled={disabled}
+                <Button density={density} variant="ghost" size="sm" disabled={disabled}
                   onClick={() => access.login(agent)}>{t('settings.loginManual')}</Button>
               ) : checked && !(agent.models ?? view.models).length ? <span className="text-caption">{t('settings.providerNoModels')}</span> : null}
               {failed && <span className="sr-only">{agent.detail}</span>}
@@ -845,7 +845,7 @@ export function ProvidersAdminPanel({
   const selectedGateway = snapshot.gateways?.find(g => g.id === snapshot.selectedGatewayId);
   const agent = modelsTarget?.agents.find(a => a.profile === chooseFor);
   const modelList = chooseFor ? agent?.models ?? [] : modelsTarget?.models ?? [];
-  const add = <Button density={density} variant="outline" size={isMobileShell ? 'toolbar' : 'sm'} type="button"
+  const add = <Button density={density} variant="outline" size="sm" type="button"
     data-testid="provider-add-btn" onClick={openAdd}>
     <Plus size={16} aria-hidden />{t(isMobileShell ? 'mobile.botHub.addProvider' : 'settings.providerAdd')}
   </Button>;
@@ -939,7 +939,7 @@ export function ProvidersAdminPanel({
                   : owner.state === 'error' ? t('settings.loadFailed') : t('directory.signed')}
               </p>
             </div>
-            <Button variant="ghost-destructive" size="toolbar" density={density} data-testid={`provider-disconnect-${owner.profile}`}
+            <Button variant="ghost-destructive" size="sm" density={density} data-testid={`provider-disconnect-${owner.profile}`}
               disabled={!!blockers.length || owner.state !== 'ready' || logoutState.pending || snapshot.providerAdminBusy}
               onClick={() => runLogout(managed.id, () => actions.onLogoutProvider(managed.id,{gatewayId,profile:owner.profile}))}>
               {t('settings.providerLogout')}

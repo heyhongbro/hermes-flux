@@ -5,6 +5,7 @@ import {
 } from './harness/ephemeral-gateway-harness.mjs';
 import {
   assertLayoutIntegrity,
+  assertMobileInlineButton,
   assertNoHorizontalOverflow,
   attachPageErrorGuard,
 } from './harness/ui-helpers.mjs';
@@ -172,22 +173,8 @@ test.describe('L3 18b · Mobile 390x844 Plugin Update Reminders, SettingField La
       await expect(page.getByTestId('gateway-list')).toBeVisible({ timeout: 10_000 });
       await waitForMobileNavSettle();
 
-      // 3. A real 44px button owns its touch area, including both edges.
-      const listBtn = page.locator('[data-testid^="gateway-plugin-list-update-btn-"]').first();
-      await expect(listBtn).toBeVisible({ timeout: 10_000 });
-      await listBtn.scrollIntoViewIfNeeded();
-      const btnMetrics = await listBtn.evaluate((el) => {
-        const rect = el.getBoundingClientRect();
-        const x = (rect.left + rect.right) / 2;
-        return {
-          height: rect.height,
-          width: rect.width,
-          ownsEdges: [rect.top + 2, rect.bottom - 2].every(y => el.contains(document.elementFromPoint(x, y))),
-        };
-      });
-      expect(btnMetrics.height).toBe(44);
-      expect(btnMetrics.width).toBeGreaterThanOrEqual(44);
-      expect(btnMetrics.ownsEdges).toBe(true);
+      // 3. The compact update button must own both edges of its 44px touch target.
+      await assertMobileInlineButton(page.getByTestId(/^gateway-plugin-list-update-btn-/).first());
 
       // 4. Open Manage subpage -> wait for .hf-nav-push animation settle -> verify mobile plugin row & inline slot layout
       await page.locator('[data-testid^="gateway-manage-btn-"]').first().click();

@@ -650,7 +650,10 @@ test('TC-L2-BOT-02 · McpRemoveConfirmDialog 全屏确认页、按钮 DOM 顺序
   assert.equal(rmBtns.length, 2);
   assert.ok(textContent(rmBtns[0]).includes(t('common.cancel')));
   assert.ok(textContent(rmBtns[1]).includes(t('bot.mcpRemoveConfirmAction', { name: 'fs' })));
-  assert.ok(String(rmBtns[0].props.className).includes('min-h-11') && String(rmBtns[1].props.className).includes('min-h-11'));
+  for (const btn of rmBtns) {
+    assert.match(btn.props.className, /min-h-8/);
+    assert.match(btn.props.className, /after:-inset-y-2/);
+  }
 
   // 取消删除后回到服务详情
   rmBtns[0].props.onClick();
@@ -1201,8 +1204,10 @@ test('TC-L2-BOT-06 · MobileBotWizardSheet 全屏化表单、busy 锁定与 Mobi
   assert.ok(footerWrap, 'MobileBotWizardSheet 操作区必须使用 flux-flow-actions');
   const cancelBtn = findByTestId(footerWrap, 'mobile-bot-wizard-cancel');
   const submitBtn = findByTestId(footerWrap, 'mobile-bot-wizard-submit');
-  assert.ok(String(cancelBtn.props.className).includes('min-h-11'));
-  assert.ok(String(submitBtn.props.className).includes('min-h-11'));
+  for (const btn of [cancelBtn, submitBtn]) {
+    assert.match(btn.props.className, /min-h-8/);
+    assert.match(btn.props.className, /after:-inset-y-2/);
+  }
 
   wizBusy = true;
   wizMount.rerender();

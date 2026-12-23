@@ -220,7 +220,7 @@ export function MobileGatewayListCard({
               </div>
 
               {(isEnabled && (item.status === 'auth_error' || item.status === 'offline')) || hasPluginUpdate ? (
-                <div className="flex flex-wrap items-center gap-2 pb-3 pl-16 pr-4">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-4 pb-3 pl-16 pr-4">
                   {hasPluginUpdate ? (
                     <Button
                       density="mobile"
@@ -906,7 +906,7 @@ export function MobileGatewayManageView({
             </div>
           ) : null}
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-4">
             {actions.onReprobeGatewayRoutes && isEnabled ? (
               <Button
                 density="mobile"
@@ -989,6 +989,7 @@ export function MobileGatewayManageView({
               {!hasRelay && cloudSignedIn ? (
                 <Button
                   density="mobile"
+                  fullWidth
                   type="button"
                   variant="default"
                   size="action"
@@ -1006,6 +1007,7 @@ export function MobileGatewayManageView({
               ) : null}
               <Button
                 density="mobile"
+                fullWidth
                 type="button"
                 variant="outline"
                 size="action"
@@ -1037,6 +1039,7 @@ export function MobileGatewayManageView({
               (pluginChecking || pluginCheckFailed || !pluginExplicitlyMissing || hasRelay) ? (
                 <Button
                   density="mobile"
+                  fullWidth
                   type="button"
                   variant="outline"
                   size="action"
@@ -1057,6 +1060,7 @@ export function MobileGatewayManageView({
               {!hasRelay && cloudSignedIn ? (
                 <Button
                   density="mobile"
+                  fullWidth
                   type="button"
                   variant="default"
                   size="action"
@@ -1074,6 +1078,7 @@ export function MobileGatewayManageView({
               ) : !hasRelay && onOpenCloudLogin ? (
                 <Button
                   density="mobile"
+                  fullWidth
                   type="button"
                   variant="default"
                   size="action"

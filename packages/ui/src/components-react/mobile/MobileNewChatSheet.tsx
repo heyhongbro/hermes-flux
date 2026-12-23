@@ -582,7 +582,7 @@ export function MobileNewChatSheet({
                 type="button"
                 density="mobile"
                 size="action"
-                className="w-full"
+                fullWidth
                 data-testid="mobile-confirm-group-members"
                 disabled={groupMembers.length < 2}
                 onClick={() => onSetStep('compose')}

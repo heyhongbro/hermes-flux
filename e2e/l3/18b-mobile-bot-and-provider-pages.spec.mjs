@@ -5,6 +5,7 @@ import {
 } from './harness/ephemeral-gateway-harness.mjs';
 import {
   assertLayoutIntegrity,
+  assertMobileInlineButton,
   assertNoHorizontalOverflow,
   attachPageErrorGuard,
 } from './harness/ui-helpers.mjs';
@@ -301,12 +302,13 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       });
       expect(preFilterAudit.boxes.some((b) => b.id === 'all')).toBe(true);
       for (const b of preFilterAudit.boxes) {
+        if (preFilterAudit.footerBtns.some(fb => fb.id === b.id)) continue;
         expect(b.height, `Control "${b.id}" must meet >=44px hit height`).toBeGreaterThanOrEqual(44);
       }
       expect(preFilterAudit.footerBtns).toHaveLength(2);
       for (const fb of preFilterAudit.footerBtns) {
         expect(fb.parentPosition, `${fb.id} footer must be in-flow (not sticky)`).not.toBe('sticky');
-        expect(fb.height, `${fb.id} height must be >= 44px`).toBeGreaterThanOrEqual(44);
+        await assertMobileInlineButton(page.getByTestId(fb.id));
         expect(fb.bottom, `${fb.id} pre-filter bottom (${fb.bottom}) must fit within 844px viewport`).toBeLessThanOrEqual(844);
       }
 
@@ -321,9 +323,7 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await searchInput.fill('alt-expensive');
       await expect(swPage.locator('[data-replacement-model="alt-expensive"]')).toBeVisible();
       const clearBtn = page.getByTestId('provider-search-cancel');
-      await expect(clearBtn).toBeVisible();
-      const clearBox = await clearBtn.boundingBox();
-      expect(clearBox && clearBox.height).toBeGreaterThanOrEqual(44);
+      await assertMobileInlineButton(clearBtn);
 
       await assertGeometryAcrossMobileViewports(page, '.m-settings-page__scroll', swPage);
 
@@ -422,8 +422,7 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await assertGeometryAcrossMobileViewports(page, '[data-testid="mobile-bot-wizard-sheet"]', wiz);
 
       for (const btnId of ['mobile-bot-wizard-cancel', 'mobile-bot-wizard-submit']) {
-        const box = await page.getByTestId(btnId).boundingBox();
-        expect(box && box.height >= 44, `${btnId} height must be >= 44px`).toBe(true);
+        await assertMobileInlineButton(page.getByTestId(btnId));
       }
 
       // 切换模式、打开克隆源选择器验证 Seed Bot 后通过 hermes-mobile-back 退回 Hub

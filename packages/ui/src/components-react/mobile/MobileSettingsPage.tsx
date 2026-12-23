@@ -503,7 +503,7 @@ export function MobileSettingsPage({
                 <Button
                   type="button"
                   variant="outline"
-                  size="toolbar"
+                  size="sm"
                   density="mobile"
                   disabled={snapshot.busy || !isConnected}
                   data-testid="mobile-projects-refresh-btn"
@@ -517,7 +517,7 @@ export function MobileSettingsPage({
                 <Button
                   type="button"
                   variant="outline"
-                  size="toolbar"
+                  size="sm"
                   density="mobile"
                   disabled={snapshot.busy || !isConnected}
                   data-testid="mobile-projects-open-create-btn"

@@ -372,7 +372,8 @@ test('CronJobDetailPanel, CronJobCreateDialog & BlueprintLaunchDialog cover ever
       assert.match(button.props.className, /after:-inset-y-2/);
     }
     const [deleteButton] = collect(vb.tree, (n) => n.props?.['data-testid'] === 'cron-detail-delete-btn');
-    assert.match(deleteButton.props.className, /\bmin-h-11\b/);
+    assert.match(deleteButton.props.className, /\bmin-h-8\b/);
+    assert.match(deleteButton.props.className, /after:-inset-y-2/);
     assert.match(deleteButton.props.className, /\btext-action\b/);
     const copyBtn = collect(vb.tree, (n) => n.props?.['data-testid'] === 'cron-detail-copy-btn')[0];
     await copyBtn.props.onClick();

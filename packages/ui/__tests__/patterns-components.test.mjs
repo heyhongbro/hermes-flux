@@ -571,7 +571,8 @@ test('ModelSelector, Switch, Select, Input & Button primitives exercise desktop/
   assert.match(switchMobile, /after:-inset-4/);
 
   const btnMobile = renderToStaticMarkup(React.createElement(Button, { density: 'mobile', variant: 'ghost' }, 'Tap'));
-  assert.match(btnMobile, /min-h-11/);
+  assert.match(btnMobile, /min-h-8/);
+  assert.match(btnMobile, /after:-inset-y-2/);
 
   const inputGhost = renderToStaticMarkup(React.createElement(Input, { variant: 'ghost', density: 'mobile', 'aria-label': 'I' }));
   assert.match(inputGhost, /min-h-11/);

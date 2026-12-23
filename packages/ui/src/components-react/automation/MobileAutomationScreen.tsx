@@ -534,7 +534,7 @@ export function MobileAutomationScreen({
             density="mobile"
             size="action"
             data-testid="mobile-auto-filter-done"
-            className="w-full"
+            fullWidth
             onClick={() => setFilterSheetOpen(false)}
           >
             {t('automation.filtersDone')}

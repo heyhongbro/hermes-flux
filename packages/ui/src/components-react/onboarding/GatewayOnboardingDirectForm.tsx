@@ -250,7 +250,7 @@ export function GatewayOnboardingDirectForm({
           variant={submitVariant}
           size="lg"
           density={density}
-          className="w-full"
+          fullWidth
           disabled={isBusy}
           data-testid="onboard-connect-btn"
         >

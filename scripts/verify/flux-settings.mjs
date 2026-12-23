@@ -30,23 +30,35 @@ async function measure(locator) {
   });
 }
 
-async function checkAction(locator, variant, width, scale, compact = false) {
+async function checkAction(locator, variant, width, scale, mode = 'wide') {
   const mobile = width < 600;
   const m = await measure(locator);
   const label = JSON.stringify(m);
   assert.equal(m.variant, variant, label);
-  if (compact) {
+  if (mode !== 'wide') {
     assert.equal(m.height, 32, label);
-    assert.equal(m.weight, '400', label);
-    assert.equal(m.font, scale === 'large' ? 14 : 12, label);
+    if (mode === 'tool') assert.equal(m.weight, '400', label);
+    const normal = mode === 'tool' ? 12 : 14;
+    assert.equal(m.font, scale === 'large' ? (mode === 'tool' ? 14 : 17) : normal, label);
     assert.ok(m.width >= 44, label);
     // The visible outline is 32px. Probe the remaining 6px above and below it.
+    if (mode === 'tool') assert.ok(await locator.isEnabled(), label);
     assert.ok(await locator.evaluate(el => {
+      if (el.matches(':disabled')) {
+        const halo = getComputedStyle(el, '::after');
+        return Math.min(-parseFloat(halo.top), -parseFloat(halo.bottom)) - el.clientTop >= 6;
+      }
       const r = el.getBoundingClientRect();
       return [r.top - 5, r.bottom + 5].every(y => el.contains(document.elementFromPoint(r.x + r.width / 2, y)));
     }), 'unreachable touch edge ' + label);
   } else {
     assert.ok(mobile ? m.height >= 44 && m.width >= 44 : m.height === 32, label);
+    if (mobile) assert.ok(await locator.evaluate(el => {
+      const parent = el.parentElement;
+      const style = getComputedStyle(parent);
+      const rowWidth = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return Math.abs(el.getBoundingClientRect().width - rowWidth) <= 1;
+    }), '44px button must span its row ' + label);
     assert.equal(m.font, mobile ? (scale === 'large' ? 17 : 14) : 13, label);
   }
   assert.ok(m.x >= -1 && m.right <= width + 1 && !m.overflow, label);
@@ -169,8 +181,8 @@ async function checkPage(page, dir, scenario) {
       const fields = id('automation-form-scroll');
       const submit = id(prefix + '-submit-btn');
       const cancel = id(prefix + '-cancel-btn');
-      const initial = await checkAction(submit, 'default', width, scale);
-      const secondary = await checkAction(cancel, 'ghost', width, scale);
+      const initial = await checkAction(submit, 'default', width, scale, 'inline');
+      const secondary = await checkAction(cancel, 'ghost', width, scale, 'inline');
       assert.equal(initial.y, secondary.y);
       assert.ok(secondary.right < initial.x);
       assert.ok(initial.y + initial.height <= 900);
@@ -344,15 +356,15 @@ async function checkPage(page, dir, scenario) {
   assert.match(await disclosure('call:item-2').innerText(), theme === 'dark' ? /Permission denied/ : /OK/);
   if (mobile) {
     await open('projects');
-    const refresh = await checkAction(id('mobile-projects-refresh-btn'), 'outline', width, scale, true);
-    const create = await checkAction(id('mobile-projects-open-create-btn'), 'outline', width, scale, true);
+    const refresh = await checkAction(id('mobile-projects-refresh-btn'), 'outline', width, scale, 'tool');
+    const create = await checkAction(id('mobile-projects-open-create-btn'), 'outline', width, scale, 'tool');
     assert.equal(refresh.height, create.height);
     assert.equal(refresh.y, create.y);
     assert.equal(create.x - refresh.right, 8);
     await capture('projects');
     await id('mobile-project-delete').tap();
-    const confirm = await checkAction(id('mobile-project-delete-submit'), 'destructive', width, scale);
-    const cancel = await checkAction(id('mobile-project-delete-cancel'), 'ghost', width, scale);
+    const confirm = await checkAction(id('mobile-project-delete-submit'), 'destructive', width, scale, 'inline');
+    const cancel = await checkAction(id('mobile-project-delete-cancel'), 'ghost', width, scale, 'inline');
     assert.equal(confirm.weight, '500');
     assert.equal(cancel.weight, '400');
     assert.equal(confirm.height, cancel.height);
@@ -382,7 +394,7 @@ async function checkPage(page, dir, scenario) {
     await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'settings-gateway-select');
     await open('gateways');
     for (const key of ['gateway-add-btn', 'gateway-reauth-btn-lab']) {
-      await checkAction(id(key), 'outline', width, scale, true);
+      await checkAction(id(key), 'outline', width, scale, 'tool');
     }
     await capture('gateways');
     await checkAction(id('gateway-cloud-login-btn'), 'default', width, scale);
@@ -399,7 +411,7 @@ async function checkPage(page, dir, scenario) {
     const buttons = id('settings-gateway-offline-guard').getByRole('button');
     await buttons.first().waitFor();
     assert.equal(await buttons.count(), 2);
-    for (const button of await buttons.all()) await checkAction(button, 'outline', width, scale, true);
+    for (const button of await buttons.all()) await checkAction(button, 'outline', width, scale, 'tool');
     await capture('offline');
 
     // BOT Mobile DS 2.0 visual & interaction checks
@@ -438,6 +450,28 @@ async function checkPage(page, dir, scenario) {
     await page.locator('[data-mcp-test="figma"]').waitFor();
     await capture('bot-mobile-mcp-detail');
   } else {
+    for (const [screen, count] of [['general', 3], ['appearance', 2]]) {
+      await open(screen);
+      const groups = id('settings-dialog').getByRole('group').filter({ has: page.getByRole('button', { pressed: true }) });
+      await groups.first().waitFor();
+      assert.equal(await groups.count(), count, screen);
+      for (const group of await groups.all()) {
+        const buttons = group.getByRole('button');
+        const original = await buttons.evaluateAll(items => items.findIndex(el => el.getAttribute('aria-pressed') === 'true'));
+        const next = buttons.nth(original === 0 ? 1 : 0);
+        await next.click();
+        const selected = group.getByRole('button', { pressed: true });
+        const m = await measure(selected);
+        assert.equal(m.height, 28, m.text);
+        assert.equal(m.color, m.info, m.text);
+        assert.equal(m.weight, '600', m.text);
+        assert.equal(m.text, await next.innerText());
+        assert.equal(await group.locator('svg').count(), 0);
+        assert.equal(m.overflow, false);
+        await buttons.nth(original).click();
+      }
+      await capture(screen);
+    }
     await open('tools');
     const tools = [{ id: 'first', name: 'execute_shell', status: 'completed' }];
     const patch = () => page.evaluate(calls => window.patchTools(calls), tools);

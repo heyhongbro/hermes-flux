@@ -96,7 +96,8 @@ export function GatewayCloudAccountCard({
     return (
       <div
         className={cn(
-          'hf-gw-cloud-card flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between',
+          'hf-gw-cloud-card flex flex-col gap-4',
+          !mobileSheet && 'sm:flex-row sm:items-center sm:justify-between',
           mobileSheet && 'rounded-panel border border-border-subtle bg-card p-4',
         )}
         data-testid="gateway-cloud-pitch-card"
@@ -124,7 +125,8 @@ export function GatewayCloudAccountCard({
           type="button"
           variant="default"
           size={mobileSheet ? 'action' : 'sm'}
-          className="hf-press w-full justify-center sm:w-auto sm:shrink-0"
+          fullWidth
+          className={cn('hf-press', !mobileSheet && 'sm:w-auto sm:shrink-0')}
           data-testid="gateway-cloud-login-btn"
           onClick={onOpenCloudLogin}
         >
