@@ -323,9 +323,7 @@ test.describe('L3 18b · Mobile Bot Subpages & Model Providers Full-Page Convers
       await searchInput.fill('alt-expensive');
       await expect(swPage.locator('[data-replacement-model="alt-expensive"]')).toBeVisible();
       const clearBtn = page.getByTestId('provider-search-cancel');
-      await expect(clearBtn).toBeVisible();
-      const clearBox = await clearBtn.boundingBox();
-      expect(clearBox && clearBox.height).toBeGreaterThanOrEqual(44);
+      await assertMobileInlineButton(clearBtn);
 
       await assertGeometryAcrossMobileViewports(page, '.m-settings-page__scroll', swPage);
 
