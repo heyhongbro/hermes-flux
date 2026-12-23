@@ -818,7 +818,7 @@ export function GatewaySettingsPanel({
                         density="mobile"
                         type="button"
                         variant="outline"
-                        size="toolbar"
+                        size="sm"
                         className="hf-press"
                         disabled={isReconnecting}
                         aria-busy={isReconnecting || undefined}
