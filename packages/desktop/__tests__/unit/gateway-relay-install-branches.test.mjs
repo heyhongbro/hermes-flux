@@ -877,7 +877,7 @@ test('already-exists fallback removes and reinstalls after inspect, handles remo
         request: async (_m, p) => {
           actions1.push(p.action);
           if (p.action === 'list') {
-            return { plugins: [{ name: 'Hermes Flux Relay', key: 'hermes-flux-relay', version: '0.1.11', source: 'user', enabled: true }] };
+            return { plugins: [{ name: 'Hermes Flux Relay', key: 'hermes-flux-relay', version: restarted1 ? '0.1.12' : '0.1.11', source: 'user', enabled: true }] };
           }
           if (p.action === 'check') {
             return { check_results: [{ name: 'hermes-flux-relay', class: 'manual', current: '0.1.11', latest: null, update_available: false }] };

@@ -992,4 +992,38 @@ test('mobile gateway detail route policy (Scheme 2): clean row + bottom picker s
     mounted5.unmount();
     setLocale('zh-CN');
   }
+
+  // Case 6: Signed in + stale hasRelay: true + confirmed-missing plugin locks relay-only and opens direct install sheet
+  const staleRelayMissingGw = {
+    ...directGw,
+    hasRelay: true,
+    relayOnline: false,
+    pluginUpdate: { installed: false, nativeManageSupported: true, phase: 'up_to_date', checkedAtMs: 1_000 },
+  };
+  const driver6 = createHookDriver({}, { shallowComponents: [Switch] });
+  const mounted6 = driver6.mount(() =>
+    React.createElement(GatewaySettingsPanel, {
+      snapshot: makeSnapshot({ gateways: [staleRelayMissingGw] }),
+      actions: { onStartDirectRelayInstall: async () => {} },
+      gateway: dummyBinding,
+      mobileShell: { onNestedNavChange: () => {}, onHeaderActionChange: () => {} },
+    }),
+  );
+  try {
+    findByTestId(mounted6.tree, 'gateway-manage-btn-gw_direct_only').props.onClick();
+    mounted6.rerender();
+    findByTestId(mounted6.tree, 'gateway-manage-route-policy-row').props.onClick();
+    mounted6.rerender();
+    const pickerHtml6 = renderToStaticMarkup(mounted6.tree);
+    assert.match(pickerHtml6, /data-testid="gateway-mobile-relay-unavail-hint"/);
+    assert.match(pickerHtml6, /该网关尚未安装中继插件/);
+    const relayOpt6 = findByTestId(mounted6.tree, 'gateway-route-opt-relay-only');
+    assert.equal(relayOpt6.props['data-option-disabled'], 'true');
+    relayOpt6.props.onClick();
+    mounted6.rerender();
+    assert.ok(findByTestId(mounted6.tree, 'gateway-mobile-direct-install-sheet'));
+  } finally {
+    mounted6.unmount();
+    setLocale('zh-CN');
+  }
 });

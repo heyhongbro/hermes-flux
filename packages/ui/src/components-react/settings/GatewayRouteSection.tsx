@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Info, Lock, Plus } from 'lucide-react';
-import { isDirectRelayInstallEligible } from '@hermes-flux/core';
+import { evaluateGatewayRelayAccess, type GatewayRelayUnavailableReason } from '@hermes-flux/core';
 import { getLocale, t, type I18nKey } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
@@ -33,6 +33,15 @@ export interface GatewayRouteSectionProps {
   onOpenCloudLogin?: () => void;
 }
 
+const RELAY_UNAVAILABLE_REASON_KEYS: Record<GatewayRelayUnavailableReason, I18nKey> = {
+  not_signed_in: 'settings.gatewayMobileRelayUnavailNotSignedIn',
+  not_signed_in_only: 'settings.gatewayMobileRelayUnavailNotSignedInOnly',
+  offline: 'settings.gatewayDesktopRouteOfflineFallback',
+  not_bound: 'settings.gatewayMobileRelayUnavailNotBound',
+  no_plugin: 'settings.gatewayMobileRelayUnavailNoPlugin',
+  manual_fallback: 'settings.directInstallFallbackBanner',
+};
+
 /**
  * Desktop flat-frameless Gateway Detail sections:
  * - Section 1: Access Route (always visible SegmentedControl + Design 2.0 20px-aligned Info notice bar)
@@ -59,32 +68,29 @@ export function GatewayRouteSection({
   onBindRelay,
   onOpenCloudLogin,
 }: GatewayRouteSectionProps): React.ReactElement {
-  const pluginInstalled = Boolean(gateway.pluginUpdate?.installed);
-  const canSelectRelay = Boolean(hasRelay && cloudSignedIn);
-  const canSelectDirect = directEndpoints.length > 0;
-  const isPinnedRoute = (gateway.routePolicy ?? 'auto').startsWith('pinned:');
-  const directInstallEligibility = isDirectRelayInstallEligible({
+  const access = evaluateGatewayRelayAccess({
+    cloudSignedIn,
+    hasRelay,
     status: gateway.status,
     activeRouteKind: gateway.activeRouteKind,
     routeKind: gateway.routeKind,
-    hasRelay,
     url: gateway.url,
     activeEndpointUrl: gateway.activeEndpointUrl,
     pluginUpdate: gateway.pluginUpdate,
+    hasDirectInstallAction: canInstallDirectly,
   });
-
-  const canInstall = canInstallDirectly ?? directInstallEligibility.eligible;
-  const relayUnavailableReasonKey: I18nKey = !cloudSignedIn
-    ? pluginInstalled
-      ? 'settings.gatewayMobileRelayUnavailNotSignedInOnly'
-      : 'settings.gatewayMobileRelayUnavailNotSignedIn'
-    : gateway.status !== 'connected'
-      ? 'settings.gatewayDesktopRouteOfflineFallback'
-      : pluginInstalled
-        ? 'settings.gatewayMobileRelayUnavailNotBound'
-        : canInstall
-          ? 'settings.gatewayMobileRelayUnavailNoPlugin'
-          : 'settings.directInstallFallbackBanner';
+  const pluginInstalled = access.pluginInstalled;
+  const canSelectRelay = access.canSelectRelay;
+  const canSelectDirect = directEndpoints.length > 0;
+  const isPinnedRoute = (gateway.routePolicy ?? 'auto').startsWith('pinned:');
+  const canInstall = canInstallDirectly ?? access.directInstallEligibility.eligible;
+  const effectiveReason: GatewayRelayUnavailableReason | null =
+    access.unavailableReason === 'no_plugin' && !canInstall
+      ? 'manual_fallback'
+      : access.unavailableReason;
+  const relayUnavailableReasonKey: I18nKey = effectiveReason
+    ? RELAY_UNAVAILABLE_REASON_KEYS[effectiveReason]
+    : 'settings.gatewayMobileRelayUnavailNoPlugin';
 
   const triggerRelayAction = (): void => {
     if (!cloudSignedIn && onOpenCloudLogin) {

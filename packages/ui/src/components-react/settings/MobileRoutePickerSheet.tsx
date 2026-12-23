@@ -10,7 +10,7 @@ import {
   Network,
   Zap,
 } from 'lucide-react';
-import { isDirectRelayInstallEligible } from '@hermes-flux/core';
+import { evaluateGatewayRelayAccess } from '@hermes-flux/core';
 import { cn } from '../../lib/utils.js';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
@@ -25,6 +25,7 @@ export interface MobileRoutePickerSheetProps {
   onViewChange: (view: MobileRouteSheetView) => void;
   gateway: SettingsGatewayItem;
   cloudSignedIn: boolean;
+  hasRelay?: boolean;
   busy: boolean;
   normalizedPolicy: 'auto' | 'direct-only' | 'relay-only';
   canSelectDirect: boolean;
@@ -44,6 +45,7 @@ export function MobileRoutePickerSheet({
   onViewChange,
   gateway,
   cloudSignedIn,
+  hasRelay,
   busy,
   normalizedPolicy,
   canSelectDirect,
@@ -57,16 +59,23 @@ export function MobileRoutePickerSheet({
   onBindRelay,
   onOpenCloudLogin,
 }: MobileRoutePickerSheetProps): React.ReactElement {
-  const eligibility = isDirectRelayInstallEligible({
+  const normalizedHasRelay = hasRelay ?? Boolean(
+    gateway.hasRelay === true ||
+      (gateway.hasRelay !== false && (gateway.routeKind === 'relay' || gateway.relayInstanceId)),
+  );
+  const relayAccess = evaluateGatewayRelayAccess({
+    cloudSignedIn,
+    hasRelay: normalizedHasRelay,
     status: gateway.status,
     activeRouteKind: gateway.activeRouteKind,
     routeKind: gateway.routeKind,
-    hasRelay: gateway.hasRelay,
     url: gateway.url,
     activeEndpointUrl: gateway.activeEndpointUrl,
     pluginUpdate: gateway.pluginUpdate,
+    hasDirectInstallAction: Boolean(actions.onStartDirectRelayInstall),
   });
-  const canDirectInstall = Boolean(cloudSignedIn && eligibility.eligible && actions.onStartDirectRelayInstall);
+  const eligibility = relayAccess.directInstallEligibility;
+  const canDirectInstall = relayAccess.canDirectInstall;
   const installState = gateway.relayInstall;
   const installPhase = installState?.phase ?? (eligibility.mode === 'bind_only' ? 'bind_only' : 'ready');
   const isBindOnly = (installState?.mode ?? eligibility.mode) === 'bind_only';
@@ -99,7 +108,7 @@ export function MobileRoutePickerSheet({
       onBindRelay();
     }
   };
-  const directInstallHeader = resolveDirectInstallHeader(installPhase, isBindOnly, installState, gateway);
+  const directInstallHeader = resolveDirectInstallHeader(installPhase, isBindOnly, installState, gateway, 'mobile');
 
   const modalTitle = manual ? t('settings.directInstallManualTitle') :
     view === 'direct-install'

@@ -25,7 +25,7 @@ so uncovered logic can be computed systematically.
 | `source` is an existing source file path | FAIL on violation |
 | `source` + `symbol` pair is unique | FAIL on violation |
 
-## Overview (100 invariants across 21 areas)
+## Overview (102 invariants across 22 areas)
 
 ### ATTACH (5)
 
@@ -156,6 +156,13 @@ so uncovered logic can be computed systematically.
 | `INV-RAIL-03` | Tombstones unconditionally evict deleted or archived items | `packages/ui/src/components-react/leftRailModel.ts` → `buildLeftRailModel#tombstone` | `unified-session-list-formal.test.mjs` | Deleted or archived items reappear in the rail |
 | `INV-RAIL-04` | Multi-source left-rail projection is idempotent | `packages/ui/src/components-react/leftRailModel.ts` → `buildLeftRailModel#idempotent` | `unified-session-list-formal.test.mjs` | Re-running rail projection changes output across refreshes |
 | `INV-RAIL-05` | Total fetch failure preserves local sessions without emptying rail | `packages/ui/src/components-react/leftRailModel.ts` → `buildLeftRailModel#failure-not-empty` | `unified-session-list-formal.test.mjs` | Transient network failures wipe locally cached sessions from the rail |
+
+### RELAY (2)
+
+| ID | Topic | Source Anchor | Property Test | Failure Mode |
+|---|---|---|---|---|
+| `INV-RELAY-01` | Cloud Relay route lock and missing-plugin install/login CTA remain single-source and consistent across all states | `packages/core/src/gateway/relayInstall.ts` → `evaluateGatewayRelayAccess` | `relay-install-access-formal.test.mjs` | Stale hasRelay unlocks Cloud Relay or hides install/login CTA when plugin is confirmed missing, or falsely prompts install while checking/failed |
+| `INV-RELAY-02` | Direct one-click relay install stays eligible when plugin is confirmed missing even with stale hasRelay | `packages/core/src/gateway/relayInstall.ts` → `isDirectRelayInstallEligible` | `relay-install-access-formal.test.mjs` | A previously paired gateway whose relay plugin was uninstalled gets blocked as already_relay instead of offering one-click reinstall |
 
 ### SESSION (6)
 

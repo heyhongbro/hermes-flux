@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import {
   buildRelayInstallTargetKey,
   classifyRelayEnrollError,
+  createCheckFailedPluginUpdateState,
+  createCheckingPluginUpdateState,
+  createNotInstalledPluginUpdateState,
   createRelayAccountClient,
+  evaluateGatewayRelayAccess,
   isDirectRelayInstallEligible,
   isPluginStatusDisabled,
   isPublicCleartextGatewayUrl,
@@ -44,6 +48,62 @@ test('isDirectRelayInstallEligible handles every eligibility and mode branch', (
   assert.deepEqual(
     isDirectRelayInstallEligible({ status: 'connected', hasRelay: true, url: 'http://127.0.0.1:9119' }),
     { eligible: false, mode: 'install_and_bind', reason: 'already_relay' },
+  );
+  assert.deepEqual(
+    isDirectRelayInstallEligible({
+      status: 'connected',
+      hasRelay: true,
+      url: 'http://127.0.0.1:9119',
+      pluginUpdate: createCheckingPluginUpdateState('gw_1'),
+    }),
+    { eligible: false, mode: 'install_and_bind', reason: 'already_relay' },
+  );
+  assert.deepEqual(
+    isDirectRelayInstallEligible({
+      status: 'connected',
+      hasRelay: true,
+      url: 'http://127.0.0.1:9119',
+      pluginUpdate: createCheckFailedPluginUpdateState('gw_1', 0, 'timeout'),
+    }),
+    { eligible: false, mode: 'install_and_bind', reason: 'already_relay' },
+  );
+  assert.deepEqual(
+    isDirectRelayInstallEligible({
+      status: 'connected',
+      hasRelay: true,
+      url: 'http://127.0.0.1:9119',
+      pluginUpdate: { ...createNotInstalledPluginUpdateState('gw_1'), installed: true },
+    }),
+    { eligible: false, mode: 'install_and_bind', reason: 'already_relay' },
+  );
+  assert.deepEqual(
+    isDirectRelayInstallEligible({
+      status: 'connected',
+      activeRouteKind: 'lan',
+      hasRelay: true,
+      url: 'http://192.168.1.20:9119',
+      pluginUpdate: { ...createNotInstalledPluginUpdateState('gw_1'), nativeManageSupported: true },
+    }),
+    { eligible: true, mode: 'install_and_bind' },
+  );
+  assert.deepEqual(
+    isDirectRelayInstallEligible({
+      status: 'offline',
+      hasRelay: true,
+      url: 'http://192.168.1.20:9119',
+      pluginUpdate: createNotInstalledPluginUpdateState('gw_1'),
+    }),
+    { eligible: false, mode: 'install_and_bind', reason: 'offline' },
+  );
+  assert.deepEqual(
+    isDirectRelayInstallEligible({
+      status: 'connected',
+      activeRouteKind: 'relay',
+      hasRelay: true,
+      url: 'http://192.168.1.20:9119',
+      pluginUpdate: createNotInstalledPluginUpdateState('gw_1'),
+    }),
+    { eligible: false, mode: 'install_and_bind', reason: 'offline' },
   );
   assert.deepEqual(
     isDirectRelayInstallEligible({ status: 'offline', hasRelay: false, url: 'http://127.0.0.1:9119' }),
@@ -171,4 +231,20 @@ test('createPreAuthKey forwards expectedInstallId when provided and omits when b
   });
   assert.deepEqual(bodies[0], { ttlSec: 60, expectedInstallId: 'install_box_1' });
   assert.deepEqual(bodies[1], { ttlSec: 60 });
+});
+
+test('evaluateGatewayRelayAccess locks relay and enables direct install when hasRelay is stale and plugin is confirmed missing', () => {
+  const decision = evaluateGatewayRelayAccess({
+    cloudSignedIn: true,
+    hasRelay: true,
+    status: 'connected',
+    activeRouteKind: 'lan',
+    url: 'http://192.168.1.20:9119',
+    pluginUpdate: { ...createNotInstalledPluginUpdateState('gw_1'), nativeManageSupported: true },
+  });
+  assert.equal(decision.canSelectRelay, false);
+  assert.equal(decision.needsPluginInstallOrBind, true);
+  assert.equal(decision.canDirectInstall, true);
+  assert.equal(decision.unavailableReason, 'no_plugin');
+  assert.deepEqual(decision.directInstallEligibility, { eligible: true, mode: 'install_and_bind' });
 });

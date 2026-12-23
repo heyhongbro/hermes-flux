@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { GatewayManageSubpage } from '../dist/components-react/settings/GatewayManageSubpage.js';
+import { setLocale } from '../dist/index.js';
+import { createHookDriver, findByTestId } from './helpers/reactHookDriver.mjs';
+import { Switch } from '../dist/components-react/primitives/Switch.js';
 import { GatewaySettingsPanel } from '../dist/components-react/settings/GatewaySettingsPanel.js';
 import { RailBrandFooter } from '../dist/components-react/RailBrandFooter.js';
 import { Titlebar } from '../dist/components-react/Titlebar.js';
@@ -569,6 +572,107 @@ test('Multi-surface reminders (GatewaySettingsPanel, RailBrandFooter, GatewayHea
   assert.match(scanBlockedHtml, /data-testid="gateway-plugin-scan-findings"/);
   assert.match(scanBlockedHtml, /Disallowed eval call/);
   assert.doesNotMatch(scanBlockedHtml, /data-testid="gateway-plugin-manual-cmd"/);
+});
+
+test('GatewayManageSubpage and mobile plugin sheet render platform-aware keep-alive notices while updating, restarting, or reconnecting', () => {
+  setLocale('zh-CN');
+  for (const phase of ['updating', 'restarting', 'reconnecting']) {
+    const deskHtml = renderToStaticMarkup(
+      React.createElement(GatewayManageSubpage, {
+        gateway: makeDirectGatewayWithUpdate(phase),
+        cloudSignedIn: false,
+        canRemove: false,
+        onBack: () => {},
+        onBindRelay: () => {},
+        onOpenCredentials: () => {},
+        onOpenRemoveConfirm: () => {},
+        actions: makeActions(),
+      }),
+    );
+    assert.match(deskHtml, /data-testid="gateway-plugin-update-keepalive-notice"/);
+    assert.match(deskHtml, /role="status"/);
+    assert.match(deskHtml, /可切换应用内其他页面/);
+    assert.match(deskHtml, /请勿关闭或刷新应用/);
+
+    const mobHtml = renderToStaticMarkup(
+      React.createElement(GatewayManageSubpage, {
+        gateway: makeDirectGatewayWithUpdate(phase),
+        cloudSignedIn: false,
+        canRemove: false,
+        hideBackHeader: true,
+        mobileSheet: true,
+        onBack: () => {},
+        onBindRelay: () => {},
+        onOpenCredentials: () => {},
+        onOpenRemoveConfirm: () => {},
+        actions: makeActions(),
+      }),
+    );
+    assert.match(mobHtml, /data-testid="gateway-plugin-update-keepalive-notice"/);
+    assert.match(mobHtml, /前台/);
+    assert.match(mobHtml, /锁屏|后台/);
+  }
+
+  for (const phase of ['checking', 'available', 'up_to_date']) {
+    const html = renderToStaticMarkup(
+      React.createElement(GatewayManageSubpage, {
+        gateway: makeDirectGatewayWithUpdate(phase),
+        cloudSignedIn: false,
+        canRemove: false,
+        onBack: () => {},
+        onBindRelay: () => {},
+        onOpenCredentials: () => {},
+        onOpenRemoveConfirm: () => {},
+        actions: makeActions(),
+      }),
+    );
+    assert.doesNotMatch(html, /data-testid="gateway-plugin-update-keepalive-notice"/, `phase ${phase} must not render keep-alive notice`);
+  }
+
+  // Mobile plugin detail sheet also renders the notice when updating
+  const driver = createHookDriver({}, { shallowComponents: [Switch] });
+  const view = driver.mount(() =>
+    React.createElement(GatewayManageSubpage, {
+      gateway: makeDirectGatewayWithUpdate('updating'),
+      cloudSignedIn: false,
+      canRemove: false,
+      hideBackHeader: true,
+      mobileSheet: true,
+      onBack: () => {},
+      onBindRelay: () => {},
+      onOpenCredentials: () => {},
+      onOpenRemoveConfirm: () => {},
+      actions: makeActions(),
+    }),
+  );
+  try {
+    findByTestId(view.tree, 'gateway-mobile-plugin-row').props.onClick();
+    view.rerender();
+    const sheetHtml = renderToStaticMarkup(findByTestId(view.tree, 'gateway-mobile-plugin-sheet'));
+    assert.match(sheetHtml, /data-testid="gateway-plugin-update-keepalive-notice"/);
+    assert.match(sheetHtml, /前台/);
+  } finally {
+    view.unmount();
+  }
+
+  setLocale('en-US');
+  const enMobHtml = renderToStaticMarkup(
+    React.createElement(GatewayManageSubpage, {
+      gateway: makeDirectGatewayWithUpdate('updating'),
+      cloudSignedIn: false,
+      canRemove: false,
+      hideBackHeader: true,
+      mobileSheet: true,
+      onBack: () => {},
+      onBindRelay: () => {},
+      onOpenCredentials: () => {},
+      onOpenRemoveConfirm: () => {},
+      actions: makeActions(),
+    }),
+  );
+  assert.match(enMobHtml, /foreground/i);
+  assert.match(enMobHtml, /locking the screen/i);
+  setLocale('zh-CN');
 });
 
 

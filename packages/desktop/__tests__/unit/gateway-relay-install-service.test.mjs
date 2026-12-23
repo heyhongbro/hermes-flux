@@ -252,7 +252,7 @@ test('outdated plugin starting from bind_only promotes to install_and_bind, upda
         request: async (_m, p) => {
           rpcActions.push(p.action);
           if (p.action === 'list') {
-            return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.11', status: 'enabled', source: 'git' }] };
+            return { plugins: [{ name: 'hermes-flux-relay', version: sawRestart ? '0.1.12' : '0.1.11', status: 'enabled', source: 'git' }] };
           }
           if (p.action === 'check') {
             return { check_results: [{ name: 'hermes-flux-relay', class: 'git', update_available: true, latest: '0.1.12' }] };
@@ -318,7 +318,7 @@ test('outdated plugin starting from bind_only promotes to install_and_bind, upda
     assert.equal(done?.steps.restart, 'done');
     assert.equal(sawRestart, true);
     assert.equal(enrollSawVersion, 1, 'must NOT probe /status while restart action is running=true');
-    assert.deepEqual(rpcActions, ['list', 'check', 'update']);
+    assert.deepEqual(rpcActions, ['list', 'check', 'update', 'list']);
     service.dispose();
   } finally {
     ctx.mock.timers.reset();
@@ -867,6 +867,170 @@ test('pre-existing plugin recovery: /status 200 skips update/restart; /status 40
     assert.equal(callsC[5].force, true);
     assert.equal(callsC[5].inspected_sha, 'fb_sha');
     serviceC.dispose();
+  } finally {
+    ctx.mock.timers.reset();
+  }
+});
+
+test('stale in-memory plugins.manage version on hot-mounted install forces restart, waits for WS ready, and fails with RESTART_STALE_VERSION if still lagging', async (ctx) => {
+  ctx.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const gw = makeGateway();
+
+    // Case 1: hot-mounted 0.1.16 /status with stale 0.1.13 list -> forces restart -> waits for WS ready -> list updates to 0.1.16 -> done
+    let listCallCount = 0;
+    let restarted = false;
+    let statusCalls = 0;
+    const order = [];
+    const svc1 = createGatewayRelayInstallService({
+      getGateways: () => [gw],
+      getClient: () => ({
+        request: async (_m, p) => {
+          if (p?.action === 'list') {
+            listCallCount += 1;
+            if (listCallCount === 1) return { plugins: [] };
+            return { plugins: [{ name: 'hermes-flux-relay', version: restarted ? '0.1.16' : '0.1.13', status: 'enabled' }] };
+          }
+          if (p?.action === 'inspect') return { ok: true, sha: 'sha_stale_1' };
+          if (p?.action === 'install') return { ok: true, restart_required: false, gateway_reloaded: true };
+          return { ok: true };
+        },
+      }),
+      restProxy: async (_id, req) => {
+        if (req.path === '/api/plugins/hermes-flux-relay/status') {
+          statusCalls += 1;
+          if (statusCalls === 1) throw new Error('HTTP 404: Plugin not found');
+          return { enrolled: false, installId: 'hw_stale', pluginVersion: '0.1.16' };
+        }
+        if (req.path === '/api/gateway/restart') { restarted = true; order.push('restart'); return { ok: true }; }
+        if (req.path === '/api/actions/gateway-restart/status') return { running: false, exit_code: 0 };
+        if (req.path === '/api/plugins/hermes-flux-relay/enroll') { order.push('enroll'); return { ok: true, instanceId: 'inst_s1', installId: 'hw_stale' }; }
+        throw new Error(`Unexpected path: ${req.path}`);
+      },
+      waitForGatewayReady: async () => { order.push('waitReady'); return true; },
+      pluginUpdateService: {
+        getState: () => undefined,
+        checkGateway: async () => { order.push('checkGateway'); return undefined; },
+      },
+      fetchLatestManifest: async () => null,
+      onStateChange: () => {},
+      t,
+      pollIntervalMs: 10,
+      restartPollBudgetMs: 1000,
+    });
+    svc1.bindCloudContext({
+      createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'hf_pre_s1', ttlSec: 60 }),
+      refreshCloudInstances: async () => {},
+      getCloudInstanceIds: () => new Set(['inst_s1']),
+    });
+    const r1 = await svc1.startInstall(gw.id);
+    assert.equal(r1?.phase, 'done');
+    assert.equal(restarted, true);
+    assert.deepEqual(order, ['restart', 'waitReady', 'checkGateway', 'enroll']);
+    svc1.dispose();
+
+    // Case 2: even after restart completes, plugins.manage list STILL reports 0.1.13 vs /status 0.1.16 -> RESTART_STALE_VERSION
+    let listCallCount2 = 0;
+    let statusCalls2 = 0;
+    let enrollCalled2 = false;
+    let checkCalled2 = false;
+    const svc2 = createGatewayRelayInstallService({
+      getGateways: () => [gw],
+      getClient: () => ({
+        request: async (_m, p) => {
+          if (p?.action === 'list') {
+            listCallCount2 += 1;
+            if (listCallCount2 === 1) return { plugins: [] };
+            return { plugins: [{ name: 'hermes-flux-relay', version: '0.1.13', status: 'enabled' }] };
+          }
+          if (p?.action === 'inspect') return { ok: true, sha: 'sha_stale_2' };
+          if (p?.action === 'install') return { ok: true, restart_required: false, gateway_reloaded: true };
+          return { ok: true };
+        },
+      }),
+      restProxy: async (_id, req) => {
+        if (req.path === '/api/plugins/hermes-flux-relay/status') {
+          statusCalls2 += 1;
+          if (statusCalls2 === 1) throw new Error('HTTP 404: Plugin not found');
+          return { enrolled: false, installId: 'hw_stale2', pluginVersion: '0.1.16' };
+        }
+        if (req.path === '/api/gateway/restart') return { ok: true };
+        if (req.path === '/api/actions/gateway-restart/status') return { running: false, exit_code: 0 };
+        if (req.path === '/api/plugins/hermes-flux-relay/enroll') { enrollCalled2 = true; return { ok: true }; }
+        throw new Error(`Unexpected path: ${req.path}`);
+      },
+      waitForGatewayReady: async () => true,
+      pluginUpdateService: {
+        getState: () => undefined,
+        checkGateway: async () => { checkCalled2 = true; return undefined; },
+      },
+      fetchLatestManifest: async () => null,
+      onStateChange: () => {},
+      t,
+      pollIntervalMs: 10,
+      restartPollBudgetMs: 1000,
+    });
+    svc2.bindCloudContext({
+      createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'hf_pre_s2', ttlSec: 60 }),
+      refreshCloudInstances: async () => {},
+      getCloudInstanceIds: () => new Set(['inst_s2']),
+    });
+    const r2 = await svc2.startInstall(gw.id);
+    assert.equal(r2?.phase, 'failed');
+    assert.equal(r2?.errorCode, 'RESTART_STALE_VERSION');
+    assert.equal(r2?.errorMessage, 'settings.pluginUpdateRestartManualHint');
+    assert.equal(enrollCalled2, false);
+    assert.equal(checkCalled2, true);
+    svc2.dispose();
+
+    // Case 3: pre-Step 1 /status 404, Step 1 hot-mounts /status 200 right before Step 2 -> restart poll must NOT exit on poll 1
+    let statusCalls3 = 0;
+    let pollCalls3 = 0;
+    const svc3 = createGatewayRelayInstallService({
+      getGateways: () => [gw],
+      getClient: () => ({
+        request: async (_m, p) => {
+          if (p?.action === 'list') return { plugins: [] };
+          if (p?.action === 'inspect') return { ok: true, sha: 'sha_hm_3' };
+          if (p?.action === 'install') return { ok: true, restart_required: true };
+          return { ok: true };
+        },
+      }),
+      restProxy: async (_id, req) => {
+        if (req.path === '/api/plugins/hermes-flux-relay/status') {
+          statusCalls3 += 1;
+          if (statusCalls3 === 1) throw new Error('HTTP 404: Plugin not found'); // pre-Step 1
+          if (statusCalls3 === 2) return { enrolled: false, installId: 'hw_hm3', pluginVersion: '0.1.16' }; // post-Step 1 hot-mounted
+          pollCalls3 += 1;
+          if (pollCalls3 === 2) throw new Error('ECONNREFUSED'); // downtime on poll 2
+          return { enrolled: false, installId: 'hw_hm3', pluginVersion: '0.1.16' }; // poll 1 & poll 3
+        }
+        if (req.path === '/api/gateway/restart') return { ok: true };
+        if (req.path === '/api/actions/gateway-restart/status') return { running: false, exit_code: null };
+        if (req.path === '/api/plugins/hermes-flux-relay/enroll') return { ok: true, instanceId: 'inst_s3', installId: 'hw_hm3' };
+        throw new Error(`Unexpected path: ${req.path}`);
+      },
+      fetchLatestManifest: async () => null,
+      onStateChange: () => {},
+      t,
+      pollIntervalMs: 1,
+      restartPollBudgetMs: 2000,
+    });
+    svc3.bindCloudContext({
+      createAutoEnrollBindingCode: async () => ({ ok: true, preAuthKey: 'hf_pre_s3', ttlSec: 60 }),
+      refreshCloudInstances: async () => {},
+      getCloudInstanceIds: () => new Set(['inst_s3']),
+    });
+    let done3 = false;
+    const p3 = svc3.startInstall(gw.id).finally(() => { done3 = true; });
+    for (let i = 0; i < 20 && !done3; i += 1) {
+      await new Promise((r) => setImmediate(r));
+      if (!done3) ctx.mock.timers.tick(5);
+    }
+    const r3 = await p3;
+    assert.equal(r3?.phase, 'done');
+    assert.ok(pollCalls3 >= 3, `expected restart loop to wait past poll 1 until downtime+recovery, got pollCalls3=${pollCalls3}`);
+    svc3.dispose();
   } finally {
     ctx.mock.timers.reset();
   }

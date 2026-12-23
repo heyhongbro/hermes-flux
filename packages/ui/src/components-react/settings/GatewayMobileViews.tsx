@@ -22,11 +22,11 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  evaluateGatewayRelayAccess,
   formatPluginVersionOrRef,
-  isDirectRelayInstallEligible,
-  isPluginConfirmedNotInstalled,
   isRelayDeviceIdentityError,
   isRelayQuotaExceededError,
+  type GatewayRelayUnavailableReason,
 } from '@hermes-flux/core';
 import { cn } from '../../lib/utils.js';
 import { t } from '../../i18n/index.js';
@@ -348,6 +348,15 @@ function TopologyPulseLine({ active }: { active: boolean }): React.ReactElement 
   );
 }
 
+const RELAY_UNAVAILABLE_REASON_KEYS: Record<GatewayRelayUnavailableReason, Parameters<typeof t>[0]> = {
+  not_signed_in: 'settings.gatewayMobileRelayUnavailNotSignedIn',
+  not_signed_in_only: 'settings.gatewayMobileRelayUnavailNotSignedInOnly',
+  offline: 'settings.gatewayDesktopRouteOfflineFallback',
+  not_bound: 'settings.gatewayMobileRelayUnavailNotBound',
+  no_plugin: 'settings.gatewayMobileRelayUnavailNoPlugin',
+  manual_fallback: 'settings.directInstallFallbackBanner',
+};
+
 export interface MobileGatewayManageViewProps {
   gateway: SettingsGatewayItem;
   cloudSignedIn: boolean;
@@ -437,16 +446,18 @@ export function MobileGatewayManageView({
   const [pluginSheetOpen, setPluginSheetOpen] = React.useState(false);
   const [routeSheetView, setRouteSheetView] = React.useState<MobileRouteSheetView>('closed');
 
-  const directInstallEligibility = isDirectRelayInstallEligible({
+  const relayAccess = evaluateGatewayRelayAccess({
+    cloudSignedIn,
+    hasRelay,
     status: gateway.status,
     activeRouteKind: gateway.activeRouteKind,
     routeKind: gateway.routeKind,
-    hasRelay,
     url: gateway.url,
     activeEndpointUrl: gateway.activeEndpointUrl,
     pluginUpdate: gateway.pluginUpdate,
+    hasDirectInstallAction: Boolean(actions.onStartDirectRelayInstall),
   });
-  const canDirectInstall = Boolean(cloudSignedIn && directInstallEligibility.eligible && actions.onStartDirectRelayInstall);
+  const canDirectInstall = relayAccess.canDirectInstall;
 
   React.useEffect(() => {
     if (autoOpenDirectInstall) {
@@ -456,19 +467,15 @@ export function MobileGatewayManageView({
   }, [autoOpenDirectInstall, canDirectInstall, onDirectInstallAutoOpened]);
 
   const isConnected = isEnabled && gateway.status === 'connected';
-  const pluginInstalled = Boolean(gateway.pluginUpdate?.installed);
-  const pluginExplicitlyMissing = isPluginConfirmedNotInstalled(gateway.pluginUpdate);
-  const pluginCheckFailed = !pluginInstalled && gateway.pluginUpdate?.phase === 'failed';
-  const canSelectRelay = Boolean(hasRelay && cloudSignedIn);
+  const pluginInstalled = relayAccess.pluginInstalled;
+  const pluginExplicitlyMissing = relayAccess.pluginConfirmedNotInstalled;
+  const pluginCheckFailed = relayAccess.pluginCheckFailed;
+  const canSelectRelay = relayAccess.canSelectRelay;
   const canSelectDirect = directEndpointCount > 0;
   const isPinnedRoute = routePolicy.startsWith('pinned:');
-  const relayUnavailableReasonKey = !cloudSignedIn
-    ? pluginInstalled
-      ? 'settings.gatewayMobileRelayUnavailNotSignedInOnly'
-      : 'settings.gatewayMobileRelayUnavailNotSignedIn'
-    : pluginInstalled && !pluginExplicitlyMissing
-      ? 'settings.gatewayMobileRelayUnavailNotBound'
-      : gateway.status !== 'connected' ? 'settings.gatewayDesktopRouteOfflineFallback' : 'settings.gatewayMobileRelayUnavailNoPlugin';
+  const relayUnavailableReasonKey = relayAccess.unavailableReason
+    ? RELAY_UNAVAILABLE_REASON_KEYS[relayAccess.unavailableReason]
+    : 'settings.gatewayMobileRelayUnavailNoPlugin';
   const policyLabelKey =
     normalizedPolicy === 'direct-only'
       ? 'settings.cloudRoutePolicyDirectOnly'
@@ -998,7 +1005,23 @@ export function MobileGatewayManageView({
                 </span>
                 {pluginSheetStatusBadge}
               </div>
-              {!hasRelay && cloudSignedIn ? (
+              {(gateway.pluginUpdate.phase === 'updating' ||
+                gateway.pluginUpdate.phase === 'restarting' ||
+                gateway.pluginUpdate.phase === 'reconnecting') ? (
+                <div
+                  role="status"
+                  data-testid="gateway-plugin-update-keepalive-notice"
+                  className="flex items-start gap-2 rounded-card border border-warning/25 bg-warning/10 px-3 py-2 text-aux font-normal leading-5 text-foreground"
+                >
+                  <span className="inline-flex h-5 shrink-0 items-center text-warning" aria-hidden="true">
+                    <AlertTriangle size={14} className="text-warning" />
+                  </span>
+                  <span className="min-w-0 break-words">
+                    {t('settings.pluginUpdateKeepAliveNoticeMobile')}
+                  </span>
+                </div>
+              ) : null}
+              {relayAccess.needsPluginInstallOrBind && cloudSignedIn ? (
                 <Button
                   density="mobile"
                   fullWidth
@@ -1033,7 +1056,7 @@ export function MobileGatewayManageView({
             </>
           ) : (
             <>
-              {(pluginChecking || pluginCheckFailed || hasRelay) ? (
+              {(pluginChecking || pluginCheckFailed || !relayAccess.needsPluginInstallOrBind) ? (
                 <div className="flex items-center justify-between gap-2 rounded-panel border border-border-subtle bg-secondary/40 px-4 py-3">
                   <span className="font-code text-body font-medium text-foreground">
                     {t('settings.pluginUpdatePluginName')}
@@ -1048,7 +1071,7 @@ export function MobileGatewayManageView({
               ) : null}
               {isConnected &&
               actions.onCheckGatewayPluginUpdate &&
-              (pluginChecking || pluginCheckFailed || !pluginExplicitlyMissing || hasRelay) ? (
+              (pluginChecking || pluginCheckFailed || !pluginExplicitlyMissing) ? (
                 <Button
                   density="mobile"
                   fullWidth
@@ -1069,7 +1092,7 @@ export function MobileGatewayManageView({
                   </span>
                 </Button>
               ) : null}
-              {!hasRelay && cloudSignedIn ? (
+              {relayAccess.needsPluginInstallOrBind && cloudSignedIn ? (
                 <Button
                   density="mobile"
                   fullWidth
@@ -1087,7 +1110,7 @@ export function MobileGatewayManageView({
                   <Cloud size={14} aria-hidden="true" />
                   <span>{t('settings.gatewayMobileRelayGuideStep2Cta')}</span>
                 </Button>
-              ) : !hasRelay && onOpenCloudLogin ? (
+              ) : relayAccess.needsPluginInstallOrBind && onOpenCloudLogin ? (
                 <Button
                   density="mobile"
                   fullWidth
@@ -1103,7 +1126,7 @@ export function MobileGatewayManageView({
                   <Cloud size={14} aria-hidden="true" />
                   <span>{t('settings.gatewayMobileRelayGuideStep1Cta')}</span>
                 </Button>
-              ) : hasRelay ? (
+              ) : hasRelay && !relayAccess.needsPluginInstallOrBind ? (
                 <p className="text-aux text-muted-foreground">
                   {t(
                     pluginChecking
@@ -1114,7 +1137,11 @@ export function MobileGatewayManageView({
                   )}
                 </p>
               ) : (
-                <p className="text-aux text-muted-foreground">{t('settings.gatewayMobilePluginUnbound')}</p>
+                <p className="text-aux text-muted-foreground">
+                  {t(!cloudSignedIn && relayAccess.needsPluginInstallOrBind
+                    ? 'settings.gatewayDesktopPluginHintSignedOut'
+                    : 'settings.gatewayMobilePluginUnbound')}
+                </p>
               )}
             </>
           )}
@@ -1127,6 +1154,7 @@ export function MobileGatewayManageView({
         onViewChange={setRouteSheetView}
         gateway={gateway}
         cloudSignedIn={cloudSignedIn}
+        hasRelay={hasRelay}
         busy={busy}
         normalizedPolicy={normalizedPolicy}
         canSelectDirect={canSelectDirect}

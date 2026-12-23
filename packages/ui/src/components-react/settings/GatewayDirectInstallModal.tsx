@@ -47,6 +47,7 @@ export function resolveDirectInstallHeader(
   isBindOnly: boolean,
   installState?: GatewayRelayInstallState,
   gateway?: SettingsGatewayItem,
+  density: 'desktop' | 'mobile' = 'desktop',
 ): DirectInstallHeaderInfo {
   const version = formatPluginVersionOrRef(gateway?.pluginUpdate?.currentVersion ?? gateway?.pluginUpdate?.currentSha, '');
   if (phase === 'done' && !(gateway?.hasRelay && gateway.relayOnline)) {
@@ -76,7 +77,7 @@ export function resolveDirectInstallHeader(
     phase === 'done'
       ? version ? t('settings.directInstallDoneVersion', { version }) : t('settings.directInstallDoneDesc')
       : isRunning
-        ? t('settings.directInstallRunningDesc')
+        ? t(density === 'mobile' ? 'settings.directInstallRunningDescMobile' : 'settings.directInstallRunningDesc')
         : phase === 'conflict_409'
           ? t('settings.directInstallConflictDesc')
           : phase === 'consent_required'
@@ -206,7 +207,7 @@ export function GatewayDirectInstallModal({
     }
   };
 
-  const headerInfo = resolveDirectInstallHeader(phase, isBindOnly, installState, gateway);
+  const headerInfo = resolveDirectInstallHeader(phase, isBindOnly, installState, gateway, density);
   const formattedVersion = gateway.version
     ? gateway.version.startsWith('v')
       ? gateway.version
@@ -698,6 +699,25 @@ export function GatewayDirectInstallModal({
             <AlertTriangle size={14} />
           </span>
           <span className="min-w-0 break-words">{t('settings.directInstallFailedHint')}</span>
+        </div>
+      ) : null}
+
+      {isRunning ? (
+        <div
+          role="status"
+          data-testid="gateway-direct-install-keepalive-notice"
+          className="flex items-start gap-2 rounded-card border border-warning/25 bg-warning/10 px-3 py-2 text-aux font-normal leading-5 text-foreground"
+        >
+          <span className="inline-flex h-5 shrink-0 items-center text-warning" aria-hidden="true">
+            <AlertTriangle size={14} className="text-warning" />
+          </span>
+          <span className="min-w-0 break-words">
+            {t(
+              density === 'mobile'
+                ? 'settings.directInstallKeepAliveNoticeMobile'
+                : 'settings.directInstallKeepAliveNoticeDesktop',
+            )}
+          </span>
         </div>
       ) : null}
 

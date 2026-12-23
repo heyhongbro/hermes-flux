@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  AlertTriangle,
   Check,
   ChevronLeft,
   Cloud,
@@ -22,6 +23,7 @@ import {
   classifyConnectionError,
   convertWsToHttpUrl,
   detectWebsocketScheme,
+  evaluateGatewayRelayAccess,
   formatPluginVersionOrRef,
   isRelayDeviceIdentityError,
   isRelayQuotaExceededError,
@@ -37,7 +39,6 @@ import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { InlineStrip } from './InlineStrip.js';
 import { GatewayPluginUpdateDialogs, MobileGatewayManageView } from './GatewayMobileViews.js';
 import { MobileDirectAddressesPage, MobileDirectAddressFormPage } from './GatewayMobileSubpages.js';
-import { isDirectRelayInstallEligible } from '@hermes-flux/core';
 import { GatewayRouteSection } from './GatewayRouteSection.js';
 import {
   GatewayPluginMissingSection,
@@ -160,18 +161,22 @@ export function GatewayManageSubpage({
   const [pluginCmdCopied, setPluginCmdCopied] = React.useState(false);
   const [installView, setInstallView] = React.useState<'closed' | 'direct' | 'manual' | 'login'>('closed');
 
-  const directInstallEligibility = isDirectRelayInstallEligible({
+  const hasRelay = Boolean(
+    gateway.hasRelay === true ||
+      (gateway.hasRelay !== false && (gateway.routeKind === 'relay' || gateway.relayInstanceId)),
+  );
+  const relayAccess = evaluateGatewayRelayAccess({
+    cloudSignedIn,
+    hasRelay,
     status: gateway.status,
     activeRouteKind: gateway.activeRouteKind,
     routeKind: gateway.routeKind,
-    hasRelay: Boolean(gateway.hasRelay),
     url: gateway.url,
     activeEndpointUrl: gateway.activeEndpointUrl,
     pluginUpdate: gateway.pluginUpdate,
+    hasDirectInstallAction: Boolean(actions.onStartDirectRelayInstall),
   });
-  const canOpenDirectInstall = Boolean(
-    cloudSignedIn && directInstallEligibility.eligible && actions.onStartDirectRelayInstall,
-  );
+  const canOpenDirectInstall = relayAccess.canDirectInstall;
 
   const handleTriggerBindRelay = React.useCallback((): void => {
     if (!mobileSheet && canOpenDirectInstall) setInstallView('direct');
@@ -316,10 +321,6 @@ export function GatewayManageSubpage({
     return [];
   }, [gateway.endpoints, gateway.routeKind, gateway.url]);
 
-  const hasRelay = Boolean(
-    gateway.hasRelay === true ||
-      (gateway.hasRelay !== false && (gateway.routeKind === 'relay' || gateway.relayInstanceId)),
-  );
   const cloudInstanceId = gateway.relayInstanceId || (gateway.id.startsWith('relay_') ? gateway.id.slice('relay_'.length) : undefined);
 
   const persistEndpointsAndPolicy = async (
@@ -740,7 +741,7 @@ export function GatewayManageSubpage({
     const showCheck = hasRelay || !cloudSignedIn || isActionablePhase || density === 'mobile';
     const actionButtons = (
       <div className="flex flex-wrap items-center gap-3">
-        {!hasRelay && cloudSignedIn ? (
+        {relayAccess.needsPluginInstallOrBind && cloudSignedIn ? (
           <Button density={density} type="button" variant="outline" size={pluginSize} disabled={pluginBusy} data-testid="gateway-plugin-bind-btn" onClick={handleTriggerBindRelay}>
             <span>{t(canOpenDirectInstall ? 'settings.gatewayDesktopPluginCtaBind' : 'settings.gatewayMobileRelayGuideStep2BindCta')}</span>
           </Button>
@@ -762,7 +763,25 @@ export function GatewayManageSubpage({
         ) : null}
       </div>
     );
-    const stripNode = showManualStrip || showErrorStrip ? (
+    const isPluginUpdatingActive = pu.phase === 'updating' || pu.phase === 'restarting' || pu.phase === 'reconnecting';
+    const stripNode = isPluginUpdatingActive ? (
+      <div
+        role="status"
+        data-testid="gateway-plugin-update-keepalive-notice"
+        className="flex items-start gap-2 rounded-card border border-warning/25 bg-warning/10 px-3 py-2 text-aux font-normal leading-5 text-foreground"
+      >
+        <span className="inline-flex h-5 shrink-0 items-center text-warning" aria-hidden="true">
+          <AlertTriangle size={14} className="text-warning" />
+        </span>
+        <span className="min-w-0 break-words">
+          {t(
+            density === 'mobile'
+              ? 'settings.pluginUpdateKeepAliveNoticeMobile'
+              : 'settings.pluginUpdateKeepAliveNoticeDesktop',
+          )}
+        </span>
+      </div>
+    ) : showManualStrip || showErrorStrip ? (
       <InlineStrip
         testId={showErrorStrip ? 'gateway-plugin-error-strip' : 'gateway-plugin-manual-strip'}
         surface="raised"

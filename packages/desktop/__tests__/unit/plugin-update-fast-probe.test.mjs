@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGatewayPluginUpdateService } from '../../dist/renderer/services/gatewayPluginUpdateService.mjs';
+import { evaluateGatewayRelayAccess, isPluginConfirmedNotInstalled } from '@hermes-flux/core';
 import { createSettingsDataService } from '../../dist/renderer/services/settingsDataService.mjs';
+import {
+  bindRendererBeforeUnloadGuard,
+  hasActivePluginOrRelayOperation,
+} from '../../dist/renderer/services/pluginUpdateSummaryHelper.mjs';
 
 function createBaseService(overrides = {}) {
   const rpcCalls = [];
@@ -712,5 +717,142 @@ test('finalizeUpdatedState blocks false updated toast when observed semver lags 
     }
   } finally {
     ctx.service.dispose();
+  }
+});
+
+test('hasActivePluginOrRelayOperation and bindRendererBeforeUnloadGuard protect active updates and installs', () => {
+  const makeSvc = (entries) => ({ getStatesMap: () => new Map(entries) });
+
+  assert.equal(hasActivePluginOrRelayOperation(undefined, undefined), false);
+  for (const phase of ['up_to_date', 'checking', 'available', 'consent_required', 'failed']) {
+    assert.equal(hasActivePluginOrRelayOperation(makeSvc([['gw', { phase }]]), makeSvc([])), false);
+  }
+  for (const phase of ['ready', 'done', 'failed', 'consent_required']) {
+    assert.equal(hasActivePluginOrRelayOperation(makeSvc([]), makeSvc([['k', { phase }]])), false);
+  }
+  for (const phase of ['updating', 'restarting', 'reconnecting']) {
+    assert.equal(hasActivePluginOrRelayOperation(makeSvc([['gw', { phase }]]), undefined), true);
+  }
+  for (const phase of ['installing', 'restarting', 'enrolling']) {
+    assert.equal(hasActivePluginOrRelayOperation(undefined, makeSvc([['k', { phase }]])), true);
+  }
+
+  // beforeunload guard blocks unload without disposing while active, and disposes once on pagehide or idle unload
+  const listeners = new Map();
+  const win = {
+    addEventListener: (type, fn) => {
+      const list = listeners.get(type) ?? [];
+      list.push(fn);
+      listeners.set(type, list);
+    },
+  };
+  let active = true;
+  let disposedCount = 0;
+  bindRendererBeforeUnloadGuard(win, () => active, () => { disposedCount += 1; });
+
+  let prevented = false;
+  const ev = { preventDefault() { prevented = true; }, returnValue: undefined };
+  listeners.get('beforeunload')[0](ev);
+  assert.equal(prevented, true);
+  assert.equal(ev.returnValue, '');
+  assert.equal(disposedCount, 0);
+
+  active = false;
+  listeners.get('beforeunload')[0]({ preventDefault() {}, returnValue: undefined });
+  assert.equal(disposedCount, 1);
+
+  listeners.get('pagehide')[0]();
+  assert.equal(disposedCount, 1, 'dispose must run at most once');
+});
+
+test('malformed plugins list payload fails probe instead of locking bound Cloud Relay', async () => {
+  // 1. plugins.manage list returning {} (missing plugins array) -> failed, NOT confirmed not installed
+  const malformedManage = createBaseService({
+    onRpc: async (method, params) => {
+      if (method === 'plugins.manage' && params?.action === 'list') return {};
+      return {};
+    },
+  });
+  try {
+    const res = await malformedManage.service.checkGateway('gw_1');
+    assert.equal(res?.phase, 'failed');
+    assert.equal(res?.installed, false);
+    assert.equal(isPluginConfirmedNotInstalled(res), false);
+    assert.equal(res?.errorMessage, 'Invalid plugins.manage list payload');
+    assert.equal(
+      evaluateGatewayRelayAccess({
+        cloudSignedIn: true,
+        hasRelay: true,
+        status: 'connected',
+        pluginUpdate: res,
+      }).canSelectRelay,
+      true,
+    );
+  } finally {
+    malformedManage.service.dispose();
+  }
+
+  // 2. plugins.manage list returning { plugins: [] } -> confirmed not installed, locks Cloud Relay
+  const confirmedEmpty = createBaseService({
+    onRpc: async (method, params) => {
+      if (method === 'plugins.manage' && params?.action === 'list') return { plugins: [] };
+      return {};
+    },
+  });
+  try {
+    const res = await confirmedEmpty.service.checkGateway('gw_1');
+    assert.equal(res?.phase, 'up_to_date');
+    assert.equal(res?.installed, false);
+    assert.equal(isPluginConfirmedNotInstalled(res), true);
+    assert.equal(
+      evaluateGatewayRelayAccess({
+        cloudSignedIn: true,
+        hasRelay: true,
+        status: 'connected',
+        pluginUpdate: res,
+      }).canSelectRelay,
+      false,
+    );
+  } finally {
+    confirmedEmpty.service.dispose();
+  }
+
+  // 3. -32601 fallback plugins.list returning {} -> failed, NOT confirmed not installed
+  const malformedLegacy = createBaseService({
+    onRpc: async (method, params) => {
+      if (method === 'plugins.manage' && params?.action === 'list') {
+        throw Object.assign(new Error('Method not found'), { code: -32601 });
+      }
+      if (method === 'plugins.list') return {};
+      return {};
+    },
+  });
+  try {
+    const res = await malformedLegacy.service.checkGateway('gw_1');
+    assert.equal(res?.phase, 'failed');
+    assert.equal(isPluginConfirmedNotInstalled(res), false);
+    assert.equal(res?.errorMessage, 'Invalid plugins.list payload');
+  } finally {
+    malformedLegacy.service.dispose();
+  }
+
+  // 4. timeout fallback plugins.list returning {} (when /status returns null/404) -> failed
+  const malformedTimeout = createBaseService({
+    onRpc: async (method, params) => {
+      if (method === 'plugins.manage' && params?.action === 'list') {
+        throw new Error("RPC request 'plugins.manage' with id 9 timed out after 12000ms");
+      }
+      if (method === 'plugins.list') return {};
+      return {};
+    },
+    onRest: async () => null,
+  });
+  try {
+    const res = await malformedTimeout.service.checkGateway('gw_1');
+    assert.equal(res?.phase, 'failed');
+    assert.equal(isPluginConfirmedNotInstalled(res), false);
+    assert.equal(res?.errorMessage, 'Invalid plugins.list payload');
+  } finally {
+    malformedTimeout.service.dispose();
   }
 });

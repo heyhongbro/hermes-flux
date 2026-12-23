@@ -424,6 +424,17 @@ export const MUTATION_DOMAINS = {
     buildCommand: 'npm run build:core',
     minScore: 80,
   },
+  relayInstallAccess: {
+    title: 'Relay 准入锁定与直连一键安装判定 (Relay Install & Access Decision)',
+    tier: 'tier0',
+    mutate: ['packages/core/src/gateway/relayInstall.ts'],
+    testFiles: [
+      'packages/core/__tests__/gateway/relay-install.test.mjs',
+      'packages/core/__tests__/formal/relay-install-access-formal.test.mjs',
+    ],
+    buildCommand: 'npm run build:core',
+    minScore: 85,
+  },
   telemetryClient: {
     title: '匿名遥测脱敏器与采样客户端 (Telemetry Client & Scrubber)',
     tier: 'tier1',

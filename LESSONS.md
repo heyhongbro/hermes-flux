@@ -51,3 +51,11 @@
 - **Prevention rule**: Gate `macos-latest` E2E jobs behind `detect-ci-scope.mjs` (`e2e_macos` / `e2e_ios`) so macOS runners only spin up when macOS/iOS shell, signing, preload, or i18n surfaces change (or on non-PR `push`/`workflow_dispatch`).
 - **Seen**: 1
 - **Gate status**: `logged`
+
+### 2026-12-23 — Stale `hasRelay` Unlocked Cloud Relay & Hid One-Click Install CTA (PR #63 + PR #67)
+- **Area**: `packages/core/src/gateway/relayInstall.ts`, `packages/ui/src/components-react/settings/{GatewayRouteSection,GatewayManageSubpage,GatewayPluginSection,GatewayMobileViews,MobileRoutePickerSheet}.tsx`
+- **What went wrong**: PR #63 (`8266c2f1`) dropped `!pluginExplicitlyMissing` from `canSelectRelay` and short-circuited `isDirectRelayInstallEligible` on `if (input.hasRelay)`; PR #67 (`1c693a23`) then gated missing-plugin install/login buttons on `!hasRelay`. Together, any gateway with stale `hasRelay: true` and confirmed-missing relay plugin unlocked Cloud Relay with no warning and hid the install CTA on both Desktop and Mobile.
+- **Root cause**: Boolean gating rules were hand-copied across 5 TSX files outside `@hermes-flux/core`, outside `docs/invariants.json` and Stryker `MUTATION_DOMAINS`, and no test covered the `hasRelay: true + cloudSignedIn: true + confirmedNotInstalled` cell.
+- **Prevention rule**: Centralize cross-platform gating logic in `evaluateGatewayRelayAccess` (`packages/core/src/gateway/relayInstall.ts`), enforce imports via the UI anti-drift contract test in `gateway-direct-install-ui.test.mjs`, guard the full Cartesian state matrix with `INV-RELAY-01`/`INV-RELAY-02` (`packages/core/__tests__/formal/relay-install-access-formal.test.mjs`), and register `relayInstallAccess` (`tier0`, `minScore: 85`) in `scripts/gates/lib/mutation-domains.mjs`.
+- **Seen**: 2
+- **Gate status**: `automated in scripts/gates/`

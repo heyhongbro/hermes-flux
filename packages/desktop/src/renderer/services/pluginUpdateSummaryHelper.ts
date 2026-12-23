@@ -201,6 +201,7 @@ export function createRendererPluginServices(opts: {
     getClient: opts.getClient,
     restProxy,
     pluginUpdateService,
+    waitForGatewayReady: (gw, ms) => waitForGatewaySlotReady(opts.getSlot, gw, ms),
     fetchLatestManifest: fetchLatestPluginManifestWithBridge,
     onStateChange: opts.onStateChange,
     t: opts.t,
@@ -275,6 +276,62 @@ export function buildPluginUpdateGatewayDescriptors(
     routeKind: cfg.routeKind,
     status: cfg.enabled === false ? 'disabled' : getSlot(cfg.id)?.connected ? 'connected' : 'offline',
   }));
+}
+
+export function hasActivePluginOrRelayOperation(
+  pluginUpdateService?: Pick<GatewayPluginUpdateService, 'getStatesMap'> | null,
+  relayInstallService?: Pick<GatewayRelayInstallService, 'getStatesMap'> | null,
+): boolean {
+  if (pluginUpdateService) {
+    for (const st of pluginUpdateService.getStatesMap().values()) {
+      if (st.phase === 'updating' || st.phase === 'restarting' || st.phase === 'reconnecting') {
+        return true;
+      }
+    }
+  }
+  if (relayInstallService) {
+    for (const st of relayInstallService.getStatesMap().values()) {
+      if (st.phase === 'installing' || st.phase === 'restarting' || st.phase === 'enrolling') {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export interface UnloadEventLike {
+  preventDefault?: () => void;
+  returnValue?: string;
+}
+
+export interface UnloadWindowLike {
+  addEventListener: (
+    type: 'beforeunload' | 'pagehide',
+    listener: (ev?: UnloadEventLike) => void,
+    options?: { once?: boolean },
+  ) => void;
+}
+
+export function bindRendererBeforeUnloadGuard(
+  targetWindow: UnloadWindowLike,
+  isActive: () => boolean,
+  disposeAll: () => void,
+): void {
+  let disposed = false;
+  const runDispose = (): void => {
+    if (disposed) return;
+    disposed = true;
+    disposeAll();
+  };
+  targetWindow.addEventListener('beforeunload', (ev) => {
+    if (isActive()) {
+      ev?.preventDefault?.();
+      if (ev && typeof ev === 'object') ev.returnValue = '';
+      return;
+    }
+    runDispose();
+  });
+  targetWindow.addEventListener('pagehide', () => runDispose(), { once: true });
 }
 
 

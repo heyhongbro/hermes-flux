@@ -93,7 +93,7 @@ import {
 import { createSettingsDataService } from './services/settingsDataService.js';
 import type { GatewayPluginUpdateService } from './services/gatewayPluginUpdateService.js';
 import type { GatewayRelayInstallService } from './services/gatewayRelayInstallService.js';
-import { createRendererPluginServices } from './services/pluginUpdateSummaryHelper.js';
+import { bindRendererBeforeUnloadGuard, createRendererPluginServices, hasActivePluginOrRelayOperation } from './services/pluginUpdateSummaryHelper.js';
 import { showFloatingToast, type FloatingToastTone } from './utils/floatingToast.js';
 import { createTelemetryService } from './services/telemetryService.js';
 import { createConversationOrgCoordinator } from './services/conversationOrgCoordinator.js';
@@ -1489,7 +1489,7 @@ async function init(): Promise<void> {
   void telemetryService.init();
   emitRendererDomReady(() => state.lang);
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('beforeunload', () => { interactiveWiring.dispose(); multiGateway.runtime.dispose(); automationService.dispose(); automationMount.dispose(); inputDockMount.dispose(); telemetryService.dispose(); }, { once: true });
+    bindRendererBeforeUnloadGuard(window, () => hasActivePluginOrRelayOperation(gatewayPluginUpdateService, gatewayRelayInstallService), () => { interactiveWiring.dispose(); multiGateway.runtime.dispose(); automationService.dispose(); automationMount.dispose(); inputDockMount.dispose(); telemetryService.dispose(); gatewayPluginUpdateService?.dispose(); gatewayRelayInstallService.dispose(); });
   }
 }
 

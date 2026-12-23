@@ -255,7 +255,10 @@ export function createGatewayPluginUpdateService(
         { action: 'list' },
         PLUGIN_CHECK_TIMEOUT_MS,
       );
-      return { row: extractRelayPluginRow(listRes?.plugins), legacyDetected: false };
+      if (!Array.isArray(listRes?.plugins)) {
+        throw new Error('Invalid plugins.manage list payload');
+      }
+      return { row: extractRelayPluginRow(listRes.plugins), legacyDetected: false };
     } catch (err) {
       if (isMethodNotFoundError(err)) {
         const legacyRes = await client.request<PluginsManagePayload>(
@@ -263,8 +266,11 @@ export function createGatewayPluginUpdateService(
           {},
           PLUGIN_CHECK_TIMEOUT_MS,
         );
+        if (!Array.isArray(legacyRes?.plugins)) {
+          throw new Error('Invalid plugins.list payload');
+        }
         return {
-          row: normalizePluginRowVersion(extractRelayPluginRow(legacyRes?.plugins)),
+          row: normalizePluginRowVersion(extractRelayPluginRow(legacyRes.plugins)),
           legacyDetected: true,
         };
       }
@@ -278,8 +284,11 @@ export function createGatewayPluginUpdateService(
           {},
           PLUGIN_CHECK_TIMEOUT_MS,
         );
+        if (!Array.isArray(fallbackRes?.plugins)) {
+          throw new Error('Invalid plugins.list payload');
+        }
         return {
-          row: normalizePluginRowVersion(extractRelayPluginRow(fallbackRes?.plugins)),
+          row: normalizePluginRowVersion(extractRelayPluginRow(fallbackRes.plugins)),
           legacyDetected: false,
         };
       }
