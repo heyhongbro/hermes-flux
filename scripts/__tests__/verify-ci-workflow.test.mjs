@@ -280,6 +280,23 @@ jobs:
 `;
   assert.ok(auditWorkflow(unsafeConc).failures.some((f) => f.rule === 'ci/safe-concurrency'));
 
+  const safeNonMainConc = `on:
+  push:
+    branches: [main, 'feat/relay']
+  pull_request:
+    branches: [main, 'feat/relay']
+permissions: {}
+concurrency:
+  group: e2e-\${{ github.head_ref || github.ref }}
+  cancel-in-progress: \${{ github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
+jobs:
+  g:
+    timeout-minutes: 5
+    steps:
+      - run: npm run gates
+`;
+  assert.ok(!auditWorkflow(safeNonMainConc).failures.some((f) => f.rule === 'ci/safe-concurrency'));
+
   const dupFeatPush = `on:
   push:
     branches:
