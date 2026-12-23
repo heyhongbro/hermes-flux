@@ -21,6 +21,7 @@ import * as React from 'react';
 import {
   formatPluginVersionOrRef,
   isRelayDeviceIdentityError,
+  isRelayQuotaExceededError,
   type GatewayRouteKind,
   type TitlebarConnectionStatus,
 } from '@hermes-flux/core';
@@ -83,6 +84,13 @@ export function formatGatewayHealthMeta(item: TitlebarGatewayHealthItem): string
       return `${routeText} · ${Math.round(item.latencyMs)}ms`;
     }
     return `${routeText} · ${t('titlebar.online')}`;
+  }
+  const quotaKind = isRelayQuotaExceededError(item.reason);
+  if (quotaKind === 'clients') {
+    return `${routeText} · ${t('conn.quotaMaxClientsTitle')}`;
+  }
+  if (quotaKind === 'gateways') {
+    return `${routeText} · ${t('conn.quotaMaxGatewaysTitle')}`;
   }
   if (item.authError) {
     return `${routeText} · ${t('conn.authError')}`;
@@ -207,6 +215,18 @@ export function GatewayHealthPopover({
                             onClick={() => onDisconnectGateway(item.gatewayId)}
                           >
                             {t('gateway.disconnect')}
+                          </Button>
+                        )
+                      : item.authError && isRelayQuotaExceededError(item.reason) && onReconnectGateway
+                        ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            data-testid={`gw-health-action-${item.gatewayId}`}
+                            onClick={() => onReconnectGateway(item.gatewayId)}
+                          >
+                            {t('gateway.reconnect')}
                           </Button>
                         )
                       : item.authError && (onManageGateways || onReconnectGateway)

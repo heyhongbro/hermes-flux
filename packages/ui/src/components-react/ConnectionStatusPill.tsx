@@ -20,7 +20,7 @@
 
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { GatewayConnectionPhase } from '@hermes-flux/core';
+import { isRelayQuotaExceededError, type GatewayConnectionPhase } from '@hermes-flux/core';
 import { t } from '../i18n/index.js';
 import { useMotionPresence, type UseMotionPresenceOptions } from '../motion/useMotionPresence.js';
 import { Button } from './primitives/Button.js';
@@ -79,10 +79,14 @@ function resolveStatusLabel(snapshot: VisiblePillSnapshot): string {
       return t('conn.syncing');
     case 'synced':
       return t('conn.synced');
-    case 'offline':
+    case 'offline': {
+      const quotaKind = isRelayQuotaExceededError(snapshot.reason);
+      if (quotaKind === 'clients') return t('conn.quotaMaxClientsTitle');
+      if (quotaKind === 'gateways') return t('conn.quotaMaxGatewaysTitle');
       return snapshot.isAuthError
         ? snapshot.reason?.trim() || t('conn.authError')
         : t('conn.offline');
+    }
   }
 }
 

@@ -26,6 +26,7 @@ import {
   isDirectRelayInstallEligible,
   isPluginConfirmedNotInstalled,
   isRelayDeviceIdentityError,
+  isRelayQuotaExceededError,
 } from '@hermes-flux/core';
 import { cn } from '../../lib/utils.js';
 import { t } from '../../i18n/index.js';
@@ -583,7 +584,18 @@ export function MobileGatewayManageView({
 
         {isEnabled && gateway.status === 'auth_error' ? (
           <div className="flex justify-end">
-            {isRelayDeviceIdentityError(gateway.error) && actions.onRelayReauthorizeDevice ? (
+            {isRelayQuotaExceededError(gateway.error) && actions.onConnectGatewayInstance ? (
+              <Button
+                density="mobile"
+                type="button"
+                variant="outline"
+                size="action"
+                data-testid="gateway-manage-reconnect-btn"
+                onClick={() => void actions.onConnectGatewayInstance?.(gateway.id)}
+              >
+                {t('settings.gatewayReconnectBtn')}
+              </Button>
+            ) : isRelayDeviceIdentityError(gateway.error) && actions.onRelayReauthorizeDevice ? (
               <Button
                 density="mobile"
                 type="button"
