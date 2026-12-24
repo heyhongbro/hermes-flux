@@ -199,6 +199,7 @@ export interface MobileShellCoordinatorDeps {
   ) => MobileWorkspaceMount;
   now?: () => number;
   automationBridge?: { getSnapshot: () => AutomationDashboardSnapshot; getActions: () => AutomationDashboardActions; ensureLoaded: () => void; setProfileFilter: (profile: string) => void };
+  getRelaySessionOverlay?: () => Pick<MobileWorkspaceSnapshot, 'relaySessionBar' | 'relayLimitModal'>;
 }
 
 export interface MobileShellCoordinator {
@@ -531,10 +532,9 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       gatewayConnecting: state.gatewayConnecting,
       gatewayCount: state.gatewayCount,
       activeEntityGatewayOffline: Boolean(state.activeEntityGatewayOffline),
-      connectionPhase: state.connectionPhase,
-      connectionReconnectAttempt: state.connectionReconnectAttempt,
-      connectionAuthError: state.connectionAuthError,
-      connectionReason: state.connectionReason,
+      connectionPhase: state.connectionPhase, connectionReconnectAttempt: state.connectionReconnectAttempt,
+      connectionAuthError: state.connectionAuthError, connectionReason: state.connectionReason,
+      ...(deps.getRelaySessionOverlay?.() ?? {}),
       homeModel,
       homeTab,
       allProfiles,
@@ -724,10 +724,9 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       const state = deps.getState();
       state.isSettingsOpen = true;
       settingsSubpage = subpage;
-      if (subpage === 'providers') {
-        deps.ensureSettingsSectionData('providers');
-      } else if (subpage === 'projects') {
-        deps.ensureSettingsSectionData('projects');
+      if (subpage === 'providers' || subpage === 'projects' || subpage === 'gateway') {
+        if (subpage === 'gateway') state.settingsSection = 'gateway';
+        deps.ensureSettingsSectionData(subpage);
       } else {
         deps.ensureSettingsSectionData(state.settingsSection);
       }

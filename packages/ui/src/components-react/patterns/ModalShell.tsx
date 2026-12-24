@@ -49,6 +49,7 @@ export interface ModalShellProps {
   readonly footerLeft?: React.ReactNode;
   readonly footer?: React.ReactNode;
   readonly footerNotice?: React.ReactNode;
+  readonly footerStacked?: boolean;
   readonly size?: ModalShellSize;
   readonly maxHeight?: ModalShellMaxHeight;
   readonly portal?: boolean;
@@ -90,6 +91,7 @@ export function ModalShell({
   footerLeft,
   footer,
   footerNotice,
+  footerStacked = false,
   size = 'lg',
   maxHeight = 'md',
   portal = false,
@@ -144,11 +146,19 @@ export function ModalShell({
           className={cn(
             'flex shrink-0 flex-wrap items-center gap-3 px-5 py-3',
             scrollableBody ? 'border-t border-border-subtle' : 'pb-5 pt-3',
-            footerLeft ? 'justify-between' : 'justify-end',
+            footerStacked
+              ? 'flex-col items-stretch gap-2 px-4'
+              : footerLeft
+                ? 'justify-between'
+                : 'justify-end',
           )}
         >
           {footerLeft ? <div className="min-w-0">{footerLeft}</div> : null}
-          <div className="flex flex-wrap items-center justify-end gap-3">{footer}</div>
+          {footerStacked ? (
+            <div className="flex w-full flex-col gap-2">{footer}</div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-end gap-3">{footer}</div>
+          )}
         </div>
       ) : null}
     </>

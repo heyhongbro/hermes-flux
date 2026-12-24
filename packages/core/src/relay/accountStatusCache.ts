@@ -43,6 +43,8 @@ export interface RelayAccountStatusView {
   readonly instances: readonly RelayAccountInstance[];
   readonly usage?: RelayUsageSummary;
   readonly devices?: readonly RelayAccountDevice[];
+  readonly onlineRelayDeviceIds?: readonly string[];
+  readonly maxRelayClients?: number;
   readonly error?: string;
 }
 
@@ -200,6 +202,16 @@ export function buildRelayAccountStatusFromOverview(input: {
   overview: RelayAccountOverview;
 }): RelayAccountStatusView {
   const { controlPlaneUrl, identity, overview } = input;
+  const onlineRelayDeviceIds = Array.isArray(overview.activeClientSessions)
+    ? overview.activeClientSessions
+        .map((s) => s.deviceId)
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+    : undefined;
+  const rawMaxClients = overview.quotaPolicy?.max_clients;
+  const maxRelayClients =
+    typeof rawMaxClients === 'number' && Number.isFinite(rawMaxClients) && rawMaxClients > 0
+      ? rawMaxClients
+      : undefined;
   return {
     loggedIn: true,
     controlPlaneUrl,
@@ -212,5 +224,7 @@ export function buildRelayAccountStatusFromOverview(input: {
     })),
     usage: overview.usage,
     devices: Array.isArray(overview.devices) ? overview.devices : [],
+    ...(onlineRelayDeviceIds ? { onlineRelayDeviceIds } : {}),
+    ...(maxRelayClients !== undefined ? { maxRelayClients } : {}),
   };
 }

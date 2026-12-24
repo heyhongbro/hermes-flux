@@ -1017,6 +1017,7 @@ export function createDesktopMultiGatewayWiring(deps: {
   readonly onSecondarySlotConnected?: (gatewayId: string) => void;
   readonly onMultiGatewayDisconnected?: (gatewayId: string) => void;
   readonly onSlotSlicesRefreshed?: (gatewayId: string) => void;
+  readonly onHealthSummary?: (summary: GatewayPoolHealthSummary) => void;
 }): {
   readonly runtime: MultiGatewayRuntime;
   readonly coordinator: MultiGatewayCoordinator;
@@ -1104,6 +1105,7 @@ export function createDesktopMultiGatewayWiring(deps: {
     },
     onHealthChange: (summary) => {
       if (!started) return;
+      deps.onHealthSummary?.(summary);
       const wasAnyOnline = Array.from(prevConnected.values()).some(Boolean);
       const newlyConnectedIds: string[] = [];
       const newlyDisconnectedIds: string[] = [];

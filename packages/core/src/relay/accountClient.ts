@@ -67,6 +67,29 @@ export interface RelayAccountInstance {
   readonly devices: readonly RelayAccountDevice[];
 }
 
+export interface RelayActiveClientSession {
+  readonly deviceId: string;
+  readonly label: string;
+  readonly platform: string | null;
+  readonly lastSeenMs: number | null;
+}
+
+export interface RelayClientQuotaLimitInfo {
+  readonly limit: number;
+  readonly current: number;
+  readonly activeSessions: readonly RelayActiveClientSession[];
+}
+
+export interface RelayRateLimitInfo {
+  readonly retryAfterSec: number | null;
+}
+
+export interface RelayDisconnectSessionResult {
+  readonly ok: boolean;
+  readonly deviceId: string;
+  readonly disconnectedCount: number;
+}
+
 export interface RelayAccountOverview {
   readonly ok: boolean;
   readonly user: RelayAccountUser;
@@ -74,6 +97,7 @@ export interface RelayAccountOverview {
   readonly usage?: RelayUsageSummary;
   readonly instances: readonly RelayAccountInstance[];
   readonly devices?: readonly RelayAccountDevice[];
+  readonly activeClientSessions?: readonly RelayActiveClientSession[];
 }
 
 export interface RelayLoginResult {
@@ -189,6 +213,56 @@ export function parseOtpRateLimitRetryAfter(err: unknown): number | null {
     return Math.ceil(raw);
   }
   return null;
+}
+
+export function parseRelayRateLimitError(err: unknown): RelayRateLimitInfo | null {
+  const parsed = asRelayAccountErrorLike(err);
+  if (!parsed || parsed.status !== 429) {
+    return null;
+  }
+  const raw = parsed.details?.retryAfterSec;
+  const retryAfterSec =
+    typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? Math.ceil(raw) : null;
+  return { retryAfterSec };
+}
+
+export function parseRelayClientQuotaError(err: unknown): RelayClientQuotaLimitInfo | null {
+  const parsed = asRelayAccountErrorLike(err);
+  if (!parsed || parsed.status !== 403 || parsed.code !== 'QUOTA_MAX_CLIENTS') {
+    return null;
+  }
+  const details = parsed.details ?? {};
+  const limit =
+    typeof details.limit === 'number' && Number.isFinite(details.limit) && details.limit > 0
+      ? Math.floor(details.limit)
+      : 3;
+  const current =
+    typeof details.current === 'number' && Number.isFinite(details.current) && details.current >= 0
+      ? Math.floor(details.current)
+      : 0;
+  const rawSessions = Array.isArray(details.activeSessions) ? details.activeSessions : [];
+  const activeSessions: RelayActiveClientSession[] = [];
+  for (const item of rawSessions) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const deviceId = typeof rec.deviceId === 'string' ? rec.deviceId.trim() : '';
+    if (!deviceId) continue;
+    const label =
+      typeof rec.label === 'string' && rec.label.trim() ? rec.label.trim() : deviceId;
+    const platform =
+      typeof rec.platform === 'string' && rec.platform.trim() ? rec.platform.trim() : null;
+    const lastSeenMs =
+      typeof rec.lastSeenMs === 'number' && Number.isFinite(rec.lastSeenMs) && rec.lastSeenMs > 0
+        ? rec.lastSeenMs
+        : null;
+    activeSessions.push({ deviceId, label, platform, lastSeenMs });
+  }
+  activeSessions.sort((a, b) => {
+    const aMs = a.lastSeenMs ?? 0;
+    const bMs = b.lastSeenMs ?? 0;
+    return aMs - bMs;
+  });
+  return { limit, current, activeSessions };
 }
 
 function isLoopbackHostname(hostname: string): boolean {
@@ -317,6 +391,11 @@ export interface RelayAccountClient {
     sessionToken: string;
     deviceId: string;
   }): Promise<{ ok: boolean; deviceId: string; instanceId: string; revocationEpoch: number }>;
+  disconnectUserSession(input: {
+    controlPlaneUrl?: string;
+    sessionToken: string;
+    deviceId: string;
+  }): Promise<RelayDisconnectSessionResult>;
   logout(input: {
     controlPlaneUrl?: string;
     sessionToken: string;
@@ -800,6 +879,16 @@ export function createRelayAccountClient(opts?: {
           sessionToken: input.sessionToken,
         },
       );
+    },
+
+    async disconnectUserSession(input) {
+      return callControlPlane<RelayDisconnectSessionResult>(fetchImpl, {
+        controlPlaneUrl: input.controlPlaneUrl,
+        path: `/v1/me/sessions/${encodeURIComponent(input.deviceId)}/disconnect`,
+        method: 'POST',
+        retryMode: 'connect-only',
+        sessionToken: input.sessionToken,
+      });
     },
 
     async logout(input) {

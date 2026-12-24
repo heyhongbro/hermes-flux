@@ -76,6 +76,7 @@ import {
 } from './services/modelReasoningHelper.js';
 import { resolveConversationScopeKey } from './services/fileViewerScope.js';
 import { createDesktopMediaLightboxController } from './services/desktopMediaLightboxController.js';
+import { createRelaySessionOverlaySync } from './services/relaySessionOverlaySync.js';
 import {
   buildInspectorProps,
   renderInspectionPodShellHtml,
@@ -225,6 +226,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
   let connectionPillHost: HTMLElement | null = null;
   let connectionPillMounted = false;
   let lastConnectionPillKey = '';
+  const relayOverlaySync = createRelaySessionOverlaySync(() => deps.relaySessionLimit);
 
   function openDesktopSettings(): void {
     const state = deps.getState();
@@ -244,17 +246,31 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
 
   function syncPresenceReplacementAttr(): void {
     const presenceHost = document.getElementById('react-conv-presence-host');
+    const relayBarActive = Boolean(deps.relaySessionLimit?.isStatusBarActive('desktop'));
     if (presenceHost && presenceHost.dataset.mobileSlot !== 'true') {
-      presenceHost.setAttribute('data-replaced', connectionPillMounted ? 'true' : 'false');
+      presenceHost.setAttribute('data-replaced', connectionPillMounted || relayBarActive ? 'true' : 'false');
     }
     syncInteractiveTopPillOffset();
   }
 
   function syncConnectionStatusPill(): void {
+    relayOverlaySync.sync();
     const state = deps.getState();
     const phase = state.connectionPhase;
     if (!phase) return;
-    const isVisible = phase !== 'connected' && phase !== 'unconfigured';
+    const relayBarActive = Boolean(deps.relaySessionLimit?.isStatusBarActive('desktop'));
+    const isVisible = !relayBarActive && phase !== 'connected' && phase !== 'unconfigured';
+    if (relayBarActive) {
+      if (connectionPillHandle) {
+        connectionPillHandle.unmount();
+        connectionPillHandle = null;
+        connectionPillHost = null;
+        connectionPillMounted = false;
+        lastConnectionPillKey = '';
+      }
+      syncPresenceReplacementAttr();
+      return;
+    }
     if (!connectionPillHandle && !isVisible) {
       syncPresenceReplacementAttr();
       return;
@@ -1410,6 +1426,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     connectionPillHost = null;
     connectionPillMounted = false;
     lastConnectionPillKey = '';
+    relayOverlaySync.dispose();
   }
 
   return {

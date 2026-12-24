@@ -86,6 +86,7 @@ export interface SettingsRelayController {
     | 'onRelayUpsertDirectInstance'
     | 'onRelayUnbindInstance'
     | 'onRelayRevokeDevice'
+    | 'onRelayDisconnectDevice'
     | 'onRelayReauthorizeDevice'
   >;
 }
@@ -171,6 +172,8 @@ export function createSettingsRelayController(
         deviceCount: (inst.devices ?? []).filter((d) => d.revokedAtMs === null).length,
       })),
       ...(devices ? { devices } : {}),
+      ...(view.onlineRelayDeviceIds ? { onlineRelayDeviceIds: view.onlineRelayDeviceIds } : {}),
+      ...(view.maxRelayClients !== undefined ? { maxRelayClients: view.maxRelayClients } : {}),
       bindingCode: view.loggedIn ? getActiveBindingCode() : null,
       busy: false,
       ...(view.error ? { error: view.error } : {}),
@@ -949,6 +952,50 @@ export function createSettingsRelayController(
         }
         deps.render();
         return { ok: true };
+      },
+
+      onRelayDisconnectDevice: async (deviceId) => {
+        const desktopApi = deps.getDesktopApi();
+        const disconnectFn = desktopApi?.relayDisconnectSession;
+        if (!disconnectFn) {
+          return { ok: false, message: 'Relay bridge unavailable' };
+        }
+        try {
+          const res = await disconnectFn({ deviceId });
+          if (!res.ok) {
+            if (res.status === 404) {
+              const nextOnline = snapshot.onlineRelayDeviceIds?.filter((id) => id !== deviceId);
+              snapshot = {
+                ...snapshot,
+                ...(nextOnline ? { onlineRelayDeviceIds: nextOnline } : {}),
+              };
+              deps.render();
+              return { ok: false, message: deps.t('conn.relayLimitAlreadyClosed') };
+            }
+            if (res.status === 401 && res.accountStatus) {
+              applyStatusView(res.accountStatus);
+              deps.render();
+              return { ok: false, message: res.error || deps.t('settings.cloudActionFailed') };
+            }
+            if (res.status === 429) {
+              const sec = typeof res.retryAfterSec === 'number' && res.retryAfterSec > 0 ? res.retryAfterSec : 0;
+              const msg = sec > 0
+                ? deps.t('conn.relayLimitRateLimitCountdown', { seconds: sec })
+                : deps.t('conn.relayLimitRateLimitNoTimer');
+              return { ok: false, message: msg };
+            }
+            return { ok: false, message: res.error || deps.t('settings.cloudActionFailed') };
+          }
+          const nextOnline = snapshot.onlineRelayDeviceIds?.filter((id) => id !== deviceId);
+          snapshot = {
+            ...snapshot,
+            ...(nextOnline ? { onlineRelayDeviceIds: nextOnline } : {}),
+          };
+          deps.render();
+          return { ok: true };
+        } catch (err) {
+          return { ok: false, message: err instanceof Error ? err.message : String(err) };
+        }
       },
 
       onRelayReauthorizeDevice: async () => {

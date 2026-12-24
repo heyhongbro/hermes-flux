@@ -327,6 +327,12 @@ export function registerIpcHandlers(
     (_event, input: { deviceId: string }) =>
       relayAccountService.revokeDevice(input),
   );
+  ipcMain.removeHandler('relay:disconnect-session');
+  ipcMain.handle(
+    'relay:disconnect-session',
+    (_event, input: { deviceId: string }) =>
+      relayAccountService.disconnectSession(input),
+  );
   ipcMain.removeHandler('relay:reauthorize-device');
   ipcMain.handle('relay:reauthorize-device', () => relayAccountService.reauthorizeThisDevice());
   ipcMain.removeHandler('relay:account-logout');

@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildRelayAccountStatusFromOverview,
+  RelayAccountError,
+} from '@hermes-flux/core';
+import {
+  createMobileRelayAccountService,
+  createMobileRelayBridge,
+  createMobileRelayRuntime,
+} from '../../dist/capacitor-bridge.mjs';
+
+const GW_PUB = 'a'.repeat(64);
+const QUOTA_ERROR_INFO = {
+  limit: 3,
+  current: 3,
+  activeSessions: [
+    { deviceId: 'dev_old', label: 'MacBook-Old', platform: 'macos', lastSeenMs: 1_000 },
+    { deviceId: 'dev_mid', label: 'Pixel-8', platform: 'android', lastSeenMs: 2_000 },
+    { deviceId: 'dev_new', label: 'Win-Work', platform: 'windows', lastSeenMs: 3_000 },
+  ],
+};
+
+function createMemorySecretStore() {
+  const map = new Map();
+  return {
+    map,
+    async getSecret(k) {
+      return map.has(k) ? map.get(k) : null;
+    },
+    async setSecret(k, v) {
+      map.set(k, v);
+      return true;
+    },
+    async deleteSecret(k) {
+      return map.delete(k);
+    },
+  };
+}
+
+function createMemoryFilesystem() {
+  const files = new Map();
+  return {
+    files,
+    async readFile({ path }) {
+      if (!files.has(path)) throw new Error(`ENOENT: ${path}`);
+      return { data: files.get(path) };
+    },
+    async writeFile({ path, data }) {
+      files.set(path, data);
+      return { uri: `file://${path}` };
+    },
+  };
+}
+
+test('buildRelayAccountStatusFromOverview maps activeClientSessions and quotaPolicy.max_clients and omits invalid values', () => {
+  const baseIdentity = { deviceId: 'self', privKeyHex: '1'.repeat(64), pubKeyHex: '2'.repeat(64) };
+  const baseUser = {
+    userId: 'u1',
+    email: 'u@test.com',
+    displayName: 'U',
+    policyId: 'free',
+    disabled: false,
+    hasPassword: true,
+    createdAtMs: 1,
+  };
+
+  const withQuota = buildRelayAccountStatusFromOverview({
+    controlPlaneUrl: 'https://broker.hermesflux.com',
+    identity: baseIdentity,
+    overview: {
+      ok: true,
+      user: baseUser,
+      quotaPolicy: { max_clients: 3 },
+      instances: [],
+      devices: [],
+      activeClientSessions: [
+        { deviceId: 'dev_1', label: 'Mac', platform: 'macos', lastSeenMs: 10 },
+        { deviceId: '   ', label: 'Blank', platform: null, lastSeenMs: null },
+        { deviceId: 'dev_2', label: 'iPhone', platform: 'ios', lastSeenMs: 20 },
+      ],
+    },
+  });
+  assert.deepEqual(withQuota.onlineRelayDeviceIds, ['dev_1', 'dev_2']);
+  assert.equal(withQuota.maxRelayClients, 3);
+
+  const withoutQuota = buildRelayAccountStatusFromOverview({
+    controlPlaneUrl: 'https://broker.hermesflux.com',
+    identity: baseIdentity,
+    overview: {
+      ok: true,
+      user: baseUser,
+      quotaPolicy: { max_clients: 0 },
+      instances: [],
+      devices: [],
+    },
+  });
+  assert.equal(withoutQuota.onlineRelayDeviceIds, undefined);
+  assert.equal(withoutQuota.maxRelayClients, undefined);
+});
+
+test('mobileRelayAccountService handles quotaLimit enrichment, disconnectSession branches, and runtime bridgeMethods', async () => {
+  const secretStore = createMemorySecretStore();
+  let assignBehavior = () => {
+    throw new RelayAccountError('QUOTA_MAX_CLIENTS', 403, 'QUOTA_MAX_CLIENTS', {
+      error: 'QUOTA_MAX_CLIENTS',
+      limit: 3,
+      current: 3,
+      activeSessions: QUOTA_ERROR_INFO.activeSessions,
+    });
+  };
+  let disconnectBehavior = async () => ({ ok: true, deviceId: 'dev_old', disconnectedCount: 0 });
+  const receivedAssignArgs = [];
+
+  const accountClient = {
+    async login() {
+      return {
+        ok: true,
+        sessionToken: 'tok_m1',
+        expiresAtMs: Date.now() + 60_000,
+        user: { userId: 'u1', email: 'm@test.com', displayName: 'M', policyId: 'free', disabled: false, hasPassword: true, createdAtMs: 1 },
+      };
+    },
+    async getMe() {
+      return {
+        ok: true,
+        user: { userId: 'u1', email: 'm@test.com', displayName: 'M', policyId: 'free', disabled: false, hasPassword: true, createdAtMs: 1 },
+        quotaPolicy: { max_clients: 3 },
+        instances: [
+          { instanceId: 'inst_m', hostname: 'mh', gwPubKeyHex: GW_PUB, keyEpoch: 1, activePopId: 'pop-1', standbyPopId: null, activePopRegion: 'us', activePopHealthy: true, devices: [] },
+        ],
+        devices: [],
+      };
+    },
+    async authorizeDevice() {
+      return { ok: true, device: { deviceId: 'self', userId: 'u1', instanceId: 'inst_m', clientPubKeyHex: 'b'.repeat(64), label: 'self', revokedAtMs: null, revocationEpoch: 0 } };
+    },
+    async assignClientTicket(input) {
+      receivedAssignArgs.push(input);
+      return assignBehavior();
+    },
+    async disconnectUserSession(input) {
+      return disconnectBehavior(input);
+    },
+    async logout() {
+      return { ok: true };
+    },
+  };
+
+  const bridge = createMobileRelayBridge();
+  const origRegister = bridge.registerSession.bind(bridge);
+  bridge.registerSession = (cfg) => {
+    const fake = { connect: async () => {}, isConnected: () => true, dispose: () => {} };
+    void origRegister;
+    void cfg;
+    return fake;
+  };
+
+  const svc = createMobileRelayAccountService({
+    relayBridge: bridge,
+    secretStore,
+    accountClient,
+    deviceLabel: 'Pixel-Test',
+    platform: 'android',
+  });
+
+  // Validation & signed-out guards
+  assert.equal((await svc.disconnectSession({ deviceId: '' })).status, 400);
+  assert.equal((await svc.disconnectSession({ deviceId: 'dev_old' })).status, 401);
+
+  await svc.login({ email: 'm@test.com', password: 'pw' });
+
+  // connectInstance returns quotaLimit & enriches getStatus()
+  const qRes = await svc.connectInstance({ instanceId: 'inst_m', gwPubKeyHex: GW_PUB });
+  assert.equal(qRes.ok, false);
+  assert.deepEqual(qRes.quotaLimit, QUOTA_ERROR_INFO);
+  assert.deepEqual((await svc.getStatus()).onlineRelayDeviceIds, ['dev_old', 'dev_mid', 'dev_new']);
+  assert.equal((await svc.getStatus()).maxRelayClients, 3);
+
+  // 200 disconnectedCount: 0 removes dev_old from cached online IDs
+  const d200 = await svc.disconnectSession({ deviceId: 'dev_old' });
+  assert.equal(d200.ok, true);
+  assert.equal(d200.disconnectedCount, 0);
+  assert.deepEqual((await svc.getStatus()).onlineRelayDeviceIds, ['dev_mid', 'dev_new']);
+
+  // 429 with & without Retry-After
+  disconnectBehavior = async () => {
+    throw new RelayAccountError('RATE_LIMITED', 429, 'RATE_LIMITED', { error: 'RATE_LIMITED', retryAfterSec: 15 });
+  };
+  const d429a = await svc.disconnectSession({ deviceId: 'dev_mid' });
+  assert.equal(d429a.status, 429);
+  assert.equal(d429a.retryAfterSec, 15);
+
+  disconnectBehavior = async () => {
+    throw new RelayAccountError('RATE_LIMITED', 429, 'RATE_LIMITED', { error: 'RATE_LIMITED' });
+  };
+  const d429b = await svc.disconnectSession({ deviceId: 'dev_mid' });
+  assert.equal(d429b.status, 429);
+  assert.equal(d429b.retryAfterSec, null);
+
+  // 404 removes stale ID
+  disconnectBehavior = async () => {
+    throw new RelayAccountError('DEVICE_NOT_FOUND', 404, 'DEVICE_NOT_FOUND', { error: 'DEVICE_NOT_FOUND' });
+  };
+  const d404 = await svc.disconnectSession({ deviceId: 'dev_mid' });
+  assert.equal(d404.status, 404);
+  assert.deepEqual((await svc.getStatus()).onlineRelayDeviceIds, ['dev_new']);
+
+  // 502 error
+  disconnectBehavior = async () => {
+    throw new RelayAccountError('BAD_GATEWAY', 502, 'BAD_GATEWAY', { error: 'POP unreachable' });
+  };
+  const d502 = await svc.disconnectSession({ deviceId: 'dev_new' });
+  assert.equal(d502.status, 502);
+
+  // Successful connect clears cache
+  assignBehavior = async () => ({
+    primaryPop: { popId: 'pop-2', wsUrl: 'wss://pop2.example/ws', regionId: 'us' },
+    standbyPop: null,
+    popTicketB64: Buffer.from('ticket').toString('base64'),
+  });
+  const okConn = await svc.connectInstance({ instanceId: 'inst_m', gwPubKeyHex: GW_PUB, forceRefreshPop: true });
+  assert.equal(okConn.ok, true);
+  assert.equal((await svc.getStatus()).onlineRelayDeviceIds, undefined);
+
+  // 401 clears session
+  disconnectBehavior = async () => {
+    throw new RelayAccountError('UNAUTHORIZED', 401, 'UNAUTHORIZED', { error: 'UNAUTHORIZED' });
+  };
+  const d401 = await svc.disconnectSession({ deviceId: 'dev_new' });
+  assert.equal(d401.status, 401);
+  assert.equal(d401.accountStatus?.loggedIn, false);
+  assert.ok(receivedAssignArgs.length >= 2);
+
+  // Runtime bridgeMethods expose relayDisconnectSession & accept forceRefreshPop
+  const runtime = createMobileRelayRuntime({
+    filesystemApi: createMemoryFilesystem(),
+    deviceLabel: 'Pixel-Runtime',
+    platform: 'android',
+    accountClient,
+    nativeSecureStorage: undefined,
+  });
+  assert.equal(typeof runtime.bridgeMethods.relayDisconnectSession, 'function');
+  const rtRes = await runtime.bridgeMethods.relayDisconnectSession({ deviceId: 'dev_x' });
+  assert.equal(rtRes.status, 401);
+  const rtConn = await runtime.bridgeMethods.relayConnectInstance({ instanceId: 'inst_m', forceRefreshPop: true });
+  assert.equal(rtConn.ok, false);
+  runtime.accountService.disposeAll();
+});

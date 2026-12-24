@@ -22,6 +22,7 @@ import type {
 import type { ModalInteractionController } from './events/modalInteractionController.js';
 import type { MessageWindowManager } from './messageWindowManager.js';
 import type { MobileShellCoordinator } from './mobile/mobileShellCoordinator.js';
+import type { RelaySessionLimitController } from './services/relaySessionLimitController.js';
 import type { AppState } from './state/appState.js';
 import type { StreamAnchor } from './viewport/streamViewportManager.js';
 
@@ -128,6 +129,7 @@ export interface RenderCoordinatorDeps {
   syncAgentPresence: () => void;
   syncInteractiveHosts?: () => void;
   mountConnectionPill?: typeof mountConnectionStatusPill;
+  relaySessionLimit?: Pick<RelaySessionLimitController, 'isStatusBarActive' | 'getStatusBarProps' | 'getModalProps'>;
   onRetryConnect?: () => Promise<void> | void;
 
   // 视口与滚动控制

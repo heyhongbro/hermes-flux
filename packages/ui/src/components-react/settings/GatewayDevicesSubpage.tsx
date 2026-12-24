@@ -14,8 +14,13 @@ export interface GatewayDevicesSubpageProps {
   relayAccount: RelayAccountSnapshot;
   hideBackHeader?: boolean;
   mobileSheet?: boolean;
+  onlineDeviceIds?: readonly string[];
+  maxRelayClients?: number;
   onBack: () => void;
   onRefreshDevices?: () => Promise<void> | void;
+  onDisconnectDevice?: (
+    deviceId: string,
+  ) => Promise<{ ok: boolean; message?: string; status?: number; code?: string; retryAfterSec?: number | null }>;
   onRevokeDevice: (deviceId: string) => Promise<{ ok: boolean; message?: string }>;
 }
 
@@ -53,20 +58,61 @@ export function GatewayDevicesSubpage({
   relayAccount,
   hideBackHeader = false,
   mobileSheet = false,
+  onlineDeviceIds,
+  maxRelayClients,
   onBack,
   onRefreshDevices,
+  onDisconnectDevice,
   onRevokeDevice,
 }: GatewayDevicesSubpageProps): React.ReactElement {
   const [confirmDevice, setConfirmDevice] = React.useState<RelayDeviceGroupView | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const [disconnectingId, setDisconnectingId] = React.useState<string | null>(null);
   const [refreshing, setRefreshing] = React.useState(false);
   const [revokedExpanded, setRevokedExpanded] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = React.useState<string | null>(null);
   const devices = relayAccount.devices ?? [];
   const { active: activeDevices, revoked: revokedDevices } = React.useMemo(
     () => groupRelayDevices(devices, relayAccount.instances ?? []),
     [devices, relayAccount.instances],
   );
+  const effectiveOnlineIds = onlineDeviceIds ?? relayAccount.onlineRelayDeviceIds;
+  const hasOnlineInfo = Array.isArray(effectiveOnlineIds);
+  const onlineSet = React.useMemo(
+    () => new Set(effectiveOnlineIds ?? []),
+    [effectiveOnlineIds],
+  );
+  const relayLimit =
+    typeof maxRelayClients === 'number' && Number.isFinite(maxRelayClients) && maxRelayClients > 0
+      ? maxRelayClients
+      : typeof relayAccount.maxRelayClients === 'number' &&
+          Number.isFinite(relayAccount.maxRelayClients) &&
+          relayAccount.maxRelayClients > 0
+        ? relayAccount.maxRelayClients
+        : 3;
+  const onlineActiveCount = hasOnlineInfo
+    ? activeDevices.filter((d) => onlineSet.has(d.deviceId)).length
+    : 0;
+
+  const handleDisconnect = async (dev: RelayDeviceGroupView): Promise<void> => {
+    if (!onDisconnectDevice || busy || disconnectingId !== null) return;
+    setDisconnectingId(dev.deviceId);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      const res = await onDisconnectDevice(dev.deviceId);
+      if (res.ok) {
+        setNoticeMsg(
+          t('settings.cloudDeviceRelayDisconnectedNotice', { name: dev.label || dev.deviceId }),
+        );
+      } else {
+        setErrorMsg(res.message || t('settings.cloudActionFailed'));
+      }
+    } finally {
+      setDisconnectingId(null);
+    }
+  };
 
   const handleConfirmRevoke = async (): Promise<void> => {
     if (!confirmDevice || busy) return;
@@ -102,11 +148,14 @@ export function GatewayDevicesSubpage({
     const isWebDev = plat === 'web';
     const lastSeenText = formatLastSeen(dev.lastSeenMs);
     const gatewaysText = dev.instanceNames.length > 0 ? dev.instanceNames.join(', ') : '';
+    const isRelayOnline = !isRevoked && hasOnlineInfo && onlineSet.has(dev.deviceId);
+    const isDisconnecting = disconnectingId === dev.deviceId;
+    const canDisconnect = isRelayOnline && !isCurrent && Boolean(onDisconnectDevice);
     return (
       <div
         key={dev.deviceId}
         data-testid={`cloud-device-group-${dev.deviceId}`}
-        className={`flex items-start justify-between gap-4 py-3${isRevoked ? ' opacity-70' : ''}`}
+        className={`flex gap-3 py-3${mobileSheet ? ' flex-col' : ' items-start justify-between gap-4'}${isRevoked ? ' opacity-70' : ''}`}
       >
         <div className="min-w-0 flex flex-col gap-1">
           <span className="inline-flex flex-wrap items-center gap-2 text-body text-foreground">
@@ -119,6 +168,11 @@ export function GatewayDevicesSubpage({
             )}
             <span className="font-medium">{labelStr}</span>
             {isCurrent ? <Badge variant="secondary">{t('settings.cloudDeviceCurrentBadge')}</Badge> : null}
+            {isRelayOnline ? (
+              <Badge variant="success" size="status" data-testid={`cloud-device-relay-badge-${dev.deviceId}`}>
+                {t('settings.cloudDeviceRelayOnlineBadge')}
+              </Badge>
+            ) : null}
             {isRevoked ? <Badge variant="destructive">{t('settings.cloudDeviceRevokedBadge')}</Badge> : null}
           </span>
           <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
@@ -131,7 +185,24 @@ export function GatewayDevicesSubpage({
             ) : null}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className={`flex shrink-0 items-center gap-2${mobileSheet ? ' justify-end' : ''}`}>
+          {canDisconnect ? (
+            <Button
+              density={mobileSheet ? 'mobile' : 'desktop'}
+              type="button"
+              variant="outline"
+              size="xs"
+              className="hf-press"
+              disabled={busy || disconnectingId !== null}
+              aria-busy={isDisconnecting || undefined}
+              data-testid={`cloud-disconnect-device-${dev.deviceId}`}
+              onClick={() => void handleDisconnect(dev)}
+            >
+              {isDisconnecting
+                ? t('settings.cloudDeviceRelayDisconnectingBtn')
+                : t('settings.cloudDeviceRelayDisconnectBtn')}
+            </Button>
+          ) : null}
           {!isRevoked ? (
             <Button
               density={mobileSheet ? 'mobile' : 'desktop'}
@@ -139,7 +210,7 @@ export function GatewayDevicesSubpage({
               variant="ghost"
               size="xs"
               className="hf-press"
-              disabled={busy}
+              disabled={busy || disconnectingId !== null}
               data-testid={`cloud-revoke-device-${dev.deviceId}`}
               onClick={() => {
                 setErrorMsg(null);
@@ -157,25 +228,34 @@ export function GatewayDevicesSubpage({
   return (
     <div className="flex flex-col gap-5 pb-6" data-testid="gateway-devices-subpage">
       {hideBackHeader ? (
-        onRefreshDevices ? (
-          <div className="flex items-center justify-end">
-            <Button
-              density={mobileSheet ? 'mobile' : 'desktop'}
-              type="button"
-              variant="outline"
-              size="xs"
-              className="hf-press"
-              disabled={refreshing || Boolean(relayAccount.busy)}
-              data-testid="cloud-devices-refresh-btn"
-              onClick={() => void handleRefresh()}
-            >
-              <RefreshCw
-                size={12}
-                className={refreshing || relayAccount.busy ? 'animate-spin' : undefined}
-                aria-hidden="true"
-              />
-              <span>{t('settings.cloudDevicesRefreshBtn')}</span>
-            </Button>
+        hasOnlineInfo || onRefreshDevices ? (
+          <div className="flex items-center justify-between gap-2">
+            {hasOnlineInfo ? (
+              <Badge variant="secondary" size="status" className="tabular-nums" data-testid="cloud-devices-quota-badge">
+                {t('settings.cloudDeviceRelayQuotaBadge', { count: String(onlineActiveCount), limit: String(relayLimit) })}
+              </Badge>
+            ) : (
+              <span />
+            )}
+            {onRefreshDevices ? (
+              <Button
+                density={mobileSheet ? 'mobile' : 'desktop'}
+                type="button"
+                variant="outline"
+                size="xs"
+                className="hf-press"
+                disabled={refreshing || Boolean(relayAccount.busy)}
+                data-testid="cloud-devices-refresh-btn"
+                onClick={() => void handleRefresh()}
+              >
+                <RefreshCw
+                  size={12}
+                  className={refreshing || relayAccount.busy ? 'animate-spin' : undefined}
+                  aria-hidden="true"
+                />
+                <span>{t('settings.cloudDevicesRefreshBtn')}</span>
+              </Button>
+            ) : null}
           </div>
         ) : null
       ) : (
@@ -214,9 +294,27 @@ export function GatewayDevicesSubpage({
             ) : null}
           </div>
 
-          <h3 className="text-title font-semibold text-foreground">{t('settings.gatewaySubpageDevices')}</h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-title font-semibold text-foreground">{t('settings.gatewaySubpageDevices')}</h3>
+            {hasOnlineInfo ? (
+              <Badge variant="secondary" size="status" className="tabular-nums" data-testid="cloud-devices-quota-badge">
+                {t('settings.cloudDeviceRelayQuotaBadge', { count: String(onlineActiveCount), limit: String(relayLimit) })}
+              </Badge>
+            ) : null}
+          </div>
         </>
       )}
+
+      {noticeMsg ? (
+        <div role="status" className="rounded-card surface-success-pill px-3 py-2 text-caption">
+          {noticeMsg}
+        </div>
+      ) : null}
+      {errorMsg && !confirmDevice ? (
+        <div role="alert" className="rounded-card border badge-tint-destructive px-3 py-2 text-caption">
+          {errorMsg}
+        </div>
+      ) : null}
 
       {devices.length === 0 ? (
         <div className="rounded-panel border border-border-subtle bg-card px-4 py-4">

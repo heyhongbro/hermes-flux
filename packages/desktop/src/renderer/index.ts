@@ -125,7 +125,7 @@ import { createDropdownKeybindController } from './dropdownKeybindController.js'
 import { createAutomationService } from './services/automationService.js';
 import { createAutomationMountController, prefillDesktopAutomationCommand } from './services/automationMount.js';
 import { createArtifactsMountController } from './services/artifactsMount.js';
-import { createRendererInputDockBridge } from './services/inputDockMount.js';
+import { createRendererInputDockBridge } from './services/inputDockMount.js'; import { applyDirectOnlyRoutePolicy, createRelaySessionLimitController, type RelaySessionLimitController } from './services/relaySessionLimitController.js';
 import type { HermesDesktopBridge } from '../preload/index.js';
 import {
   LOG_LEVEL_STORAGE_KEY,
@@ -463,6 +463,7 @@ const projectOperationService = createProjectOperationService({
 
 const syncProfileLastMessages = () => projectOperationService.syncProfileLastMessages();
 const fetchProjects = (gatewayId?: string) => projectOperationService.fetchProjects(gatewayId);
+let relaySessionLimit: RelaySessionLimitController | null = null;
 const multiGateway = createDesktopMultiGatewayWiring({
   getState: () => state,
   getDesktopApi: () => desktopApi,
@@ -480,7 +481,7 @@ const multiGateway = createDesktopMultiGatewayWiring({
   onMultiGatewayDisconnected: (gwId) => { statusIntegration.onDisconnected(gwId); queueLifecycle.pruneRemoteOnDisconnect(gwId); if (!gwId || gwId === resolveFocusedGatewayId(state)) deliverableCoordinator.clear(); if (multiGateway.runtime.getHealthSummary().onlineCount === 0) stopProfileAutoRefresh(); },
   // 设置里新增/启用网关后，槽位快照先落进 state.profiles；这里再按该网关补拉头像。
   // 只复核头像，复用 refreshAvatars 的网关隔离与并发合并，绝不为此触发全量同步。
-  onSlotSlicesRefreshed: (gwId) => { void profileManagementService.refreshAvatars(gwId); },
+  onSlotSlicesRefreshed: (gwId) => { void profileManagementService.refreshAvatars(gwId); }, onHealthSummary: (summary) => { relaySessionLimit?.handleHealthChange(summary, resolveFocusedGatewayId(state)); },
   onForwardSlotEvent: (params, gwId) => gatewayEventDispatcher.handleGatewayEvent(params, gwId),
   onSlotInteractiveRequest: (gwId, frame, client) => interactiveSubsystem.handleSlotServerRequest(gwId, frame, client),
   onSlotSocketClosed: (gwId, closedGen) => interactiveSubsystem.handleSlotSocketClosed(gwId, closedGen),
@@ -1079,7 +1080,7 @@ const renderCoordinator = createRenderCoordinator({
   onMinimizeWindow: () => titlebarController.onMinimizeWindow(), onMaximizeWindow: () => titlebarController.onMaximizeWindow(),
   onCloseWindow: () => titlebarController.onCloseWindow(),
   onToggleInspector: () => statusIntegration.onToggleInspector(),
-  onReconnectGateway: (gid) => { void multiGateway.coordinator.reconnectGateway(gid); }, onDisconnectGateway: (gid) => { multiGateway.coordinator.disconnectGateway(gid); }, onManageGateways: multiGateway.coordinator.onManageGateways,
+  onReconnectGateway: (gid) => { relaySessionLimit?.markManualTrigger(gid); void multiGateway.coordinator.reconnectGateway(gid); }, onDisconnectGateway: (gid) => { multiGateway.coordinator.disconnectGateway(gid); }, onManageGateways: multiGateway.coordinator.onManageGateways,
   onManageGatewayPluginUpdate: (gid) => {
     pendingGatewayPluginFocus = { gatewayId: gid, anchorId: 'gateway-plugin-update', seq: ++gatewayPluginFocusSeq };
     state.settingsSection = 'gateway'; state.isSettingsOpen = true; ensureSettingsSectionData('gateway'); render();
@@ -1097,8 +1098,7 @@ const renderCoordinator = createRenderCoordinator({
   isStreamNearBottom: (stream) => isStreamNearBottom(stream), syncStreamBottomInset: () => syncStreamBottomInset(), settleInitialBottom: () => settleInitialBottom(), bindEvents: () => bindEvents(),
   // React 提交后驱动：提交后重新对齐 armed 计划（观察器合并到一帧），语义见 streamViewportManager.reassertActivePin。
   isSessionEnterPending: () => streamViewportManager.isSessionEnterPending(), settleSessionEnter: (probe, sessionId, phase, count, authoritativeReady) => streamViewportManager.settleSessionEnter(probe, sessionId, phase, count, authoritativeReady), reassertActivePin: () => streamViewportManager?.reassertActivePin(),
-  markProgrammaticScroll: (stream) => markProgrammaticScroll(stream), syncComposerPoppers: () => syncComposerPoppers(), syncComposerBadges: () => syncComposerBadges(), logRender,
-  onRetryConnect: handleRetryConnect,
+  markProgrammaticScroll: (stream) => markProgrammaticScroll(stream), syncComposerPoppers: () => syncComposerPoppers(), syncComposerBadges: () => syncComposerBadges(), logRender, onRetryConnect: handleRetryConnect, relaySessionLimit: { isStatusBarActive: (d) => Boolean(relaySessionLimit?.isStatusBarActive(d)), getStatusBarProps: (d) => relaySessionLimit ? relaySessionLimit.getStatusBarProps(d) : { mode: 'hidden' }, getModalProps: (m) => relaySessionLimit ? relaySessionLimit.getModalProps(m) : { open: false, limit: 3, current: 0, sessions: [], onClose: () => {}, onDisconnectAndJoin: () => {} } },
 });
 
 const lockAverageRowHeight = () => { const r = messageWindowManager.lockAverageRowHeight(); syncWindowLocalState(); return r; };
@@ -1240,7 +1240,7 @@ const settingsDataService = createSettingsDataService({
   getEffectiveUrl: (url) => getEffectiveUrl(url || multiGateway.coordinator.getActiveGatewayUrl(state.gatewayUrl)),
   syncConfiguredGateways: (opts) => multiGateway.syncConfiguredGateways(opts),
   reprobeGateway: (gw) => multiGateway.runtime.reprobeGateway(gw),
-  connectGatewayInstance: (gw) => multiGateway.coordinator.reconnectGateway(gw),
+  connectGatewayInstance: (gw) => { relaySessionLimit?.markManualTrigger(gw); return multiGateway.coordinator.reconnectGateway(gw); },
   disconnectGatewayInstance: (gw) => multiGateway.coordinator.disconnectGateway(gw),
   refreshGatewaySlot: (gw) => multiGateway.coordinator.refreshSlotSlices(gw),
   render: () => render(), t: (key, params) => t(key, params), describeRpcError: (error) => describeRpcError(error),
@@ -1329,8 +1329,8 @@ const mobileShellCoordinator = createMobileShellCoordinator({
   onEnterStage: () => { void messageLoadingService.refreshActiveSession({ checkLiveTurn: true }); }, onRetryConnect: handleRetryConnect,
   onCancelRollback: () => conversationStreamController.handleRollbackCancel(),
   switchApproval, interactivePromptService, openInteractiveExternalUrl: interactiveWiring.openSafeExternalUrl, onSelectWaitingSummary: interactiveWiring.selectBackgroundSummary,
-  automationBridge: { getSnapshot: automationMount.buildSnapshot, getActions: automationMount.getActions, ensureLoaded: () => { void automationService.ensureLoaded(); }, setProfileFilter: (p) => automationService.selectProfileFilter(p) },
-});
+  automationBridge: { getSnapshot: automationMount.buildSnapshot, getActions: automationMount.getActions, ensureLoaded: () => { void automationService.ensureLoaded(); }, setProfileFilter: (p) => automationService.selectProfileFilter(p) }, getRelaySessionOverlay: () => relaySessionLimit?.getOverlaySnapshot('mobile') ?? {}, });
+relaySessionLimit = createRelaySessionLimitController({ getDesktopApi: () => desktopApi, getFocusedGatewayId: () => resolveFocusedGatewayId(state), getGatewayConfigs: loadGatewayConfigs, getSlotHealth: (id) => multiGateway.runtime.getHealthSummary().slots.find((s) => s.gatewayId === id), reconnectGateway: (id) => { relaySessionLimit?.markManualTrigger(id); return multiGateway.coordinator.reconnectGateway(id); }, wakeSlot: (id, r) => multiGateway.runtime.wakeSlot(id, r), switchGatewayToDirect: async (id) => { const next = applyDirectOnlyRoutePolicy(loadGatewayConfigs(), id); saveGatewayConfigs(next); await multiGateway.syncConfiguredGateways({ configs: next, connectIds: [id] }); const slot = multiGateway.runtime.getSlot(id); return Boolean(slot && (slot.connected || (slot.phase === 'connecting' && !slot.authError))); }, openDevicesSettings: () => { if (renderCoordinator.isMobileShellActive()) { mobileShellCoordinator.getActions().onOpenSettingsSubpage('gateway'); return; } state.settingsSection = 'gateway'; state.isSettingsOpen = true; ensureSettingsSectionData('gateway'); render(); }, onRefreshRelayAccount: () => settingsDataService.syncRelayAccount(), render: () => render() });
 renderCoordinator.setMobileShellCoordinator(mobileShellCoordinator);
 const foregroundSyncCoordinator = createForegroundSyncCoordinator({
   getState: renderCoordinator.getState, render, fetchProfiles, fetchSessions, fetchGroupRooms,
@@ -1492,7 +1492,7 @@ async function init(): Promise<void> {
   void telemetryService.init();
   emitRendererDomReady(() => state.lang);
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    bindRendererBeforeUnloadGuard(window, () => hasActivePluginOrRelayOperation(gatewayPluginUpdateService, gatewayRelayInstallService), () => { interactiveWiring.dispose(); multiGateway.runtime.dispose(); automationService.dispose(); automationMount.dispose(); inputDockMount.dispose(); telemetryService.dispose(); gatewayPluginUpdateService?.dispose(); gatewayRelayInstallService.dispose(); });
+    bindRendererBeforeUnloadGuard(window, () => hasActivePluginOrRelayOperation(gatewayPluginUpdateService, gatewayRelayInstallService), () => { interactiveWiring.dispose(); multiGateway.runtime.dispose(); automationService.dispose(); automationMount.dispose(); inputDockMount.dispose(); telemetryService.dispose(); relaySessionLimit?.dispose(); gatewayPluginUpdateService?.dispose(); gatewayRelayInstallService.dispose(); });
   }
 }
 
