@@ -309,6 +309,7 @@ async function checkPage(page, dir, scenario) {
     }));
     await capture('new-chat-keyboard');
     await composer.fill('Draft');
+    assert.equal(await dialog.getByTestId('mobile-composer-model-pill').count(), 1);
     const target = id('mobile-newchat-switch-target');
     const picker = id('mobile-newchat-target-picker');
     await target.tap();
@@ -353,6 +354,8 @@ async function checkPage(page, dir, scenario) {
     assert.ok(await target.evaluate(el => document.activeElement === el));
     assert.equal(await composer.inputValue(), 'Draft');
     assert.match(await target.innerText(), /Studio/);
+    assert.equal(await dialog.getByTestId('mobile-composer-model-pill').count(), 0);
+    await capture('new-chat-group-compose');
     await target.click();
     await id('mobile-newchat-start-group').click();
     await id('mobile-new-chat-back-step').press('Enter');

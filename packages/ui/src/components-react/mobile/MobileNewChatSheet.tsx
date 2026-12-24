@@ -555,6 +555,7 @@ export function MobileNewChatSheet({
               <MobileMorphingComposer
                 placeholder={t('mobile.newChat.composerPlaceholder', { target: heroTitle })}
                 disabled={!effectiveGatewayConnected}
+                hideModelPicker={isGroupMode}
                 selectedModel={selectedModel}
                 currentProvider={currentProvider}
                 availableModels={availableModels}

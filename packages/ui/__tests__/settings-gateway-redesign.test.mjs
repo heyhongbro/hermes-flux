@@ -834,7 +834,7 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
     React.createElement(MobileNewChatSheet, {
       open: true,
       step: mobStep,
-      targetKind: 'bot',
+      targetKind: mobGroupMembers.length >= 2 ? 'group' : 'bot',
       targetBot: 'beta-bot',
       groupMembers: mobGroupMembers,
       groupName: '',
@@ -933,7 +933,10 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
   };
   toggle('beta-2');
   assert.deepEqual(mobGroupChanges.at(-1), [['beta-bot', 'beta-2'], 'gw-b']);
+  const composer = () => sheet.findComponents(c => c.props?.onSelectModel && c.props?.onSend)[0];
+  assert.equal(composer().props.hideModelPicker, true);
   toggle('beta-2');
+  assert.equal(composer().props.hideModelPicker, false);
   toggle('beta-bot');
   assert.deepEqual(mobGroupChanges.at(-1), [[], '']);
   toggle('beta-bot');

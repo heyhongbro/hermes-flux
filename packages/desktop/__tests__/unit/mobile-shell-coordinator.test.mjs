@@ -97,6 +97,9 @@ function createHarness(overrides = {}) {
     openGroupRoom: async (id) => calls.push(['openGroupRoom', id]),
     createNewSession: async (opts) => {
       calls.push(['createNewSession', opts]);
+      state.activeSessionId = 'sess-created';
+      state.activeFocus = { type: 'session', sessionId: 'sess-created', gatewayId: opts.gatewayId };
+      state.profileName = opts.profile;
       return 'sess-created';
     },
     renameSession: async (id, cur, next) => calls.push(['renameSession', id, cur, next]),

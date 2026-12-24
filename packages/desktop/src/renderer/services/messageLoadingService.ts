@@ -23,6 +23,7 @@
  */
 
 import { resolveScopedEntityRuntimeKey, type AppState } from '../state/appState.js';
+import { displaySessionModel, sessionModelKey } from './modelReasoningHelper.js';
 import {
   type HermesGatewayClient,
   type NormalizedSession,
@@ -842,6 +843,8 @@ export class MessageLoadingService {
     // 5. Background asynchronous session.resume for live session activation & handle resolution
     const resumePromise = (async () => {
       const rpcStartedAt = performance.now();
+      const selection = state.modelSelectionRequest;
+      const switching = selection?.pending && selection.key === sessionModelKey(state);
       const resumeFence = this.deps.onCaptureInteractiveFence?.() ?? 0;
       try {
         const shouldEagerBuild =
@@ -900,6 +903,11 @@ export class MessageLoadingService {
           changed = true;
         }
         const currentActive = this.findMatchingSession(state, sessionId, resolvedBotName, targetGw);
+        if (typeof rawInfo.model === 'string' && rawInfo.model.trim() &&
+            !switching && state.modelSelectionRequest === selection) {
+          changed = displaySessionModel(state, rawInfo, '', true) || changed;
+          if (currentActive) currentActive.model = state.selectedModel;
+        }
         if (currentActive) {
           if (resumedCwd && currentActive.cwd !== resumedCwd) {
             currentActive.cwd = resumedCwd;

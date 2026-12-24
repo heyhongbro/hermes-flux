@@ -803,7 +803,7 @@ const copySessionId = (id: string) => sessionOperationService.copySessionId(id);
 const exportMarkdown = (id: string, g?: string) => sessionOperationService.exportMarkdown(id, g); const archiveSession = (id: string, p?: string, g?: string) => sessionOperationService.archiveSession(id, p, g);
 const handleArmedOnDelete = (id: string) => sessionOperationService.handleArmedOnDelete(id); const disarmRollbackOnLeave = (outId?: string) => sessionOperationService.disarmRollbackOnLeave(outId);
 const selectSession = (id: string, o?: { preserveFocus?: boolean; botName?: string; gatewayId?: string }) => { cancelColdStartFocus(); return sessionOperationService.selectSession(id, o); };
-const applyModelToLiveSession = (m: string, p?: string) => sessionOperationService.applyModelToLiveSession(m, p); const switchModel = (m: string, p?: string) => sessionOperationService.switchModel(m, p);
+const switchModel = (m: string, p?: string) => sessionOperationService.switchModel(m, p);
 const switchReasoning = (e: AppState['reasoningLevel']) => sessionOperationService.switchReasoning(e); const switchApproval = (m: 'manual' | 'smart' | 'off') => sessionOperationService.switchApproval(m);
 
 const turnExecutionService = createTurnExecutionService({
@@ -1305,6 +1305,7 @@ const handleOpenFilePreview = fileViewerService.handleOpenFilePreview;
 const mobileShellCoordinator = createMobileShellCoordinator({
   getState: renderCoordinator.getState, render, leftRailController, resolveAgentAvatar,
   fetchProjects: (gw) => projectOperationService.fetchProjects(gw, 'new-chat'),
+  getModelClient: multiGateway.coordinator.resolveClient,
   selectSession, openBotChat, openGroupRoom, createNewSession,
   renameSession: sessionOperationService.renameSession.bind(sessionOperationService),
   pinSession, archiveSession, deleteSession,
@@ -1425,7 +1426,7 @@ const updateRunningToolTimers = () => conversationStreamController.updateRunning
 
 const dropdownKeybindController = createDropdownKeybindController({
   getState: () => state, render: () => render(),
-  switchModel: (model, provider) => switchModel(model, provider), switchReasoning: (level) => switchReasoning(level),
+  switchModel: async (model, provider) => { await switchModel(model, provider); }, switchReasoning: (level) => switchReasoning(level),
   modalInteractionController, ensureSettingsSectionData: (section) => ensureSettingsSectionData(section),
   requestSettingsExit: () => settingsDataService.requestSettingsExit(), getLastInputDockSnapshot: () => renderCoordinator.getLastInputDockSnapshot(),
   setLastInputDockSnapshot: (snapshot) => renderCoordinator.setLastInputDockSnapshot(snapshot),

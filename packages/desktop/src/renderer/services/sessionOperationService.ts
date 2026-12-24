@@ -55,6 +55,9 @@ import type { I18nKey, MessageViewModel } from '@hermes-flux/ui';
 import {
   GATEWAY_REASONING_EFFORT_MAP,
   applyModelReasoningSelection,
+  displaySessionModel,
+  readBotModel,
+  SessionModelRequests,
   persistStorageKeyValue,
   resolveSwitchModelReasoning,
 } from './modelReasoningHelper.js';
@@ -210,6 +213,7 @@ export interface SessionOperationDeps {
 
 export class SessionOperationService {
   private sessionsRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly modelRequests = new SessionModelRequests();
 
   constructor(private readonly deps: SessionOperationDeps) {}
 
@@ -317,6 +321,8 @@ export class SessionOperationService {
       state.activeFocus = targetGw
         ? { type: 'session', sessionId: handles.storedId, gatewayId: targetGw }
         : { type: 'session', sessionId: handles.storedId };
+      const rawInfo = res?.info && typeof res.info === 'object' ? { ...res.info } : res;
+      displaySessionModel(state, rawInfo, readBotModel(state, targetProfile, targetGw));
       this.deps.onActiveFocusChanged?.();
       state.messages = [];
       const createdCacheKey = resolveScopedEntityRuntimeKey(handles.storedId, targetGw, state.gatewayCount);
@@ -341,6 +347,7 @@ export class SessionOperationService {
       }
       const newSessionEntry: NormalizedSession = {
         ...toPendingSession(handles, targetTitle),
+        model: state.selectedModel,
         botName: targetProfile,
         botDisplayName: matchingProfile?.displayName || targetProfile,
         botAvatar: matchingProfile?.avatar || '',
@@ -352,12 +359,6 @@ export class SessionOperationService {
       if (targetGw && this.deps.mutateSlotSessions) {
         this.deps.mutateSlotSessions(targetGw, (prev) => upsertSession([...prev], newSessionEntry));
       }
-      const rawInfo: Record<string, unknown> | null =
-        res && typeof res === 'object' && 'info' in res && res.info && typeof res.info === 'object'
-          ? { ...res.info }
-          : res && typeof res === 'object'
-          ? { ...res }
-          : null;
       this.deps.onSessionActivated?.(handles.storedId, targetProfile, targetGw);
       this.deps.onLiveSessionReady?.(handles.storedId, handles.liveId, rawInfo, targetProfile, targetGw);
       this.deps.onSessionInteractiveBound?.(handles.storedId, handles.liveId, targetGw);
@@ -371,10 +372,6 @@ export class SessionOperationService {
       this.setInputValue('');
       this.focusInput();
 
-      // Apply the model the user picked before the session existed.
-      if (state.selectedModel) {
-        await this.applyModelToLiveSession(state.selectedModel);
-      }
       return handles.storedId;
     } catch (e) {
       console.error('[Hermes Gateway] Create session failed:', e);
@@ -950,6 +947,7 @@ export class SessionOperationService {
         ? { type: 'bot', botName: options.botName, gatewayId: targetGw }
         : { type: 'bot', botName: options.botName };
     }
+    displaySessionModel(state, null, targetSession?.model || readBotModel(state, state.profileName, targetGw));
     this.deps.onActiveFocusChanged?.();
 
     // Sync isStreaming with the target session
@@ -1015,6 +1013,7 @@ export class SessionOperationService {
     model: string,
     storedSessionId: string,
     profile?: string,
+    isCurrent?: () => boolean,
   ): Promise<{ applied: boolean; cancelled: boolean; error?: string }> {
     const state = this.deps.getState();
     try {
@@ -1022,11 +1021,12 @@ export class SessionOperationService {
       // 严禁附加顶层 provider 字段
       const res = await gatewayClient.call<ConfigSetResult>('config.set', {
         session_id: liveId,
+        scope: 'session',
         key: 'model',
         value: model,
       });
       if (res?.confirm_required) {
-        if (!this.deps.requestRpcConfirm) {
+        if (!this.deps.requestRpcConfirm || (isCurrent && !isCurrent())) {
           return { applied: false, cancelled: true };
         }
         const scope =
@@ -1049,11 +1049,12 @@ export class SessionOperationService {
           confirmLabel: this.deps.t('interactive.confirm.confirmBtn'),
           cancelLabel: this.deps.t('interactive.confirm.cancelBtn'),
         });
-        if (outcome === 'cancel') {
+        if (outcome === 'cancel' || (isCurrent && !isCurrent())) {
           return { applied: false, cancelled: true };
         }
         const confirmed = await gatewayClient.call<ConfigSetResult>('config.set', {
           session_id: liveId,
+          scope: 'session',
           key: 'model',
           value: model,
           confirm_expensive_model: true,
@@ -1095,10 +1096,14 @@ export class SessionOperationService {
   }
 
   /** 切换全局/当前会话模型 */
-  async switchModel(model: string, provider?: string): Promise<void> {
-    if (!model) return;
+  async switchModel(model: string, provider?: string): Promise<boolean> {
+    if (!model) return false;
     const state = this.deps.getState();
     const gatewayClient = this.resolveTargetClient(state.activeFocus?.gatewayId || state.activeGatewayId);
+    if (!gatewayClient && state.activeSessionId && state.activeFocus?.type === 'session') {
+      this.deps.setTimedDockNotice(this.deps.t('chat.gatewayNotConnected'));
+      return false;
+    }
 
     const previous = state.selectedModel;
     const previousProvider = state.currentProvider;
@@ -1126,50 +1131,51 @@ export class SessionOperationService {
 
     this.deps.render();
 
-    if (previous === model && !provider) return;
-    if (!gatewayClient || !state.activeSessionId || state.activeFocus.type === 'group') return;
+    if (!gatewayClient || !state.activeSessionId || state.activeFocus.type === 'group') return false;
+    if (previous === model && !provider) return true;
 
-    const liveId = await this.deps.ensureLiveSessionId();
-    if (!liveId) {
-      state.selectedModel = previous;
-      state.currentProvider = previousProvider;
-      state.reasoningLevel = previousReasoning;
-      state.dockNotice = 'Cannot switch model: live session channel unavailable';
-      this.deps.render();
-      return;
-    }
-
-    const outcome = await this.applyModelConfigSet(
-      gatewayClient,
-      liveId,
-      model,
-      state.activeSessionId,
-      state.profileName,
-    );
-    if (!outcome.applied) {
-      state.selectedModel = previous;
-      state.currentProvider = previousProvider;
-      state.reasoningLevel = previousReasoning;
-      if (outcome.error) {
-        state.dockNotice = `Switch model failed: ${outcome.error}`;
+    const storedId = state.activeSessionId;
+    const profile = state.profileName;
+    const gatewayId = state.activeFocus.gatewayId || state.activeGatewayId;
+    return this.modelRequests.run(state, async latest => {
+      const stillSelected = () => latest() && state.selectedModel === model && state.activeFocus.type !== 'group' &&
+        isFocusedSession(state, storedId, gatewayId, profile);
+      const liveId = await this.deps.ensureLiveSessionId();
+      if (!stillSelected()) return false;
+      const outcome = liveId
+        ? await this.applyModelConfigSet(gatewayClient, liveId, model, storedId, profile, stillSelected)
+        : { applied: false, error: 'live session channel unavailable' };
+      if (outcome.applied && latest()) {
+        const row = state.sessions?.find(s => matchesSessionTarget(s, storedId, gatewayId, normalizeOrgProfileName(profile)));
+        if (row) row.model = model;
       }
-      this.deps.render();
-      return;
-    }
-
-    const baselineReasoning = previousReasoning ?? 'default';
-    if (capability.supported && (savedReasoning !== undefined || nextReasoning !== baselineReasoning)) {
-      try {
-        await gatewayClient.call('config.set', {
-          session_id: liveId,
-          key: 'reasoning',
-          value: GATEWAY_REASONING_EFFORT_MAP[nextReasoning] || 'default',
-        });
-      } catch (e) {
-        state.dockNotice = `Set reasoning failed: ${describeRpcError(e)}`;
+      if (!stillSelected()) return false;
+      if (!outcome.applied) {
+        state.selectedModel = previous;
+        state.currentProvider = previousProvider;
+        state.reasoningLevel = previousReasoning;
+        if (outcome.error) {
+          state.dockNotice = liveId ? `Switch model failed: ${outcome.error}` : 'Cannot switch model: live session channel unavailable';
+        }
         this.deps.render();
+        return false;
       }
-    }
+
+      const baselineReasoning = previousReasoning ?? 'default';
+      if (capability.supported && (savedReasoning !== undefined || nextReasoning !== baselineReasoning)) {
+        try {
+          await gatewayClient.call('config.set', {
+            session_id: liveId,
+            key: 'reasoning',
+            value: GATEWAY_REASONING_EFFORT_MAP[nextReasoning] || 'default',
+          });
+        } catch (e) {
+          state.dockNotice = `Set reasoning failed: ${describeRpcError(e)}`;
+          this.deps.render();
+        }
+      }
+      return stillSelected();
+    });
   }
 
   /** 切换思考级别 */

@@ -113,6 +113,118 @@ function createHarness(overrides = {}) {
   return { state, deps, calls, coordinator };
 }
 
+test('手机新建页按网关和 Bot 显示默认模型，选模型、换 Bot、关闭均不改原会话', () => {
+  const calls = [];
+  const { coordinator, state } = createHarness({
+    switchModel: async model => calls.push(model),
+    state: { profiles: [{ name: 'arch', gatewayId: 'a', model: 'a-model' }, { name: 'arch', gatewayId: 'b', model: 'b-model' }] },
+  });
+  const actions = coordinator.getActions();
+  const model = () => coordinator.buildSnapshot().selectedModel;
+  const previous = model();
+  actions.onOpenNewChat();
+  actions.onSelectNewChatBot('arch', 'b');
+  assert.equal(model(), 'b-model');
+  actions.onSelectModel('custom', 'provider');
+  assert.equal(model(), 'custom');
+  assert.equal(coordinator.buildSnapshot().currentProvider, 'provider');
+  actions.onSelectNewChatBot('arch', 'a');
+  assert.equal(model(), 'a-model');
+  actions.onSelectNewChatBot('no-pin', 'a');
+  assert.equal(model(), '');
+  actions.onSelectModel('draft');
+  actions.onCloseNewChat();
+  assert.equal(model(), previous);
+  actions.onOpenNewChat();
+  actions.onSelectNewChatBot('arch', 'b');
+  assert.equal(model(), 'b-model');
+  assert.equal(state.selectedModel, previous);
+  assert.deepEqual(calls, []);
+  actions.onSetNewChatGroupMembers(['arch','another'], 'b');
+  actions.onSelectModel('not-for-group');
+  actions.onRefreshModels();
+  actions.onSetNewChatGroupMembers(['arch'], 'a');
+  assert.equal(coordinator.buildSnapshot().newChatTargetKind, 'bot');
+  assert.equal(model(), 'a-model');
+  actions.onSetNewChatGroupMembers([], '');
+  assert.equal(coordinator.buildSnapshot().newChatGatewayId, 'a');
+  assert.equal(model(), 'a-model');
+  assert.deepEqual(calls, []);
+});
+
+test('手机只有显式选模型才在新会话创建后切换，确认成功后才发首句', async () => {
+  for (const mode of ['default', 'manual', 'cancel', 'same-id-cancel', 'leave', 'other-bot', 'other-gw', 'reasoning']) {
+    const calls = [];
+    const { coordinator, state } = createHarness({
+      createNewSession: async opts => {
+        calls.push(['create', opts.profile]);
+        state.activeSessionId = 'new';
+        state.activeFocus = { type: 'session', sessionId: 'new', gatewayId: 'b' };
+        if (mode === 'other-gw') state.activeFocus.gatewayId = 'other';
+        if (mode === 'other-bot') state.profileName = 'other';
+        state.selectedModel = mode === 'same-id-cancel' ? 'manual' : 'pin';
+        return 'new';
+      },
+      switchModel: async (model, provider) => {
+        calls.push(['switch', state.activeSessionId, model, provider]);
+        if (mode === 'leave') state.activeSessionId = 'other';
+        if (mode.endsWith('cancel')) return false;
+        state.selectedModel = model;
+        return true;
+      },
+      switchReasoning: async level => { calls.push(['reasoning', level]); },
+      routeSend: async text => calls.push(['send', text]),
+    });
+    const a = coordinator.getActions();
+    a.onOpenNewChat();
+    a.onSelectNewChatBot('arch', 'b');
+    const manual = ['manual', 'cancel', 'same-id-cancel', 'leave'].includes(mode);
+    if (manual) a.onSelectModel('manual', 'local');
+    if (mode === 'reasoning') a.onSelectReasoning('medium');
+    assert.deepEqual(calls, []);
+    a.onSubmitNewChatMessage('hello');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(calls, [
+      ['create', 'arch'],
+      ...(manual ? [['switch', 'new', 'manual', 'local']] : []),
+      ...(mode === 'reasoning' ? [['reasoning', 'medium']] : []),
+      ...(['default','manual','reasoning'].includes(mode) ? [['send', 'hello']] : []),
+    ]);
+    if (mode.endsWith('cancel')) assert.equal(coordinator.buildSnapshot().stageComposerDraft.text, 'hello');
+  }
+});
+
+test('新建页的模型目录按目标隔离，迟到、失败、刷新都不能覆盖手选模型或原会话', async () => {
+  const pending = [];
+  const { coordinator, state } = createHarness({
+    getModelClient: gw => ({ getModelCatalog: profile => new Promise((resolve, reject) => pending.push({ gw, profile, resolve, reject })) }),
+  });
+  const a = coordinator.getActions();
+  const snap = () => coordinator.buildSnapshot();
+  const initial = snap().selectedModel;
+  a.onOpenNewChat();
+  a.onSelectNewChatBot('design', 'b');
+  a.onSelectNewChatBot('design', 'b');
+  assert.deepEqual(pending.map(p => [p.gw, p.profile]), [[undefined,'default'], ['b','design']]);
+  const data = { ok: true, models: ['one'], currentModel: 'one', currentProvider: 'p', entries: [], details: [{id: 'one', provider:'p'}] };
+  pending[1].resolve(data);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(snap().selectedModel, 'one');
+  assert.equal(snap().currentProvider, 'p');
+  assert.equal(snap().modelDetails[0].id, 'one');
+  pending[0].resolve({ ...data, currentModel: 'late' });
+  a.onSelectModel('chosen');
+  a.onRefreshModels();
+  pending[2].resolve({ok:false});
+  await new Promise(resolve => setImmediate(resolve));
+  a.onRefreshModels();
+  pending[3].reject(new Error('offline'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(snap().selectedModel, 'chosen');
+  assert.deepEqual(snap().availableModels, ['one']);
+  assert.equal(state.selectedModel, initial);
+});
+
 test('手机新建页在打开项目列表时按当前网关刷新，不切换当前会话', async () => {
   const requests = [];
   const { coordinator, state } = createHarness({ fetchProjects: async gw => { requests.push(gw); } });

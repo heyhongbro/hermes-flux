@@ -12,6 +12,51 @@ import {
 } from '@hermes-flux/ui';
 import type { AppState } from '../state/appState.js';
 
+export function sessionModelKey(state: AppState): string {
+  return JSON.stringify([state.activeFocus?.gatewayId || state.activeGatewayId, state.profileName, state.activeSessionId]);
+}
+
+/** 会话改名或刷新列表会替换行对象，按稳定的会话身份判断请求是否仍有效。 */
+export class SessionModelRequests {
+  private readonly pending = new Map<string, object>();
+
+  async run(state: AppState, apply: (latest: () => boolean) => Promise<boolean>): Promise<boolean> {
+    const key = sessionModelKey(state);
+    const request = { key, pending: true };
+    state.modelSelectionRequest = request;
+    this.pending.set(key, request);
+    const latest = () => this.pending.get(key) === request;
+    try {
+      return await apply(latest);
+    } finally {
+      request.pending = false;
+      if (latest()) this.pending.delete(key);
+    }
+  }
+}
+
+/** 目录和模型选择是两件事。新会话由网关选模型，客户端只投影该会话的实际值。 */
+export function readBotModel(state: AppState, profile: string, gatewayId?: string): string {
+  const candidates = state.profiles.filter(p => p.name === profile);
+  const bot = candidates.find(p => p.gatewayId === gatewayId) ??
+    ((state.gatewayCount ?? 1) < 2 ? candidates.find(p => !p.gatewayId) : undefined);
+  return bot?.model?.trim() || '';
+}
+
+export function displaySessionModel(state: AppState, info: Record<string, unknown> | null, fallback: string, resume = false): boolean {
+  const model = typeof info?.model === 'string' ? info.model.trim() : '';
+  const same = resume && model === state.selectedModel;
+  const provider = model && typeof info?.provider === 'string' ? info.provider.trim() : '';
+  const currentProvider = provider || (same ? state.currentProvider : '');
+  const reasoning = typeof info?.reasoning_effort === 'string' ? normalizeReasoningScrubLevel(info.reasoning_effort)
+    : same ? state.reasoningLevel : 'default';
+  if (same && currentProvider === state.currentProvider && reasoning === state.reasoningLevel) return false;
+  state.selectedModel = model || fallback;
+  state.currentProvider = currentProvider;
+  state.reasoningLevel = reasoning;
+  return true;
+}
+
 type HelperStorage = Parameters<typeof safeSetItem>[2];
 type HelperLogWarn = (msg: string, meta?: Record<string, unknown>) => void;
 

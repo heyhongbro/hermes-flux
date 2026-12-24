@@ -7,7 +7,42 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CacheService, MemoryCacheStore, SessionHandleRegistry, ActivityTransitionTracker } from '@hermes-flux/core';
 import { createMessageLoadingService } from '../../dist/renderer/services/messageLoadingService.mjs';
+import { createSessionOperationService } from '../../dist/renderer/services/sessionOperationService.mjs';
+import { createModelCatalogFetcher } from '../../dist/renderer/gateway/multiGatewayCoordinator.mjs';
 import { persistMessagesToCache } from '../../dist/renderer/cache/desktopCacheBridge.mjs';
+
+test('恢复会话优先采用实际模型，期间用户手选时保留手选结果', async () => {
+  for (const mode of ['resume', 'manual', 'same']) {
+    const manual = mode === 'manual';
+    const { deps, state } = createMockDeps({ state: {
+      selectedModel: 'pin', currentProvider: '', modelCatalog: [], recentModels: [], reasoningLevel: 'default',
+    } });
+    const client = deps.getGatewayClient();
+    client.getModelCatalog = async () => ({ ok: true, models: ['pin'], currentModel: 'pin', currentProvider: 'catalog', entries: [], details: [] });
+    const refresh = createModelCatalogFetcher({ ...deps, resolveActiveClient: () => client });
+    const service = createSessionOperationService({ ...deps, ensureLiveSessionId: async () => 'live-1', storage: { setItem() {} } });
+    const resumed = Promise.withResolvers();
+    deps.onLiveSessionReady = resumed.resolve;
+    client.call = async method => {
+      if (method !== 'session.resume') return {};
+      await refresh();
+      if (mode === 'same') {
+        state.reasoningLevel = 'medium';
+        return { session_id: 'sess-1', info: { model: 'pin' } };
+      }
+      if (manual) await service.switchModel('pin', 'user');
+      return { session_id: 'sess-1', info: { model: 'actual', provider: 'remote' } };
+    };
+    await createMessageLoadingService(deps).loadMessages('sess-1');
+    await resumed.promise;
+    if (mode === 'same') {
+      assert.deepEqual([state.selectedModel, state.currentProvider, state.reasoningLevel], ['pin', 'catalog', 'medium']);
+      continue;
+    }
+    assert.deepEqual([state.selectedModel, state.currentProvider], manual ? ['pin', 'user'] : ['actual', 'remote']);
+    assert.equal(state.sessions[0].model, manual ? 'pin' : 'actual');
+  }
+});
 
 function createMockDeps(overrides = {}) {
   const sessionMessagesCache = new Map();
@@ -215,7 +250,7 @@ test('MessageLoadingService - 消息加载与游标管理测试', async (t) => {
             return {
               session_id: 'bot-coder-main',
               live_session_id: 'live-coder-1',
-              info: { cwd: 'E:\\bots\\coder\\' },
+              info: { cwd: 'E:\\bots\\coder\\', model: 'restored', provider: 'gateway' },
             };
           }
           return {};
@@ -243,6 +278,8 @@ test('MessageLoadingService - 消息加载与游标管理测试', async (t) => {
     await service.loadMessages('bot-coder-main');
     assert.equal(liveReadyCalls, 1);
     assert.equal(state.sessionCwds['bot-coder-main'], 'E:/bots/coder');
+    assert.equal(state.selectedModel, 'restored');
+    assert.equal(state.currentProvider, 'gateway');
     assert.ok(rendered.length > countAtLiveReady, '即使 fastLoaded=true 且 onLiveSessionReady 预写了 sessionCwds，仍须触发 render 刷新工作区树');
   });
 

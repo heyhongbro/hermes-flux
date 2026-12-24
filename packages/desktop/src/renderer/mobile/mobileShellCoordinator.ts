@@ -75,7 +75,7 @@ import type { InteractivePromptService } from '../services/interactivePromptServ
 import type { LeftRailController } from '../events/leftRailController.js';
 import { openBrowserAttachmentPicker } from '../events/inputAttachmentPicker.js';
 import { resolveActiveWorkspaceCwd, type AppState } from '../state/appState.js';
-import { buildMobileSnapshotModelDetails, toggleMobileFavoriteModel } from './mobileModelHelper.js';
+import { sendNewChatMessage, buildMobileSnapshotModelDetails, createNewChatModels, toggleMobileFavoriteModel } from './mobileModelHelper.js';
 import { createMobileComposerCompletionHandlers } from './mobileComposerCompletion.js';
 import type { ActiveViewContext } from '../services/foregroundSyncCoordinator.js';
 import { buildOpenFileTabKey } from '../services/mediaScope.js';
@@ -139,9 +139,10 @@ export interface MobileShellCoordinatorDeps {
   cancelPendingCompletions?: () => void;
   sendGroupMessage: (roomId: string, text: string) => Promise<void>;
   interruptTurn: () => Promise<void>;
-  switchModel: (model: string, provider?: string) => Promise<void>;
+  switchModel: (model: string, provider?: string) => Promise<boolean>;
   switchReasoning?: (level: AppState['reasoningLevel']) => Promise<void>;
   fetchModelOptions?: () => Promise<void> | void;
+  getModelClient?: (gatewayId?: string) => import('@hermes-flux/core').HermesGatewayClient | null;
   fetchProjects?: (gatewayId?: string) => Promise<void>;
   openAttachmentPicker?: () => void;
   onFilesPicked?: (files: FileList | File[]) => Promise<void> | void;
@@ -271,6 +272,10 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
   let collapsed = loadCollapsedSections(deps.storage);
   let appearancePref: MobileAppearancePreference = loadAppearancePreference(deps.storage);
   let newChatOpen = false;
+  const newModels = createNewChatModels(deps);
+  const gatewayOptions = (state: AppState) => (state.gatewayHealthSummary?.slots ?? []).map((slot): NewChatGatewayOption => ({
+    id: slot.gatewayId, label: slot.name || slot.shortLabel || slot.url, connected: slot.connected,
+  }));
   let newChatStep: MobileNewChatStep = 'compose';
   let newChatTargetKind: 'bot' | 'group' = 'bot';
   let newChatTargetBot = initialState.profileName || 'default';
@@ -514,7 +519,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       allProfiles.find((p) => matchGw(p) && p.name.toLowerCase() === inspectorBotProfile.toLowerCase()) ||
       allProfiles.find((p) => p.name.toLowerCase() === inspectorBotProfile.toLowerCase());
 
-    const modelDetails = buildMobileSnapshotModelDetails(state);
+    const draftModels = newChatOpen && newChatTargetKind === 'bot' ? newModels.snapshot() : undefined;
 
     return {
       platform: state.platform,
@@ -550,11 +555,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       newChatGroupName,
       newChatProjectId: selectedNewChatProject(),
       newChatGatewayId,
-      gateways: (state.gatewayHealthSummary?.slots ?? []).map((slot): NewChatGatewayOption => ({
-        id: slot.gatewayId,
-        label: slot.name || slot.shortLabel || slot.url,
-        connected: slot.connected,
-      })),
+      gateways: gatewayOptions(state),
       newChatStats: resolveNewChatStats(state),
       settingsOpen: state.isSettingsOpen,
       settingsSubpage,
@@ -568,16 +569,16 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       inspectorBotLabel: inspectorMatched?.displayName || inspectorBotProfile,
       isStreaming: state.isStreaming,
       messagesCount: state.messages.length,
-      selectedModel: state.selectedModel,
-      currentProvider: state.currentProvider,
-      reasoningLevel: state.reasoningLevel,
+      selectedModel: draftModels?.selectedModel ?? state.selectedModel,
+      currentProvider: draftModels?.currentProvider ?? state.currentProvider,
+      reasoningLevel: draftModels?.reasoningLevel ?? state.reasoningLevel,
       approvalMode: state.approvalMode,
       interactivePrompts: deps.interactivePromptService?.getActivePromptsForCurrentFocus() ?? [],
       activeInteractivePromptKey: deps.interactivePromptService?.getActivePromptKeyForCurrentFocus() ?? null,
       interactiveDockCollapsed: deps.interactivePromptService?.isCollapsedForCurrentFocus() ?? false,
       backgroundWaitingSummaries: deps.interactivePromptService?.getBackgroundWaitingSummaries() ?? [],
-      availableModels: state.availableModels,
-      modelDetails,
+      availableModels: draftModels?.availableModels ?? state.availableModels,
+      modelDetails: draftModels?.modelDetails ?? buildMobileSnapshotModelDetails(state),
       favoriteModels: state.favoriteModels,
       recentModels: state.recentModels,
       attachments: state.attachments,
@@ -903,33 +904,23 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
     },
     onOpenNewChat: () => {
       const state = deps.getState();
-      const gatewayOpts: NewChatGatewayOption[] = (state.gatewayHealthSummary?.slots ?? []).map((slot) => ({
-        id: slot.gatewayId,
-        label: slot.name || slot.shortLabel || slot.url,
-        connected: slot.connected,
-      }));
-      newChatGatewayId = resolveInitialGatewayId(
-        gatewayOpts,
-        state.activeFocus?.gatewayId || state.activeGatewayId,
-      );
+      const gatewayOpts = gatewayOptions(state);
+      newChatGatewayId = resolveInitialGatewayId(gatewayOpts, state.activeFocus?.gatewayId || state.activeGatewayId);
       const railProfiles = deps.leftRailController.decorateRailProfiles(deps.now ? deps.now() : Date.now());
-      const scopedProfiles = filterProfilesForGateway(
-        railProfiles,
-        gatewayOpts.length >= 2 ? newChatGatewayId : undefined,
-      );
+      const scopedProfiles = filterProfilesForGateway(railProfiles, gatewayOpts.length >= 2 ? newChatGatewayId : undefined);
       newChatOpen = true;
       newChatStep = 'compose';
       newChatTargetKind = 'bot';
       newChatTargetBot = resolveDefaultBotName(scopedProfiles, state.profileName);
+      newModels.target(newChatTargetBot, newChatGatewayId);
       newChatGroupMembers = [];
       newChatGroupName = '';
       newChatProjectId = undefined;
-      if (state.gatewayConnected) {
-        deps.ensureSettingsSectionData('extensions');
-      }
+      if (state.gatewayConnected) deps.ensureSettingsSectionData('extensions');
       deps.render();
     },
     onCloseNewChat: () => {
+      newModels.reset();
       newChatOpen = false;
       newChatStep = 'compose';
       newChatProjectId = undefined;
@@ -942,6 +933,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       const railProfiles = deps.leftRailController.decorateRailProfiles(deps.now ? deps.now() : Date.now());
       const scopedProfiles = filterProfilesForGateway(railProfiles, gatewayId || undefined);
       newChatTargetBot = resolveDefaultBotName(scopedProfiles, newChatTargetBot);
+      newModels.target(newChatTargetBot, newChatGatewayId);
       const validMembers = new Set(scopedProfiles.map((p) => p.name.toLowerCase()));
       newChatGroupMembers = newChatGroupMembers.filter((name) => validMembers.has(name.toLowerCase()));
       if (
@@ -970,13 +962,19 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
         // 成员只存名称，切换网关后不能把同名 Agent 当成原来的成员。
         newChatGroupMembers = [];
       }
+      newModels.target(newChatTargetBot, newChatGatewayId);
       deps.render();
     },
     onSetNewChatGroupMembers: (members, gatewayId) => {
       newChatGroupMembers = members;
-      if (gatewayId !== undefined && gatewayId !== newChatGatewayId) { newChatGatewayId = gatewayId; newChatProjectId = undefined; }
+      if (gatewayId && gatewayId !== newChatGatewayId) { newChatGatewayId = gatewayId; newChatProjectId = undefined; }
       if (members.length >= 2) {
+        newModels.reset();
         newChatTargetKind = 'group';
+      } else {
+        newChatTargetKind = 'bot';
+        newChatTargetBot = members[0] || newChatTargetBot;
+        newModels.target(newChatTargetBot, newChatGatewayId);
       }
       deps.render();
     },
@@ -993,6 +991,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       const trimmed = text.trim();
       if (!trimmed && deps.getState().attachments.length === 0) return;
       const targetKind = newChatTargetKind;
+      const choice = newModels.take();
       const targetBot = newChatTargetBot;
       const targetProjectId = selectedNewChatProject();
       const targetGatewayId = newChatGatewayId || undefined;
@@ -1029,8 +1028,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
             projectId: targetProjectId,
             ...(targetGatewayId ? { gatewayId: targetGatewayId } : {}),
           });
-          if (!createdSessionId) return;
-          await deps.routeSend(trimmed);
+          if (createdSessionId) await sendNewChatMessage(deps, choice, createdSessionId, targetBot, targetGatewayId, trimmed, refillStageComposer);
         } catch (err) {
           // gate-degrade: 新建会话或群聊异步创建/首句发送失败时记录告警，防止未捕获 Promise 拒绝
           console.warn('[MobileShell] submit new chat failed:', err);
@@ -1052,12 +1050,15 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       stageComposerDraft = null;
       deps.onCancelRollback?.();
     },
-    onSelectModel: (model, provider) => { void deps.switchModel(model, provider); },
+    onSelectModel: (model, provider) => {
+      if (!newChatOpen) void deps.switchModel(model, provider);
+      else if (newChatTargetKind === 'bot') newModels.select(model, provider);
+    },
     onToggleFavoriteModel: (modelId) => {
       toggleMobileFavoriteModel(deps.getState(), modelId);
       deps.render();
     },
-    onSelectReasoning: (level) => { void deps.switchReasoning?.(level); },
+    onSelectReasoning: (level) => { if (newChatOpen) newModels.reasoning(level); else void deps.switchReasoning?.(level); },
     onSelectApprovalMode: (mode) => { void deps.switchApproval?.(mode); },
     onReplyInteractive: async (prompt, payload) => {
       if (deps.interactivePromptService) {
@@ -1089,9 +1090,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       deps.onSelectWaitingSummary?.(summary);
       deps.render();
     },
-    onRefreshModels: () => {
-      void deps.fetchModelOptions?.();
-    },
+    onRefreshModels: () => { void (newChatOpen ? newModels.refresh() : deps.fetchModelOptions?.()); },
     onOpenAttachmentPicker: () => {
       if (deps.openAttachmentPicker) {
         deps.openAttachmentPicker();

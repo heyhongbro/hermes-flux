@@ -625,7 +625,7 @@ test('agentPresenceFingerprint(idle), foregroundSyncCoordinator(group), sessionO
     getState: () => opState,
     getGatewayClient: () => ({
       call: async (m, p) => {
-        if (m === 'session.create') return { stored_session_id: 's-new', session_id: 'lv-new' };
+        if (m === 'session.create') return { stored_session_id: 's-new', session_id: 'lv-new', info: { model: 'gpt-old' } };
         if (m === 'config.set') return await configOutcome(p);
         return {};
       },
