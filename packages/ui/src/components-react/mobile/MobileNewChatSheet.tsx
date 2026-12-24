@@ -350,10 +350,11 @@ export function MobileNewChatSheet({
                 {isMultiGateway && activeGatewayLabel ? (
                   <EntityGatewayBadgePill
                     badge={{ label: activeGatewayLabel, offline: !effectiveGatewayConnected }}
+                    variant="tag"
                     className="max-w-24"
                   />
                 ) : null}
-                <ChevronDown size={14} className="m-target-pill__caret" aria-hidden="true" />
+                <ChevronDown size={14} className="m-target-pill__caret shrink-0" aria-hidden="true" />
               </button>
 
               <Button

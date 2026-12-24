@@ -219,7 +219,16 @@ async function checkPage(page, dir, scenario) {
     await capture('new-chat-empty');
   }
   await open('new-chat-long');
-  if (mobile) await id('mobile-newchat-switch-target').tap();
+  const targetButton = id('mobile-newchat-switch-target');
+  if (mobile) {
+    const gateway = targetButton.getByTitle('International Studio', { exact: true });
+    assert.equal(await gateway.count(), 1);
+    assert.notEqual(await gateway.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+    assert.ok(await targetButton.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.equal(await targetButton.evaluate(el => el.lastElementChild.getBoundingClientRect().width), 14,
+      '长名称和网关标签不得挤压下拉箭头');
+    await targetButton.tap();
+  }
   const checkGatewayLine = async row => {
     const name = await row.getByText('Pixel', { exact: true }).boundingBox();
     const tag = row.getByTitle('fn', { exact: true });
@@ -260,9 +269,12 @@ async function checkPage(page, dir, scenario) {
   if (mobile) {
     await id('mobile-newchat-member-echo').tap();
     await id('mobile-confirm-group-members').tap();
-    await id('mobile-newchat-switch-target').tap();
+    assert.ok(await targetButton.getByTitle('International Studio', { exact: true }).isVisible());
+    await targetButton.tap();
     await id('mobile-newchat-bot-pixel').tap();
-    await id('mobile-newchat-switch-target').tap();
+    assert.ok(await targetButton.getByTitle('fn', { exact: true }).isVisible());
+    await capture('new-chat-target-tag');
+    await targetButton.tap();
     await id('mobile-newchat-start-group').tap();
     assert.equal(await firstMember.getAttribute('aria-checked'), 'false');
     assert.ok(await id('mobile-newchat-member-pixel').isEnabled());

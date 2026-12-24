@@ -865,6 +865,13 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
   );
   assert.equal(findAll(sheet.tree, (n) => n.props?.['data-testid'] === 'mobile-new-chat-gateway-select').length, 0);
   const projectButton = () => findAll(sheet.tree, n => n.props?.['data-testid'] === 'mobile-newchat-project-chip')[0];
+  const targetButton = () => findAll(sheet.tree, n => n.props?.['data-testid'] === 'mobile-newchat-switch-target')[0];
+  const targetBadges = () => findAll(targetButton(), n => n.props?.['data-gateway-badge']);
+  assert.deepEqual(targetBadges().map(n => n.props.title), ['Beta']);
+  assert.match(targetBadges()[0].props.style.backgroundColor, /color-mix/);
+  const caret = findAll(targetButton(), n => n.props?.className?.includes('m-target-pill__caret'))[0];
+  assert.match(caret.props.className, /\bshrink-0\b/, '为切换按钮的箭头保留完整宽度');
+  assert.equal(findAll(targetBadges()[0], n => n.props?.style?.backgroundColor && n.props?.style?.width).length, 0);
   assert.deepEqual(refreshedProjects, []);
   const trigger = { focus() {} };
   projectButton().props.onClick({ currentTarget: trigger });
@@ -878,6 +885,8 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
   assert.equal(projectButton().props['aria-expanded'], false);
   mobGateways = gateways.map(g => ({ ...g, connected: false }));
   sheet.rerender();
+  assert.equal(targetBadges()[0].props.title, 'Beta');
+  assert.equal(findAll(targetBadges()[0], n => n.type === 'svg').length, 1, '离线标签保留断网图标');
   projectButton().props.onClick({ currentTarget: trigger });
   sheet.rerender();
   assert.deepEqual(refreshedProjects, ['gw-b'], '离线时仍可查看缓存，无需向网关发送请求');
@@ -888,7 +897,7 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
   // A dismissal arriving at the page during drawer mount must only close the drawer.
   const pageShell = () => sheet.findComponents(c =>
     c.props?.['data-testid'] === 'mobile-new-chat-sheet' && typeof c.props.onOpenChange === 'function')[0];
-  findAll(sheet.tree, n => n.props?.['data-testid'] === 'mobile-newchat-switch-target')[0].props.onClick();
+  targetButton().props.onClick();
   sheet.rerender();
   pageShell().props.onOpenChange(true);
   sheet.rerender();
@@ -931,6 +940,7 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
   mobGateways = gateways.filter(g => g.id === 'gw-b');
   mobProfiles = multiProfiles.filter(p => p.gatewayId === 'gw-b');
   sheet.rerender();
+  assert.equal(targetBadges().length, 0, '单网关时切换按钮不显示标签');
   const toggleSingle = name => {
     toggle(name);
     assert.equal(mobSelectedGw, 'gw-b', '单网关勾选成员应保留已经选定的实例与项目');
