@@ -13,15 +13,16 @@
  */
 
 import * as React from 'react';
+import { cn } from '../../lib/utils.js';
 import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  HelpCircle,
+  MessageCircleQuestion, Check, Copy, Terminal, CircleAlert, FileDiff, Users,
   KeyRound,
   Plug,
-  ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
 import type { InteractivePrompt } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
@@ -52,32 +53,49 @@ export function CodePreviewBox({
   label,
   ariaLabel,
   code,
+  surface,
 }: {
+  surface?: DockSurfaceMode;
   label?: string;
   ariaLabel?: string;
   code: string;
 }): React.ReactElement {
+  const [result, setResult] = React.useState<'idle' | 'failed' | 'copied'>('idle');
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setResult('copied');
+    } catch {
+      // gate-degrade: 剪贴板不可用时展示手动复制提示，保留命令原文。
+      setResult('failed');
+    }
+  };
+  const copyLabel = result === 'copied' ? t('interactive.copied') : t('interactive.copyText');
   return (
     <div className="flux-interact__code-box">
       {label ? <div className="flux-interact__field-label">{label}</div> : null}
-      <pre className="flux-interact__code-pre" aria-label={ariaLabel || label}>
-        {code}
-      </pre>
+      <div className="flux-interact__command">
+        <Terminal size={16} aria-hidden="true" />
+        <pre className="flux-interact__code-pre" aria-label={ariaLabel || label}>
+          {code.length > 4096 ? code : code.split(/(\s+)/).map((word, i) => /\s/.test(word) ? word :
+            <span key={i} className={cn('inline-block max-w-full', i === 0 ? 'font-semibold text-info' : word.startsWith('--') ? 'text-muted-foreground' : undefined)}>{word}</span>)}
+        </pre>
+        <Button type="button" variant="ghost" size="icon-sm" density={surface === 'mobile-dock' ? 'mobile' : 'desktop'}
+          aria-label={copyLabel} title={copyLabel} data-testid="interactive-copy-command" data-result={result}
+          onClick={copy}>{result === 'copied' ? <Check size={16} /> : <Copy size={16} />}</Button>
+      </div>
+      {result === 'failed' ? <span className="flux-interact__hint" role="alert">{t('interactive.copyFailed')}</span> : null}
     </div>
   );
 }
 
 function PromptKindIcon({ prompt }: { prompt: InteractivePrompt }): React.ReactElement {
-  switch (prompt.kind) {
-    case 'clarify':
-      return <HelpCircle size={14} className="shrink-0 text-warning" aria-hidden="true" />;
-    case 'credential':
-      return <KeyRound size={14} className="shrink-0 text-warning" aria-hidden="true" />;
-    case 'connection':
-      return <Plug size={14} className="shrink-0 text-primary" aria-hidden="true" />;
-    default:
-      return <ShieldAlert size={14} className="shrink-0 text-warning" aria-hidden="true" />;
-  }
+  const Icon = prompt.kind === 'approval' ? (prompt.edit ? FileDiff : ShieldCheck)
+    : prompt.kind === 'clarify' ? MessageCircleQuestion
+    : prompt.kind === 'credential' ? KeyRound
+    : prompt.kind === 'connection' ? Plug
+    : prompt.kind === 'group_action' ? Users : CircleAlert;
+  return <Icon size={16} className="flux-interact__kind" aria-hidden="true" />;
 }
 
 export function PromptCardFrame({
@@ -135,8 +153,8 @@ export function PromptCardFrame({
               <Button
                 type="button"
                 variant="ghost"
-                size={surface === 'mobile-dock' ? 'icon-sm' : 'icon-xs'}
-                className={surface === 'mobile-dock' ? 'flux-interact__icon-btn m-interact__btn' : 'flux-interact__icon-btn'}
+                size="icon-sm" density={surface === 'mobile-dock' ? 'mobile' : 'desktop'}
+                className="flux-interact__icon-btn"
                 aria-expanded="false"
                 aria-label={t('interactive.expandCard')}
                 onClick={onToggleCollapse}
@@ -165,10 +183,10 @@ export function PromptCardFrame({
       aria-label={title}
     >
       <header className="flux-interact__header">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flux-interact__heading">
           <PromptKindIcon prompt={prompt} />
           <span className="flux-interact__title">{title}</span>
-          {headerSubtitle ? <span className="flux-interact__subtitle">{headerSubtitle}</span> : null}
+          {headerSubtitle ? <span title={headerSubtitle} className="flux-interact__subtitle">{headerSubtitle}</span> : null}
           {headerExtra}
         </div>
 
@@ -179,8 +197,8 @@ export function PromptCardFrame({
                 <Button
                   type="button"
                   variant="ghost"
-                  size={surface === 'mobile-dock' ? 'icon-sm' : 'icon-xs'}
-                  className={surface === 'mobile-dock' ? 'flux-interact__icon-btn m-interact__btn' : 'flux-interact__icon-btn'}
+                  size="icon-sm" density={surface === 'mobile-dock' ? 'mobile' : 'desktop'}
+                  className="flux-interact__icon-btn"
                   disabled={!canStepPrev}
                   aria-label={t('interactive.prevPrompt')}
                   onClick={() => onSelectQueueIndex?.(Math.max(0, queueIndex - 1))}
@@ -198,8 +216,8 @@ export function PromptCardFrame({
                 <Button
                   type="button"
                   variant="ghost"
-                  size={surface === 'mobile-dock' ? 'icon-sm' : 'icon-xs'}
-                  className={surface === 'mobile-dock' ? 'flux-interact__icon-btn m-interact__btn' : 'flux-interact__icon-btn'}
+                  size="icon-sm" density={surface === 'mobile-dock' ? 'mobile' : 'desktop'}
+                  className="flux-interact__icon-btn"
                   disabled={!canStepNext}
                   aria-label={t('interactive.nextPrompt')}
                   onClick={() => onSelectQueueIndex?.(Math.min(queueLength - 1, queueIndex + 1))}
@@ -214,8 +232,8 @@ export function PromptCardFrame({
             <Button
               type="button"
               variant="ghost"
-              size={surface === 'mobile-dock' ? 'icon-sm' : 'icon-xs'}
-              className={surface === 'mobile-dock' ? 'flux-interact__icon-btn m-interact__btn' : 'flux-interact__icon-btn'}
+              size="icon-sm" density={surface === 'mobile-dock' ? 'mobile' : 'desktop'}
+              className="flux-interact__icon-btn"
               aria-expanded="true"
               aria-label={t('interactive.collapseCard')}
               data-testid="interactive-card-collapse"

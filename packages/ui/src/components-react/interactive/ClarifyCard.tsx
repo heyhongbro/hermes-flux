@@ -11,9 +11,9 @@
  */
 
 import * as React from 'react';
-import { Check, Lock } from 'lucide-react';
+import { ArrowRight, Check, Lock, FlaskConical, Rocket, Laptop, PencilLine, Blocks, Workflow, PackageCheck, CircleDot } from 'lucide-react';
 import type { ClarifyPrompt, InteractiveReplyPayload } from '@hermes-flux/core';
-import { t } from '../../i18n/index.js';
+import { DICTIONARIES, t } from '../../i18n/index.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Textarea } from '../primitives/Textarea.js';
@@ -40,6 +40,18 @@ export interface ClarifyCardProps {
   onSelectQueueIndex?: (idx: number) => void;
   onSubmit: (payload: InteractiveReplyPayload) => Promise<boolean | void>;
   onLockAnswer?: (questionId: string, answer: string) => Promise<void>;
+}
+
+const choiceIcons = new Map<string, typeof CircleDot>();
+for (const messages of Object.values(DICTIONARIES)) {
+  const icons = { staging: FlaskConical, production: Rocket, local: Laptop, unit: Blocks, e2e: Workflow, build: PackageCheck };
+  for (const key of Object.keys(icons) as (keyof typeof icons)[]) {
+    choiceIcons.set(messages[`interactive.clarify.option.${key}`].toLowerCase(), icons[key]);
+  }
+}
+
+function choiceIcon(label: string) {
+  return choiceIcons.get(label.trim().toLowerCase()) ?? CircleDot;
 }
 
 const sharedClarifyDraftCache = createClarifyDraftCache(32);
@@ -88,8 +100,7 @@ export function ClarifyCard({
   const safeQIdx = Math.max(0, Math.min(questions.length - 1, activeQIdx));
   const currentQ = questions[safeQIdx];
   const qKey = currentQ ? currentQ.qid || String(safeQIdx) : '0';
-  const btnSize = surface === 'mobile-dock' ? 'sm' : 'xs';
-  const mobileBtnCls = surface === 'mobile-dock' ? 'm-interact__btn px-2 text-aux' : '';
+  const density = surface === 'mobile-dock' ? 'mobile' : 'desktop';
 
   const currentAnswerText = currentQ
     ? resolveClarifyQuestionAnswer(currentQ, prompt.lockedAnswers, draft, safeQIdx)
@@ -143,17 +154,38 @@ export function ClarifyCard({
     }));
   };
 
-  const handleLockAndNext = async (qId: string, answer: string): Promise<void> => {
-    if (onLockAnswer) {
-      await onLockAnswer(qId, answer);
+  const [locking, setLocking] = React.useState(false);
+  const [showQuestions, setShowQuestions] = React.useState(false);
+  const busy = submitting || locking;
+  const hasNext = safeQIdx + 1 < questions.length;
+  const navigate = (index: number) => {
+    setValidationError(null);
+    setShowQuestions(false);
+    setActiveQIdx(index);
+  };
+  const handleNext = async (): Promise<void> => {
+    if (busy) return;
+    if (!currentAnswerText) {
+      setValidationError(t('interactive.clarify.emptyHint'));
+      return;
     }
-    if (safeQIdx + 1 < questions.length) {
-      setActiveQIdx(safeQIdx + 1);
+    if (onLockAnswer && !isCurrentLocked) {
+      setLocking(true);
+      try {
+        await onLockAnswer(qKey, currentAnswerText);
+      } catch {
+        // gate-degrade: 保留当前草稿并允许重试，不能在锁定失败后自动前进。
+        setValidationError(t('interactive.clarify.lockError'));
+        return;
+      } finally {
+        setLocking(false);
+      }
     }
+    navigate(safeQIdx + 1);
   };
 
   const handleSubmitAll = async (): Promise<void> => {
-    if (submitting) return;
+    if (busy) return;
     const built = buildClarifyReplyPayload(prompt, draft);
     if (!built.payload) {
       setValidationError(t('interactive.clarify.emptyHint'));
@@ -167,7 +199,7 @@ export function ClarifyCard({
   };
 
   const handleCancelAll = async (): Promise<void> => {
-    if (submitting) return;
+    if (busy) return;
     setValidationError(null);
     const settled = await onSubmit({ kind: 'clarify', cancelled: true });
     if (shouldEvictClarifyDraftAfterSubmit(settled)) {
@@ -181,8 +213,8 @@ export function ClarifyCard({
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      if (questions.length > 1 && safeQIdx < questions.length - 1 && onLockAnswer && currentAnswerText) {
-        void handleLockAndNext(qKey, currentAnswerText);
+      if (hasNext) {
+        void handleNext();
       } else {
         void handleSubmitAll();
       }
@@ -194,32 +226,34 @@ export function ClarifyCard({
   const otherEnabled = Boolean(draft.otherEnabledByQuestion[qKey]);
   const otherText = draft.otherTextByQuestion[qKey] ?? '';
 
-  const actionsNode = (
-    <>
-      <Button
-        type="button"
-        variant="ghost"
-        size={btnSize}
-        className={mobileBtnCls}
-        disabled={submitting}
-        data-testid="interactive-clarify-cancel"
-        onClick={() => void handleCancelAll()}
-      >
-        {t('interactive.clarify.skipAll')}
-      </Button>
-      <Button
-        type="button"
-        variant="default"
-        size={btnSize}
-        className={mobileBtnCls}
-        disabled={submitting}
-        data-testid="interactive-clarify-submit"
-        onClick={() => void handleSubmitAll()}
-      >
-        {submitting ? t('interactive.submitting') : t('interactive.clarify.submit')}
-      </Button>
-    </>
-  );
+  const actionsNode = <>
+    <Button type="button" variant="ghost" size="action" density={density} className="mr-auto"
+      disabled={busy} data-testid="interactive-clarify-cancel" onClick={handleCancelAll}>
+      {t('interactive.clarify.skipAll')}
+    </Button>
+    {safeQIdx > 0 ? <Button type="button" variant="outline" size="action" density={density}
+      disabled={busy} data-testid="interactive-clarify-prev" onClick={() => navigate(safeQIdx - 1)}>
+      {t('interactive.clarify.prev')}
+    </Button> : null}
+    {hasNext ? <Button type="button" size="action" density={density}
+      disabled={busy} data-testid="interactive-clarify-next" onClick={handleNext}>
+      {t('interactive.clarify.next')}<ArrowRight size={14} aria-hidden="true" />
+    </Button> : <Button type="button" size="action" density={density}
+      disabled={busy} data-testid="interactive-clarify-submit" onClick={handleSubmitAll}>
+      {submitting ? t('interactive.submitting') : t('interactive.clarify.send')}
+    </Button>}
+  </>;
+  const progress = questions.length > 1 ? (
+    <Button type="button" variant="ghost" size="sm" density={density} className="ml-auto"
+      aria-expanded={showQuestions} disabled={busy} data-testid="interactive-questions"
+      aria-label={t('interactive.queueCounter', {current: String(safeQIdx + 1), total: String(questions.length)})}
+      onClick={() => setShowQuestions(!showQuestions)}>
+      <span className="flux-interact__progress" aria-hidden="true">
+        {questions.slice(0, 5).map((_, index) => <i key={index} data-active={index < (safeQIdx + 1) * Math.min(5, questions.length) / questions.length} />)}
+      </span>
+      <span className="text-aux text-muted-foreground">{safeQIdx + 1} / {questions.length}</span>
+    </Button>
+  ) : null;
 
   return (
     <PromptCardFrame
@@ -230,10 +264,12 @@ export function ClarifyCard({
       collapsed={collapsed}
       errorMessage={mergedError}
       actions={actionsNode}
+      headerSubtitle={hasChoices ? t(isMulti ? 'interactive.clarify.multi' : 'interactive.clarify.single') : undefined}
+      headerExtra={progress}
       onToggleCollapse={onToggleCollapse}
       onSelectQueueIndex={onSelectQueueIndex}
     >
-      {questions.length > 1 ? (
+      {showQuestions ? (
         <div className="flux-interact__tabs" role="tablist">
           {questions.map((q, idx) => {
             const tabKey = q.qid || String(idx);
@@ -246,7 +282,7 @@ export function ClarifyCard({
                 aria-selected={idx === safeQIdx}
                 className="flux-interact__tab"
                 data-active={idx === safeQIdx ? 'true' : 'false'}
-                onClick={() => setActiveQIdx(idx)}
+                disabled={busy} onClick={() => navigate(idx)}
               >
                 {locked ? <Lock size={11} aria-hidden="true" /> : null}
                 <span>{t('interactive.clarify.questionTab', { index: String(idx + 1) })}</span>
@@ -261,7 +297,7 @@ export function ClarifyCard({
           <div className="flux-interact__question-head">
             <p className="flux-interact__question-text">{currentQ.question}</p>
             <div className="flex shrink-0 items-center gap-1">
-              {isMulti ? <Badge variant="secondary">{t('interactive.clarify.multiSelectHint')}</Badge> : null}
+
               {isCurrentLocked ? (
                 <Badge variant="default">
                   <Lock size={10} className="mr-1" aria-hidden="true" />
@@ -278,33 +314,39 @@ export function ClarifyCard({
           ) : (
             <>
               {hasChoices ? (
-                <div className="flux-interact__choices">
-                  {currentQ.choices?.map((choice) => {
+                <div className="flux-interact__choices" data-multi={isMulti}>
+                  {currentQ.choices?.map((choice, index) => {
+                    const Icon = choiceIcon(choice);
                     const active = selectedChoices.includes(choice);
                     return (
                       <button
                         key={choice}
+                        data-testid={`interactive-choice-${index}`}
                         type="button"
                         className="flux-interact__choice-chip"
                         data-selected={active ? 'true' : 'false'}
-                        disabled={submitting}
+                        disabled={busy}
                         aria-pressed={active}
                         onClick={() => toggleChoice(qKey, choice, isMulti)}
                       >
-                        {active ? <Check size={12} className="shrink-0" aria-hidden="true" /> : null}
-                        <span>{choice}</span>
+                        <Icon size={17} aria-hidden="true" />
+                        <span className="min-w-0 flex-1">{choice}</span>
+                        <span className="flux-interact__pick">{active ? <Check size={12} aria-hidden="true" /> : null}</span>
                       </button>
                     );
                   })}
                   <button
                     type="button"
                     className="flux-interact__choice-chip"
+                    data-testid="interactive-choice-other"
                     data-selected={otherEnabled ? 'true' : 'false'}
-                    disabled={submitting}
+                    disabled={busy}
                     aria-pressed={otherEnabled}
                     onClick={() => toggleOther(qKey, isMulti)}
                   >
-                    <span>{t('interactive.clarify.otherOption')}</span>
+                    <PencilLine size={17} aria-hidden="true" />
+                    <span className="min-w-0 flex-1">{t('interactive.clarify.otherOption')}</span>
+                    <span className="flux-interact__pick">{otherEnabled ? <Check size={12} aria-hidden="true" /> : null}</span>
                   </button>
                 </div>
               ) : null}
@@ -315,26 +357,11 @@ export function ClarifyCard({
                   size={surface === 'mobile-dock' ? 'sm' : 'xs'}
                   className="font-ui"
                   value={otherText}
-                  disabled={submitting}
+                  disabled={busy}
                   placeholder={t('interactive.clarify.otherPlaceholder')}
                   onChange={(e) => setOtherText(qKey, e.currentTarget.value)}
                   onKeyDown={handleTextareaKeyDown}
                 />
-              ) : null}
-
-              {questions.length > 1 && onLockAnswer && currentAnswerText ? (
-                <div className="flex justify-end pt-1">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size={btnSize}
-                    className={mobileBtnCls}
-                    disabled={submitting}
-                    onClick={() => void handleLockAndNext(qKey, currentAnswerText)}
-                  >
-                    {t('interactive.nextPrompt')}
-                  </Button>
-                </div>
               ) : null}
             </>
           )}

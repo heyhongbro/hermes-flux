@@ -259,7 +259,7 @@ test.describe('L3 14 · Workspace Left Rail CRUD, Composer & Interactive Prompt 
       });
       await expect(page.getByTestId('interactive-prompt-card')).toBeVisible({ timeout: 10_000 });
       await expect(page.getByTestId('interactive-prompt-card')).toContainText('rm -rf ./tmp-build');
-      await page.locator('[data-testid^="interactive-approval-"]').first().click();
+      await page.getByTestId('interactive-approval-once').click();
       const approvalResp = await approvalPromise;
       expect(approvalResp).toBeTruthy();
 
@@ -323,7 +323,7 @@ test.describe('L3 14 · Workspace Left Rail CRUD, Composer & Interactive Prompt 
       await expect(page.getByTestId('interactive-prompt-card')).toContainText('echo background-task', {
         timeout: 10_000,
       });
-      await page.locator('[data-testid^="interactive-approval-"]').first().click();
+      await page.getByTestId('interactive-approval-once').click();
       const bgResp = await bgApprovalPromise;
       expect(bgResp).toBeTruthy();
 

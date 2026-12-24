@@ -43,7 +43,7 @@ test('fluxMetrics mobile scales --fs-* tokens monotonically while keeping --flux
   const sm = fluxMetrics('mobile', 'small');
   const md = fluxMetrics('mobile', 'medium');
   const lg = fluxMetrics('mobile', 'large');
-  for (const key of ['--fs-body', '--fs-aux', '--fs-section', '--fs-title']) {
+  for (const key of ['--fs-body', '--fs-aux', '--fs-section', '--fs-title', '--fs-dialog', '--fs-action', '--fs-description']) {
     const s = Number.parseFloat(sm[key]);
     const m = Number.parseFloat(md[key]);
     const l = Number.parseFloat(lg[key]);
@@ -56,6 +56,8 @@ test('fluxMetrics mobile scales --fs-* tokens monotonically while keeping --flux
   assert.equal(md['--fs-body'], '15px');
   assert.equal(lg['--fs-body'], '18px');
   assert.equal(md['--fs-action'], '14px');
+  assert.equal(md['--fs-dialog'], '16px');
+  assert.equal(md['--fs-description'], '13px');
   assert.equal(sm['--fs-aux'], '10px');
   assert.equal(md['--fs-aux'], '12px');
   assert.equal(lg['--fs-aux'], '14px');

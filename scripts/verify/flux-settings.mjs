@@ -399,6 +399,42 @@ async function checkPage(page, dir, scenario) {
   }
   assert.ok(await (mobile ? dialog.getByRole('textbox') : id('new-chat-bot-option-default')).isDisabled());
   await capture('new-chat-offline');
+
+  const dock = id('interactive-prompt-card');
+  const checkDock = async name => {
+    await dock.waitFor({state:'visible'});
+    const overflow = await dock.evaluate(card => [card,...card.querySelectorAll('header,footer,button,.flux-interact__body')]
+      .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => [el.tagName,el.innerText,el.scrollWidth,el.clientWidth]));
+    assert.deepEqual(overflow, [], name + ' horizontal overflow');
+    const sizes = await dock.locator('footer button').evaluateAll(buttons =>
+      buttons.map(button => button.getBoundingClientRect().height));
+    assert.ok(sizes.length && sizes.every(height => height >= 32), name + ' footer button heights ' + sizes);
+    await dock.screenshot({path:path.join(dir, name + '-' + width + '-' + theme + '.png'), animations:'disabled'});
+  };
+  for (const name of ['dock-command', 'dock-diff', 'dock-error', 'dock-questions']) {
+    await open(name);
+    await checkDock(name);
+    if (name === 'dock-command') {
+      assert.equal(await id('interactive-scope').getAttribute('aria-haspopup'), mobile ? 'dialog' : 'menu');
+      assert.equal(await id('interactive-approval-once').isEnabled(),true);
+    } else if (name === 'dock-questions') {
+      const a = await id('interactive-choice-0').boundingBox();
+      const b = await id('interactive-choice-1').boundingBox();
+      assert.equal(a.y === b.y, !mobile);
+      assert.ok(a.height >= 44);
+      await id('interactive-choice-0').click();
+      await id('interactive-clarify-next').click();
+      await id('interactive-choice-1').click();
+      await id('interactive-choice-2').click();
+      assert.equal(await dock.getByRole('button', {pressed:true}).count(),2);
+      await checkDock('dock-multi');
+    } else if (name === 'dock-error') {
+      assert.equal(await id('interactive-card-error').isVisible(),true);
+    } else {
+      assert.equal(await id('interactive-scope').count(),0);
+      assert.equal(await id('interactive-approval-deny').isVisible(),true);
+    }
+  }
   await open('providers');
   const row = id('provider-manage-studio');
   await row.waitFor();

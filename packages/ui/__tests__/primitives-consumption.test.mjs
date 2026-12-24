@@ -187,6 +187,7 @@ const CONSUMPTION = {
   Select: {
     state: 'consumed',
     consumers: [
+      'components-react/interactive/ApprovalCard.tsx',
       'components-react/patterns/ModelSelector.tsx',
       'components-react/NewChatDialog.tsx',
       'components-react/patterns/BotSelector.tsx',

@@ -549,7 +549,8 @@ test('interactiveModel 全边界与分支覆盖（draft/clarify/credential/conne
       },
       0,
     ),
-    'X',
+    '',
+    'An explicitly selected Other needs a non-blank response even with X selected',
   );
 
   const emptyQPrompt = {
