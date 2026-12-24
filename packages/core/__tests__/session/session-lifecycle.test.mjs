@@ -2,6 +2,138 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SessionLifecycleService, RpcErrorCode } from '../../dist/index.js';
 
+test('owned session without a live handle deletes directly, and a confirmed missing record needs no REST', async () => {
+  for (const missing of [false, true]) {
+    const calls = [];
+    const service = new SessionLifecycleService({
+      rpc: { async call(method, params) {
+        calls.push([method, params]);
+        if (missing) throw { code: RpcErrorCode.SessionMissing };
+        return { deleted: 'stored' };
+      } },
+      restFallback: async path => calls.push(['REST', path]),
+    });
+    const outcome = await service.deleteSession('stored', { profile: 'owner' });
+    assert.equal(outcome.status, 'deleted');
+    assert.deepEqual(outcome.pruneIds, ['stored']);
+    assert.deepEqual(calls, [['session.delete', { session_id: 'stored', profile: 'owner' }]]);
+  }
+});
+
+test('owned session keeps the active handle guard and retries only the matching live id', async () => {
+  for (const retry of ['deleted', 'missing', 'busy']) {
+    const calls = [];
+    let attempts = 0;
+    const service = new SessionLifecycleService({ rpc: { async call(method, params) {
+      calls.push([method, params.session_id, params.profile]);
+      if (method === 'session.active_list') return { sessions: [{ id: 'live', session_key: 's' }, { id: 'other' }] };
+      if (method === 'session.close') return { closed: true };
+      if (method === 'session.delete') {
+        if (++attempts === 1 || retry === 'busy') throw { code: RpcErrorCode.ActiveSession };
+        if (retry === 'missing') throw { code: RpcErrorCode.SessionMissing };
+      }
+      return {};
+    } } });
+    const outcome = await service.deleteSession('s', { profile: 'owner' });
+    assert.equal(outcome.status, 'deleted');
+    assert.deepEqual(outcome.hiddenProfiles, retry === 'busy' ? ['owner'] : []);
+    assert.deepEqual(calls, [
+      ['session.delete', 's', 'owner'], ['session.active_list', undefined, 'owner'],
+      ['session.close', 'live', 'owner'], ['session.delete', 's', 'owner'],
+      ...(retry === 'busy' ? [['session.set_hidden', 's', 'owner']] : []),
+    ]);
+  }
+});
+
+test('a failed close and missing stored row cannot prove the live session was discarded', async () => {
+  const calls = [];
+  const service = new SessionLifecycleService({ restFallback: async path => calls.push(['REST', path]), rpc: { async call(method, params) {
+    calls.push([method, params.session_id]);
+    if (method === 'session.close') throw new Error('connection lost');
+    if (method === 'session.delete') throw { code: RpcErrorCode.SessionMissing };
+    return {};
+  } } });
+  const outcome = await service.deleteSession('stored', { profile: 'owner' }, { liveSessionId: 'live' });
+  assert.equal(outcome.status, 'failed');
+  assert.deepEqual(outcome.pruneIds, []);
+  assert.deepEqual(calls, [['session.close', 'live'], ['session.interrupt', 'live'], ['session.delete', 'stored']]);
+});
+
+test('a retry preserves failures when one or all matching handles failed to close or deletion was refused', async () => {
+  for (const [ids, retryCode] of [
+    [['live'], RpcErrorCode.SessionMissing],
+    [['live', 'second'], RpcErrorCode.SessionMissing],
+    [['second'], 403],
+  ]) {
+    const calls = [];
+    let attempts = 0;
+    const service = new SessionLifecycleService({
+      rpc: { async call(method, params) {
+        calls.push([method, params.session_id]);
+        if (method === 'session.active_list') return { sessions: ids.map(id => ({ id, session_key: 's' })) };
+        if (method === 'session.delete') throw { code: ++attempts === 1 ? RpcErrorCode.ActiveSession : retryCode };
+        if (params.session_id === 'live') throw new Error('transport failed');
+        return { closed: true };
+      } },
+      restFallback: async path => calls.push(['REST', path]),
+    });
+    const outcome = await service.deleteSession('s', { profile: 'owner' });
+    assert.equal(outcome.status, 'failed');
+    assert.deepEqual(outcome.failedProfiles, ['owner']);
+    assert.deepEqual(outcome.pruneIds, []);
+    assert.match(outcome.errorDetail, new RegExp(String(retryCode)));
+    assert.equal(attempts, 2);
+    assert.deepEqual(calls.filter(([m]) => m === 'session.close').map(([,id]) => id), ids);
+    assert.ok(!calls.some(([m]) => m === 'session.set_hidden' || m === 'REST'));
+  }
+});
+
+test('a fresh close acknowledgement supersedes only its own previous failure', async () => {
+  for (const live of ['live', 'other']) {
+    let attempts = 0;
+    let closes = 0;
+    const service = new SessionLifecycleService({ rpc: { async call(method) {
+      if (method === 'session.close') return { closed: ++closes === 2 };
+      if (method === 'session.delete') throw { code: ++attempts === 1 ? 4023 : 4007 };
+      if (method === 'session.active_list') return { sessions: [{ id: live, session_key: 's' }] };
+      return {};
+    } } });
+    const outcome = await service.deleteSession('s', { profile: 'owner' }, { liveSessionId: 'live' });
+    assert.equal(outcome.status, live === 'live' ? 'deleted' : 'failed');
+    assert.equal(closes, 2);
+  }
+});
+
+test('legacy profile scan isolates unconfirmed handles between owners', async () => {
+  const service = new SessionLifecycleService({
+    rpc: { async call(method) {
+      if (method === 'session.delete') throw { code: -32601 };
+      if (method === 'session.active_list') return { sessions: [{ id: 'live', session_key: 's' }] };
+      return { closed: false };
+    } },
+    restFallback: async path => {
+      if (path.endsWith('profile=x')) throw new Error('HTTP 409: session_busy');
+      return { exists: false };
+    },
+  });
+  const outcome = await service.deleteSession('s', ['x', 'y']);
+  assert.deepEqual(outcome.failedProfiles, ['x']);
+  assert.equal(outcome.status, 'partial');
+});
+
+test('a missing mutation snapshot cannot discard a still-open live session', async () => {
+  const service = new SessionLifecycleService({
+    rpc: { async call(method) {
+      if (method === 'session.delete') throw { code: -32601 };
+      return { closed: false };
+    } },
+    restFallback: async () => ({ exists: false }),
+  });
+  const outcome = await service.deleteSession('s', { profile: 'owner' }, { liveSessionId: 'live' });
+  assert.equal(outcome.status, 'failed');
+  assert.deepEqual(outcome.pruneIds, []);
+});
+
 test('deleteSession closes and interrupts before deleting each profile', async () => {
   const calls = [];
   const service = new SessionLifecycleService({

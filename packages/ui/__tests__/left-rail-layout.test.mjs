@@ -229,6 +229,8 @@ test('buildGroupedLeftRailModel：三段排序、头像继承、标题状态约�
   assert.equal(wangRow?.ownerAvatarUrl, 'data:image/png;base64,wang-ava');
   assert.equal(wangRow?.isActive, true);
   assert.equal(orphanRow?.ownerBotName, 'default');
+  assert.equal(orphanRow?.actionProfile, 'deleted-bot');
+  assert.equal(wangRow?.actionProfile, 'arch-wang');
   assert.equal(orphanRow?.ownerAvatarUrl, 'data:image/png;base64,default-ava');
 
   // 4. 归档会话跨 Bot 正常投影，同时严格隔离 hidden 主工位与 isSubagent 子代理会话

@@ -353,6 +353,17 @@ test('buildMobileHomeModel 构建全量三段视图：无数量/普通会话标�
   assert.equal(botFocusModel.sessionsSection.items[0].ownerAvatarUrl, undefined);
 });
 
+test('默认头像回退不能把会话操作转给默认智能体', () => {
+  const model = buildMobileHomeModel({
+    activeSessionId: '', profiles: [{ name: 'default', isDefault: true, avatar: 'fallback' }],
+    sessions: [{ id: 's', title: 'Draft', botName: 'writer' }], groups: [],
+    profileName: 'default', searchQuery: '', collapsed: DEFAULT_MOBILE_SECTIONS_COLLAPSED, nowMs: NOW_MS,
+  });
+  assert.equal(model.sessionsSection.items[0].ownerBotName, 'default');
+  assert.equal(model.sessionsSection.items[0].actionProfile, 'writer');
+  assert.equal(model.sessionsSection.items[0].ownerAvatarUrl, 'fallback');
+});
+
 test('属性测试 (fast-check)：普通会话大标题恒无动画且归属头像永不丢失', () => {
   fc.assert(
     fc.property(

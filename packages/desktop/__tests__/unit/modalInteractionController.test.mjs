@@ -73,8 +73,8 @@ function createMockDeps(stateOverrides = {}, overrides = {}) {
       calls.newSession.push(options);
       return overrides.createNewSessionResult === undefined ? 'sess-new-1' : overrides.createNewSessionResult;
     },
-    deleteSession: async (id) => {
-      calls.deleteSession.push(id);
+    deleteSession: async (...args) => {
+      calls.deleteSession.push(args);
     },
     renameSession: async (id, title) => {
       calls.renameSession.push({ id, title });
@@ -264,14 +264,14 @@ test('ModalInteractionController 领域行为测试', async (t) => {
     assert.equal(calls.copySessionId[0], 'sess-2');
 
     // 3. delete 发起危险确认
-    controller.handleContextMenuAction('delete', { targetId: 'sess-1', targetName: 'Session 1' });
+    controller.handleContextMenuAction('delete', { targetId: 'sess-1', targetName: 'Session 1', gatewayId: 'b', sessionProfile: 'writer' });
     const modal = getState().confirmModal;
     assert.ok(modal);
     assert.equal(modal.isDanger, true);
     // 执行 onConfirm
     modal.onConfirm();
     assert.equal(calls.deleteSession.length, 1);
-    assert.equal(calls.deleteSession[0], 'sess-1');
+    assert.deepEqual(calls.deleteSession[0], ['sess-1', 'b', 'writer']);
 
     // 4. group-rename propagates editingGroupGatewayId
     controller.handleContextMenuAction('group-rename', {

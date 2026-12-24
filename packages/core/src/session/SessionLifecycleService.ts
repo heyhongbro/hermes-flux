@@ -20,6 +20,7 @@ export interface DeleteSessionOptions {
 
 export interface SessionLifecycleOptions {
   rpc: SessionLifecycleRpc;
+  onLiveClosed?: (liveId: string) => void;
   platformBridge?: Pick<IPlatformBridge, 'httpProxy'>;
   restFallback?: RestFallbackHandler;
   baseUrl?: () => string;
@@ -114,7 +115,7 @@ export class SessionLifecycleService {
     return undefined;
   }
 
-  private async closeActiveHandlesForProfile(sessionId: string, profile: string): Promise<string[]> {
+  private async closeActiveHandlesForProfile(sessionId: string, profile: string, unconfirmed: Set<string>): Promise<boolean> {
     let activeLiveIds: string[] = [];
     try {
       const activeRes = await this.options.rpc.call('session.active_list', { profile });
@@ -123,9 +124,9 @@ export class SessionLifecycleService {
       log.debug('Session active_list failed during deletion', { sessionId, profile, error: activeErr });
     }
     for (const liveId of activeLiveIds) {
-      await this.closeAndInterruptTarget(liveId, profile);
+      await this.closeTarget(liveId, profile, unconfirmed);
     }
-    return activeLiveIds;
+    return activeLiveIds.length > 0;
   }
 
   private async deleteViaFencedRest(
@@ -133,12 +134,13 @@ export class SessionLifecycleService {
     encodedProfile: string,
     sessionId: string,
     profile: string,
+    unconfirmed: Set<string>,
     initialErr?: unknown,
   ): Promise<boolean> {
     let lastErr: unknown = initialErr;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (lastErr && /session_busy/i.test(describeDeleteError(lastErr))) {
-        await this.closeActiveHandlesForProfile(sessionId, profile);
+        await this.closeActiveHandlesForProfile(sessionId, profile, unconfirmed);
       }
       try {
         const snapRaw = await this.callRest(
@@ -146,7 +148,7 @@ export class SessionLifecycleService {
           'GET',
         );
         const snap = parseMutationSnapshot(snapRaw);
-        if (!snap.exists) return true;
+        if (!snap.exists) return unconfirmed.size === 0;
         const queryParts = [
           `profile=${encodedProfile}`,
           `request_id=${encodeURIComponent(generateMutationRequestId())}`,
@@ -165,13 +167,22 @@ export class SessionLifecycleService {
     throw lastErr;
   }
 
-  private async closeAndInterruptTarget(targetId: string, profile?: string): Promise<void> {
+  private async closeTarget(targetId: string, profile: string | undefined, unconfirmed: Set<string>): Promise<void> {
     const params = profile ? { session_id: targetId, profile } : { session_id: targetId };
+    let closed = false;
     try {
-      await this.options.rpc.call('session.close', params);
+      const result = await this.options.rpc.call<{ closed?: boolean }>('session.close', params);
+      closed = result?.closed === true;
     } catch (error: unknown) {
+      closed = rpcCode(error) === RpcErrorCode.SessionNotFound;
       log.debug('Session close failed during deletion', { sessionId: targetId, profile, error });
     }
+    if (closed) {
+      unconfirmed.delete(targetId);
+      this.options.onLiveClosed?.(targetId);
+      return;
+    }
+    unconfirmed.add(targetId);
     try {
       await this.options.rpc.call('session.interrupt', params);
     } catch (error: unknown) {
@@ -179,23 +190,27 @@ export class SessionLifecycleService {
     }
   }
 
+  /** 已知归属只操作该 profile。历史记录缺少归属时保留原有多 profile 对账语义。 */
   public async deleteSession(
     sessionId: string,
-    profiles: string[],
+    target: { profile: string } | string[],
     options?: DeleteSessionOptions,
   ): Promise<DeleteOutcome> {
-    const uniqueProfiles = [...new Set(profiles.filter(Boolean))];
+    const owned = !Array.isArray(target);
+    const uniqueProfiles = owned ? [target.profile] : [...new Set(target.filter(Boolean))];
     const failedProfiles: string[] = [];
     const hiddenProfiles: string[] = [];
     let firstErrorDetail = '';
-    const closeTargets =
-      options?.liveSessionId && options.liveSessionId !== sessionId
-        ? [options.liveSessionId, sessionId]
-        : [sessionId];
-    for (const targetId of closeTargets) {
-      await this.closeAndInterruptTarget(targetId);
+    const liveId = options?.liveSessionId;
+    const unconfirmed = new Set<string>();
+    if (owned) {
+      if (liveId) await this.closeTarget(liveId, target.profile, unconfirmed);
+    } else {
+      if (liveId && liveId !== sessionId) await this.closeTarget(liveId, undefined, unconfirmed);
+      await this.closeTarget(sessionId, undefined, unconfirmed);
     }
     for (const profile of uniqueProfiles) {
+      if (!owned) unconfirmed.clear();
       let profileDeleted = false;
       let profileErrorDetail = '';
       let wsDeleteUnsupported = false;
@@ -203,20 +218,19 @@ export class SessionLifecycleService {
         await this.options.rpc.call('session.delete', { session_id: sessionId, profile });
         profileDeleted = true;
       } catch (deleteErr: unknown) {
-        const deleteCode = rpcCode(deleteErr);
-        wsDeleteUnsupported = deleteCode === -32601;
+        let deleteCode = rpcCode(deleteErr);
         profileErrorDetail = describeDeleteError(deleteErr);
         if (deleteCode === RpcErrorCode.ActiveSession) {
-          const activeLiveIds = await this.closeActiveHandlesForProfile(sessionId, profile);
-          if (activeLiveIds.length > 0) {
+          if (await this.closeActiveHandlesForProfile(sessionId, profile, unconfirmed)) {
             try {
               await this.options.rpc.call('session.delete', { session_id: sessionId, profile });
               profileDeleted = true;
             } catch (retryErr: unknown) {
+              deleteCode = rpcCode(retryErr);
               profileErrorDetail = describeDeleteError(retryErr) || profileErrorDetail;
             }
           }
-          if (!profileDeleted) {
+          if (!profileDeleted && deleteCode === RpcErrorCode.ActiveSession) {
             try {
               await this.options.rpc.call('session.set_hidden', { session_id: sessionId, hidden: true, profile });
               hiddenProfiles.push(profile);
@@ -226,14 +240,18 @@ export class SessionLifecycleService {
             }
           }
         }
+        // 空会话关闭后不会落库。只有明确归属且没有未确认的 live 句柄时，4007 才等同已删除。
+        if (owned && unconfirmed.size === 0 && deleteCode === RpcErrorCode.SessionMissing) continue;
+        wsDeleteUnsupported = deleteCode === -32601;
       }
-      if (this.hasRestTransport()) {
+      // 有明确归属时只在网关缺少删除 RPC 时降级，禁止对已成功或被拒绝的操作再发 DELETE。
+      if ((!owned || wsDeleteUnsupported) && this.hasRestTransport()) {
         const encodedId = encodeURIComponent(sessionId);
         const encodedProfile = encodeURIComponent(profile);
         let lastRestErr: unknown;
         try {
           if (wsDeleteUnsupported && !profileDeleted) {
-            profileDeleted = await this.deleteViaFencedRest(encodedId, encodedProfile, sessionId, profile);
+            profileDeleted = await this.deleteViaFencedRest(encodedId, encodedProfile, sessionId, profile, unconfirmed);
           } else {
             await this.callRest(`/api/sessions/${encodedId}?profile=${encodedProfile}`, 'DELETE');
             profileDeleted = true;
@@ -249,7 +267,7 @@ export class SessionLifecycleService {
             }
           } else if (!profileDeleted && !wsDeleteUnsupported && isFencedMutationError(restErr)) {
             try {
-              profileDeleted = await this.deleteViaFencedRest(encodedId, encodedProfile, sessionId, profile, restErr);
+              profileDeleted = await this.deleteViaFencedRest(encodedId, encodedProfile, sessionId, profile, unconfirmed, restErr);
             } catch (fencedErr: unknown) {
               lastRestErr = fencedErr;
             }

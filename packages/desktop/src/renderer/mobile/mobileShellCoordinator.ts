@@ -109,7 +109,7 @@ export interface MobileShellCoordinatorDeps {
   renameSession: (id: string, currentTitle: string, nextTitleOverride: string, gatewayId?: string) => Promise<void>;
   pinSession: (id: string, gatewayId?: string) => Promise<void>;
   archiveSession: (id: string, explicitProfile?: string, gatewayId?: string) => Promise<void>;
-  deleteSession: (id: string, gatewayId?: string) => Promise<void>;
+  deleteSession: (id: string, gatewayId?: string, profile?: string) => Promise<void>;
   onToggleContainer?: (containerId: string) => void;
   onRetryDoneSection?: () => void;
   onSearchQueryChanged?: (query: string) => void;
@@ -878,7 +878,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       // 三态物理保护：Bot 终身主工位严禁触发删除
       if (sheet.isProtected) return;
       if (sheet.kind === 'session') {
-        void deps.deleteSession(sheet.id, sheet.gatewayId);
+        void deps.deleteSession(sheet.id, sheet.gatewayId, sheet.botName);
       }
     },
     onActionDisband: (sheet) => {

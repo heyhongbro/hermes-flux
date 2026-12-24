@@ -195,6 +195,8 @@ export interface MobileSessionRowVM {
   title: string;
   subtitle: string;
   ownerBotName: string;
+  /** 菜单使用会话原始归属，不能跟随头像回退到默认智能体。 */
+  actionProfile: string;
   ownerBotDisplayName: string;
   ownerAvatarUrl?: string;
   timeText: string;
@@ -456,6 +458,7 @@ export function buildMobileHomeModel(input: MobileHomeModelInput): MobileHomeMod
         title: s.title,
         subtitle: toSnippet(s.preview),
         ownerBotName,
+        actionProfile: s.botName || ownerBotName,
         ownerBotDisplayName,
         ownerAvatarUrl,
         timeText: s.time || formatLeftRailTime(s.timestamp, nowDate),
