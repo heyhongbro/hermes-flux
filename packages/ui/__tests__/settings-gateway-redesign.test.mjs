@@ -825,31 +825,37 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
   let mobStep = 'compose';
   let mobGroupMembers = [];
   let mobSelectedGw = 'gw-b';
+  const refreshedProjects = [];
+  const pickedProjects = [];
+  let mobGateways = gateways;
+  let mobProfiles = multiProfiles;
+  let pageCloses = 0;
   const sheet = driver.mount(() =>
     React.createElement(MobileNewChatSheet, {
       open: true,
       step: mobStep,
-      targetKind: 'bot',
+      targetKind: mobGroupMembers.length >= 2 ? 'group' : 'bot',
       targetBot: 'beta-bot',
       groupMembers: mobGroupMembers,
       groupName: '',
       selectedProjectId: 'p-b',
       selectedGatewayId: mobSelectedGw,
-      gateways,
+      gateways: mobGateways,
       gatewayConnected: true,
-      allProfiles: multiProfiles,
+      allProfiles: mobProfiles,
       projects,
       selectedModel: 'gpt-4o',
       availableModels: ['gpt-4o'],
       modelDetails: [],
       attachments: [],
       stats: { pluginsCount: 0, mcpCount: 0, skillsCount: 0 },
-      onClose: () => {},
+      onClose: () => { pageCloses++; },
       onSetStep: (s) => { mobStep = s; },
       onSelectBot: (b, gw) => mobBotChanges.push([b, gw]),
       onSetGroupMembers: (m, gw) => { mobGroupMembers = m; mobSelectedGw = gw ?? mobSelectedGw; mobGroupChanges.push([m, gw]); },
       onSetGroupName: () => {},
-      onSelectProject: () => {},
+      onRefreshProjects: async gw => { refreshedProjects.push(gw); },
+      onSelectProject: id => pickedProjects.push(id),
       onSelectGateway: () => {},
       onSubmitFirstMessage: () => {},
       onSelectModel: () => {},
@@ -858,11 +864,54 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
     }),
   );
   assert.equal(findAll(sheet.tree, (n) => n.props?.['data-testid'] === 'mobile-new-chat-gateway-select').length, 0);
-  // Open target dropdown
+  const projectButton = () => findAll(sheet.tree, n => n.props?.['data-testid'] === 'mobile-newchat-project-chip')[0];
+  const targetButton = () => findAll(sheet.tree, n => n.props?.['data-testid'] === 'mobile-newchat-switch-target')[0];
+  const targetBadges = () => findAll(targetButton(), n => n.props?.['data-gateway-badge']);
+  assert.deepEqual(targetBadges().map(n => n.props.title), ['Beta']);
+  assert.match(targetBadges()[0].props.style.backgroundColor, /color-mix/);
+  const caret = findAll(targetButton(), n => n.props?.className?.includes('m-target-pill__caret'))[0];
+  assert.match(caret.props.className, /\bshrink-0\b/, '为切换按钮的箭头保留完整宽度');
+  assert.equal(findAll(targetBadges()[0], n => n.props?.style?.backgroundColor && n.props?.style?.width).length, 0);
+  assert.deepEqual(refreshedProjects, []);
+  const trigger = { focus() {} };
+  projectButton().props.onClick({ currentTarget: trigger });
+  sheet.rerender();
+  assert.deepEqual(refreshedProjects, ['gw-b']);
+  const projectRows = findAll(sheet.tree, n => n.props?.['data-newchat-project-opt'] !== undefined);
+  assert.deepEqual(projectRows.map(n => n.props['data-newchat-project-opt']), ['', 'p-b']);
+  projectRows[0].props.onClick();
+  sheet.rerender();
+  assert.deepEqual(pickedProjects, [undefined]);
+  assert.equal(projectButton().props['aria-expanded'], false);
+  mobGateways = gateways.map(g => ({ ...g, connected: false }));
+  sheet.rerender();
+  assert.equal(targetBadges()[0].props.title, 'Beta');
+  assert.equal(findAll(targetBadges()[0], n => n.type === 'svg').length, 1, '离线标签保留断网图标');
+  projectButton().props.onClick({ currentTarget: trigger });
+  sheet.rerender();
+  assert.deepEqual(refreshedProjects, ['gw-b'], '离线时仍可查看缓存，无需向网关发送请求');
+  findAll(sheet.tree, n => n.props?.['data-newchat-project-opt'] === 'p-b')[0].props.onClick();
+  mobGateways = gateways;
+  sheet.rerender();
+  assert.deepEqual(pickedProjects, [undefined, 'p-b']);
+  // A dismissal arriving at the page during drawer mount must only close the drawer.
+  const pageShell = () => sheet.findComponents(c =>
+    c.props?.['data-testid'] === 'mobile-new-chat-sheet' && typeof c.props.onOpenChange === 'function')[0];
+  targetButton().props.onClick();
+  sheet.rerender();
+  pageShell().props.onOpenChange(true);
+  sheet.rerender();
+  assert.equal(findAll(sheet.tree, n => n.props?.['data-testid'] === 'mobile-newchat-target-picker').length, 1);
+  pageShell().props.onOpenChange(false);
+  sheet.rerender();
+  assert.equal(pageCloses, 0);
+  assert.equal(findAll(sheet.tree, n => n.props?.['data-testid'] === 'mobile-newchat-target-picker').length, 0);
+  pageShell().props.onOpenChange(false);
+  assert.equal(pageCloses, 1);
   findAll(sheet.tree, (n) => n.props?.className === 'm-target-pill')[0].props.onClick();
   sheet.rerender();
   const dropItems = findAll(sheet.tree, (n) => n.props?.['data-newchat-target-item'] === 'true');
-  assert.equal(dropItems.length, 3, 'all profiles across gateways appear flat in mobile dropdown');
+  assert.equal(dropItems.length, 3, 'all profiles across gateways appear flat in mobile drawer');
   // Option 1A 排序：gw-a 在前，gw-b 内按显示名字母顺序 Beta 2 在 Beta Bot 之前
   dropItems[2].props.onClick();
   assert.deepEqual(mobBotChanges[0], ['beta-bot', 'gw-b']);
@@ -877,6 +926,45 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
   assert.deepEqual(mobGroupChanges[0], [['beta-bot'], 'gw-b']);
   assert.equal(findAll(sheet.tree, (n) => n.props?.['data-testid'] === 'mobile-new-chat-group-gw-hint').length, 1);
   assert.equal(findAll(sheet.tree, (n) => n.props?.['data-newchat-member-row'] === 'true')[0].props.disabled, true);
+
+  const toggle = name => {
+    findAll(sheet.tree, n => n.props?.['data-testid'] === 'mobile-newchat-member-' + name)[0].props.onClick();
+    sheet.rerender();
+  };
+  toggle('beta-2');
+  assert.deepEqual(mobGroupChanges.at(-1), [['beta-bot', 'beta-2'], 'gw-b']);
+  const composer = () => sheet.findComponents(c => c.props?.onSelectModel && c.props?.onSend)[0];
+  assert.equal(composer().props.hideModelPicker, true);
+  toggle('beta-2');
+  assert.equal(composer().props.hideModelPicker, false);
+  toggle('beta-bot');
+  assert.deepEqual(mobGroupChanges.at(-1), [[], '']);
+  toggle('beta-bot');
+  mobGateways = gateways.filter(g => g.id === 'gw-b');
+  mobProfiles = multiProfiles.filter(p => p.gatewayId === 'gw-b');
+  sheet.rerender();
+  assert.equal(targetBadges().length, 0, '单网关时切换按钮不显示标签');
+  const toggleSingle = name => {
+    toggle(name);
+    assert.equal(mobSelectedGw, 'gw-b', '单网关勾选成员应保留已经选定的实例与项目');
+  };
+  toggleSingle('beta-2');
+  assert.deepEqual(mobGroupMembers, ['beta-bot', 'beta-2']);
+  toggleSingle('beta-bot');
+  toggleSingle('beta-2');
+  assert.deepEqual(mobGroupMembers, []);
+  toggleSingle('beta-bot');
+  assert.deepEqual(mobGroupMembers, ['beta-bot']);
+
+  mobStep = 'compose';
+  mobGateways = [];
+  mobSelectedGw = '';
+  mobProfiles = [{ name: 'beta-bot', displayName: 'Beta' }];
+  sheet.rerender();
+  projectButton().props.onClick({ currentTarget: trigger });
+  sheet.rerender();
+  assert.deepEqual(refreshedProjects, ['gw-b', undefined], '未配置网关列表时通过当前连接刷新');
+  assert.equal(projectButton().props['aria-expanded'], true);
 
   // MobileBotHubScreen multi-gateway roster filter
   const hubHtml = renderToStaticMarkup(

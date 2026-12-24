@@ -31,13 +31,13 @@ import { clearQueueForSession } from '../queueControl.js';
 import type { HermesDesktopBridge } from '../../preload/index.js';
 import {
   type HermesGatewayClient,
+  type GatewayRestProxy,
   type NormalizedSession,
   type SessionHandleRegistry,
   type CacheChannelRef,
   type CacheService,
   type AgentProfile,
   type LiveStreamRegistry,
-  SessionLifecycleService,
   RpcErrorCode,
   normalizeWorkspacePath,
   readSessionHandles,
@@ -48,12 +48,16 @@ import {
   normalizeOrgProfileName,
 } from '@hermes-flux/core';
 import { fetchSlotSessionsReconciled } from './sessionListSyncHelper.js';
+import { deleteRemoteSession, isFocusedSession } from './sessionDeletion.js';
 import type { ConfigSetResult } from '@hermes-flux/core';
 import type { RpcConfirmRequestOptions } from './interactivePromptService.js';
 import type { I18nKey, MessageViewModel } from '@hermes-flux/ui';
 import {
   GATEWAY_REASONING_EFFORT_MAP,
   applyModelReasoningSelection,
+  displaySessionModel,
+  readBotModel,
+  SessionModelRequests,
   persistStorageKeyValue,
   resolveSwitchModelReasoning,
 } from './modelReasoningHelper.js';
@@ -110,6 +114,7 @@ export interface SessionOperationDeps {
   readonly getGatewayClient: () => HermesGatewayClient | null;
   readonly getClientForGateway?: (gatewayId?: string) => HermesGatewayClient | null;
   readonly getGatewayUrlForGateway?: (gatewayId?: string) => string;
+  readonly getSessionRestProxy?: (gatewayId: string) => GatewayRestProxy | undefined;
   readonly onActiveFocusChanged?: () => void;
   readonly onDropConversationScope?: (scopeKey: string) => void;
   readonly getDesktopApi?: () => HermesDesktopBridge | undefined;
@@ -187,6 +192,8 @@ export interface SessionOperationDeps {
     containerId: string,
   ) => Promise<void> | void;
   readonly onSessionDeleted?: (storedSessionId: string, profile?: string, gatewayId?: string) => void;
+  readonly clearSessionStatus?: (storedSessionId: string, gatewayId?: string) => void;
+  readonly clearSessionPrompts?: (storedSessionId: string) => void;
   readonly onSessionInteractiveBound?: (storedSessionId: string, liveSessionId: string, gatewayId?: string) => void;
   readonly requestRpcConfirm?: (
     options: RpcConfirmRequestOptions,
@@ -206,6 +213,7 @@ export interface SessionOperationDeps {
 
 export class SessionOperationService {
   private sessionsRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly modelRequests = new SessionModelRequests();
 
   constructor(private readonly deps: SessionOperationDeps) {}
 
@@ -313,6 +321,8 @@ export class SessionOperationService {
       state.activeFocus = targetGw
         ? { type: 'session', sessionId: handles.storedId, gatewayId: targetGw }
         : { type: 'session', sessionId: handles.storedId };
+      const rawInfo = res?.info && typeof res.info === 'object' ? { ...res.info } : res;
+      displaySessionModel(state, rawInfo, readBotModel(state, targetProfile, targetGw));
       this.deps.onActiveFocusChanged?.();
       state.messages = [];
       const createdCacheKey = resolveScopedEntityRuntimeKey(handles.storedId, targetGw, state.gatewayCount);
@@ -337,6 +347,7 @@ export class SessionOperationService {
       }
       const newSessionEntry: NormalizedSession = {
         ...toPendingSession(handles, targetTitle),
+        model: state.selectedModel,
         botName: targetProfile,
         botDisplayName: matchingProfile?.displayName || targetProfile,
         botAvatar: matchingProfile?.avatar || '',
@@ -348,12 +359,6 @@ export class SessionOperationService {
       if (targetGw && this.deps.mutateSlotSessions) {
         this.deps.mutateSlotSessions(targetGw, (prev) => upsertSession([...prev], newSessionEntry));
       }
-      const rawInfo: Record<string, unknown> | null =
-        res && typeof res === 'object' && 'info' in res && res.info && typeof res.info === 'object'
-          ? { ...res.info }
-          : res && typeof res === 'object'
-          ? { ...res }
-          : null;
       this.deps.onSessionActivated?.(handles.storedId, targetProfile, targetGw);
       this.deps.onLiveSessionReady?.(handles.storedId, handles.liveId, rawInfo, targetProfile, targetGw);
       this.deps.onSessionInteractiveBound?.(handles.storedId, handles.liveId, targetGw);
@@ -367,10 +372,6 @@ export class SessionOperationService {
       this.setInputValue('');
       this.focusInput();
 
-      // Apply the model the user picked before the session existed.
-      if (state.selectedModel) {
-        await this.applyModelToLiveSession(state.selectedModel);
-      }
       return handles.storedId;
     } catch (e) {
       console.error('[Hermes Gateway] Create session failed:', e);
@@ -388,24 +389,18 @@ export class SessionOperationService {
     options: { dropPersistentCache: boolean },
   ): Promise<void> {
     const state = this.deps.getState();
+    const owner = targetSession && normalizeOrgProfileName(targetSession.botName);
     const shouldPrune = (s: NormalizedSession): boolean =>
-      pruneIds.includes(s.id) && (!targetGw || !s.gatewayId || s.gatewayId === targetGw);
+      pruneIds.includes(s.id) && matchesSessionTarget(s, id, targetGw, owner);
     state.sessions = state.sessions.filter((s) => !shouldPrune(s));
     if (targetGw && this.deps.mutateSlotSessions) {
       this.deps.mutateSlotSessions(targetGw, (prev) => prev.filter((s) => !shouldPrune(s)));
     }
     state.archivedSessions = (state.archivedSessions || []).filter((s) => !shouldPrune(s));
-    state.pendingSessionIds = state.pendingSessionIds.filter((pid) => pid !== id);
-
-    const scopedKey = resolveScopedEntityRuntimeKey(id, targetGw, state.gatewayCount);
-    this.deps.sessionMessagesCache.delete(scopedKey);
-    this.deps.forgetOlderCursorState(id, targetGw);
-    this.deps.sessionDrafts.delete(scopedKey);
-    this.deps.unreadSessionIds.delete(scopedKey);
-    this.deps.activeRunningSessionIds.delete(scopedKey);
-    this.deps.activityTransitionTracker.clear('session', scopedKey);
-    state.queuedMessages = clearQueueForSession(state.queuedMessages, { sessionId: id, gatewayId: targetGw });
-    (this.deps.getSessionHandleRegistryForGateway?.(targetGw) ?? this.deps.sessionHandleRegistry).unregister(id);
+    const remaining = [...state.sessions, ...state.archivedSessions].filter(s => s.id === id);
+    if (!remaining.length) state.pendingSessionIds = state.pendingSessionIds.filter((pid) => pid !== id);
+    const shared = remaining.some(s => matchesSessionTarget(s, id, targetGw));
+    const isFocusedDeleted = isFocusedSession(state, id, targetGw, shared ? owner : undefined);
     this.deps.onSessionDeleted?.(id, targetSession?.botName, targetGw);
 
     if (options.dropPersistentCache) {
@@ -419,19 +414,35 @@ export class SessionOperationService {
       this.deps.persistSessionsToCache(state.sessions);
     }
 
-    // 如果被删除的会话正在流式运行，安全重置流式看门狗与标志，彻底杜绝输入框被全局 isStreaming 锁死
-    (this.deps.getLiveStreamRegistryForGateway?.(targetGw) ?? this.deps.getLiveStreamRegistry?.())?.removeSession(id);
+    if (shared && !isFocusedDeleted) {
+      this.deps.render();
+      this.deps.restoreComposerFocus();
+      return;
+    }
+    const scopedKey = resolveScopedEntityRuntimeKey(id, targetGw, state.gatewayCount);
+    this.deps.sessionMessagesCache.delete(scopedKey);
+    this.deps.forgetOlderCursorState(id, targetGw);
+    this.deps.sessionDrafts.delete(scopedKey);
+    this.deps.unreadSessionIds.delete(scopedKey);
+    this.deps.activeRunningSessionIds.delete(scopedKey);
+    this.deps.activityTransitionTracker.clear('session', scopedKey);
+    state.queuedMessages = clearQueueForSession(state.queuedMessages, { sessionId: id, gatewayId: targetGw });
+    this.deps.clearSessionStatus?.(id, targetGw);
+    if (!remaining.length) this.deps.clearSessionPrompts?.(id);
     const activeGw = state.activeFocus?.gatewayId || state.activeGatewayId;
     const matchesActiveStreamGw =
       (state.gatewayCount ?? 1) < 2 || !targetGw || !activeGw || targetGw === activeGw;
+    const handles = this.deps.getSessionHandleRegistryForGateway?.(targetGw) ??
+      (matchesActiveStreamGw ? this.deps.sessionHandleRegistry : undefined);
+    const streams = this.deps.getLiveStreamRegistryForGateway?.(targetGw) ??
+      (matchesActiveStreamGw ? this.deps.getLiveStreamRegistry?.() : undefined);
+    handles?.unregister(id);
+    streams?.removeSession(id);
     if (matchesActiveStreamGw && this.deps.getActiveStreamingStoredSessionId() === id) {
       this.deps.resetActiveStreamingState();
     }
 
     this.deps.onDropConversationScope?.(`${targetGw || ''}::session:${id}`);
-    const isFocusedDeleted =
-      state.activeSessionId === id &&
-      (!targetGw || !state.activeGatewayId || state.activeGatewayId === targetGw);
     if (isFocusedDeleted) {
       this.handleArmedOnDelete(id);
       const nextSession = targetGw
@@ -458,45 +469,25 @@ export class SessionOperationService {
   }
 
   /** 删除会话 */
-  async deleteSession(id: string, gatewayId?: string): Promise<void> {
+  async deleteSession(id: string, gatewayId?: string, profile?: string): Promise<void> {
     const state = this.deps.getState();
-    const targetSession =
-      state.sessions.find((s) => matchesSessionTarget(s, id, gatewayId)) ||
-      (state.archivedSessions || []).find((s) => matchesSessionTarget(s, id, gatewayId)) ||
-      state.sessions.find((s) => s.id === id) ||
-      (state.archivedSessions || []).find((s) => s.id === id);
+    const rows = [...state.sessions, ...(state.archivedSessions || [])].filter(s => matchesSessionTarget(s, id, gatewayId));
+    const candidates = profile ? rows.filter(s => normalizeOrgProfileName(s.botName) === normalizeOrgProfileName(profile)) : rows;
+    const targetSession = candidates[0];
+    if ((profile && !targetSession) || candidates.some(s => s.gatewayId !== targetSession.gatewayId ||
+        sessionCompositeKey(s) !== sessionCompositeKey(targetSession))) {
+      this.deps.setTimedDockNotice(this.deps.t('ctx.deleteSessionStale'));
+      return;
+    }
     const targetGw = gatewayId || targetSession?.gatewayId || state.activeGatewayId;
     const gatewayClient = this.resolveTargetClient(targetGw);
     if (!gatewayClient || !id) return;
 
     this.deps.sessionListGeneration.invalidateForDelete();
 
-    const targetProfiles = new Set<string>();
-    if (targetSession?.botName) targetProfiles.add(targetSession.botName);
-    if (state.profileName) targetProfiles.add(state.profileName);
-    targetProfiles.add('default');
-    for (const p of state.profiles) {
-      if (p.name) targetProfiles.add(p.name);
-    }
-
-    const desktopApi = this.deps.getDesktopApi?.();
-    const primaryUrl = this.deps.getEffectiveUrl(state.gatewayUrl);
-    const targetBaseUrl = this.deps.getGatewayUrlForGateway?.(targetGw) || primaryUrl;
-    const sameAsPrimary =
-      targetBaseUrl.replace(/\/+$/, '').toLowerCase() === primaryUrl.replace(/\/+$/, '').toLowerCase();
-
-    const handleRegistry = this.deps.getSessionHandleRegistryForGateway?.(targetGw) ?? this.deps.sessionHandleRegistry;
-    const liveSessionId = handleRegistry?.getRegisteredLiveId?.(id) || (state.activeSessionId === id && state.activeLiveSessionId ? state.activeLiveSessionId : undefined);
-
     try {
-      const lifecycle = new SessionLifecycleService({
-        rpc: gatewayClient,
-        platformBridge: sameAsPrimary ? desktopApi : undefined,
-        restFallback: sameAsPrimary ? async () => { throw new Error('Desktop REST proxy is unavailable'); } : undefined,
-        baseUrl: () => (sameAsPrimary ? primaryUrl : targetBaseUrl),
-        ticket: () => this.deps.getTicketForGateway?.(targetGw) ?? (sameAsPrimary ? (this.deps.getCurrentTicket() ?? '') : ''),
-      });
-      const outcome = await lifecycle.deleteSession(id, [...targetProfiles], liveSessionId ? { liveSessionId } : undefined);
+      const outcome = await deleteRemoteSession(this.deps, gatewayClient, id, targetGw,
+        targetSession?.botName || profile, candidates.length !== rows.length);
       for (const failedProfile of outcome.failedProfiles) {
         console.warn('[Flux] Session deletion failed for profile:', failedProfile);
       }
@@ -956,6 +947,7 @@ export class SessionOperationService {
         ? { type: 'bot', botName: options.botName, gatewayId: targetGw }
         : { type: 'bot', botName: options.botName };
     }
+    displaySessionModel(state, null, targetSession?.model || readBotModel(state, state.profileName, targetGw));
     this.deps.onActiveFocusChanged?.();
 
     // Sync isStreaming with the target session
@@ -1021,6 +1013,7 @@ export class SessionOperationService {
     model: string,
     storedSessionId: string,
     profile?: string,
+    isCurrent?: () => boolean,
   ): Promise<{ applied: boolean; cancelled: boolean; error?: string }> {
     const state = this.deps.getState();
     try {
@@ -1028,11 +1021,12 @@ export class SessionOperationService {
       // 严禁附加顶层 provider 字段
       const res = await gatewayClient.call<ConfigSetResult>('config.set', {
         session_id: liveId,
+        scope: 'session',
         key: 'model',
         value: model,
       });
       if (res?.confirm_required) {
-        if (!this.deps.requestRpcConfirm) {
+        if (!this.deps.requestRpcConfirm || (isCurrent && !isCurrent())) {
           return { applied: false, cancelled: true };
         }
         const scope =
@@ -1055,11 +1049,12 @@ export class SessionOperationService {
           confirmLabel: this.deps.t('interactive.confirm.confirmBtn'),
           cancelLabel: this.deps.t('interactive.confirm.cancelBtn'),
         });
-        if (outcome === 'cancel') {
+        if (outcome === 'cancel' || (isCurrent && !isCurrent())) {
           return { applied: false, cancelled: true };
         }
         const confirmed = await gatewayClient.call<ConfigSetResult>('config.set', {
           session_id: liveId,
+          scope: 'session',
           key: 'model',
           value: model,
           confirm_expensive_model: true,
@@ -1101,10 +1096,14 @@ export class SessionOperationService {
   }
 
   /** 切换全局/当前会话模型 */
-  async switchModel(model: string, provider?: string): Promise<void> {
-    if (!model) return;
+  async switchModel(model: string, provider?: string): Promise<boolean> {
+    if (!model) return false;
     const state = this.deps.getState();
     const gatewayClient = this.resolveTargetClient(state.activeFocus?.gatewayId || state.activeGatewayId);
+    if (!gatewayClient && state.activeSessionId && state.activeFocus?.type === 'session') {
+      this.deps.setTimedDockNotice(this.deps.t('chat.gatewayNotConnected'));
+      return false;
+    }
 
     const previous = state.selectedModel;
     const previousProvider = state.currentProvider;
@@ -1132,50 +1131,51 @@ export class SessionOperationService {
 
     this.deps.render();
 
-    if (previous === model && !provider) return;
-    if (!gatewayClient || !state.activeSessionId || state.activeFocus.type === 'group') return;
+    if (!gatewayClient || !state.activeSessionId || state.activeFocus.type === 'group') return false;
+    if (previous === model && !provider) return true;
 
-    const liveId = await this.deps.ensureLiveSessionId();
-    if (!liveId) {
-      state.selectedModel = previous;
-      state.currentProvider = previousProvider;
-      state.reasoningLevel = previousReasoning;
-      state.dockNotice = 'Cannot switch model: live session channel unavailable';
-      this.deps.render();
-      return;
-    }
-
-    const outcome = await this.applyModelConfigSet(
-      gatewayClient,
-      liveId,
-      model,
-      state.activeSessionId,
-      state.profileName,
-    );
-    if (!outcome.applied) {
-      state.selectedModel = previous;
-      state.currentProvider = previousProvider;
-      state.reasoningLevel = previousReasoning;
-      if (outcome.error) {
-        state.dockNotice = `Switch model failed: ${outcome.error}`;
+    const storedId = state.activeSessionId;
+    const profile = state.profileName;
+    const gatewayId = state.activeFocus.gatewayId || state.activeGatewayId;
+    return this.modelRequests.run(state, async latest => {
+      const stillSelected = () => latest() && state.selectedModel === model && state.activeFocus.type !== 'group' &&
+        isFocusedSession(state, storedId, gatewayId, profile);
+      const liveId = await this.deps.ensureLiveSessionId();
+      if (!stillSelected()) return false;
+      const outcome = liveId
+        ? await this.applyModelConfigSet(gatewayClient, liveId, model, storedId, profile, stillSelected)
+        : { applied: false, error: 'live session channel unavailable' };
+      if (outcome.applied && latest()) {
+        const row = state.sessions?.find(s => matchesSessionTarget(s, storedId, gatewayId, normalizeOrgProfileName(profile)));
+        if (row) row.model = model;
       }
-      this.deps.render();
-      return;
-    }
-
-    const baselineReasoning = previousReasoning ?? 'default';
-    if (capability.supported && (savedReasoning !== undefined || nextReasoning !== baselineReasoning)) {
-      try {
-        await gatewayClient.call('config.set', {
-          session_id: liveId,
-          key: 'reasoning',
-          value: GATEWAY_REASONING_EFFORT_MAP[nextReasoning] || 'default',
-        });
-      } catch (e) {
-        state.dockNotice = `Set reasoning failed: ${describeRpcError(e)}`;
+      if (!stillSelected()) return false;
+      if (!outcome.applied) {
+        state.selectedModel = previous;
+        state.currentProvider = previousProvider;
+        state.reasoningLevel = previousReasoning;
+        if (outcome.error) {
+          state.dockNotice = liveId ? `Switch model failed: ${outcome.error}` : 'Cannot switch model: live session channel unavailable';
+        }
         this.deps.render();
+        return false;
       }
-    }
+
+      const baselineReasoning = previousReasoning ?? 'default';
+      if (capability.supported && (savedReasoning !== undefined || nextReasoning !== baselineReasoning)) {
+        try {
+          await gatewayClient.call('config.set', {
+            session_id: liveId,
+            key: 'reasoning',
+            value: GATEWAY_REASONING_EFFORT_MAP[nextReasoning] || 'default',
+          });
+        } catch (e) {
+          state.dockNotice = `Set reasoning failed: ${describeRpcError(e)}`;
+          this.deps.render();
+        }
+      }
+      return stillSelected();
+    });
   }
 
   /** 切换思考级别 */

@@ -43,7 +43,7 @@ export interface ModalInteractionDeps {
     title?: string;
     gatewayId?: string;
   }) => Promise<string | null>;
-  readonly deleteSession: (id: string, gatewayId?: string) => Promise<void>;
+  readonly deleteSession: (id: string, gatewayId?: string, profile?: string) => Promise<void>;
   readonly renameSession: (id: string, title: string, gatewayId?: string) => Promise<void>;
   readonly pinSession: (id: string, gatewayId?: string) => Promise<void>;
   readonly archiveSession: (id: string, explicitProfile?: string, gatewayId?: string) => Promise<void>;
@@ -405,7 +405,7 @@ export class ModalInteractionController {
     } else if (action === 'folder-delete') {
       this.deps.confirmDeleteFolder?.(ctx.targetId, ctx.targetName);
     } else if (action === 'delete') {
-      this.requestDeleteSession(ctx.targetId, ctx.targetName || ctx.targetId, ctx.gatewayId);
+      this.requestDeleteSession(ctx.targetId, ctx.targetName || ctx.targetId, ctx.gatewayId, ctx.sessionProfile);
     }
   }
 
@@ -415,7 +415,7 @@ export class ModalInteractionController {
    * @param id 会话 ID
    * @param name 会话标题或名称（用于展示在二次确认窗中）
    */
-  public requestDeleteSession(id: string, name?: string, gatewayId?: string): void {
+  public requestDeleteSession(id: string, name?: string, gatewayId?: string, profile?: string): void {
     const sessionName = name || id;
     this.deps.commitState({
       confirmModal: {
@@ -426,7 +426,7 @@ export class ModalInteractionController {
         isDanger: true,
         onConfirm: () => {
           this.deps.restoreComposerFocus();
-          void this.deps.deleteSession(id, gatewayId);
+          void this.deps.deleteSession(id, gatewayId, profile);
         },
         onCancel: () => {
           this.deps.restoreComposerFocus();

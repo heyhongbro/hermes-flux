@@ -9,7 +9,7 @@
 | `profiles.create` | `profile` `name` `description` `clone_from` `clone_all` `clone_channels` `no_skills` `no_alias` `soul` `model` `provider` `share_auth` `mirror_credentials` `clone_config` `sync_imports` `report` | `ok` `name` `path` `soul_written` `model_set` `mirrored` `warnings` `receipt` | `packages/core/src/profile/profileService.ts:217` | ✅ 0.22.5 |
 | `profiles.describe` | `profile` `name` | `name` `description` `soul` `model` `skills` `toolsets` `toolsets_pinned` `mcp_servers` | `packages/core/src/profile/profileService.ts:130`<br>`packages/core/src/profile/profileService.ts:186`<br>`packages/desktop/src/renderer/services/learningService.ts:139` | ✅ 0.22.5 |
 | `profiles.get_asset` | `profile` `name` `asset` | `found` `mime` `size` `data` | `packages/core/src/profile/profileService.ts:301` | ✅ 0.22.5 |
-| `profiles.list` | `profile` `include_sessions` | `profiles` `bot_mode_protocol` `install_id` | `packages/core/src/organization/profileMetaAdapter.ts:111`<br>`packages/core/src/profile/profileService.ts:98`<br>`packages/core/src/rpc/clientChannelHelpers.ts:310`<br>`packages/desktop/src/renderer/settingsController.ts:174` | ✅ 0.22.5 |
+| `profiles.list` | `profile` `include_sessions` | `profiles` `bot_mode_protocol` `install_id` | `packages/core/src/organization/profileMetaAdapter.ts:111`<br>`packages/core/src/profile/profileService.ts:98`<br>`packages/core/src/rpc/clientChannelHelpers.ts:322`<br>`packages/desktop/src/renderer/settingsController.ts:174` | ✅ 0.22.5 |
 | `profiles.set_asset` | `profile` `name` `asset` `data` `clear` | `ok` `asset` `size` `removed` | `packages/core/src/profile/profileService.ts:326` | ✅ 0.22.5 |
 
 ## Details
@@ -59,7 +59,7 @@
 - Call sites:
   - `packages/core/src/organization/profileMetaAdapter.ts:111`
   - `packages/core/src/profile/profileService.ts:98`
-  - `packages/core/src/rpc/clientChannelHelpers.ts:310`
+  - `packages/core/src/rpc/clientChannelHelpers.ts:322`
   - `packages/desktop/src/renderer/settingsController.ts:174`
 
 ### `profiles.set_asset`

@@ -505,32 +505,33 @@ export function createConversationOrgCoordinator(
       return;
     }
 
+    const applySessionCleanup = (snap: ConversationOrgSnapshot | null): void => {
+      const current = deps.getState();
+      const focusedGw = current.activeFocus?.gatewayId || current.activeGatewayId;
+      if (gatewayId && focusedGw && gatewayId !== focusedGw) return;
+      if (snap && applyOrgSnapshotToState(snap)) deps.render();
+    };
     const deletedKey = buildSessionEntityKey(resolveSessionBotName(id, profile, gatewayId), id);
-    if (state.sessionsPhase === 'ready' && state.doneSessionsLoaded) {
+    if (allowCross && state.sessionsPhase === 'ready' && state.doneSessionsLoaded) {
       const validSessionKeys = new Set<string>();
       for (const s of [...state.sessions, ...state.archivedSessions]) {
-        if (!allowCross && s.gatewayId && s.gatewayId !== gatewayId) continue;
         const candidateKey = buildSessionEntityKey(s.botName || 'default', s.id);
         if (candidateKey === deletedKey) continue;
         validSessionKeys.add(candidateKey);
       }
       void svc
         .pruneStale({ validSessionKeys })
-        .then((snap) => {
-          if (snap && applyOrgSnapshotToState(snap)) deps.render();
-        })
+        .then(applySessionCleanup)
         // gate-degrade: 删除会话后 ui_meta 映射垃圾回收属后台清理，失败不回滚删库结果
         .catch(() => undefined);
       return;
     }
 
-    if (state.orgAssignments[deletedKey]) {
+    if (!allowCross || state.orgAssignments[deletedKey]) {
       void svc
-        .assignEntity({ entityKey: deletedKey, containerId: null, isForeverChat: false, hasCwdProjectMatch: false })
-        .then((snap) => {
-          if (applyOrgSnapshotToState(snap)) deps.render();
-        })
-        // gate-degrade: 未加载全部归档前仅清理单条显式归属，失败容错忽略
+        .removeDeletedAssignment(deletedKey)
+        .then(applySessionCleanup)
+        // gate-degrade: 多网关或未加载全部归档时仅清理单条显式归属，失败不回滚会话删除
         .catch(() => undefined);
     }
   }

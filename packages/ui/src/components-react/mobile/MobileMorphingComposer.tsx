@@ -346,6 +346,7 @@ export interface MobileMorphingComposerProps {
   reasoningLevel?: string;
   approvalMode?: 'manual' | 'smart' | 'off';
   hideApprovalMode?: boolean;
+  hideModelPicker?: boolean;
   availableModels: string[];
   modelDetails: MobileModelOption[];
   attachments: InputAttachmentItem[];
@@ -384,6 +385,7 @@ export function MobileMorphingComposer({
   reasoningLevel,
   approvalMode = 'smart',
   hideApprovalMode = false,
+  hideModelPicker = false,
   availableModels,
   modelDetails,
   attachments,
@@ -754,7 +756,7 @@ export function MobileMorphingComposer({
               <Plus size={18} strokeWidth={1.9} />
             </button>
 
-            <button
+            {!hideModelPicker && <button
               type="button"
               className="m-composer__model-pill"
               data-testid="mobile-composer-model-pill"
@@ -783,7 +785,7 @@ export function MobileMorphingComposer({
                 className="m-composer__model-caret"
                 aria-hidden="true"
               />
-            </button>
+            </button>}
 
             {!hideApprovalMode && onOpenApprovalSheet ? (
               <button
@@ -832,7 +834,7 @@ export function MobileMorphingComposer({
         </div>
       </div>
 
-      {!externalModelPicker ? (
+      {!externalModelPicker && !hideModelPicker ? (
         <MobileModelPickerSheet
           open={modelPickerOpen}
           selectedModel={selectedModel}

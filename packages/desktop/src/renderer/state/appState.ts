@@ -100,6 +100,8 @@ export interface AppState {
   activeSessionId: string;
   activeLiveSessionId: string;
   selectedModel: string;
+  /** 仅手选模型时更新，区分用户操作与后台目录刷新。 */
+  modelSelectionRequest?: { key: string; pending: boolean };
   availableModels: string[];
   modelDetails: ModelDetail[];
   modelCatalog: ModelCatalogEntry[];

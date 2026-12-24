@@ -295,6 +295,19 @@ export class ConversationOrgService {
     });
   }
 
+  /** 分网关适配器可能尚未水合。先在写队列中读取目标目录，再按版本移除一条归属。 */
+  public async removeDeletedAssignment(entityKey: OrgEntityKey): Promise<ConversationOrgSnapshot | null> {
+    return this.enqueue(async () => {
+      const snap = await this.port.loadSnapshot(true);
+      if (!snap.assignments[entityKey]) return null;
+      await this.port.saveFoldersMeta(
+        cur => assignEntityInMeta(cur, { entityKey, containerId: null }),
+        snap.foldersRevision,
+      );
+      return this.port.loadSnapshot(false);
+    });
+  }
+
   public async setRoomDone(roomId: string, done: boolean): Promise<ConversationOrgSnapshot> {
     return this.enqueue(async () => {
       await this.port.saveDoneRoomsMeta((cur) => setRoomDoneInMeta(cur, roomId, done));

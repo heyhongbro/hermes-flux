@@ -97,12 +97,15 @@ function createHarness(overrides = {}) {
     openGroupRoom: async (id) => calls.push(['openGroupRoom', id]),
     createNewSession: async (opts) => {
       calls.push(['createNewSession', opts]);
+      state.activeSessionId = 'sess-created';
+      state.activeFocus = { type: 'session', sessionId: 'sess-created', gatewayId: opts.gatewayId };
+      state.profileName = opts.profile;
       return 'sess-created';
     },
     renameSession: async (id, cur, next) => calls.push(['renameSession', id, cur, next]),
     pinSession: async (id) => calls.push(['pinSession', id]),
     archiveSession: async (id) => calls.push(['archiveSession', id]),
-    deleteSession: async (id) => calls.push(['deleteSession', id]),
+    deleteSession: async (...args) => calls.push(['deleteSession', ...args]),
     createGroupRoom: async (title, members) => {
       calls.push(['createGroupRoom', title, members]);
       return { room: { room_id: 'room-new' } };
@@ -312,10 +315,10 @@ test('MobileShellCoordinator 全部动作回调与 Bot 终身工位删除物理�
   actions.onActionPin({ kind: 'bot', id: 'arch', title: 'x' });
   actions.onActionArchive({ kind: 'session', id: 's-1', title: 'x' });
   actions.onActionArchive({ kind: 'group', id: 'g-1', title: 'x' });
-  actions.onActionDelete({ kind: 'session', id: 's-1', title: 'x' });
+  actions.onActionDelete({ kind: 'session', id: 's-1', title: 'x', gatewayId: 'b', botName: 'writer' });
   actions.onActionDisband({ kind: 'group', id: 'g-1', title: 'x' });
   actions.onCloseActionSheet();
-  assert.equal(calls.some(([k]) => k === 'deleteSession'), true);
+  assert.deepEqual(calls.filter(([k]) => k === 'deleteSession'), [['deleteSession', 's-1', 'b', 'writer']]);
   assert.equal(calls.some(([k]) => k === 'disbandGroupRoom'), true);
 
   // 即发新建页：单聊创建 vs 多智能体群聊创建与直发

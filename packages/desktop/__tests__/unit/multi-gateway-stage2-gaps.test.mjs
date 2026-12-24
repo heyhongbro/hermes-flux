@@ -762,6 +762,22 @@ test('mobileShellCoordinator multi-gateway newChat selector, settings gateway sw
   mountedActions.onOpenNewChat();
   mountedActions.onSetNewChatGroupMembers(['beta-bot', 'beta-2'], 'gw-b');
   assert.equal(mountedReadSnapshot().newChatGatewayId, 'gw-b');
+  mountedActions.onSelectNewChatProject('p-b');
+  mountedActions.onSelectNewChatBot('beta-bot', 'gw-b');
+  assert.equal(mountedReadSnapshot().newChatTargetKind, 'bot');
+  assert.equal(mountedReadSnapshot().newChatProjectId, 'p-b');
+  mountedActions.onSetNewChatStep('group-members');
+  assert.equal(mountedReadSnapshot().newChatTargetKind, 'group');
+  assert.deepEqual(mountedReadSnapshot().newChatGroupMembers, ['beta-bot', 'beta-2']);
+  mountedActions.onSetNewChatStep('compose');
+  mountedActions.onSelectNewChatBot('alpha-bot', 'gw-a');
+  mountedActions.onSetNewChatStep('group-members');
+  const switched = mountedReadSnapshot();
+  assert.equal(switched.newChatGatewayId, 'gw-a');
+  assert.equal(switched.newChatProjectId, undefined);
+  assert.deepEqual(switched.newChatGroupMembers, []);
+  assert.equal(switched.newChatTargetKind, 'bot');
+  assert.equal(switched.newChatTargetBot, 'alpha-bot');
 
   // Settings gateway change while settings subpage === 'projects' & homeTab === 'bots'
   mountedActions.onOpenSettingsSubpage('projects');

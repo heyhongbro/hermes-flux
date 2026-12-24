@@ -431,6 +431,48 @@ test('GatewaySwitcher, GatewayScopeGuard & BotSelector handle single, filter, mu
   cardsMount.unmount();
 });
 
+test('BotSelector keeps mobile cards visible before a tap and distinguishes selection without hover', () => {
+  for (const mode of ['single', 'multi']) {
+    const selected = [];
+    const view = createHookDriver().mount(() => React.createElement(BotSelector, {
+      mode, variant: 'list', listStyle: 'filled', density: 'mobile', value: 'atlas',
+      selectedValues: ['atlas'], chipTestIdPrefix: 'member',
+      profiles: [
+        { id: 'atlas', displayName: 'Atlas', subtitle: 'Design', nameBadge: React.createElement('span', null, 'fn') },
+        { id: 'echo', displayName: 'Echo' },
+        { id: 'sage', displayName: 'Sage', disabled: true },
+      ],
+      onChange: id => selected.push(id),
+      onMultiChange: ids => selected.push(ids),
+    }));
+    const active = findByTestId(view.tree, 'member-atlas');
+    const idle = findByTestId(view.tree, 'member-echo');
+    const labels = findAll(active, n => ['fn', 'Atlas', 'Design'].includes(n.props?.children))
+      .map(n => n.props.children);
+    assert.deepEqual(labels, ['Atlas', 'fn', 'Design'], '网关标签紧跟名称，简介在下一行');
+    assert.match(active.props.className, /\bbg-primary-subtle\b/);
+    assert.match(active.props.className, /\bborder-primary-border\b/);
+    assert.match(idle.props.className, /(?:^| )bg-card(?: |$)/);
+    assert.doesNotMatch(idle.props.className, /bg-transparent/);
+    assert.equal(findByTestId(view.tree, 'member-sage').props.disabled, true);
+    assert.equal(active.props['aria-checked'], mode === 'multi' ? true : undefined);
+    idle.props.onClick();
+    assert.deepEqual(selected, mode === 'multi' ? [['atlas', 'echo']] : ['echo']);
+    view.unmount();
+  }
+  for (const listStyle of ['cards', 'divided', 'filled']) {
+    const view = createHookDriver().mount(() => React.createElement(BotSelector, {
+      mode: 'filter', variant: 'list', listStyle, value: '', profiles: PROFILES, onChange: () => {},
+    }));
+    const all = findByTestId(view.tree, 'bot-selector-chip-all');
+    assert.equal(all.props['data-active'], 'true');
+    assert.match(all.props.className, listStyle === 'filled' ? /bg-primary-subtle/ : /bg-card-active/);
+    const idle = findByTestId(view.tree, 'bot-selector-chip-ops');
+    assert.match(idle.props.className, listStyle === 'filled' ? /(?:^| )bg-card(?: |$)/ : /bg-transparent/);
+    view.unmount();
+  }
+});
+
 test('ModelSelector, Switch, Select, Input & Button primitives exercise desktop/mobile density and keyboard nav', () => {
   setLocale('zh-CN');
 

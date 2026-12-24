@@ -1057,26 +1057,39 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     mainCanvas.props.onPointerUp({ pointerId: 3, clientX: 140, clientY: 203 });
     assert.ok(log.some(([k, v]) => k === 'onSelectPane' && v === 'stage'));
 
-    // 3. 新建会话 Page Sheet（Step 1 选择 Bot / 选人 / 提交，Step 2 多选群聊成员）
+    // 3. 新建会话全屏页、对话对象抽屉与群聊选人
     snapshot.newChatOpen = true;
     snapshot.newChatStep = 'compose';
     view.rerender();
-    findAll(view.tree, (n) => n.props?.className === 'm-target-pill')[0]?.props.onClick();
+    const targetPicker = findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-newchat-switch-target')[0];
+    const focusCalls = [];
+    targetPicker.props.ref.current = { focus: options => focusCalls.push(options) };
+    targetPicker.props.onClick();
     view.rerender();
-    findAll(view.tree, (n) => n.props?.['data-newchat-target-item'] === 'true')[0]?.props.onClick();
-    findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-newchat-start-group')[0]?.props.onClick();
+    const current = findAll(view.tree, n => n.props?.['aria-current'] === 'true' && n.props?.['data-newchat-target-item']);
+    assert.equal(current.length, 1);
+    current[0].props.onClick();
+    view.rerender();
+    assert.deepEqual(focusCalls, [{ preventScroll: true }]);
+    targetPicker.props.onClick();
+    view.rerender();
+    findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-newchat-start-group')[0].props.onClick();
     assert.ok(log.some(([k]) => k === 'onSetNewChatStep'));
 
     snapshot.newChatStep = 'group-members';
     snapshot.newChatTargetKind = 'group';
     snapshot.newChatGroupMembers = ['default', 'arch'];
     view.rerender();
+    assert.equal(focusCalls.length, 1);
+    const memberHeading = findAll(view.tree, n => n.props?.className === 'm-newchat__step-title')[0];
+    assert.equal(memberHeading.props.ref.current.focusCalls, 1);
     findAll(view.tree, (n) => typeof n.props?.className === 'string' && n.props.className.includes('m-matte-input'))[0]?.props.onChange({ target: { value: '核心群' } });
     findAll(view.tree, (n) => n.props?.['data-newchat-member-row'] === 'true').forEach((r) => r.props.onClick());
     findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-confirm-group-members')[0]?.props.onClick();
     findAll(view.tree, (n) => n.props?.['data-testid'] === 'mobile-new-chat-back-step')[0]?.props.onClick();
     snapshot.newChatStep = 'compose';
     view.rerender();
+    assert.deepEqual(focusCalls, [{ preventScroll: true }, { preventScroll: true }]);
 
     // 4. 变形输入舱：聚焦展开、输入、Enter 换行、Ctrl+Enter 发送（含 IME 守卫）、附件移除、停止流式、模型选择抽屉
     snapshot.newChatOpen = false;
@@ -1268,7 +1281,20 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
 
     snapshot.newChatStep = 'compose';
     view.rerender();
+    const closedCount = () => log.filter(([key]) => key === 'onCloseNewChat').length;
+    const closesBeforePicker = closedCount();
+    const pickerById = id => findAll(view.tree, n => n.props?.['data-testid'] === id)[0];
+    pickerById('mobile-newchat-switch-target').props.onClick();
+    view.rerender();
+    assert.equal(pickerById('mobile-newchat-target-picker').props['data-mobile-sheet'], 'true');
+    assert.equal(pickerById('mobile-newchat-switch-target').props['aria-expanded'], true);
     assert.equal(fireBack(), false);
+    view.rerender();
+    assert.equal(pickerById('mobile-newchat-target-picker'), undefined);
+    assert.equal(pickerById('mobile-newchat-switch-target').props['aria-expanded'], false);
+    assert.equal(closedCount(), closesBeforePicker);
+    assert.equal(fireBack(), false);
+    assert.equal(closedCount(), closesBeforePicker + 1);
 
     snapshot.newChatOpen = false;
     snapshot.searchOpen = true;
@@ -4476,7 +4502,7 @@ test('移动端会话组织：扁平顶层分类、零内联完成钮、长按�
   assert.equal(homeHtml.includes('data-row-hover-action='), false, '移动端行内严禁渲染桌面 hover 完成钮');
   assert.equal(/>已完成\s*\(\d+\)/.test(homeHtml), false, '移动端已完成区严禁数字角标');
 
-  // 2. 新建对话 Sheet：居中项目胶囊仅在存在活跃项目时展示且默认为「默认」
+  // 2. 项目尚未加载或全部归档时仍能打开选择器，保留默认工作区。
   const sheetCommonProps = {
     open: true,
     step: 'compose',
@@ -4509,7 +4535,14 @@ test('移动端会话组织：扁平顶层分类、零内联完成钮、长按�
       projects: [{ id: 'prj-arch', name: 'OldMobile', path: '/work/old', archived: true }],
     }),
   );
-  assert.equal(noProjSheet.includes('m-newchat__project-chip'), false, '无活跃项目时隐藏项目胶囊');
+  assert.match(noProjSheet, /data-testid="mobile-newchat-project-chip"[^>]*>[\s\S]*?>选择项目</);
+  const emptyPicker = renderToStaticMarkup(React.createElement(MobileNewChatSheet, {
+    ...sheetCommonProps, forceProjectPickerOpen: true,
+    projects: [{ id: 'prj-arch', name: 'OldMobile', archived: true }],
+  }));
+  assert.match(emptyPicker, /data-testid="mobile-newchat-project-picker"/);
+  assert.match(emptyPicker, /data-newchat-project-opt=""/);
+  assert.doesNotMatch(emptyPicker, /OldMobile/);
 
   const withProjSheet = renderToStaticMarkup(
     React.createElement(MobileNewChatSheet, {
@@ -4518,6 +4551,20 @@ test('移动端会话组织：扁平顶层分类、零内联完成钮、长按�
     }),
   );
   assert.ok(withProjSheet.includes('m-newchat__project-chip'));
+  const memberSheet = renderToStaticMarkup(
+    React.createElement(MobileNewChatSheet, { ...sheetCommonProps, projects, step: 'group-members' }),
+  );
+  for (const [html, active] of [[withProjSheet, 0], [memberSheet, 1]]) {
+    assert.match(html, /role="dialog"[^>]*m-page-sheet/);
+    assert.doesNotMatch(html, /data-mobile-sheet="true"|hf-dialog-sheet-handle|mobile-newchat-target-picker/);
+    assert.match(html, /data-testid="mobile-newchat-switch-target"[^>]*aria-haspopup="dialog"/);
+    const steps = html.match(/<div class="m-newchat__step"[^>]*>/g);
+    assert.equal(steps.length, 2);
+    assert.doesNotMatch(steps[active], /\binert\b/);
+    assert.match(steps[active], /aria-hidden="false"/);
+    assert.match(steps[1 - active], /aria-hidden="true"/);
+    assert.match(steps[1 - active], /\binert=""/, '隐藏的步骤不能接收焦点');
+  }
   assert.ok(withProjSheet.includes('默认'));
 
   // 3. MobileSettingsPage：工作台展示开关位于通用设置页，项目管理位于独立 projects 子页

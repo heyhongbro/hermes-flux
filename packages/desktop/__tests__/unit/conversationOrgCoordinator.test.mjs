@@ -564,3 +564,75 @@ test('哑光输入模态框建夹/改名、跨 Profile 同 ID 删除保护与未
   mgCoord.pruneDeletedEntity('group', 'room-shared', undefined, 'gw2');
   await flushMicrotasks();
 });
+
+test('删除后台网关的会话时，迟到的目录快照只更新仍在聚焦该网关的界面', async () => {
+  const key = buildSessionEntityKey('design', 'stored');
+  const other = buildSessionEntityKey('writer', 'kept');
+  for (const doneSessionsLoaded of [true, false]) {
+    for (const switchAway of [true, false]) {
+      const state = createBaseState({
+        gatewayCount: 2, activeGatewayId: 'b', activeFocus: { type: 'session', gatewayId: 'b', sessionId: 'stored' },
+        sessionsPhase: 'ready', doneSessionsLoaded, sessions: [], archivedSessions: [],
+      });
+      const folders = id => ({
+        version: 1, folders: [{ id, name: id, order: 0, createdAt: 1, updatedAt: 1 }], assignments: { [key]: id, [other]: id },
+      });
+      const writes = [];
+      const call = async (method, params) => {
+        if (method === 'profiles.list') return { profiles: [{
+          name: 'default', is_default: true, ui_meta: { [FOLDERS_UI_META_KEY]: folders('fld-b') },
+          ui_meta_revisions: { [FOLDERS_UI_META_KEY]: 1 },
+        }] };
+        if (method === 'profiles.configure') writes.push(params);
+        return { ok: true, applied: { ui_meta: true, ui_meta_revisions: { [FOLDERS_UI_META_KEY]: 2 } } };
+      };
+      const coordinator = createConversationOrgCoordinator({
+        getState: () => state, getGatewayClient: () => null,
+        getClientForGateway: gw => gw === 'b' ? { call, request: call } : null, render() {},
+      });
+      const hydrate = id => coordinator.hydrateFromProfiles([{
+        name: 'default', isDefault: true, uiMeta: { [FOLDERS_UI_META_KEY]: folders(id) },
+        uiMetaRevisions: { [FOLDERS_UI_META_KEY]: 1 },
+      }]);
+      hydrate('fld-b');
+      coordinator.pruneDeletedEntity('session', 'stored', 'design', 'b');
+      if (switchAway) {
+        state.activeFocus.gatewayId = 'a';
+        hydrate('fld-a');
+      }
+      await flushMicrotasks();
+      assert.deepEqual(writes.map(w => w.ui_meta_expected_revisions[FOLDERS_UI_META_KEY]), [1]);
+      assert.deepEqual(writes.map(w => w.ui_meta[FOLDERS_UI_META_KEY].assignments), [{ [other]: 'fld-b' }]);
+      assert.deepEqual(writes.map(w => w.ui_meta[FOLDERS_UI_META_KEY].folders.map(f => f.id)), [['fld-b']]);
+      assert.equal(state.orgFolders[0].id, switchAway ? 'fld-a' : 'fld-b');
+      assert.deepEqual(state.orgAssignments, switchAway ? folders('fld-a').assignments : { [other]: 'fld-b' });
+    }
+  }
+});
+
+test('后台网关单条清理以目标快照为准，缺少归属或读取失败都不得写回', async () => {
+  const key = buildSessionEntityKey('design', 'stored');
+  for (const mode of ['assigned', 'absent', 'offline']) {
+    const state = createBaseState({ activeGatewayId: 'a', gatewayCount: 2, doneSessionsLoaded: false, orgAssignments: {} });
+    const calls = [];
+    const request = async method => {
+      calls.push(method);
+      if (mode === 'offline') throw new Error('disconnected');
+      if (method === 'profiles.list') return { profiles: [{
+        name: 'default', is_default: true, ui_meta: { [FOLDERS_UI_META_KEY]: {
+          version: 1, folders: [{ id: 'fld-b', name: 'B', order: 0, createdAt: 1, updatedAt: 1 }],
+          assignments: mode === 'assigned' ? { [key]: 'fld-b' } : {},
+        } }, ui_meta_revisions: { [FOLDERS_UI_META_KEY]: 1 },
+      }] };
+      return { ok: true, applied: { ui_meta_revisions: { [FOLDERS_UI_META_KEY]: 2 } } };
+    };
+    const coordinator = createConversationOrgCoordinator({
+      getState: () => state, getGatewayClient: () => null, render() {},
+      getClientForGateway: gw => gw === 'b' ? { request } : null,
+    });
+    coordinator.pruneDeletedEntity('session', 'stored', 'design', 'b');
+    await flushMicrotasks();
+    assert.deepEqual(calls, mode === 'assigned' ? ['profiles.list', 'profiles.configure'] : ['profiles.list']);
+    assert.deepEqual(state.orgAssignments, {});
+  }
+});

@@ -734,13 +734,12 @@ const hasRemainingParentLineage = (id: string) => messageLoadingService.hasRemai
 sessionOperationService = createSessionOperationService({
   getState: () => state, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient,
   getGatewayUrlForGateway: multiGateway.coordinator.getGatewayUrl, getConnectedGatewayClients: multiGateway.coordinator.getConnectedClients,
-  onActiveFocusChanged: handleActiveFocusChanged,
-  onDropConversationScope: (scopeKey) => fileViewerService.dropConversationScope(scopeKey),
+  getSessionRestProxy: (gw) => multiGateway.runtime.getSlot(gw)?.restProxy,
+  onActiveFocusChanged: handleActiveFocusChanged, onDropConversationScope: (scopeKey) => fileViewerService.dropConversationScope(scopeKey),
   getDesktopApi: () => desktopApi,
   getCurrentTicket: () => resolveTicket(), getEffectiveUrl: (url) => getEffectiveUrl(url ?? state.gatewayUrl),
   render: () => render(), t, showToast, setTimedDockNotice: (m, d) => setTimedDockNotice(m, d), clearTimedDockNotice: () => clearTimedDockNotice({ skipRender: true }),
-  restoreComposerFocus: () => restoreComposerFocus(), sessionDrafts, sessionMessagesCache,
-  unreadSessionIds, activeRunningSessionIds, activityTransitionTracker,
+  restoreComposerFocus: () => restoreComposerFocus(), sessionDrafts, sessionMessagesCache, unreadSessionIds, activeRunningSessionIds, activityTransitionTracker,
   sessionHandleRegistry: defaultSessionHandleRegistry, getSessionHandleRegistryForGateway: multiGateway.coordinator.getHandleRegistry, cacheService,
   persistSessionsToCache: (s) => persistSessionsToCache(s), forgetOlderCursorState: (id, gw) => messageLoadingService.forgetOlderCursorState(id, gw),
   sessionListGeneration, getActiveStreamingStoredSessionId: () => activeStreamingStoredSessionId,
@@ -760,7 +759,9 @@ sessionOperationService = createSessionOperationService({
   onSessionInteractiveBound: (sid, lid, gw) => interactivePromptService.bindSessionHandle(sid, lid, gw),
   requestRpcConfirm: (opts) => interactivePromptService.requestRpcConfirm(opts),
   onSessionCreatedInContainer: (p, sid, cid) => conversationOrgCoordinator.assignNewEntityContainer('session', sid, { profile: p, containerId: cid }),
-  onSessionDeleted: (sid, p, gw) => { statusIntegration.onSessionDeleted(sid, gw); interactivePromptService.clearSession(sid); conversationOrgCoordinator.pruneDeletedEntity('session', sid, p); },
+  onSessionDeleted: (sid, p, gw) => conversationOrgCoordinator.pruneDeletedEntity('session', sid, p, gw),
+  clearSessionStatus: (sid, gw) => statusIntegration.onSessionDeleted(sid, gw),
+  clearSessionPrompts: (sid) => interactivePromptService.clearSession(sid),
   setSlotSessions: (gw, sessions) => multiGateway.runtime.setSlotSlice(gw, { sessions }), mutateSlotSessions, setSlotProfiles: (gw, profiles) => multiGateway.runtime.setSlotSlice(gw, { profiles }), getTicketForGateway: resolveTicket,
 });
 
@@ -796,13 +797,13 @@ const loadMessages = (s: string, b?: string, g?: string) => messageLoadingServic
 const ensureLiveSessionId = createActiveLiveSessionIdResolver({ getState: () => state, resolveClient: multiGateway.coordinator.resolveClient, sessionHandleRegistry: defaultSessionHandleRegistry, getHandleRegistry: multiGateway.coordinator.getHandleRegistry, getGeneration: () => activeLoadMessagesGeneration, logSession, describeRpcError, onCaptureInteractiveFence: () => interactivePromptService.captureSyncFence(), onInteractiveResumeReconciled: (input) => reconcileResumeWithQueue(input) });
 
 const createNewSession = (o?: { profile?: string; projectId?: string; containerId?: string; title?: string; gatewayId?: string }) => sessionOperationService.createNewSession(o);
-const deleteSession = (id: string, g?: string) => sessionOperationService.deleteSession(id, g);
+const deleteSession = (id: string, g?: string, profile?: string) => sessionOperationService.deleteSession(id, g, profile);
 const renameSession = (id: string, title: string, g?: string) => sessionOperationService.renameSession(id, title, undefined, g);
 const copySessionId = (id: string) => sessionOperationService.copySessionId(id); const pinSession = (id: string, g?: string) => sessionOperationService.pinSession(id, g);
 const exportMarkdown = (id: string, g?: string) => sessionOperationService.exportMarkdown(id, g); const archiveSession = (id: string, p?: string, g?: string) => sessionOperationService.archiveSession(id, p, g);
 const handleArmedOnDelete = (id: string) => sessionOperationService.handleArmedOnDelete(id); const disarmRollbackOnLeave = (outId?: string) => sessionOperationService.disarmRollbackOnLeave(outId);
 const selectSession = (id: string, o?: { preserveFocus?: boolean; botName?: string; gatewayId?: string }) => { cancelColdStartFocus(); return sessionOperationService.selectSession(id, o); };
-const applyModelToLiveSession = (m: string, p?: string) => sessionOperationService.applyModelToLiveSession(m, p); const switchModel = (m: string, p?: string) => sessionOperationService.switchModel(m, p);
+const switchModel = (m: string, p?: string) => sessionOperationService.switchModel(m, p);
 const switchReasoning = (e: AppState['reasoningLevel']) => sessionOperationService.switchReasoning(e); const switchApproval = (m: 'manual' | 'smart' | 'off') => sessionOperationService.switchApproval(m);
 
 const turnExecutionService = createTurnExecutionService({
@@ -958,7 +959,7 @@ const disbandGroupRoom = (roomId: string, gatewayId?: string) => groupOperationS
 const modalInteractionController = createModalInteractionController({
   getState: () => state, commitState: (patch) => { Object.assign(state, patch); }, requestRender: () => render(),
   restoreComposerFocus: () => restoreComposerFocus(), createNewSession: (opts) => createNewSession(opts),
-  deleteSession: (id, g) => deleteSession(id, g), renameSession: (id, title, g) => renameSession(id, title, g),
+  deleteSession: (id, g, p) => deleteSession(id, g, p), renameSession: (id, title, g) => renameSession(id, title, g),
   pinSession: (id, g) => pinSession(id, g), archiveSession: (id, p, g) => archiveSession(id, p, g), exportMarkdown: (id, g) => exportMarkdown(id, g),
   copySessionId: (id) => copySessionId(id), openBotChat: (profile, g) => openBotChat(profile, g),
   openBotSettings: (profile, opts) => openBotSettings(profile, opts), openGroupRoom: (roomId, g) => openGroupRoom(roomId, g),
@@ -1303,6 +1304,8 @@ syncFileViewerScope = () => fileViewerService.syncConversationScope();
 const handleOpenFilePreview = fileViewerService.handleOpenFilePreview;
 const mobileShellCoordinator = createMobileShellCoordinator({
   getState: renderCoordinator.getState, render, leftRailController, resolveAgentAvatar,
+  fetchProjects: (gw) => projectOperationService.fetchProjects(gw, 'new-chat'),
+  getModelClient: multiGateway.coordinator.resolveClient,
   selectSession, openBotChat, openGroupRoom, createNewSession,
   renameSession: sessionOperationService.renameSession.bind(sessionOperationService),
   pinSession, archiveSession, deleteSession,
@@ -1423,7 +1426,7 @@ const updateRunningToolTimers = () => conversationStreamController.updateRunning
 
 const dropdownKeybindController = createDropdownKeybindController({
   getState: () => state, render: () => render(),
-  switchModel: (model, provider) => switchModel(model, provider), switchReasoning: (level) => switchReasoning(level),
+  switchModel: async (model, provider) => { await switchModel(model, provider); }, switchReasoning: (level) => switchReasoning(level),
   modalInteractionController, ensureSettingsSectionData: (section) => ensureSettingsSectionData(section),
   requestSettingsExit: () => settingsDataService.requestSettingsExit(), getLastInputDockSnapshot: () => renderCoordinator.getLastInputDockSnapshot(),
   setLastInputDockSnapshot: (snapshot) => renderCoordinator.setLastInputDockSnapshot(snapshot),

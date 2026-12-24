@@ -7,7 +7,7 @@ import {
   type HermesGatewayClient,
 } from '@hermes-flux/core';
 import { resolveEffectiveReasoningLevel, resolveModelReasoningCapability, type I18nKey } from '@hermes-flux/ui';
-import { findModelCatalogEntry } from '../services/modelReasoningHelper.js';
+import { findModelCatalogEntry, sessionModelKey } from '../services/modelReasoningHelper.js';
 import { resolveColdStartFocus } from '../coldStartFocus.js';
 import type { AppState } from '../state/appState.js';
 
@@ -65,9 +65,10 @@ export function createColdStartFocusRunner(deps: {
   return { applyColdStartFocus, cancelColdStartFocus };
 }
 
-/** 创建激活焦点切换处理器：同步离线门禁、文件查看器对话作用域并在跨网关切换到在线节点时刷新模型与斜杠目录。 */
+/** 模型目录属于网关和 Bot，切换后不能继续展示前一份目录。 */
 export function createActiveFocusChangeHandler(deps: {
-  readonly getState: () => Pick<AppState, 'activeFocus' | 'activeGatewayId'>;
+  readonly getState: () => Pick<AppState, 'activeFocus' | 'activeGatewayId'> &
+    Partial<Pick<AppState, 'profileName' | 'availableModels' | 'modelDetails' | 'modelCatalog' | 'modelCatalogHash'>>;
   readonly refreshActiveOfflineState: () => void;
   readonly onScopeChanged?: () => void;
   readonly resolveActiveClient: () => HermesGatewayClient | null;
@@ -75,15 +76,25 @@ export function createActiveFocusChangeHandler(deps: {
   readonly prefetchSlashCatalog: () => Promise<void> | void;
 }): () => void {
   let lastFocusedGatewayId = readFocusedGatewayId(deps.getState()) ?? '';
+  let lastProfile = deps.getState().profileName;
   return () => {
     deps.refreshActiveOfflineState();
     deps.onScopeChanged?.();
-    const nextGatewayId = readFocusedGatewayId(deps.getState()) ?? '';
+    const state = deps.getState();
+    const nextGatewayId = readFocusedGatewayId(state) ?? '';
     const switchedGateway = Boolean(nextGatewayId && nextGatewayId !== lastFocusedGatewayId);
+    const nextProfile = state.profileName;
+    const switchedProfile = nextProfile !== lastProfile;
+    lastProfile = nextProfile;
     lastFocusedGatewayId = nextGatewayId;
-    if (switchedGateway && deps.resolveActiveClient()) {
+    if (switchedGateway || switchedProfile) {
+      state.availableModels = [];
+      state.modelDetails = [];
+      state.modelCatalog = [];
+      state.modelCatalogHash = '';
+      if (!deps.resolveActiveClient()) return;
       void deps.fetchModelOptions({ clearNotice: false });
-      void deps.prefetchSlashCatalog();
+      if (switchedGateway) void deps.prefetchSlashCatalog();
     }
   };
 }
@@ -94,7 +105,7 @@ export function createModelCatalogFetcher(deps: {
     AppState,
     'profileName' | 'availableModels' | 'modelDetails' | 'modelCatalog' | 'modelCatalogHash' | 'currentProvider' | 'selectedModel' | 'dockNotice' | 'reasoningLevel'
   > &
-    Partial<Pick<AppState, 'activeFocus' | 'activeGatewayId' | 'profiles' | 'gatewayCount'>>;
+    Partial<Pick<AppState, 'activeFocus' | 'activeGatewayId' | 'profiles' | 'gatewayCount' | 'activeSessionId' | 'modelSelectionRequest'>>;
   readonly resolveActiveClient: () => HermesGatewayClient | null;
   readonly render: () => void;
   readonly t: (key: I18nKey) => string;
@@ -110,13 +121,16 @@ export function createModelCatalogFetcher(deps: {
       state.modelDetails = [];
       state.modelCatalog = [];
       state.modelCatalogHash = '';
-      state.currentProvider = '';
-      state.selectedModel = '';
+      if (state.activeFocus?.type !== 'session' || !state.activeSessionId) {
+        state.currentProvider = '';
+        state.selectedModel = '';
+      }
       state.dockNotice = deps.t('chat.gatewayNotConnected');
       deps.render();
       return;
     }
-    let effectiveProfile = (state.profileName || '').trim() || 'default';
+    const expectedProfile = state.profileName;
+    let effectiveProfile = (expectedProfile || '').trim() || 'default';
     if (effectiveProfile !== 'default') {
       if (state.activeFocus?.type === 'bot' && state.activeFocus.botName) {
         effectiveProfile = state.activeFocus.botName;
@@ -136,10 +150,14 @@ export function createModelCatalogFetcher(deps: {
         }
       }
     }
+    const sessionKey = sessionModelKey(state);
+    const selection = state.modelSelectionRequest;
+    const switching = selection?.pending && selection.key === sessionKey;
+    const { selectedModel, currentProvider, dockNotice } = state;
     const catalog = await client.getModelCatalog(effectiveProfile);
     const latestState = deps.getState();
     const latestGw = readFocusedGatewayId(latestState);
-    if (reqGen !== fetchGen || (expectedGw && latestGw && expectedGw !== latestGw)) {
+    if (reqGen !== fetchGen || expectedProfile !== latestState.profileName || (expectedGw && latestGw && expectedGw !== latestGw)) {
       return;
     }
     if (!catalog.ok) {
@@ -147,9 +165,17 @@ export function createModelCatalogFetcher(deps: {
       latestState.modelDetails = [];
       latestState.modelCatalog = [];
       latestState.modelCatalogHash = '';
-      latestState.currentProvider = '';
-      latestState.selectedModel = '';
-      latestState.dockNotice = catalog.error || deps.t('chat.gatewayNotConnected');
+      // 只清除请求发起时的旧标签，不能覆盖刷新期间的会话恢复或手动选择。
+      const clearStaleModel = catalog.explicitlyEmpty && !switching &&
+        selection === latestState.modelSelectionRequest && sessionKey === sessionModelKey(latestState) &&
+        selectedModel === latestState.selectedModel && currentProvider === latestState.currentProvider;
+      if (latestState.activeFocus?.type !== 'session' || !latestState.activeSessionId || clearStaleModel) {
+        latestState.currentProvider = '';
+        latestState.selectedModel = '';
+      }
+      if (latestState.dockNotice === dockNotice && (!catalog.explicitlyEmpty || clearStaleModel)) {
+        latestState.dockNotice = catalog.error || deps.t('chat.gatewayNotConnected');
+      }
       deps.render();
       return;
     }
@@ -157,13 +183,21 @@ export function createModelCatalogFetcher(deps: {
     latestState.modelDetails = catalog.details;
     latestState.modelCatalog = catalog.entries;
     latestState.modelCatalogHash = modelCatalogFingerprint(catalog.entries);
-    latestState.currentProvider = catalog.currentProvider;
-    if (catalog.currentModel) {
-      latestState.selectedModel = catalog.currentModel;
-    } else if (catalog.models.length === 0) {
-      latestState.selectedModel = '';
-    } else if (!latestState.selectedModel || !catalog.models.includes(latestState.selectedModel)) {
-      latestState.selectedModel = catalog.models[0];
+    // model.options 描述 Bot 默认值。刷新目录不能覆盖已知的会话模型或手动选择。
+    if (latestState.activeFocus?.type === 'session' && latestState.activeSessionId) {
+      if (!latestState.selectedModel) latestState.selectedModel = catalog.currentModel;
+      if (!latestState.currentProvider && latestState.selectedModel === catalog.currentModel) {
+        latestState.currentProvider = catalog.currentProvider;
+      }
+    } else {
+      latestState.currentProvider = catalog.currentProvider;
+      if (catalog.currentModel) {
+        latestState.selectedModel = catalog.currentModel;
+      } else if (catalog.models.length === 0) {
+        latestState.selectedModel = '';
+      } else if (!latestState.selectedModel || !catalog.models.includes(latestState.selectedModel)) {
+        latestState.selectedModel = catalog.models[0];
+      }
     }
     if (latestState.selectedModel) {
       const entry = findModelCatalogEntry(catalog.entries, latestState.selectedModel, latestState.currentProvider);

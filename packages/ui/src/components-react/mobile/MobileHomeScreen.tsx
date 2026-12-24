@@ -381,7 +381,7 @@ export function MobileHomeScreen({
             kind: 'session',
             id: row.id,
             title: row.title,
-            botName: row.ownerBotName,
+            botName: row.actionProfile,
             gatewayId: row.gatewayId,
             isDone: row.isDone,
             currentContainerId: row.containerId ?? null,

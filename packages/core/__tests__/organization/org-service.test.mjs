@@ -21,6 +21,33 @@ import {
   toProjectContainerId,
 } from '../../dist/index.js';
 
+test('重复清理同一归属只写一次，写队列使用最新版本并保留同 ID 的其他归属', async () => {
+  const deleted = buildSessionEntityKey('design', 's');
+  const kept = buildSessionEntityKey('writer', 's');
+  let folders = {
+    version: 1, folders: [{ id: 'fld', name: 'F', order: 0, createdAt: 1, updatedAt: 1 }],
+    assignments: { [deleted]: 'fld', [kept]: 'fld' },
+  };
+  const calls = [];
+  const adapter = new UiMetaConversationOrgAdapter(() => ({ async request(method, params) {
+    calls.push(method);
+    if (method === 'profiles.list') return { profiles: [{
+      name: 'default', is_default: true, ui_meta: { [FOLDERS_UI_META_KEY]: folders },
+      ui_meta_revisions: { [FOLDERS_UI_META_KEY]: 7 },
+    }] };
+    assert.deepEqual(params.ui_meta_expected_revisions, { [FOLDERS_UI_META_KEY]: 7 });
+    folders = params.ui_meta[FOLDERS_UI_META_KEY];
+    return { ok: true, applied: { ui_meta_revisions: { [FOLDERS_UI_META_KEY]: 8 } } };
+  } }));
+  adapter.hydrateFromProfiles([{ name: 'default', isDefault: true, uiMetaRevisions: { [FOLDERS_UI_META_KEY]: 1 } }]);
+  const svc = new ConversationOrgService(adapter);
+  const [first, second] = await Promise.all([svc.removeDeletedAssignment(deleted), svc.removeDeletedAssignment(deleted)]);
+  assert.deepEqual(calls, ['profiles.list', 'profiles.configure', 'profiles.list']);
+  assert.deepEqual(first.assignments, { [kept]: 'fld' });
+  assert.equal(first.foldersRevision, 8);
+  assert.equal(second, null);
+});
+
 test('路径匹配器：Windows/POSIX 归一化、目录边界防护、最长前缀优胜与归档排除', () => {
   assert.equal(normalizePathForMatch('C:\\Work\\Hermes-App\\'), 'c:/work/hermes-app');
   assert.equal(normalizePathForMatch('/work/app///'), '/work/app');

@@ -15,6 +15,7 @@ export interface BotSelectorOption {
   readonly subtitle?: React.ReactNode;
   readonly disabled?: boolean;
   readonly selected?: boolean;
+  readonly nameBadge?: React.ReactNode;
   readonly trailing?: React.ReactNode;
   readonly dataAttributes?: Readonly<Record<string, string | undefined>>;
 }
@@ -28,7 +29,7 @@ export interface BotSelectorProps {
   readonly onSelectOption?: (option: BotSelectorOption) => void;
   readonly mode?: 'filter' | 'single' | 'multi';
   readonly variant?: 'chips' | 'select' | 'list';
-  readonly listStyle?: 'divided' | 'cards';
+  readonly listStyle?: 'divided' | 'cards' | 'filled';
   readonly listRole?: 'list' | 'listbox' | 'group';
   readonly avatarSize?: number;
   readonly density?: 'desktop' | 'mobile';
@@ -178,15 +179,25 @@ export function BotSelector({
 
   if (variant === 'list') {
     const selectedSet = new Set(selectedValues.map((v) => v.toLowerCase()));
-    const isCards = listStyle === 'cards';
+    const filled = listStyle === 'filled';
+    const isCards = listStyle !== 'divided';
     const resolvedAvatarSize = avatarSize ?? (isCards ? 36 : 24);
+    // 单选行先收起留白，长名称按内容撑高，余下名单滚动。
+    const filledCard = (selected: boolean): string => cn(
+      'box-border rounded-window border px-3 text-foreground motion-reduce:transition-none',
+      !isMobile ? 'min-h-18 py-3' : mode === 'multi' ? 'min-h-16 shrink-0 py-3' : 'basis-20 min-h-min py-2',
+      selected
+        ? 'border-primary-border bg-primary-subtle'
+        : 'border-border-subtle bg-card hover:bg-card-hover active:bg-card-active',
+    );
     return (
       <div
         role={listRole ?? (mode === 'multi' ? 'group' : 'listbox')}
         aria-label={effectiveAriaLabel}
         data-testid={stripTestId}
         className={cn(
-          isCards ? 'flex flex-col gap-1' : 'flex flex-col divide-y divide-border-subtle',
+          'flex flex-col',
+          filled && mode === 'multi' ? 'gap-2' : isCards ? 'gap-1' : 'divide-y divide-border-subtle',
           className,
         )}
       >
@@ -198,10 +209,12 @@ export function BotSelector({
             onClick={() => onChange('all')}
             className={cn(
               'flex w-full cursor-pointer items-center gap-3 border-0 px-3 text-left transition-colors',
-              isCards ? 'min-h-12 rounded-window py-2' : isMobile ? 'min-h-11 py-2' : 'min-h-10 py-2',
-              (value || 'all') === 'all'
-                ? 'bg-card-active text-foreground'
-                : 'bg-transparent hover:bg-card-hover text-foreground',
+              filled ? filledCard((value || 'all') === 'all') : cn(
+                isCards ? 'min-h-12 rounded-window py-2' : isMobile ? 'min-h-11 py-2' : 'min-h-10 py-2',
+                (value || 'all') === 'all'
+                  ? 'bg-card-active text-foreground'
+                  : 'bg-transparent hover:bg-card-hover text-foreground',
+              ),
             )}
           >
             <span className="min-w-0 flex-1 truncate text-body font-medium text-foreground">
@@ -249,26 +262,39 @@ export function BotSelector({
               }}
               className={cn(
                 'group flex w-full cursor-pointer items-center gap-3 border-0 px-4 text-left transition-colors disabled:pointer-events-none disabled:opacity-50',
-                isCards
-                  ? cn(
-                      isMobile ? 'min-h-16 py-4' : 'min-h-16 py-3',
-                      mode === 'multi' ? 'rounded-panel' : 'rounded-window',
-                    )
-                  : isMobile
-                    ? 'min-h-11 py-2'
-                    : 'min-h-10 py-2',
-                isSelected
-                  ? isCards && mode === 'multi'
-                    ? 'bg-card text-foreground shadow-card'
-                    : 'bg-card-active text-foreground'
-                  : 'bg-transparent text-foreground hover:bg-card-hover active:bg-card-active',
+                filled ? filledCard(isSelected) : cn(
+                  isCards
+                    ? cn(
+                        isMobile ? 'min-h-16 py-4' : 'min-h-16 py-3',
+                        mode === 'multi' ? 'rounded-panel' : 'rounded-window',
+                      )
+                    : isMobile ? 'min-h-11 py-2' : 'min-h-10 py-2',
+                  isSelected
+                    ? isCards && mode === 'multi'
+                      ? 'bg-card text-foreground shadow-card'
+                      : 'bg-card-active text-foreground'
+                    : 'bg-transparent text-foreground hover:bg-card-hover active:bg-card-active',
+                ),
               )}
             >
               <BotMiniAvatar id={p.avatarId ?? p.id} label={label} avatar={p.avatar} size={resolvedAvatarSize} />
-              <span className="min-w-0 flex-1 space-y-1">
-                <span className="block truncate text-body font-medium text-foreground">{label}</span>
+              <span className={filled ? cn('flex min-w-0 flex-1 flex-col', (!isMobile || mode === 'multi') && 'gap-1') : 'min-w-0 flex-1 space-y-1'}>
+                {p.nameBadge ? (
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="min-w-0 truncate text-body font-medium text-foreground" title={label}>{label}</span>
+                    {p.nameBadge}
+                  </span>
+                ) : (
+                  <span className={cn('block', filled ? 'wrap-anywhere' : 'truncate', 'text-body font-medium text-foreground')}>
+                    {label}
+                  </span>
+                )}
                 {p.subtitle ? (
-                  <span className={cn('block text-caption text-muted-foreground', typeof p.subtitle === 'string' && 'truncate')}>
+                  <span className={cn(
+                    'block text-muted-foreground',
+                    filled || p.nameBadge ? 'text-description' : 'text-caption',
+                    typeof p.subtitle === 'string' && 'truncate',
+                  )}>
                     {p.subtitle}
                   </span>
                 ) : null}
@@ -280,7 +306,7 @@ export function BotSelector({
               {isCards && mode === 'multi' ? (
                 <span
                   className={cn(
-                    'flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors',
+                    'flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors motion-reduce:transition-none',
                     isSelected
                       ? 'border-primary bg-primary text-primary-foreground'
                       : 'border-border-strong bg-transparent',

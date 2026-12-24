@@ -414,7 +414,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
             : undefined,
         })}
         onSelect={() => props.onSelectSession(item.id, item.ownerBotName, item.gatewayId)}
-        onMenu={(x, y) => props.onOpenSessionMenu(item.id, item.title, x, y, item.ownerBotName, item.gatewayId)}
+        onMenu={(x, y) => props.onOpenSessionMenu(item.id, item.title, x, y, item.actionProfile, item.gatewayId)}
       />
     );
   };

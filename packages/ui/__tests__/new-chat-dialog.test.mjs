@@ -63,6 +63,23 @@ const NOOP_ACTIONS = {
   onSubmit: () => {},
 };
 
+test('桌面新建会话在第 5 位 Agent 时扩宽，单聊和群聊保持相同布局与顺序', () => {
+  for (const initialMode of ['solo', 'group']) {
+    for (const count of [4, 5, 10]) {
+      const profiles = Array.from({ length: count }, (_, i) => ({ name: 'agent-' + i }));
+      const html = renderToStaticMarkup(React.createElement(NewChatDialog, {
+        snapshot: { isOpen: true, initialMode, profiles, projects: [], gatewayConnected: true },
+        actions: NOOP_ACTIONS,
+      }));
+      const dialog = html.match(/role="dialog"[^>]+/)[0];
+      assert.match(dialog, count < 5 ? /max-w-flow/ : /max-w-180/);
+      assert.equal(html.includes('md:grid-cols-2'), count >= 5);
+      assert.deepEqual(Array.from(html.matchAll(/data-new-chat-(?:member|bot)="([^"]+)"/g), match => match[1]),
+        profiles.map(profile => profile.name));
+    }
+  }
+});
+
 test('newChatModel 纯函数：默认 BOT、初始群成员、勾选去重、自动群名生成与提交载荷构造', () => {
   assert.equal(resolveDefaultBotName(PROFILES, 'ARCH-WANG'), 'arch-wang');
   assert.equal(resolveDefaultBotName(PROFILES, 'nonexistent'), 'default');
@@ -178,6 +195,8 @@ test('NewChatDialog 渲染：两步极简选角/建群工作流（无手填名�
   );
   assert.ok(soloWithProjects.includes('data-testid="new-chat-dialog"'));
   assert.ok(soloWithProjects.includes('data-mode="solo"'));
+  assert.match(soloWithProjects, /role="dialog"[^>]*\bmax-w-flow\b/);
+  assert.match(soloWithProjects, /<footer[^>]*>[\s\S]*data-testid="new-chat-start-group"[\s\S]*<\/footer>/);
   assert.ok(soloWithProjects.includes('data-new-chat-bot="default"'));
   assert.ok(soloWithProjects.includes('data-new-chat-bot="arch-wang"'));
   assert.ok(soloWithProjects.includes('data-testid="new-chat-start-group"'), '单聊列表底部必须提供发起多智能体群聊入口');
@@ -205,7 +224,7 @@ test('NewChatDialog 渲染：两步极简选角/建群工作流（无手填名�
       actions: NOOP_ACTIONS,
     }),
   );
-  assert.equal(soloOfflineEmpty.includes('id="new-chat-project-select"'), false, '无项目时不渲染多余下拉');
+  assert.match(soloOfflineEmpty, /<button(?=[^>]*id="new-chat-project-select")(?=[^>]*\sdisabled="")[^>]*>/);
   assert.ok(soloOfflineEmpty.includes('当前未连接网关'), '断线时必须提示网关未连接');
   assert.ok(soloOfflineEmpty.includes('data-new-chat-bot="default"'), '无 profile 时应兜底展示 Default 助理');
   assert.ok(
@@ -227,6 +246,8 @@ test('NewChatDialog 渲染：两步极简选角/建群工作流（无手填名�
     }),
   );
   assert.ok(groupView.includes('data-mode="group"'));
+  assert.match(groupView, /role="dialog"[^>]*\bmax-w-flow\b/);
+  assert.match(groupView, /<button[^>]*data-variant="outline"[^>]*data-action-size="true"[^>]*>取消<\/button>/);
   assert.ok(groupView.includes('data-testid="new-chat-back-btn"'), '群聊步必须提供返回上一步按钮');
   assert.ok(groupView.includes('data-tooltip="返回"'), '返回按钮必须消费 Tooltip');
   assert.ok(groupView.includes('data-tooltip="关闭新建窗口"'), '群聊关闭按钮必须消费 Tooltip');
@@ -371,7 +392,7 @@ test('newChatModel 交互纯函数：IME/Shift+Enter 防误触、项目有效性
   assert.equal(gate.isBusy(), false);
 });
 
-test('NewChatDialog 1步项目选择：仅活跃项目可见、标签为「项目/默认」、无活跃项目自动隐藏', () => {
+test('新建会话始终展示项目入口，仅有活跃项目时启用选择', () => {
   setLocale('zh-CN');
   const onlyArchivedHtml = renderToStaticMarkup(
     React.createElement(NewChatDialog, {
@@ -386,7 +407,9 @@ test('NewChatDialog 1步项目选择：仅活跃项目可见、标签为「项�
       actions: NOOP_ACTIONS,
     }),
   );
-  assert.equal(onlyArchivedHtml.includes('id="new-chat-project-select"'), false, '仅有 archived 项目时应隐藏项目下拉');
+  assert.match(onlyArchivedHtml, /<button(?=[^>]*id="new-chat-project-select")(?=[^>]*\sdisabled="")[^>]*>/);
+  assert.match(onlyArchivedHtml, />默认</);
+  assert.doesNotMatch(onlyArchivedHtml, /已归档项目/);
 
   const mixedHtml = renderToStaticMarkup(
     React.createElement(NewChatDialog, {
@@ -405,6 +428,7 @@ test('NewChatDialog 1步项目选择：仅活跃项目可见、标签为「项�
     }),
   );
   assert.ok(mixedHtml.includes('id="new-chat-project-select"'));
+  assert.doesNotMatch(mixedHtml, /<button(?=[^>]*id="new-chat-project-select")(?=[^>]*\sdisabled="")[^>]*>/);
   assert.ok(mixedHtml.includes('项目'));
   assert.ok(mixedHtml.includes('默认'));
   assert.equal(mixedHtml.includes('FluxOld'), false, '已归档项目不得出现在新建选择器');
@@ -690,8 +714,9 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
   assert.deepEqual(frozen.map((p) => p.name), ['b', 'a', 'newbie']);
   assert.deepEqual(stabilizeNewChatProfileOrder(ordered, []).length, 4);
 
-  // 单聊智能体行不含右箭头（只有底部群聊入口保留右箭头），且网关标识居中作为行尾兄弟节点贴右对齐
-  assert.match(html, /class="block truncate text-body font-medium text-foreground">大总管<\/span><\/span><span[^>]*data-gateway-badge="NodeA"/);
+  // 方案 A 在名称后紧跟网关标签，在线时不重复显示圆点。
+  assert.match(html, />大总管<\/span><span[^>]*data-gateway-badge="NodeA"[^>]*background-color:color-mix/);
+  assert.doesNotMatch(html.slice(nodeABadgeStart, nodeABadgeEnd), /rounded-full/);
   const startGroupIdx = html.indexOf('data-testid="new-chat-start-group"');
   const listSectionHtml = html.slice(0, startGroupIdx);
   assert.equal(listSectionHtml.includes('lucide-chevron-right'), false, '单聊智能体行不得再渲染右箭头');
@@ -711,7 +736,7 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
       actions: { onClose: () => {}, onSubmit: () => {} },
     }),
   );
-  assert.match(groupHtml, /class="block truncate text-body font-medium text-foreground">大总管<\/span><\/span><span[^>]*data-gateway-badge="NodeB"/);
+  assert.match(groupHtml, />大总管<\/span><span[^>]*data-gateway-badge="NodeB"[^>]*background-color:color-mix/);
   const gNodeAStart = groupHtml.indexOf('data-gateway-badge="NodeA"');
   const gNodeAEnd = groupHtml.indexOf('</button>', gNodeAStart);
   assert.equal(groupHtml.slice(gNodeAStart, gNodeAEnd).includes('lucide-wifi-off'), false);
@@ -840,7 +865,7 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
     .map((n) => n.props['data-new-chat-bot']);
   assert.deepEqual(rerenderBotOrder, ['a', 'b'], '显示名从 Alpha 改为 Zeta 后锁定顺序仍必须保持 [a, b]');
 
-  const t2 = renderOnce({
+  const dialogProps = {
     snapshot: {
       isOpen: true,
       initialMode: 'solo',
@@ -854,10 +879,12 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
       onClose: () => {},
       onSubmit: async (payload) => {
         submitted.push(payload);
+        if (payload.mode === 'group') return { ok: false, error: 'Group creation failed' };
         return { ok: true };
       },
     },
-  });
+  };
+  const t2 = renderOnce(dialogProps);
   const nodeBBot = collectElements(
     t2,
     (n) => n.props?.['data-new-chat-bot'] === 'default' && n.props?.['data-gateway-id'] === 'gw-2',
@@ -866,4 +893,52 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
   await nodeBBot.props.onClick();
   assert.equal(submitted[0].agent, 'default');
   assert.equal(submitted[0].gatewayId, 'gw-2');
+
+  const byId = id => collectElements(renderOnce(dialogProps), n => n.props?.['data-testid'] === id)[0];
+  const member = name => collectElements(renderOnce(dialogProps),
+    n => n.props?.['data-new-chat-member'] === name && n.props?.['data-gateway-id'] === 'gw-2')[0];
+  byId('new-chat-start-group').props.onClick();
+  member('default').props.onClick();
+  assert.equal(byId('new-chat-submit-btn').props.disabled, true);
+  member('arch').props.onClick();
+  const disconnected = dialogProps.snapshot.gateways.find(g => g.id === 'gw-2');
+  disconnected.connected = false;
+  assert.equal(byId('new-chat-submit-btn').props.disabled, true);
+  assert.ok(byId('new-chat-offline-hint'));
+  assert.equal(member('arch').props['aria-checked'], true);
+  const scrollArea = collectElements(renderOnce(dialogProps), n => n.props?.className?.includes('scrollbar-thin'))[0];
+  assert.ok(scrollArea);
+  assert.equal(collectElements(scrollArea, n => n.props?.['data-testid'] === 'new-chat-offline-hint').length, 0);
+  byId('new-chat-back-btn').props.onClick();
+  assert.equal(byId('new-chat-offline-hint'), undefined);
+  const alternate = collectElements(renderOnce(dialogProps),
+    n => n.props?.['data-new-chat-bot'] === 'default' && n.props?.['data-gateway-id'] === 'gw-1')[0];
+  assert.equal(alternate.props.disabled, false);
+  dialogProps.snapshot.projects = [{ id: 'p-a', name: 'A', gatewayId: 'gw-1' }];
+  const projectSelector = collectElements(renderOnce(dialogProps), n => n.props?.id === 'new-chat-project-select')[0];
+  projectSelector.props.onChange('p-a');
+  byId('new-chat-start-group').props.onClick();
+  assert.ok(byId('new-chat-offline-hint'));
+  disconnected.connected = true;
+  assert.equal(byId('new-chat-offline-hint'), undefined);
+  assert.equal(member('default').props['aria-checked'], true);
+  assert.equal(member('arch').props['aria-checked'], true);
+  assert.equal(submitted.length, 1);
+  const submit = byId('new-chat-submit-btn');
+  assert.equal(submit.props.children, '确认创建 (2)');
+  assert.equal(submit.props.disabled, false);
+  submit.props.onClick();
+  assert.equal(byId('new-chat-submit-btn').props.disabled, true);
+  assert.equal(byId('new-chat-back-btn').props.disabled, true);
+  assert.equal(submitted.length, 2);
+  assert.deepEqual(submitted[1].members, ['default', 'arch']);
+  assert.equal(submitted[1].gatewayId, 'gw-2');
+  assert.equal(submitted[1].projectId, undefined, '群聊不能提交其他网关的项目');
+  assert.equal(submitted[1].title, '大总管 · 架构师');
+  await Promise.resolve();
+  assert.equal(byId('new-chat-error').props.children, 'Group creation failed');
+  assert.equal(byId('new-chat-submit-btn').props.disabled, false);
+  byId('new-chat-back-btn').props.onClick();
+  assert.equal(byId('new-chat-error'), undefined);
+  assert.equal(submitted.length, 2);
 });

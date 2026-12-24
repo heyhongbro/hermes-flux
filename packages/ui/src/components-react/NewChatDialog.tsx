@@ -2,12 +2,11 @@
  * 桌面端新建会话与多智能体群聊弹窗 (NewChatDialog)。
  *
  * 【设计意图 (Why)】
- *   1:1 借鉴移动端 `MobileNewChatSheet` 的极简两步选角流与纯哑光表面语言：
  *   1. 第一步 (`mode === 'solo'`，默认入口)：直接列出所有可用智能体，点击任一智能体名称立即创建并进入会话，无需点击确认；
  *      列表底部提供「发起多智能体群聊 ›」入口，点击切换至第二步多选成员；
- *   2. 第二步 (`mode === 'group'`)：顶部返回钮 + 无外框纯哑光内嵌列表 + 柔和选中态，选中 ≥2 位智能体后点击「确认创建」，
+ *   2. 第二步 (`mode === 'group'`)：选中 ≥2 位智能体后点击「确认创建」，
  *      自动由所选成员名称派生群聊标题，无需手工填写会话/群聊名称；
- *   3. 拒绝生硬盒中盒边框分割，统一使用 4px 整数网格留白与纯哑光表面阶梯拉开层级。
+ *   3. 较长名单在宽屏分两列展示，切换步骤保留卡片顺序和弹窗宽度。
  *
  * 【防范的历史坑 (Pitfall)】
  *   1. 弹窗关闭时直接卸载内部主体 `NewChatDialogBody`，从根源消灭零帧闪回与跨次打开的陈旧锁/错误残留；
@@ -23,9 +22,10 @@
  */
 
 import * as React from 'react';
-import { ChevronLeft, ChevronRight, Folder, Users, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Folder, MessageSquarePlus, Users, X } from 'lucide-react';
 import { extractProjectIdFromContainer } from '@hermes-flux/core';
 import { t } from '../i18n/index.js';
+import { cn } from '../lib/utils.js';
 import { BotSelector, type BotSelectorOption } from './patterns/BotSelector.js';
 import { Button } from './primitives/Button.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './primitives/Dialog.js';
@@ -75,6 +75,7 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
   const anyGatewayConnected = hasAnyConnectedGateway(gateways, gatewayConnected);
 
   const [mode, setMode] = React.useState<NewChatMode>(initialMode);
+  const stepTitle = React.useRef<HTMLHeadingElement>(null);
   const [selectedMembers, setSelectedMembers] = React.useState<string[]>([]);
   const [groupGatewayId, setGroupGatewayId] = React.useState<string>('');
   const isGroup = mode === 'group';
@@ -109,6 +110,8 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
     [sortedProfiles],
   );
 
+  const expanded = displayProfiles.length >= 5;
+  const listLayout = expanded ? 'gap-2 md:grid md:grid-cols-2' : undefined;
   const groupScopedProfiles = React.useMemo(
     () => (isMultiGateway && groupGatewayId ? filterProfilesForGateway(displayProfiles, groupGatewayId) : displayProfiles),
     [displayProfiles, groupGatewayId, isMultiGateway],
@@ -169,6 +172,8 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
 
   const handleModeSwitch = (nextMode: NewChatMode): void => {
     if (submitting || nextMode === mode) return;
+    // 切步前把焦点移到常驻标题，避免再次按回车时触发新步骤的取消按钮。
+    stepTitle.current?.focus({ preventScroll: true });
     setSubmitError(null);
     setMode(nextMode);
     actions.onModeChange?.(nextMode);
@@ -225,7 +230,7 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
       selectedBot: selectedMembers[0] || 'default',
       selectedMembers,
       title: resolvedGroupName,
-      projectId,
+      projectId: selectedProject?.id,
       containerId: selectedContainerId ? containerId : undefined,
       gatewayId: groupGatewayId || undefined,
       firstMessage: '',
@@ -254,48 +259,47 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
         ]
       : [];
 
-  const renderProjectSelector = (forGroup: boolean): React.ReactNode => {
-    if (activeProjects.length === 0 && !selectedCustomFolder) return null;
+  const renderProjectSelector = (): React.ReactNode => {
     return (
-      <div className="flex flex-col gap-1">
-        {activeProjects.length > 0 ? (
-          <div className="flex items-center gap-2">
-            <label
-              htmlFor={forGroup ? 'new-chat-group-project-select' : 'new-chat-project-select'}
-              className="shrink-0 text-caption font-medium text-muted-foreground"
-            >
-              {t('newChat.projectLabel')}
-            </label>
-            <div className="min-w-0 flex-1">
-              <Select
-                id={forGroup ? 'new-chat-group-project-select' : 'new-chat-project-select'}
-                size="sm"
-                disabled={submitting}
-                value={projectId}
-                groups={projectGroups}
-                placeholder={t('newChat.projectDefault')}
-                ariaLabel={t('newChat.projectLabel')}
-                contentClassName="w-menu-trigger"
-                onChange={(next) => {
-                  userPickedProjectRef.current = true;
-                  setProjectId(next);
-                }}
-              />
-            </div>
+      <div className="mb-5 flex flex-col gap-2">
+        <div className="flex items-center gap-2">
+          <label
+            htmlFor={isGroup ? 'new-chat-group-project-select' : 'new-chat-project-select'}
+            className="flex shrink-0 items-center gap-2 text-body font-medium text-secondary-foreground"
+          >
+            <Folder size={16} aria-hidden="true" />
+            {t('newChat.projectLabel')}
+          </label>
+          <div className="min-w-0 flex-1">
+            <Select
+              id={isGroup ? 'new-chat-group-project-select' : 'new-chat-project-select'}
+              variant="subtle"
+              size="sm"
+              disabled={submitting || activeProjects.length === 0}
+              value={selectedProject?.id ?? ''}
+              groups={projectGroups}
+              placeholder={t('newChat.projectDefault')}
+              ariaLabel={t('newChat.projectLabel')}
+              contentClassName="w-menu-trigger"
+              onChange={(next) => {
+                userPickedProjectRef.current = true;
+                setProjectId(next);
+              }}
+            />
           </div>
-        ) : null}
+        </div>
         {selectedProject ? (
-          <span className="truncate text-caption text-muted-foreground">
-            {forGroup
+          <span className="text-aux wrap-anywhere text-muted-foreground">
+            {isGroup
               ? t('newChat.groupProjectDefaultNote', { name: selectedProject.name })
               : t('newChat.projectBoundHint', { path: selectedProject.path || selectedProject.name })}
           </span>
         ) : null}
         {selectedCustomFolder ? (
           <div className="flex items-center justify-between gap-2 rounded-panel bg-input px-2 py-1 text-caption text-muted-foreground">
-            <span className="flex min-w-0 items-center gap-1 truncate">
+            <span className="flex min-w-0 items-center gap-1">
               <Folder size={12} aria-hidden="true" className="shrink-0" />
-              <span className="truncate">{t('newChat.folderBoundHint', { name: selectedCustomFolder.name })}</span>
+              <span className="wrap-anywhere">{t('newChat.folderBoundHint', { name: selectedCustomFolder.name })}</span>
             </span>
             <Tooltip content={t('ctx.removeFromFolder')} placement="top">
               <Button
@@ -332,56 +336,69 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
             event.preventDefault();
           }
         }}
-        style={{ width: 'calc(100vw - 32px)', maxWidth: '400px' }}
-        className="flux-new-chat-dialog flex max-h-modal-sm flex-col gap-0 overflow-hidden rounded-window border-border-subtle bg-popover p-0"
+        style={{ width: 'calc(100vw - 32px)' }}
+        className={cn(
+          'flux-new-chat-dialog flex flex-col gap-0 overflow-hidden p-0',
+          expanded ? 'max-h-modal-xl max-w-180' : 'max-h-modal-md max-w-flow',
+        )}
       >
-        {!isGroup ? (
-          <>
-            <header className="flex items-center justify-between gap-2 px-5 pb-2 pt-4">
-              <DialogTitle className="truncate text-title font-semibold text-foreground">
-                {t('newChat.dialogTitle')}
-              </DialogTitle>
-              <DialogDescription className="sr-only">{t('newChat.chooseAgent')}</DialogDescription>
-              <Tooltip content={t('newChat.close')} placement="bottom">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={t('newChat.close')}
-                  onClick={actions.onClose}
-                  className="-mr-1 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
-                >
-                  <X size={14} aria-hidden="true" />
-                </Button>
-              </Tooltip>
-            </header>
+        <header className="flex shrink-0 items-center gap-3 px-6 pb-4 pt-5">
+          {isGroup ? (
+            <Tooltip content={t('newChat.back')} placement="bottom">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                data-testid="new-chat-back-btn"
+                aria-label={t('newChat.back')}
+                disabled={submitting}
+                onClick={() => handleModeSwitch('solo')}
+              >
+                <ChevronLeft size={18} aria-hidden="true" />
+              </Button>
+            </Tooltip>
+          ) : (
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-panel bg-primary-subtle text-primary">
+              <MessageSquarePlus size={20} strokeWidth={1.8} aria-hidden="true" />
+            </span>
+          )}
+          <DialogTitle ref={stepTitle} tabIndex={-1} className="min-w-0 flex-1 text-title font-semibold text-foreground">
+            {isGroup ? t('newChat.groupStepTitle') : t('newChat.dialogTitle')}
+          </DialogTitle>
+          <DialogDescription className="sr-only">
+            {isGroup ? t('modal.selectMembers') : t('newChat.chooseAgent')}
+          </DialogDescription>
+          <Tooltip content={t('newChat.close')} placement="bottom">
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={t('newChat.close')} onClick={actions.onClose}>
+              <X size={16} aria-hidden="true" />
+            </Button>
+          </Tooltip>
+        </header>
 
-            <div className="flex min-h-0 flex-1 flex-col gap-2 px-5 pb-4">
-              {submitError ? (
-                <div
-                  role="alert"
-                  data-testid="new-chat-error"
-                  className="rounded-panel bg-input px-3 py-2 text-caption text-destructive"
-                >
-                  {submitError}
-                </div>
-              ) : null}
-
-              {!anyGatewayConnected ? (
-                <div data-testid="new-chat-offline-hint" className="rounded-panel bg-input px-3 py-2 text-caption text-warning">
-                  {gateways.length > 0 ? t('newChat.gatewayOfflineHint') : t('newChat.offlineHint')}
-                </div>
-              ) : null}
-
-              {renderProjectSelector(false)}
-
-              <div className="pt-1 text-caption font-medium text-muted-foreground">
+        {submitError ? (
+          <div
+            role="alert"
+            data-testid="new-chat-error"
+            className="mx-6 mb-4 max-h-20 shrink-0 overflow-y-auto rounded-panel bg-input px-3 py-2 text-aux wrap-anywhere text-destructive"
+          >
+            {submitError}
+          </div>
+        ) : null}
+        {!(isGroup ? groupGatewayConnected : anyGatewayConnected) ? (
+          <div role="status" data-testid="new-chat-offline-hint" className="mx-6 mb-4 shrink-0 rounded-panel bg-input px-3 py-2 text-aux text-warning">
+            {gateways.length > 0 ? t('newChat.gatewayOfflineHint') : t('newChat.offlineHint')}
+          </div>
+        ) : null}
+        <div key={mode} className="scrollbar-thin min-h-0 overflow-y-auto px-6 pb-4">
+          {renderProjectSelector()}
+          {!isGroup ? (
+            <>
+              <div className="mb-2 text-aux font-medium text-muted-foreground">
                 {t('newChat.chooseAgent')}
               </div>
-
               <BotSelector
                 variant="list"
-                listStyle="cards"
+                listStyle={expanded ? 'filled' : 'cards'}
                 listRole="list"
                 mode="single"
                 includeAll={false}
@@ -389,7 +406,7 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                 ariaLabel={t('newChat.chooseAgent')}
                 stripTestId="new-chat-agent-list"
                 chipTestIdPrefix="new-chat-bot-option"
-                className="scrollbar-thin -mr-2 max-h-picker-menu overflow-y-auto pr-2"
+                className={listLayout ?? '-mx-4'}
                 profiles={displayProfiles.map((profile): BotSelectorOption => {
                   const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
                   const desc = (profile.description || '').trim();
@@ -405,11 +422,11 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                       'data-new-chat-bot': profile.name,
                       'data-gateway-id': meta.gatewayId,
                     },
-                    trailing:
+                    nameBadge:
                       isMultiGateway && meta.gatewayLabel ? (
                         <EntityGatewayBadgePill
                           badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
-                          className="max-w-28 shrink-0"
+                          variant="tag"
                         />
                       ) : undefined,
                   };
@@ -421,82 +438,10 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                   return undefined;
                 }}
               />
-
-              <div className="pt-1">
-                <button
-                  type="button"
-                  data-testid="new-chat-start-group"
-                  disabled={submitting}
-                  onClick={() => handleModeSwitch('group')}
-                  className="group flex min-h-12 w-full items-center gap-3 rounded-window surface-raised px-3 py-2 text-left transition-colors hover:bg-card-hover active:bg-card-active disabled:pointer-events-none disabled:opacity-50"
-                >
-                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary-subtle text-primary">
-                    <Users size={16} aria-hidden="true" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-body font-medium text-foreground">
-                      {t('newChat.startGroup')}
-                    </span>
-                    <span className="block truncate text-caption text-muted-foreground">
-                      {t('newChat.startGroupDesc')}
-                    </span>
-                  </span>
-                  <ChevronRight
-                    size={15}
-                    aria-hidden="true"
-                    className="shrink-0 text-muted-foreground transition-colors group-hover:text-foreground"
-                  />
-                </button>
-              </div>
-            </div>
-          </>
-        ) : (
-          <>
-            <header className="flex items-center justify-between gap-2 px-4 pb-2 pt-4">
-              <Tooltip content={t('newChat.back')} placement="bottom">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  data-testid="new-chat-back-btn"
-                  aria-label={t('newChat.back')}
-                  disabled={submitting}
-                  onClick={() => handleModeSwitch('solo')}
-                  className="shrink-0 rounded-full text-muted-foreground hover:text-foreground"
-                >
-                  <ChevronLeft size={16} aria-hidden="true" />
-                </Button>
-              </Tooltip>
-              <DialogTitle className="min-w-0 flex-1 truncate text-title font-semibold text-foreground">
-                {t('newChat.groupStepTitle')}
-              </DialogTitle>
-              <DialogDescription className="sr-only">{t('modal.selectMembers')}</DialogDescription>
-              <Tooltip content={t('newChat.close')} placement="bottom">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={t('newChat.close')}
-                  onClick={actions.onClose}
-                  className="shrink-0 rounded-full text-muted-foreground hover:text-foreground"
-                >
-                  <X size={14} aria-hidden="true" />
-                </Button>
-              </Tooltip>
-            </header>
-
-            <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-3">
-              {submitError ? (
-                <div
-                  role="alert"
-                  data-testid="new-chat-error"
-                  className="rounded-panel bg-input px-3 py-2 text-caption text-destructive"
-                >
-                  {submitError}
-                </div>
-              ) : null}
-
-              <div className="flex items-center justify-between gap-3 px-1">
+            </>
+          ) : (
+            <>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   <CollageAvatar
                     members={selectedMembers}
@@ -504,7 +449,7 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                     size={24}
                     gatewayId={groupGatewayId || undefined}
                   />
-                  <span className="truncate text-aux font-medium text-foreground">
+                  <span className="text-aux font-medium wrap-anywhere text-foreground">
                     {resolvedGroupName}
                   </span>
                 </div>
@@ -516,16 +461,14 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
               </div>
 
               {isMultiGateway && groupGatewayId ? (
-                <p data-testid="new-chat-group-gw-hint" className="px-1 text-caption text-muted-foreground">
+                <p data-testid="new-chat-group-gw-hint" className="mb-3 text-aux wrap-anywhere text-muted-foreground">
                   {t('newChat.groupSameGatewayHint', { gateway: lockedGatewayLabel })}
                 </p>
               ) : null}
 
-              {renderProjectSelector(true)}
-
               <BotSelector
                 variant="list"
-                listStyle="cards"
+                listStyle={expanded ? 'filled' : 'cards'}
                 listRole="group"
                 mode="multi"
                 includeAll={false}
@@ -534,7 +477,7 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                 ariaLabel={t('modal.selectMembers')}
                 stripTestId="new-chat-group-member-list"
                 chipTestIdPrefix="new-chat-member-option"
-                className="scrollbar-thin max-h-picker-menu overflow-y-auto rounded-window bg-input p-2"
+                className={listLayout ?? '-mx-4 rounded-window bg-input p-1'}
                 profiles={displayProfiles.map((profile): BotSelectorOption => {
                   const meta = resolveNewChatProfileGatewayMeta(profile, gateways, gatewayConnected);
                   const rowGw = meta.gatewayId || '';
@@ -557,11 +500,11 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                       'data-gateway-id': meta.gatewayId,
                       'data-locked': lockedOut ? 'true' : undefined,
                     },
-                    trailing:
+                    nameBadge:
                       isMultiGateway && meta.gatewayLabel ? (
                         <EntityGatewayBadgePill
                           badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
-                          className="max-w-28 shrink-0"
+                          variant="tag"
                         />
                       ) : undefined,
                   };
@@ -589,40 +532,50 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                   if (next.length === 0) setGroupGatewayId('');
                 }}
               />
-            </div>
+            </>
+          )}
+        </div>
 
-            <footer className="flex items-center justify-between gap-3 px-4 pb-4 pt-2">
-              {!groupGatewayConnected ? (
-                <span data-testid="new-chat-offline-hint" className="truncate text-caption text-warning">
-                  {gateways.length > 0 ? t('newChat.gatewayOfflineHint') : t('newChat.offlineHint')}
+        <footer key={mode + '-actions'} className="shrink-0 border-t border-border-subtle">
+          {isGroup ? (
+            <div className="flex flex-wrap items-center justify-end gap-3 px-6 py-4">
+              <Button type="button" variant="outline" size="action" onClick={actions.onClose}>
+                {t('modal.cancel')}
+              </Button>
+              <Button
+                type="button"
+                size="action"
+                data-testid="new-chat-submit-btn"
+                disabled={!canSubmitGroup || submitting}
+                onClick={() => void handleConfirmGroup()}
+              >
+                {selectedMembers.length >= 2
+                  ? t('newChat.confirmCreateCount', { count: String(selectedMembers.length) })
+                  : t('newChat.confirmCreate')}
+              </Button>
+            </div>
+          ) : (
+            <div className="px-3 py-3">
+              <Button
+                type="button"
+                variant="ghost"
+                data-testid="new-chat-start-group"
+                disabled={submitting}
+                onClick={() => handleModeSwitch('group')}
+                className="h-auto w-full gap-3 px-3 py-2 text-left"
+              >
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-primary-subtle text-primary">
+                  <Users size={20} strokeWidth={1.8} aria-hidden="true" />
                 </span>
-              ) : (
-                <span />
-              )}
-              <div className="flex shrink-0 items-center gap-2">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={actions.onClose}
-                >
-                  {t('modal.cancel')}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  data-testid="new-chat-submit-btn"
-                  disabled={!canSubmitGroup || submitting}
-                  onClick={() => void handleConfirmGroup()}
-                >
-                  {selectedMembers.length >= 2
-                    ? t('newChat.confirmCreateCount', { count: String(selectedMembers.length) })
-                    : t('newChat.confirmCreate')}
-                </Button>
-              </div>
-            </footer>
-          </>
-        )}
+                <span className="flex min-w-0 flex-1 flex-col gap-1">
+                  <span>{t('newChat.startGroup')}</span>
+                  <span className="text-caption font-normal text-muted-foreground">{t('newChat.startGroupDesc')}</span>
+                </span>
+                <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted-foreground" />
+              </Button>
+            </div>
+          )}
+        </footer>
       </DialogContent>
     </Dialog>
   );

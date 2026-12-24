@@ -75,6 +75,8 @@ export interface ModelCatalog {
   currentModel: string;
   currentProvider: string;
   ok: boolean;
+  /** 网关明确返回空提供商列表且无当前模型，区别于断连、非法响应或条目被过滤。 */
+  explicitlyEmpty?: boolean;
   error?: string;
 }
 
@@ -235,6 +237,12 @@ export async function fetchLastMessageWithFallback(
   }
 }
 
+function isExplicitlyEmptyCatalog(payload: unknown): boolean {
+  if (!payload || typeof payload !== 'object') return false;
+  const { providers, model, error } = payload as Record<string, unknown>;
+  return !error && Array.isArray(providers) && providers.length === 0 && (model == null || model === '');
+}
+
 /** 双通道（WS 优先 + REST 兜底）读取归一化模型目录，失败时显式返回 `ok: false`。 */
 export async function getModelCatalogWithFallback(
   transport: ClientChannelTransport,
@@ -242,6 +250,7 @@ export async function getModelCatalogWithFallback(
   fallbackModels: string[] = [],
 ): Promise<ModelCatalog> {
   let lastError: string | undefined;
+  let explicitlyEmpty = false;
   const restFallbackHandler = transport.getRestFallback();
 
   if (transport.isSocketOpen()) {
@@ -258,6 +267,7 @@ export async function getModelCatalogWithFallback(
           ok: true,
         };
       }
+      explicitlyEmpty = isExplicitlyEmptyCatalog(res);
       lastError = view.error;
     } catch (wsErr) {
       lastError = describeRpcClientError(wsErr);
@@ -284,6 +294,7 @@ export async function getModelCatalogWithFallback(
           ok: true,
         };
       }
+      explicitlyEmpty = isExplicitlyEmptyCatalog(restResult);
       lastError = view.error ?? 'REST 模型接口返回为空';
     } catch (restErr) {
       lastError = describeRpcClientError(restErr);
@@ -298,6 +309,7 @@ export async function getModelCatalogWithFallback(
     currentModel: '',
     currentProvider: '',
     ok: false,
+    explicitlyEmpty,
     error: lastError ?? '网关未返回模型列表',
   };
 }
