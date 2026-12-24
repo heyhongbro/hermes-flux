@@ -7,7 +7,7 @@ import {
   type HermesGatewayClient,
 } from '@hermes-flux/core';
 import { resolveEffectiveReasoningLevel, resolveModelReasoningCapability, type I18nKey } from '@hermes-flux/ui';
-import { findModelCatalogEntry } from '../services/modelReasoningHelper.js';
+import { findModelCatalogEntry, sessionModelKey } from '../services/modelReasoningHelper.js';
 import { resolveColdStartFocus } from '../coldStartFocus.js';
 import type { AppState } from '../state/appState.js';
 
@@ -105,7 +105,7 @@ export function createModelCatalogFetcher(deps: {
     AppState,
     'profileName' | 'availableModels' | 'modelDetails' | 'modelCatalog' | 'modelCatalogHash' | 'currentProvider' | 'selectedModel' | 'dockNotice' | 'reasoningLevel'
   > &
-    Partial<Pick<AppState, 'activeFocus' | 'activeGatewayId' | 'profiles' | 'gatewayCount' | 'activeSessionId'>>;
+    Partial<Pick<AppState, 'activeFocus' | 'activeGatewayId' | 'profiles' | 'gatewayCount' | 'activeSessionId' | 'modelSelectionRequest'>>;
   readonly resolveActiveClient: () => HermesGatewayClient | null;
   readonly render: () => void;
   readonly t: (key: I18nKey) => string;
@@ -150,6 +150,10 @@ export function createModelCatalogFetcher(deps: {
         }
       }
     }
+    const sessionKey = sessionModelKey(state);
+    const selection = state.modelSelectionRequest;
+    const switching = selection?.pending && selection.key === sessionKey;
+    const { selectedModel, currentProvider, dockNotice } = state;
     const catalog = await client.getModelCatalog(effectiveProfile);
     const latestState = deps.getState();
     const latestGw = readFocusedGatewayId(latestState);
@@ -161,11 +165,17 @@ export function createModelCatalogFetcher(deps: {
       latestState.modelDetails = [];
       latestState.modelCatalog = [];
       latestState.modelCatalogHash = '';
-      if (latestState.activeFocus?.type !== 'session' || !latestState.activeSessionId) {
+      // 只清除请求发起时的旧标签，不能覆盖刷新期间的会话恢复或手动选择。
+      const clearStaleModel = catalog.explicitlyEmpty && !switching &&
+        selection === latestState.modelSelectionRequest && sessionKey === sessionModelKey(latestState) &&
+        selectedModel === latestState.selectedModel && currentProvider === latestState.currentProvider;
+      if (latestState.activeFocus?.type !== 'session' || !latestState.activeSessionId || clearStaleModel) {
         latestState.currentProvider = '';
         latestState.selectedModel = '';
       }
-      latestState.dockNotice = catalog.error || deps.t('chat.gatewayNotConnected');
+      if (latestState.dockNotice === dockNotice && (!catalog.explicitlyEmpty || clearStaleModel)) {
+        latestState.dockNotice = catalog.error || deps.t('chat.gatewayNotConnected');
+      }
       deps.render();
       return;
     }

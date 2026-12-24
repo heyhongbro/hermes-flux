@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SessionHandleRegistry } from '@hermes-flux/core';
+import { HermesGatewayClient, SessionHandleRegistry } from '@hermes-flux/core';
 import { createSessionOperationService } from '../../dist/renderer/services/sessionOperationService.mjs';
 import { createActiveFocusChangeHandler, createModelCatalogFetcher } from '../../dist/renderer/gateway/multiGatewayCoordinator.mjs';
 
@@ -82,6 +82,85 @@ test('同网关的旧目录和后台刷新不能把会话选中的模型改回�
   state.availableModels = [];
   await stale;
   assert.deepEqual(state.availableModels, []);
+});
+
+function refreshCatalog(state, result) {
+  const client = new HermesGatewayClient({ url: 'ws://127.0.0.1:1', autoConnect: false });
+  client.setRestFallbackHandler(async () => result);
+  return createModelCatalogFetcher({
+    getState: () => state, resolveActiveClient: () => client,
+    render() {}, t: key => key,
+  })();
+}
+
+const emptyCatalog = { providers: [], model: '', provider: '' };
+const providers = [{ slug: 'new', name: 'New', authenticated: true, models: ['restored'] }];
+
+test('活动会话刷新时仅明确空目录且无当前模型才清除旧标签，不写回会话或 Bot', async () => {
+  const { state, create, calls } = scenario({ model: 'live', provider: 'server' });
+  await create();
+  for (const partial of [{ model: 'bot' }, { providers }, { error: 'not authorized' }]) {
+    await refreshCatalog(state, { ...emptyCatalog, ...partial });
+    assert.deepEqual([state.selectedModel, state.currentProvider], ['live', 'server']);
+  }
+  state.dockNotice = 'old';
+  state.modelCatalogHash = 'old';
+  await refreshCatalog(state, emptyCatalog);
+  assert.deepEqual([state.selectedModel, state.currentProvider, state.modelCatalogHash], ['', '', '']);
+  assert.match(state.dockNotice, /未返回任何可用模型/);
+  assert.deepEqual([state.availableModels, state.modelCatalog, state.modelDetails], [[], [], []]);
+  assert.deepEqual([state.sessions[0].model, state.profiles[1].model], ['live', 'pinned']);
+  assert.deepEqual(calls.map(([method]) => method), ['session.create']);
+  await refreshCatalog(state, { providers, model: 'restored', provider: 'new' });
+  assert.deepEqual([state.selectedModel, state.currentProvider], ['restored', 'new']);
+  assert.equal(state.dockNotice, '');
+});
+
+test('空目录迟到时保留新会话、恢复结果和刷新期间的模型选择', async () => {
+  for (const mode of ['new', 'resume', 'provider', 'manual', 'pending', 'otherPending']) {
+    const { state, create, service, client } = scenario({ model: 'live', provider: 'server' });
+    await create();
+    const response = Promise.withResolvers();
+    const write = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    let switching;
+    if (mode === 'pending' || mode === 'otherPending') {
+      client.call = async () => { started.resolve(); return write.promise; };
+      switching = service.switchModel('manual', 'user');
+      await started.promise;
+      if (mode === 'otherPending') {
+        state.activeSessionId = 'other';
+        state.selectedModel = 'stale';
+      }
+    }
+    const loading = refreshCatalog(state, response.promise);
+    if (mode === 'manual') await service.switchModel('live', 'user');
+    if (mode === 'new') await create();
+    if (mode === 'resume') state.selectedModel = 'resumed';
+    if (mode === 'provider') state.currentProvider = 'restored-provider';
+    if (mode !== 'otherPending') state.dockNotice = 'newer notice';
+    const expected = {
+      new: ['live', 'server'], resume: ['resumed', 'server'], provider: ['live', 'restored-provider'],
+      manual: ['live', 'user'], pending: ['manual', 'user'], otherPending: ['', ''],
+    };
+    response.resolve(emptyCatalog);
+    await loading;
+    write.resolve({});
+    if (switching) assert.equal(await switching, mode === 'pending');
+    assert.deepEqual([state.selectedModel, state.currentProvider], expected[mode], mode);
+    if (mode !== 'otherPending') assert.equal(state.dockNotice, 'newer notice', mode);
+    assert.deepEqual(state.availableModels, []);
+  }
+});
+
+test('同一会话刷新时出现更新的提示，空目录仍清除旧模型但保留提示', async () => {
+  const { state, create } = scenario({ model: 'live', provider: 'server' });
+  await create();
+  const loading = refreshCatalog(state, emptyCatalog);
+  state.dockNotice = 'newer notice';
+  await loading;
+  assert.deepEqual([state.selectedModel, state.currentProvider], ['', '']);
+  assert.equal(state.dockNotice, 'newer notice');
 });
 
 test('目录失败和连接中断不会抹去当前会话的模型，也不能让切换误报成功', async () => {

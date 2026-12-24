@@ -16,7 +16,7 @@
 | `session.delete` | `session_id` `profile` | `deleted` | `packages/core/src/session/SessionLifecycleService.ts:218`<br>`packages/core/src/session/SessionLifecycleService.ts:226` | ✅ 0.22.5 |
 | `session.events.since` | `session_id` `profile` `last_seen` `replay_epoch` `last_sequence` | `events` `latest_seq` `truncated` `count` `epoch` `open_requests` | `packages/core/src/rpc/client.ts:1238` | Skipped: 断点续传增量事件回放依赖活跃会话与 replay_epoch 游标上下文，离线基线显式跳过，由契约白名单与断线续传协议单测守护 |
 | `session.interrupt` | `session_id` `profile` `expected_hosted_task_id` `resume` `execution_generation` `hold_queue` | `status` `interrupted` `turn_isolation` | `packages/core/src/session/SessionLifecycleService.ts:187`<br>`packages/core/src/session/interactiveService.ts:204`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:948` | ✅ 0.22.5 |
-| `session.list` | `profile` `title` `limit` `include_hidden` `scope` `workspace` `picker` `query` `cursor` | `sessions` | `packages/core/src/profile/profileService.ts:379`<br>`packages/core/src/rpc/clientChannelHelpers.ts:137` | ✅ 0.22.5 |
+| `session.list` | `profile` `title` `limit` `include_hidden` `scope` `workspace` `picker` `query` `cursor` | `sessions` | `packages/core/src/profile/profileService.ts:379`<br>`packages/core/src/rpc/clientChannelHelpers.ts:139` | ✅ 0.22.5 |
 | `session.mutate` | `session_id` `request_id` `expected_revision` `operation` `payload` `expected_generation` | `session_id` `operation` `revision` | `packages/core/src/session/interactiveService.ts:366` | Skipped: Canonical session compression mutates persisted session state with optimistic revision and execution_generation fences; explicitly skipped in offline probes and guarded by interactiveService unit tests and contract allowlist. |
 | `session.resume` | `session_id` `profile` `cols` `source` `lazy` `defer_history` `omit_messages` `eager_build` `close_on_disconnect` `inline_images` `title` `latest` `workspace` `editor` `api_key` `display_projection` | `session_id` `message_count` `messages` `info` `stored_session_id` `resumed` `session_key` `messages_omitted` `hydrating` `running` `turn_started_at` `started_at` `status` `inflight` `queued` `pending_approval` `open_requests` `pending_connection` `todo_state` `auto_continue` | `packages/core/src/session/interactiveService.ts:357`<br>`packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:453`<br>`packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:462`<br>`packages/desktop/src/renderer/gateway/liveStreamCoordinator.ts:469`<br>`packages/desktop/src/renderer/gateway/multiGatewayCoordinator.ts:936`<br>`packages/desktop/src/renderer/gateway/multiGatewayCoordinator.ts:942`<br>`packages/desktop/src/renderer/services/messageLoadingService.ts:488`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:367`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:377`<br>`packages/desktop/src/renderer/services/turnExecutionService.ts:385` | ✅ 0.22.5 |
 | `session.set_hidden` | `session_id` `hidden` `profile` | `hidden` `session_key` | `packages/core/src/profile/profileService.ts:431`<br>`packages/core/src/session/SessionLifecycleService.ts:235` | ✅ 0.22.5 |
@@ -133,7 +133,7 @@
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
   - `packages/core/src/profile/profileService.ts:379`
-  - `packages/core/src/rpc/clientChannelHelpers.ts:137`
+  - `packages/core/src/rpc/clientChannelHelpers.ts:139`
 
 ### `session.mutate`
 

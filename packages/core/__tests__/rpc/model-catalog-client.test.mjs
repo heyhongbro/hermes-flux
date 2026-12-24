@@ -102,6 +102,37 @@ test('getModelCatalog - WS 通道归一化契约', async (t) => {
   });
 });
 
+test('getModelCatalog 区分确认空目录与失败，REST 有效目录优先', async () => {
+  const empty = { providers: [], model: '', provider: '' };
+  const valid = loadFixture().result;
+  const failed = new Error('offline');
+  for (const [ws, rest, confirmed] of [
+    [empty, undefined, true], [empty, empty, true], [failed, empty, true], [empty, failed, true],
+    [empty, valid, false], [empty, { ...empty, model: 'active' }, false], [failed, failed, false],
+    [null, {}, false], [{ providers: 'invalid' }, undefined, false], [{ providers: [{}] }, undefined, false],
+    [{ ...empty, error: 'not authorized' }, undefined, false], [{ ...empty, model: 'active' }, undefined, false],
+  ]) {
+    const calls = [];
+    const reply = (transport, result) => {
+      calls.push(transport);
+      if (result === failed) throw failed;
+      return result;
+    };
+    const client = makeClientWithWs(async () => reply('ws', ws));
+    if (rest !== undefined) client.setRestFallbackHandler(async () => reply('rest', rest));
+    const catalog = await client.getModelCatalog('writer');
+    assert.deepEqual(calls, rest === undefined ? ['ws'] : ['ws', 'rest']);
+    assert.equal(catalog.ok, rest === valid);
+    assert.equal(catalog.explicitlyEmpty === true, confirmed);
+    if (rest === valid) assert.equal(catalog.currentModel, valid.model);
+    else {
+      assert.deepEqual(catalog.entries, []);
+      assert.deepEqual(catalog.models, []);
+      assert.ok(catalog.error);
+    }
+  }
+});
+
 test('getModelCatalog - REST 兜底路径必须是真实存在的网关路由', async (t) => {
   const fixture = loadFixture();
 

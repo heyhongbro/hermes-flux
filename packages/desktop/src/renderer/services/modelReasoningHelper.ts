@@ -12,7 +12,9 @@ import {
 } from '@hermes-flux/ui';
 import type { AppState } from '../state/appState.js';
 
-export function sessionModelKey(state: AppState): string {
+export function sessionModelKey(
+  state: Pick<AppState, 'profileName'> & Partial<Pick<AppState, 'activeFocus' | 'activeGatewayId' | 'activeSessionId'>>,
+): string {
   return JSON.stringify([state.activeFocus?.gatewayId || state.activeGatewayId, state.profileName, state.activeSessionId]);
 }
 
