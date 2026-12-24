@@ -181,7 +181,7 @@ export function BotSelector({
     const filled = listStyle === 'filled';
     const isCards = listStyle !== 'divided';
     const resolvedAvatarSize = avatarSize ?? (isCards ? 36 : 24);
-    // 单选行先收起留白，长名称与网关需要更多行时按内容撑高，余下名单滚动。
+    // 单选行先收起留白，长名称按内容撑高，余下名单滚动。
     const filledCard = (selected: boolean): string => cn(
       'box-border rounded-window border px-3 text-foreground motion-reduce:transition-none',
       !isMobile ? 'min-h-18 py-3' : mode === 'multi' ? 'min-h-16 shrink-0 py-3' : 'basis-20 min-h-min py-2',
@@ -278,15 +278,21 @@ export function BotSelector({
             >
               <BotMiniAvatar id={p.avatarId ?? p.id} label={label} avatar={p.avatar} size={resolvedAvatarSize} />
               <span className={filled ? 'flex min-w-0 flex-1 flex-col gap-1' : 'min-w-0 flex-1 space-y-1'}>
-                <span className={cn('block', filled ? 'wrap-anywhere' : 'truncate', 'text-body font-medium text-foreground')}>
-                  {label}
-                </span>
+                {filled && p.trailing ? (
+                  <span className="block wrap-anywhere text-body font-medium text-foreground">
+                    <span className="float-right ml-2 flex h-5 max-w-2/5 items-center font-normal">{p.trailing}</span>
+                    <span>{label}</span>
+                  </span>
+                ) : (
+                  <span className={cn('block', filled ? 'wrap-anywhere' : 'truncate', 'text-body font-medium text-foreground')}>
+                    {label}
+                  </span>
+                )}
                 {p.subtitle ? (
                   <span className={cn('block text-caption text-muted-foreground', typeof p.subtitle === 'string' && 'truncate')}>
                     {p.subtitle}
                   </span>
                 ) : null}
-                {filled && p.trailing}
               </span>
               {!filled && p.trailing}
               {showCounts && p.count !== undefined ? (

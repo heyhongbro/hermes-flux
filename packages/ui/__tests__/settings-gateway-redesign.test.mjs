@@ -825,6 +825,8 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
   let mobStep = 'compose';
   let mobGroupMembers = [];
   let mobSelectedGw = 'gw-b';
+  const refreshedProjects = [];
+  const pickedProjects = [];
   let mobGateways = gateways;
   let mobProfiles = multiProfiles;
   let pageCloses = 0;
@@ -852,7 +854,8 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
       onSelectBot: (b, gw) => mobBotChanges.push([b, gw]),
       onSetGroupMembers: (m, gw) => { mobGroupMembers = m; mobSelectedGw = gw ?? mobSelectedGw; mobGroupChanges.push([m, gw]); },
       onSetGroupName: () => {},
-      onSelectProject: () => {},
+      onRefreshProjects: async gw => { refreshedProjects.push(gw); },
+      onSelectProject: id => pickedProjects.push(id),
       onSelectGateway: () => {},
       onSubmitFirstMessage: () => {},
       onSelectModel: () => {},
@@ -861,6 +864,27 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
     }),
   );
   assert.equal(findAll(sheet.tree, (n) => n.props?.['data-testid'] === 'mobile-new-chat-gateway-select').length, 0);
+  const projectButton = () => findAll(sheet.tree, n => n.props?.['data-testid'] === 'mobile-newchat-project-chip')[0];
+  assert.deepEqual(refreshedProjects, []);
+  const trigger = { focus() {} };
+  projectButton().props.onClick({ currentTarget: trigger });
+  sheet.rerender();
+  assert.deepEqual(refreshedProjects, ['gw-b']);
+  const projectRows = findAll(sheet.tree, n => n.props?.['data-newchat-project-opt'] !== undefined);
+  assert.deepEqual(projectRows.map(n => n.props['data-newchat-project-opt']), ['', 'p-b']);
+  projectRows[0].props.onClick();
+  sheet.rerender();
+  assert.deepEqual(pickedProjects, [undefined]);
+  assert.equal(projectButton().props['aria-expanded'], false);
+  mobGateways = gateways.map(g => ({ ...g, connected: false }));
+  sheet.rerender();
+  projectButton().props.onClick({ currentTarget: trigger });
+  sheet.rerender();
+  assert.deepEqual(refreshedProjects, ['gw-b'], '离线时仍可查看缓存，无需向网关发送请求');
+  findAll(sheet.tree, n => n.props?.['data-newchat-project-opt'] === 'p-b')[0].props.onClick();
+  mobGateways = gateways;
+  sheet.rerender();
+  assert.deepEqual(pickedProjects, [undefined, 'p-b']);
   // A dismissal arriving at the page during drawer mount must only close the drawer.
   const pageShell = () => sheet.findComponents(c =>
     c.props?.['data-testid'] === 'mobile-new-chat-sheet' && typeof c.props.onOpenChange === 'function')[0];
@@ -918,6 +942,16 @@ test('newChatModel + NewChatDialog + MobileNewChatSheet + MobileBotHubScreen + M
   assert.deepEqual(mobGroupMembers, []);
   toggleSingle('beta-bot');
   assert.deepEqual(mobGroupMembers, ['beta-bot']);
+
+  mobStep = 'compose';
+  mobGateways = [];
+  mobSelectedGw = '';
+  mobProfiles = [{ name: 'beta-bot', displayName: 'Beta' }];
+  sheet.rerender();
+  projectButton().props.onClick({ currentTarget: trigger });
+  sheet.rerender();
+  assert.deepEqual(refreshedProjects, ['gw-b', undefined], '未配置网关列表时通过当前连接刷新');
+  assert.equal(projectButton().props['aria-expanded'], true);
 
   // MobileBotHubScreen multi-gateway roster filter
   const hubHtml = renderToStaticMarkup(

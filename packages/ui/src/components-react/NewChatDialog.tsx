@@ -230,7 +230,7 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
       selectedBot: selectedMembers[0] || 'default',
       selectedMembers,
       title: resolvedGroupName,
-      projectId,
+      projectId: selectedProject?.id,
       containerId: selectedContainerId ? containerId : undefined,
       gatewayId: groupGatewayId || undefined,
       firstMessage: '',
@@ -260,37 +260,34 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
       : [];
 
   const renderProjectSelector = (): React.ReactNode => {
-    if (activeProjects.length === 0 && !selectedCustomFolder) return null;
     return (
       <div className="mb-5 flex flex-col gap-2">
-        {activeProjects.length > 0 ? (
-          <div className="flex items-center gap-2">
-            <label
-              htmlFor={isGroup ? 'new-chat-group-project-select' : 'new-chat-project-select'}
-              className="flex shrink-0 items-center gap-2 text-body font-medium text-secondary-foreground"
-            >
-              <Folder size={16} aria-hidden="true" />
-              {t('newChat.projectLabel')}
-            </label>
-            <div className="min-w-0 flex-1">
-              <Select
-                id={isGroup ? 'new-chat-group-project-select' : 'new-chat-project-select'}
-                variant="subtle"
-                size="sm"
-                disabled={submitting}
-                value={projectId}
-                groups={projectGroups}
-                placeholder={t('newChat.projectDefault')}
-                ariaLabel={t('newChat.projectLabel')}
-                contentClassName="w-menu-trigger"
-                onChange={(next) => {
-                  userPickedProjectRef.current = true;
-                  setProjectId(next);
-                }}
-              />
-            </div>
+        <div className="flex items-center gap-2">
+          <label
+            htmlFor={isGroup ? 'new-chat-group-project-select' : 'new-chat-project-select'}
+            className="flex shrink-0 items-center gap-2 text-body font-medium text-secondary-foreground"
+          >
+            <Folder size={16} aria-hidden="true" />
+            {t('newChat.projectLabel')}
+          </label>
+          <div className="min-w-0 flex-1">
+            <Select
+              id={isGroup ? 'new-chat-group-project-select' : 'new-chat-project-select'}
+              variant="subtle"
+              size="sm"
+              disabled={submitting || activeProjects.length === 0}
+              value={selectedProject?.id ?? ''}
+              groups={projectGroups}
+              placeholder={t('newChat.projectDefault')}
+              ariaLabel={t('newChat.projectLabel')}
+              contentClassName="w-menu-trigger"
+              onChange={(next) => {
+                userPickedProjectRef.current = true;
+                setProjectId(next);
+              }}
+            />
           </div>
-        ) : null}
+        </div>
         {selectedProject ? (
           <span className="text-aux wrap-anywhere text-muted-foreground">
             {isGroup

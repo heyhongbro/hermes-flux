@@ -67,6 +67,26 @@ function createMockProjectDeps(overrides = {}) {
   };
 }
 
+test('新建会话刷新 B 的项目不覆盖设置页的 A，失败时保留两个网关的缓存', async () => {
+  const a = { id: 'p-a', name: 'A', gatewayId: 'a' };
+  const settings = { status: 'ready', data: [a] };
+  const deps = createMockProjectDeps({ state: { projects: [a], settingsProjects: settings } });
+  const state = deps.getState();
+  const service = createProjectOperationService(deps);
+  await service.fetchProjects('b', 'new-chat');
+  assert.deepEqual(state.projects.map(p => [p.id, p.gatewayId]), [['p-a', 'a'], ['p1', 'b'], ['p2', 'b']]);
+  assert.equal(state.settingsProjects, settings);
+  const previous = state.projects;
+  const idle = { status: 'idle' };
+  state.settingsProjects = idle;
+  deps.getGatewayClient().call = async () => { throw new Error('offline'); };
+  const pending = service.fetchProjects('b', 'new-chat');
+  assert.equal(state.settingsProjects, idle);
+  await pending;
+  assert.equal(state.settingsProjects, idle);
+  assert.equal(state.projects, previous);
+});
+
 test('projectOperationService: fetchProjects normal resolution and mapping', async () => {
   const deps = createMockProjectDeps();
   const service = createProjectOperationService(deps);

@@ -4502,7 +4502,7 @@ test('移动端会话组织：扁平顶层分类、零内联完成钮、长按�
   assert.equal(homeHtml.includes('data-row-hover-action='), false, '移动端行内严禁渲染桌面 hover 完成钮');
   assert.equal(/>已完成\s*\(\d+\)/.test(homeHtml), false, '移动端已完成区严禁数字角标');
 
-  // 2. 新建对话 Sheet：居中项目胶囊仅在存在活跃项目时展示且默认为「默认」
+  // 2. 项目尚未加载或全部归档时仍能打开选择器，保留默认工作区。
   const sheetCommonProps = {
     open: true,
     step: 'compose',
@@ -4535,7 +4535,14 @@ test('移动端会话组织：扁平顶层分类、零内联完成钮、长按�
       projects: [{ id: 'prj-arch', name: 'OldMobile', path: '/work/old', archived: true }],
     }),
   );
-  assert.equal(noProjSheet.includes('m-newchat__project-chip'), false, '无活跃项目时隐藏项目胶囊');
+  assert.match(noProjSheet, /data-testid="mobile-newchat-project-chip"[^>]*>[\s\S]*?>选择项目</);
+  const emptyPicker = renderToStaticMarkup(React.createElement(MobileNewChatSheet, {
+    ...sheetCommonProps, forceProjectPickerOpen: true,
+    projects: [{ id: 'prj-arch', name: 'OldMobile', archived: true }],
+  }));
+  assert.match(emptyPicker, /data-testid="mobile-newchat-project-picker"/);
+  assert.match(emptyPicker, /data-newchat-project-opt=""/);
+  assert.doesNotMatch(emptyPicker, /OldMobile/);
 
   const withProjSheet = renderToStaticMarkup(
     React.createElement(MobileNewChatSheet, {

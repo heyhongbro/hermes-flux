@@ -613,6 +613,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         onSetGroupMembers={actions.onSetNewChatGroupMembers}
         onSetGroupName={actions.onSetNewChatGroupName}
         onSelectProject={actions.onSelectNewChatProject}
+        onRefreshProjects={actions.onRefreshNewChatProjects}
         onSelectGateway={actions.onSelectNewChatGateway}
         onSubmitFirstMessage={actions.onSubmitNewChatMessage}
         onSelectModel={actions.onSelectModel}

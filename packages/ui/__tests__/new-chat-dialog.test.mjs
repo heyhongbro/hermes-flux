@@ -224,7 +224,7 @@ test('NewChatDialog 渲染：两步极简选角/建群工作流（无手填名�
       actions: NOOP_ACTIONS,
     }),
   );
-  assert.equal(soloOfflineEmpty.includes('id="new-chat-project-select"'), false, '无项目时不渲染多余下拉');
+  assert.match(soloOfflineEmpty, /<button(?=[^>]*id="new-chat-project-select")(?=[^>]*\sdisabled="")[^>]*>/);
   assert.ok(soloOfflineEmpty.includes('当前未连接网关'), '断线时必须提示网关未连接');
   assert.ok(soloOfflineEmpty.includes('data-new-chat-bot="default"'), '无 profile 时应兜底展示 Default 助理');
   assert.ok(
@@ -392,7 +392,7 @@ test('newChatModel 交互纯函数：IME/Shift+Enter 防误触、项目有效性
   assert.equal(gate.isBusy(), false);
 });
 
-test('NewChatDialog 1步项目选择：仅活跃项目可见、标签为「项目/默认」、无活跃项目自动隐藏', () => {
+test('新建会话始终展示项目入口，仅有活跃项目时启用选择', () => {
   setLocale('zh-CN');
   const onlyArchivedHtml = renderToStaticMarkup(
     React.createElement(NewChatDialog, {
@@ -407,7 +407,9 @@ test('NewChatDialog 1步项目选择：仅活跃项目可见、标签为「项�
       actions: NOOP_ACTIONS,
     }),
   );
-  assert.equal(onlyArchivedHtml.includes('id="new-chat-project-select"'), false, '仅有 archived 项目时应隐藏项目下拉');
+  assert.match(onlyArchivedHtml, /<button(?=[^>]*id="new-chat-project-select")(?=[^>]*\sdisabled="")[^>]*>/);
+  assert.match(onlyArchivedHtml, />默认</);
+  assert.doesNotMatch(onlyArchivedHtml, /已归档项目/);
 
   const mixedHtml = renderToStaticMarkup(
     React.createElement(NewChatDialog, {
@@ -426,6 +428,7 @@ test('NewChatDialog 1步项目选择：仅活跃项目可见、标签为「项�
     }),
   );
   assert.ok(mixedHtml.includes('id="new-chat-project-select"'));
+  assert.doesNotMatch(mixedHtml, /<button(?=[^>]*id="new-chat-project-select")(?=[^>]*\sdisabled="")[^>]*>/);
   assert.ok(mixedHtml.includes('项目'));
   assert.ok(mixedHtml.includes('默认'));
   assert.equal(mixedHtml.includes('FluxOld'), false, '已归档项目不得出现在新建选择器');
@@ -910,6 +913,9 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
   const alternate = collectElements(renderOnce(dialogProps),
     n => n.props?.['data-new-chat-bot'] === 'default' && n.props?.['data-gateway-id'] === 'gw-1')[0];
   assert.equal(alternate.props.disabled, false);
+  dialogProps.snapshot.projects = [{ id: 'p-a', name: 'A', gatewayId: 'gw-1' }];
+  const projectSelector = collectElements(renderOnce(dialogProps), n => n.props?.id === 'new-chat-project-select')[0];
+  projectSelector.props.onChange('p-a');
   byId('new-chat-start-group').props.onClick();
   assert.ok(byId('new-chat-offline-hint'));
   disconnected.connected = true;
@@ -926,6 +932,7 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
   assert.equal(submitted.length, 2);
   assert.deepEqual(submitted[1].members, ['default', 'arch']);
   assert.equal(submitted[1].gatewayId, 'gw-2');
+  assert.equal(submitted[1].projectId, undefined, '群聊不能提交其他网关的项目');
   assert.equal(submitted[1].title, '大总管 · 架构师');
   await Promise.resolve();
   assert.equal(byId('new-chat-error').props.children, 'Group creation failed');

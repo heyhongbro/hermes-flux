@@ -438,7 +438,7 @@ test('BotSelector keeps mobile cards visible before a tap and distinguishes sele
       mode, variant: 'list', listStyle: 'filled', density: 'mobile', value: 'atlas',
       selectedValues: ['atlas'], chipTestIdPrefix: 'member',
       profiles: [
-        { id: 'atlas', displayName: 'Atlas' },
+        { id: 'atlas', displayName: 'Atlas', subtitle: 'Design', trailing: React.createElement('span', null, 'fn') },
         { id: 'echo', displayName: 'Echo' },
         { id: 'sage', displayName: 'Sage', disabled: true },
       ],
@@ -447,6 +447,10 @@ test('BotSelector keeps mobile cards visible before a tap and distinguishes sele
     }));
     const active = findByTestId(view.tree, 'member-atlas');
     const idle = findByTestId(view.tree, 'member-echo');
+    const labels = findAll(active, n => ['fn', 'Atlas', 'Design'].includes(n.props?.children))
+      .map(n => n.props.children);
+    assert.deepEqual(labels.slice(0, 2).sort(), ['Atlas', 'fn'], '所属网关与名称均在简介前');
+    assert.deepEqual(labels.slice(2), ['Design']);
     assert.match(active.props.className, /\bbg-primary-subtle\b/);
     assert.match(active.props.className, /\bborder-primary-border\b/);
     assert.match(idle.props.className, /(?:^| )bg-card(?: |$)/);

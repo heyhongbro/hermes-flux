@@ -65,7 +65,7 @@ export interface ProjectOperationDeps {
 }
 
 export interface ProjectOperationService {
-  fetchProjects(gatewayId?: string): Promise<void>;
+  fetchProjects(gatewayId?: string, scope?: 'all' | 'new-chat'): Promise<void>;
   createProject(params: { name: string; path: string }, gatewayId?: string): Promise<{ ok: boolean; message?: string }>;
   updateProject(
     projectId: string,
@@ -95,11 +95,18 @@ export function createProjectOperationService(deps: ProjectOperationDeps): Proje
     });
   }
 
-  async function fetchProjects(gatewayId?: string): Promise<void> {
+  async function fetchProjects(gatewayId?: string, scope: 'all' | 'new-chat' = 'all'): Promise<void> {
     const client = resolveTargetClient(gatewayId);
     if (!client) return;
     const state = deps.getState();
-    if (!state.settingsProjects || state.settingsProjects.status === 'idle') {
+    // 新建会话的目标网关可能与设置页不同，不能替换设置页的列表和加载状态。
+    const syncSettings = scope === 'all';
+    const effectiveGw =
+      gatewayId ||
+      state.activeFocus?.gatewayId ||
+      state.activeGatewayId ||
+      state.gatewayHealthSummary?.slots?.[0]?.gatewayId;
+    if (syncSettings && (!state.settingsProjects || state.settingsProjects.status === 'idle')) {
       state.settingsProjects = { status: 'loading' };
       deps.render();
     }
@@ -147,11 +154,6 @@ export function createProjectOperationService(deps: ProjectOperationDeps): Proje
       }
 
       if (authoritative) {
-        const effectiveGw =
-          gatewayId ||
-          state.activeFocus?.gatewayId ||
-          state.activeGatewayId ||
-          state.gatewayHealthSummary?.slots?.[0]?.gatewayId;
         const activeProjects = summaries
           .filter((s) => !s.archived && Boolean(s.projectId))
           .map((s) => ({
@@ -168,7 +170,7 @@ export function createProjectOperationService(deps: ProjectOperationDeps): Proje
         state.projects = effectiveGw
           ? [...state.projects.filter((p) => p.gatewayId !== effectiveGw), ...activeProjects]
           : activeProjects;
-        state.settingsProjects = {
+        if (syncSettings) state.settingsProjects = {
           status: 'ready',
           data: activeProjects.map((p) => ({
             id: p.id,
@@ -188,7 +190,7 @@ export function createProjectOperationService(deps: ProjectOperationDeps): Proje
     } catch (e) {
       // Failure Is Not Empty: 网络或网关故障时绝不可将 state.projects 抹杀为空数组伪装成没有项目
       console.warn('[Flux] fetchProjects failed:', e);
-      if (state.settingsProjects?.status !== 'ready') {
+      if (syncSettings && state.settingsProjects?.status !== 'ready') {
         state.settingsProjects = {
           status: 'error',
           message: e instanceof Error ? e.message : String(e),

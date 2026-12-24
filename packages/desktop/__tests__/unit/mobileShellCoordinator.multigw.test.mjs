@@ -113,6 +113,57 @@ function createHarness(overrides = {}) {
   return { state, deps, calls, coordinator };
 }
 
+test('手机新建页在打开项目列表时按当前网关刷新，不切换当前会话', async () => {
+  const requests = [];
+  const { coordinator, state } = createHarness({ fetchProjects: async gw => { requests.push(gw); } });
+  const actions = coordinator.getActions();
+  actions.onOpenNewChat();
+  assert.deepEqual(requests, []);
+  actions.onSelectNewChatBot('arch', 'gw-b');
+  await actions.onRefreshNewChatProjects('gw-b');
+  assert.deepEqual(requests, ['gw-b']);
+  assert.equal(state.activeSessionId, 's-1');
+});
+
+test('项目刷新后单聊与群聊只绑定当前网关仍可用的项目', async () => {
+  const selected = { id: 'p-b', name: 'B', gatewayId: 'gw-b' };
+  for (const [projects, expected] of [
+    [[selected], 'p-b'],
+    [[], undefined],
+    [[{ ...selected, archived: true }], undefined],
+    [[{ ...selected, gatewayId: 'gw-a' }], undefined],
+  ]) {
+    for (const group of [false, true]) {
+      const assigned = [];
+      const calls = [];
+      const { coordinator, state } = createHarness({
+        createNewSession: async opts => { calls.push(['createNewSession', opts]); return 'sess-created'; },
+        sendGroupMessage: async () => { calls.push(['sendGroupMessage']); },
+        state: { projects: [selected] },
+        fetchProjects: async () => { state.projects = projects; },
+        assignNewEntityContainer: async (...args) => { assigned.push(args); },
+      });
+      const actions = coordinator.getActions();
+      actions.onOpenNewChat();
+      actions.onSelectNewChatBot('arch', 'gw-b');
+      if (group) actions.onSetNewChatGroupMembers(['arch', 'default'], 'gw-b');
+      actions.onSelectNewChatProject('p-b');
+      assert.equal(coordinator.buildSnapshot().newChatProjectId, 'p-b');
+      await actions.onRefreshNewChatProjects('gw-b');
+      assert.equal(coordinator.buildSnapshot().newChatProjectId, expected);
+      actions.onSubmitNewChatMessage('hello');
+      await new Promise(resolve => setImmediate(resolve));
+      if (group) {
+        assert.ok(calls.some(([key]) => key === 'sendGroupMessage'));
+        assert.deepEqual(assigned, expected ? [['group', 'room-new', { projectId: expected }]] : []);
+      } else {
+        assert.deepEqual(calls.find(([key]) => key === 'createNewSession')[1],
+          { profile: 'arch', gatewayId: 'gw-b', projectId: expected });
+      }
+    }
+  }
+});
+
 function readItemContent(stateOverrides, item, openFiles) {
   const h = createHarness({ state: { ...stateOverrides, openFiles } });
   h.coordinator.getActions().onOpenInspectorItem(item);

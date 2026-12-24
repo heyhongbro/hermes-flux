@@ -261,6 +261,7 @@ export interface MobileWorkspaceActions {
   onSetNewChatGroupMembers: (members: string[], gatewayId?: string) => void;
   onSetNewChatGroupName: (name: string) => void;
   onSelectNewChatProject?: (projectId?: string) => void;
+  onRefreshNewChatProjects?: (gatewayId?: string) => Promise<void>;
   onSelectNewChatGateway?: (gatewayId: string) => void;
   onSubmitNewChatMessage: (text: string) => void;
 

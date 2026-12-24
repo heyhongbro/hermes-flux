@@ -1303,6 +1303,7 @@ syncFileViewerScope = () => fileViewerService.syncConversationScope();
 const handleOpenFilePreview = fileViewerService.handleOpenFilePreview;
 const mobileShellCoordinator = createMobileShellCoordinator({
   getState: renderCoordinator.getState, render, leftRailController, resolveAgentAvatar,
+  fetchProjects: (gw) => projectOperationService.fetchProjects(gw, 'new-chat'),
   selectSession, openBotChat, openGroupRoom, createNewSession,
   renameSession: sessionOperationService.renameSession.bind(sessionOperationService),
   pinSession, archiveSession, deleteSession,

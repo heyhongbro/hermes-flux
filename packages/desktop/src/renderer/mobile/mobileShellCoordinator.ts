@@ -142,6 +142,7 @@ export interface MobileShellCoordinatorDeps {
   switchModel: (model: string, provider?: string) => Promise<void>;
   switchReasoning?: (level: AppState['reasoningLevel']) => Promise<void>;
   fetchModelOptions?: () => Promise<void> | void;
+  fetchProjects?: (gatewayId?: string) => Promise<void>;
   openAttachmentPicker?: () => void;
   onFilesPicked?: (files: FileList | File[]) => Promise<void> | void;
   getSettingsSnapshot: () => SettingsSnapshot;
@@ -277,6 +278,9 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
   let newChatGroupName = '';
   let newChatProjectId: string | undefined = undefined;
   let newChatGatewayId = '';
+  const selectedNewChatProject = (): string | undefined =>
+    deps.getState().projects?.find(p => p.id === newChatProjectId && !p.archived &&
+      (!newChatGatewayId || !p.gatewayId || p.gatewayId === newChatGatewayId))?.id;
   let settingsSubpage: MobileSettingsSubpage = null;
   let botSubpage: MobileBotSubpage = null;
   let inspectorTab: MobileInspectorTab = 'artifacts';
@@ -544,7 +548,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       newChatTargetBot,
       newChatGroupMembers,
       newChatGroupName,
-      newChatProjectId,
+      newChatProjectId: selectedNewChatProject(),
       newChatGatewayId,
       gateways: (state.gatewayHealthSummary?.slots ?? []).map((slot): NewChatGatewayOption => ({
         id: slot.gatewayId,
@@ -980,6 +984,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       newChatGroupName = name;
       deps.render();
     },
+    onRefreshNewChatProjects: deps.fetchProjects,
     onSelectNewChatProject: (projectId) => {
       newChatProjectId = projectId || undefined;
       deps.render();
@@ -989,7 +994,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       if (!trimmed && deps.getState().attachments.length === 0) return;
       const targetKind = newChatTargetKind;
       const targetBot = newChatTargetBot;
-      const targetProjectId = newChatProjectId;
+      const targetProjectId = selectedNewChatProject();
       const targetGatewayId = newChatGatewayId || undefined;
       const members = [...newChatGroupMembers];
       const title = newChatGroupName.trim() || t('mobile.newChat.groupDefaultName');

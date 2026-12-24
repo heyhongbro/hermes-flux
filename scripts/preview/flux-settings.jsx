@@ -320,12 +320,13 @@ function NewChatPreview() {
   }
   const gateways = longNames ? [
     { id: 'studio', label: 'International Studio', connected: true },
-    { id: 'remote', label: 'Remote Studio', connected: true },
+    { id: 'remote', label: 'fn', connected: true },
   ] : screen === 'new-chat-ten' ? [{ id: 'studio', label: 'Studio', connected: true }] : [];
   if (longNames) {
     profiles.forEach((profile, i) => {
       profile.gatewayId = gateways[i % 2].id;
-      profile.displayName = 'International Studio · Product Research · ' + profile.displayName;
+      if (i === 0 || i === 3) profile.displayName = 'International Studio · Product Research · ' + profile.displayName;
+      if (i === 1) profile.description = en ? 'Product design and prototyping for mobile apps and desktop tools' : '负责移动端和桌面端的界面设计与交互原型制作';
     });
   } else if (screen === 'new-chat-ten') {
     profiles.forEach(profile => { profile.gatewayId = 'studio'; });
@@ -336,7 +337,7 @@ function NewChatPreview() {
     setProject('');
     setMembers([]);
   };
-  const projects = [{ id: 'studio', name: 'Studio', path: '/workspace/studio' }];
+  const projects = screen === 'new-chat-empty' ? [] : [{ id: 'studio', name: 'Studio', path: '/workspace/studio' }];
   const close = () => setOpen(false);
   if (!mobile) return <NewChatDialog snapshot={{ isOpen: open, initialMode: 'solo', profiles, projects,
     selectedProfile: bot, gateways, gatewayConnected: !offline }} actions={{ onClose: close,
@@ -361,7 +362,7 @@ function NewChatPreview() {
     onOpenAttachmentPicker={noop} onRemoveAttachment={noop} onSubmitFirstMessage={close} />;
 }
 
-if (screen === 'new-chat' || screen === 'new-chat-offline' || screen === 'new-chat-ten' || screen === 'new-chat-long') {
+if (['new-chat', 'new-chat-offline', 'new-chat-ten', 'new-chat-long', 'new-chat-empty'].includes(screen)) {
   const root = document.documentElement;
   for (const [key, value] of Object.entries(fluxSurface(theme, density, sizeScale))) root.style.setProperty(key, value);
   root.dataset.appearance = fluxAppearance(theme);

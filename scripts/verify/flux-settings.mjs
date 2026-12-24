@@ -199,21 +199,52 @@ async function checkPage(page, dir, scenario) {
     assert.ok(await confirm.isDisabled());
     await page.setViewportSize({ width, height: 900 });
   }
+  await open('new-chat-empty');
+  if (mobile) {
+    const chip = id('mobile-newchat-project-chip');
+    await chip.waitFor();
+    assert.match(await chip.innerText(), /选择项目|Select Project/);
+    await capture('new-chat-empty');
+    await chip.tap();
+    const picker = id('mobile-newchat-project-picker');
+    const defaultProject = picker.getByRole('button', { name: /默认|Default/ });
+    await defaultProject.waitFor();
+    assert.match(await defaultProject.innerText(), /管理项目|Manage projects/);
+    await capture('new-chat-empty-picker');
+    await defaultProject.tap();
+    assert.ok(await chip.evaluate(el => document.activeElement === el));
+  } else {
+    const project = page.getByRole('dialog').getByRole('button', { name: /^(项目|Project)$/ });
+    assert.ok(await project.isDisabled());
+    await capture('new-chat-empty');
+  }
   await open('new-chat-long');
   if (mobile) await id('mobile-newchat-switch-target').tap();
+  const checkGatewayLine = async row => {
+    const name = await row.getByText('Pixel', { exact: true }).boundingBox();
+    const badge = await row.getByText('fn', { exact: true }).boundingBox();
+    const description = await row.getByText(/负责移动端|Product design and prototyping/).boundingBox();
+    assert.ok(badge.x >= name.x + name.width && Math.abs(badge.y + badge.height / 2 - name.y - name.height / 2) < 2,
+      JSON.stringify({ name, badge }));
+    assert.ok(description.y >= name.y + name.height && description.width > name.width);
+  };
   const checkName = async row => {
     const label = row.getByText('International Studio · Product Research · Atlas', { exact: true });
     const geometry = await label.evaluate(el => {
-      const bounds = el.getBoundingClientRect();
       const card = el.closest('button').getBoundingClientRect();
-      return { text: el.scrollWidth, width: el.clientWidth, bottom: bounds.bottom, cardBottom: card.bottom };
+      const lines = Array.from(el.getClientRects());
+      return { visible: lines.length > 0 && lines.every(line => line.left >= card.left && line.right <= card.right &&
+        line.top >= card.top && line.bottom <= card.bottom), lines, card };
     });
-    assert.ok(geometry.text <= geometry.width && geometry.bottom <= geometry.cardBottom, JSON.stringify(geometry));
+    assert.ok(geometry.visible, JSON.stringify(geometry));
   };
   await checkName(id(mobile ? 'mobile-newchat-bot-default' : 'new-chat-bot-option-default'));
+  await checkGatewayLine(id(mobile ? 'mobile-newchat-bot-pixel' : 'new-chat-bot-option-pixel'));
+  await capture('new-chat-gateways');
   await id(mobile ? 'mobile-newchat-start-group' : 'new-chat-start-group').click();
   const firstMember = id(mobile ? 'mobile-newchat-member-default' : 'new-chat-member-option-default');
   await checkName(firstMember);
+  await checkGatewayLine(id(mobile ? 'mobile-newchat-member-pixel' : 'new-chat-member-option-pixel'));
   await firstMember.click();
   assert.ok(await id(mobile ? 'mobile-newchat-member-pixel' : 'new-chat-member-option-pixel').isDisabled());
   await capture('new-chat-long');

@@ -67,6 +67,7 @@ export interface MobileNewChatSheetProps {
   onSetGroupMembers: (members: string[], gatewayId?: string) => void;
   onSetGroupName: (name: string) => void;
   onSelectProject?: (projectId?: string) => void;
+  onRefreshProjects?: (gatewayId?: string) => Promise<void>;
   onSelectGateway?: (gatewayId: string) => void;
   onSubmitFirstMessage: (text: string) => void;
   onSelectModel: (model: string, provider?: string) => void;
@@ -107,6 +108,7 @@ export function MobileNewChatSheet({
   onSetGroupMembers,
   onSetGroupName,
   onSelectProject,
+  onRefreshProjects,
   onSelectGateway,
   onSubmitFirstMessage,
   onSelectModel,
@@ -124,6 +126,7 @@ export function MobileNewChatSheet({
   const pickerOpen = targetPicker?.open ?? localTargetOpen;
   const setPickerOpen = targetPicker?.onOpenChange ?? setLocalTargetOpen;
   const [localProjectPickerOpen, setLocalProjectPickerOpen] = React.useState(false);
+  const projectTrigger = React.useRef<HTMLButtonElement>(null);
   const targetRef = React.useRef<HTMLButtonElement>(null);
   const memberTitleRef = React.useRef<HTMLHeadingElement>(null);
 
@@ -138,6 +141,12 @@ export function MobileNewChatSheet({
   const isProjectPickerOpen = projectPickerControlled
     ? Boolean(forceProjectPickerOpen)
     : localProjectPickerOpen;
+  React.useLayoutEffect(() => {
+    if (!isProjectPickerOpen && projectTrigger.current) {
+      projectTrigger.current.focus({ preventScroll: true });
+      projectTrigger.current = null;
+    }
+  }, [isProjectPickerOpen]);
   const setProjectPickerOpen = (next: boolean): void => {
     if (!projectPickerControlled) {
       setLocalProjectPickerOpen(next);
@@ -454,32 +463,31 @@ export function MobileNewChatSheet({
                   })}
                 </div>
               ) : null}
-              {activeProjects.length > 0 ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  density="mobile"
-                  className="m-newchat__project-chip mt-2 max-w-full shrink-0"
-                  data-testid="mobile-newchat-project-chip"
-                  aria-label={t('mobile.newChat.projectLabel')}
-                  aria-expanded={isProjectPickerOpen}
-                  onClick={() => {
-                    setPickerOpen(false);
-                    setProjectPickerOpen(!isProjectPickerOpen);
-                  }}
-                >
-                  <Folder size={13} aria-hidden="true" />
-                  <span className="truncate">
-                    {selectedProject ? selectedProject.name : t('mobile.newChat.projectChipDefault')}
-                  </span>
-                  <ChevronDown size={13} aria-hidden="true" />
-                </Button>
-              ) : null}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                density="mobile"
+                className="m-newchat__project-chip mt-2 max-w-full shrink-0"
+                data-testid="mobile-newchat-project-chip"
+                aria-haspopup="dialog"
+                aria-expanded={isProjectPickerOpen}
+                onClick={(event) => {
+                  projectTrigger.current = event.currentTarget;
+                  setProjectPickerOpen(true);
+                  if (effectiveGatewayConnected) void onRefreshProjects?.(activeGatewayId || undefined);
+                }}
+              >
+                <Folder size={14} aria-hidden="true" />
+                <span className="truncate">
+                  {selectedProject ? selectedProject.name : t('mobile.newChat.projectPickerTitle')}
+                </span>
+                <ChevronDown size={14} aria-hidden="true" />
+              </Button>
             </div>
 
             <ModalShell
-              open={isProjectPickerOpen && activeProjects.length > 0}
+              open={isProjectPickerOpen}
               onOpenChange={setProjectPickerOpen}
               portal
               mobileSheet
@@ -506,7 +514,12 @@ export function MobileNewChatSheet({
                   }}
                 >
                   <Folder size={16} aria-hidden="true" />
-                  <span className="m-sheet-option__title">{t('mobile.newChat.projectChipDefault')}</span>
+                  <span className="m-sheet-option__main">
+                    <span className="m-sheet-option__title">{t('mobile.newChat.projectChipDefault')}</span>
+                    {activeProjects.length === 0 ? (
+                      <span className="m-sheet-option__meta">{t('mobile.newChat.projectDefaultHint')}</span>
+                    ) : null}
+                  </span>
                   {!selectedProject ? <Check size={16} className="m-sheet-option__check" /> : null}
                 </button>
                 {activeProjects.map((proj) => {
