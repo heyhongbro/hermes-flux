@@ -714,8 +714,9 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
   assert.deepEqual(frozen.map((p) => p.name), ['b', 'a', 'newbie']);
   assert.deepEqual(stabilizeNewChatProfileOrder(ordered, []).length, 4);
 
-  // 单聊智能体行不含右箭头（只有底部群聊入口保留右箭头），且网关标识居中作为行尾兄弟节点贴右对齐
-  assert.match(html, /class="block truncate text-body font-medium text-foreground">大总管<\/span><\/span><span[^>]*data-gateway-badge="NodeA"/);
+  // 方案 A 在名称后紧跟网关标签，在线时不重复显示圆点。
+  assert.match(html, />大总管<\/span><span[^>]*data-gateway-badge="NodeA"[^>]*background-color:color-mix/);
+  assert.doesNotMatch(html.slice(nodeABadgeStart, nodeABadgeEnd), /rounded-full/);
   const startGroupIdx = html.indexOf('data-testid="new-chat-start-group"');
   const listSectionHtml = html.slice(0, startGroupIdx);
   assert.equal(listSectionHtml.includes('lucide-chevron-right'), false, '单聊智能体行不得再渲染右箭头');
@@ -735,7 +736,7 @@ test('NewChatDialog 多网关平铺：不同实例同名 default BOT 互不冲�
       actions: { onClose: () => {}, onSubmit: () => {} },
     }),
   );
-  assert.match(groupHtml, /class="block truncate text-body font-medium text-foreground">大总管<\/span><\/span><span[^>]*data-gateway-badge="NodeB"/);
+  assert.match(groupHtml, />大总管<\/span><span[^>]*data-gateway-badge="NodeB"[^>]*background-color:color-mix/);
   const gNodeAStart = groupHtml.indexOf('data-gateway-badge="NodeA"');
   const gNodeAEnd = groupHtml.indexOf('</button>', gNodeAStart);
   assert.equal(groupHtml.slice(gNodeAStart, gNodeAEnd).includes('lucide-wifi-off'), false);

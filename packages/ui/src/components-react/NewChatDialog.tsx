@@ -422,11 +422,11 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                       'data-new-chat-bot': profile.name,
                       'data-gateway-id': meta.gatewayId,
                     },
-                    trailing:
+                    nameBadge:
                       isMultiGateway && meta.gatewayLabel ? (
                         <EntityGatewayBadgePill
                           badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
-                          className={expanded ? 'max-w-full' : undefined}
+                          variant="tag"
                         />
                       ) : undefined,
                   };
@@ -500,11 +500,11 @@ function NewChatDialogBody({ snapshot, actions }: NewChatDialogProps): React.Rea
                       'data-gateway-id': meta.gatewayId,
                       'data-locked': lockedOut ? 'true' : undefined,
                     },
-                    trailing:
+                    nameBadge:
                       isMultiGateway && meta.gatewayLabel ? (
                         <EntityGatewayBadgePill
                           badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
-                          className={expanded ? 'max-w-full' : undefined}
+                          variant="tag"
                         />
                       ) : undefined,
                   };

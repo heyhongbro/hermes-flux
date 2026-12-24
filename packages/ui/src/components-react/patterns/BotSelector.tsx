@@ -15,6 +15,7 @@ export interface BotSelectorOption {
   readonly subtitle?: React.ReactNode;
   readonly disabled?: boolean;
   readonly selected?: boolean;
+  readonly nameBadge?: React.ReactNode;
   readonly trailing?: React.ReactNode;
   readonly dataAttributes?: Readonly<Record<string, string | undefined>>;
 }
@@ -277,11 +278,11 @@ export function BotSelector({
               )}
             >
               <BotMiniAvatar id={p.avatarId ?? p.id} label={label} avatar={p.avatar} size={resolvedAvatarSize} />
-              <span className={filled ? 'flex min-w-0 flex-1 flex-col gap-1' : 'min-w-0 flex-1 space-y-1'}>
-                {filled && p.trailing ? (
-                  <span className="block wrap-anywhere text-body font-medium text-foreground">
-                    <span className="float-right ml-2 flex h-5 max-w-2/5 items-center font-normal">{p.trailing}</span>
-                    <span>{label}</span>
+              <span className={filled ? cn('flex min-w-0 flex-1 flex-col', (!isMobile || mode === 'multi') && 'gap-1') : 'min-w-0 flex-1 space-y-1'}>
+                {p.nameBadge ? (
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="min-w-0 truncate text-body font-medium text-foreground" title={label}>{label}</span>
+                    {p.nameBadge}
                   </span>
                 ) : (
                   <span className={cn('block', filled ? 'wrap-anywhere' : 'truncate', 'text-body font-medium text-foreground')}>
@@ -289,12 +290,16 @@ export function BotSelector({
                   </span>
                 )}
                 {p.subtitle ? (
-                  <span className={cn('block text-caption text-muted-foreground', typeof p.subtitle === 'string' && 'truncate')}>
+                  <span className={cn(
+                    'block text-muted-foreground',
+                    filled || p.nameBadge ? 'text-description' : 'text-caption',
+                    typeof p.subtitle === 'string' && 'truncate',
+                  )}>
                     {p.subtitle}
                   </span>
                 ) : null}
               </span>
-              {!filled && p.trailing}
+              {p.trailing}
               {showCounts && p.count !== undefined ? (
                 <span className="shrink-0 font-code text-micro text-muted-foreground">{p.count}</span>
               ) : null}

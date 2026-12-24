@@ -222,9 +222,18 @@ async function checkPage(page, dir, scenario) {
   if (mobile) await id('mobile-newchat-switch-target').tap();
   const checkGatewayLine = async row => {
     const name = await row.getByText('Pixel', { exact: true }).boundingBox();
-    const badge = await row.getByText('fn', { exact: true }).boundingBox();
-    const description = await row.getByText(/负责移动端|Product design and prototyping/).boundingBox();
-    assert.ok(badge.x >= name.x + name.width && Math.abs(badge.y + badge.height / 2 - name.y - name.height / 2) < 2,
+    const tag = row.getByTitle('fn', { exact: true });
+    assert.equal(await tag.count(), 1, '网关标签应保留完整名称');
+    const badge = await tag.boundingBox();
+    assert.notEqual(await tag.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+    const subtitle = row.getByText(/负责移动端|Product design and prototyping/);
+    const description = await subtitle.boundingBox();
+    assert.ok(await subtitle.evaluate(el => {
+      const style = getComputedStyle(el);
+      return style.fontSize === style.getPropertyValue('--fs-description').trim();
+    }), '简介应使用 Design 2.0 描述字号');
+    const gap = badge.x - name.x - name.width;
+    assert.ok(gap >= 4 && gap <= 9 && Math.abs(badge.y + badge.height / 2 - name.y - name.height / 2) < 2,
       JSON.stringify({ name, badge }));
     assert.ok(description.y >= name.y + name.height && description.width > name.width);
   };

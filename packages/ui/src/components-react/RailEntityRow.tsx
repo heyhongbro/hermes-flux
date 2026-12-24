@@ -174,33 +174,41 @@ const GATEWAY_TINT_COLORS = [
 /**
  * 统一实体来源短标签微标：桌面侧栏与移动端实体行共用。
  *
- * 【设计意图 (Why)】多网关混排下网关标识从"副标题左侧灰胶囊"改为"行尾 `@网关名` 彩色纯文字"：
- *   灰胶囊与副标题同为次级灰、且挤占副标题空间，视觉噪音大；纯文字 @ 形式更轻，
- *   颜色即网关身份（档位由 deriveGatewayTintIndex 确定性派生，一网关一色）。
+ * 默认使用彩点与名称。新建会话的名称旁标共用同一网关色，用浅底区分网关与 Agent 名。
  * 【约束与规则 (Rules)】
- *   1. 色值只准经 GATEWAY_TINT_COLORS 引用 var(--flux-gw-tint-N)，再以 color-mix 混 80% --muted-foreground 降饱和；禁止字面色（换肤门禁）；
+ *   1. 网关色只经 GATEWAY_TINT_COLORS 引用，标签文字随主题前景色调整对比度；
  *   2. `data-gateway-badge` 属性必须保留——测试与探针按它定位徽标；
  *   3. 离线仍用 WifiOff 图标 + 行级 opacity-60 表达，禁止拼接 "(离线)" 文案。
  */
 export function EntityGatewayBadgePill({
   badge,
   className,
+  variant = 'dot',
 }: {
   badge: RailEntityGatewayBadge;
   className?: string;
+  variant?: 'dot' | 'tag';
 }): React.ReactElement {
-  const tintIndex = deriveGatewayTintIndex(badge.label);
+  const tint = GATEWAY_TINT_COLORS[deriveGatewayTintIndex(badge.label)];
+  const tag = variant === 'tag';
   return (
     <span
       data-gateway-badge={badge.label}
-      className={cn('inline-flex max-w-28 shrink-0 items-center gap-1 text-micro text-muted-foreground', className)}
+      title={tag ? badge.label : undefined}
+      className={cn('inline-flex shrink-0 items-center gap-1', tag
+        ? 'max-w-2/5 rounded-card px-2 text-caption font-medium leading-5'
+        : 'max-w-28 text-micro text-muted-foreground', className)}
+      style={tag ? {
+        backgroundColor: `color-mix(in srgb, ${tint} 10%, transparent)`,
+        color: `color-mix(in srgb, ${tint} 75%, var(--foreground))`,
+      } : undefined}
     >
       {badge.offline ? (
         <WifiOff size={10} strokeWidth={2} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-      ) : (
+      ) : tag ? null : (
         <span
           className="shrink-0 rounded-full"
-          style={{ width: '6px', height: '6px', backgroundColor: GATEWAY_TINT_COLORS[tintIndex] }}
+          style={{ width: '6px', height: '6px', backgroundColor: tint }}
           aria-hidden="true"
         />
       )}

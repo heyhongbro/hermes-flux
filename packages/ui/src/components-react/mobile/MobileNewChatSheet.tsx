@@ -262,11 +262,11 @@ export function MobileNewChatSheet({
         'data-gateway-id': meta.gatewayId,
         'data-newchat-target-item': 'true',
       },
-      trailing:
+      nameBadge:
         isMultiGateway && meta.gatewayLabel ? (
           <EntityGatewayBadgePill
             badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
-            className="max-w-full"
+            variant="tag"
           />
         ) : undefined,
     };
@@ -293,11 +293,11 @@ export function MobileNewChatSheet({
         'data-locked': lockedOut ? 'true' : undefined,
         'data-newchat-member-row': 'true',
       },
-      trailing:
+      nameBadge:
         isMultiGateway && meta.gatewayLabel ? (
           <EntityGatewayBadgePill
             badge={{ label: meta.gatewayLabel, offline: !meta.connected }}
-            className="max-w-full"
+            variant="tag"
           />
         ) : undefined,
     };
