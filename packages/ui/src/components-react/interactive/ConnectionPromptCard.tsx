@@ -93,8 +93,7 @@ export function ConnectionPromptCard({
     };
   }, [prompt.canonicalKey]);
 
-  const btnSize = surface === 'mobile-dock' ? 'sm' : 'xs';
-  const mobileBtnCls = surface === 'mobile-dock' ? 'm-interact__btn px-2 text-aux' : '';
+  const density = surface === 'mobile-dock' ? 'mobile' : 'desktop';
 
   const setEnvValue = (targetName: string, fieldName: string, value: string): void => {
     setValidationError(null);
@@ -162,8 +161,7 @@ export function ConnectionPromptCard({
     <Button
       type="button"
       variant="secondary"
-      size={btnSize}
-      className={mobileBtnCls}
+      size="action" density={density}
       disabled={submitting}
       data-testid="interactive-connection-continue"
       onClick={() => void handleContinueTurn()}
@@ -184,6 +182,9 @@ export function ConnectionPromptCard({
       onToggleCollapse={onToggleCollapse}
       onSelectQueueIndex={onSelectQueueIndex}
     >
+      {prompt.targets.length === 1 ? <h3 className="flux-interact__question-text">
+        {t('interactive.connection.request', {name: prompt.targets[0].display || prompt.targets[0].name})}
+      </h3> : null}
       <div className="flux-interact__conn-list">
         {prompt.targets.map((target) => {
           const rawConnectUrl = target.connect_url ?? null;
@@ -226,7 +227,7 @@ export function ConnectionPromptCard({
               ) : null}
 
               {target.launch ? (
-                <CodePreviewBox
+                <CodePreviewBox surface={surface}
                   label={`${t('interactive.connection.launchLabel')} (${target.launch.kind})`}
                   code={target.launch.target}
                 />
@@ -270,8 +271,7 @@ export function ConnectionPromptCard({
                     <Button
                       type="button"
                       variant="default"
-                      size={btnSize}
-                      className={mobileBtnCls}
+                      size="action" density={density}
                       onClick={() => onOpenExternalUrl(safeUrl)}
                     >
                       <ExternalLink size={13} aria-hidden="true" />
@@ -282,8 +282,7 @@ export function ConnectionPromptCard({
                     <Button
                       type="button"
                       variant="outline"
-                      size={btnSize}
-                      className={mobileBtnCls}
+                      size="action" density={density}
                       onClick={() => void handleCopyUrl(target.name, safeUrl)}
                     >
                       {copiedTarget === target.name ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
@@ -294,8 +293,7 @@ export function ConnectionPromptCard({
                     <Button
                       type="button"
                       variant="secondary"
-                      size={btnSize}
-                      className={mobileBtnCls}
+                      size="action" density={density}
                       disabled={submitting}
                       onClick={() => void onWakeConnection(prompt)}
                     >
@@ -307,8 +305,7 @@ export function ConnectionPromptCard({
                     <Button
                       type="button"
                       variant="default"
-                      size={btnSize}
-                      className={mobileBtnCls}
+                      size="action" density={density}
                       disabled={submitting}
                       onClick={() => void handleApproveTarget(target)}
                     >
@@ -318,8 +315,7 @@ export function ConnectionPromptCard({
                   <Button
                     type="button"
                     variant="ghost"
-                    size={btnSize}
-                    className={mobileBtnCls}
+                    size="action" density={density}
                     disabled={submitting}
                     onClick={() => void handleSkipTarget(target)}
                   >

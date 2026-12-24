@@ -256,7 +256,7 @@ test('InteractivePromptService: unsupported capabilities、协议解析、handle
   nextRpcImpl = async () => {
     throw new Error('lock rpc boom');
   };
-  await svc.lockClarifyAnswer({ ...clObj, scope: { kind: 'app' } }, 'q1', 'A');
+  await assert.rejects(svc.lockClarifyAnswer({ ...clObj, scope: { kind: 'app' } }, 'q1', 'A'), /lock rpc boom/);
   await svc.lockClarifyAnswer({ ...clObj, protocol: 'canonical' }, 'q1', 'A');
 
   // 7. wakeConnection (app scope & catch) + wakeActiveConnections

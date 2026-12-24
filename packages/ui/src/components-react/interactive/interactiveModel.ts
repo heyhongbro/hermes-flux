@@ -167,8 +167,9 @@ export function resolveClarifyQuestionAnswer(
   const useOther = Boolean(draft.otherEnabledByQuestion[qKey]);
   const otherText = (draft.otherTextByQuestion[qKey] ?? '').trim();
 
+  if (useOther && !otherText) return '';
   if (question.multi_select) {
-    const combined = useOther && otherText ? [...picked, otherText] : picked;
+    const combined = useOther ? [...picked, otherText] : picked;
     return combined.join(', ');
   }
 

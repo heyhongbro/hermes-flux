@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { BUILTIN_BLUEPRINTS } from '../../packages/core/src/automation/blueprintCatalog.js';
 import { MobileAutomationScreen } from '../../packages/ui/src/components-react/automation/MobileAutomationScreen.js';
 import { MarkdownBlock } from '../../packages/ui/src/components-react/conversation/MarkdownBlock.js';
+import { InteractivePromptHost } from '../../packages/ui/src/components-react/interactive/InteractivePromptHost.js';
 import { TurnGroup } from '../../packages/ui/src/components-react/conversation/TurnGroup.js';
 import { renderToolCapsuleSlot } from '../../packages/ui/src/lib/middlePodHelpers.js';
 import { replaceToolMarkup } from '../../packages/ui/src/components-react/conversation/toolDisclosure.js';
@@ -369,6 +370,30 @@ if (['new-chat', 'new-chat-offline', 'new-chat-ten', 'new-chat-long', 'new-chat-
   root.dataset.fluxDensity = density;
   document.body.style.background = 'var(--background)';
   createRoot(slot).render(<NewChatPreview />);
+} else if (screen?.startsWith('dock-')) {
+  const en = locale === 'en-US';
+  const prompts = {
+    'dock-command': { kind: 'approval', toolName: 'terminal', command: 'npm run build --workspace @hermes-flux/ui',
+      choices: ['once', 'session', 'workspace_session', 'always', 'deny'] },
+    'dock-diff': { kind: 'approval', toolName: 'patch', smartDenied: true, choices: ['once', 'deny'],
+      edit: {file_path: 'scripts/release.ts', diff: "-const target = 'local';\n+const target = 'staging';"} },
+    'dock-questions': { kind: 'clarify', lockedAnswers: {}, questions: [
+      {qid: 'target', question: en ? 'Which deployment environment should we verify before proceeding?' : '这次发布要先部署到哪个环境？',
+        choices: en ? ['Staging', 'Production', 'Only verify the local workspace'] : ['预发布环境', '生产环境', '仅本地验证']},
+      {qid: 'checks', question: en ? 'Which checks should we run?' : '需要执行哪些检查？', multi_select: true,
+        choices: en ? ['Unit tests','End-to-end tests','Build'] : ['单元测试','端到端测试','构建检查']},
+    ] },
+    'dock-error': { kind: 'approval', toolName: 'terminal', command: 'npm run build --workspace @hermes-flux/ui',
+      errorMessage: en ? 'The gateway did not respond. Try again.' : '网关暂时无响应，请重试。', choices: ['once','deny'] },
+  };
+  createRoot(slot).render(<div data-flux-island="" data-flux-density={density} data-variant={fluxAppearance(theme)}
+    style={{ ...fluxSurface(theme, density, sizeScale), background:'var(--background)', color:'var(--foreground)',
+      padding:mobile ? 12 : 32, display:'grid', alignItems:'center', minHeight:'100dvh' }}>
+    <div style={{width:'100%',maxWidth:740, minWidth:0,margin:'auto'}}>
+      <InteractivePromptHost surface={mobile ? 'mobile-dock':'desktop-dock'}
+        prompts={[{canonicalKey:screen, createdAtMs:1, status:'open', ...prompts[screen]}]} onReply={async () => false} />
+    </div>
+  </div>);
 } else if (screen?.startsWith('automation-')) {
   const job = {
     jobId: 'sample', profile: 'default', name: 'AQI · 07:30 / 15:30', schedule: '30 7,15 * * *',

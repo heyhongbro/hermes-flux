@@ -3396,62 +3396,25 @@
 }
 
 .flux-interact__card[data-surface="mobile-dock"] .flux-interact__header {
-  padding: 4px 8px 4px 12px;
+  padding: 6px calc(var(--dock-pad) - 12px) 0 var(--dock-pad);
 }
 
 .flux-interact__card[data-surface="mobile-dock"] .flux-interact__body {
-  max-height: 180px;
-  padding: 4px 12px;
+  max-height: min(46dvh, 420px);
+  padding: 0 var(--dock-pad) 4px;
 }
 
 .flux-interact__card[data-surface="mobile-dock"] .flux-interact__footer {
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 4px 12px 8px;
+  padding: 10px var(--dock-pad) 14px;
 }
 
-.flux-interact__card[data-surface="mobile-dock"] .flux-interact__collapsed-bar {
-  min-height: 36px;
+.flux-interact__card[data-surface="mobile-dock"] .flux-interact__footer:has(.flux-interact__scope) {
+  padding-block: 4px 8px;
+  row-gap: 8px;
 }
 
-.flux-interact__card[data-surface="mobile-dock"] .flux-interact__collapsed-trigger {
-  position: relative;
-  min-height: 36px;
-  align-self: stretch;
-}
-
-.flux-interact__card[data-surface="mobile-dock"] .flux-interact__choice-chip,
-.flux-interact__card[data-surface="mobile-dock"] .flux-interact__tab {
-  position: relative;
-  min-height: 32px;
-}
-
-.flux-interact__card[data-surface="mobile-dock"] .flux-interact__icon-btn {
-  position: relative;
-  min-width: 32px;
-  min-height: 32px;
-}
-
-.m-interact__btn {
-  position: relative;
-  min-width: 44px;
-  min-height: 32px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.m-interact__btn::after,
-.flux-interact__card[data-surface="mobile-dock"] .flux-interact__collapsed-trigger::after,
-.flux-interact__card[data-surface="mobile-dock"] .flux-interact__choice-chip::after,
-.flux-interact__card[data-surface="mobile-dock"] .flux-interact__tab::after,
-.flux-interact__card[data-surface="mobile-dock"] .flux-interact__icon-btn::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: max(100%, 44px);
-  height: max(100%, 44px);
+.flux-interact__card[data-surface="mobile-dock"] :is(.flux-interact__collapsed-bar, .flux-interact__collapsed-trigger, .flux-interact__tab) {
+  min-height: 44px;
 }
 
 /* ---------------- 移动端独立接入欢迎页（与首页完全解耦） ---------------- */

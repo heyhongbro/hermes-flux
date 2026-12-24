@@ -741,6 +741,7 @@ export function createInteractivePromptService(
         questionId,
         error: deps.describeRpcError(err),
       });
+      throw err;
     } finally {
       clarifyLockInFlight.delete(lockKey);
     }

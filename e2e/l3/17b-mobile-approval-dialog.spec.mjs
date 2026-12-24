@@ -129,7 +129,18 @@ test.describe('L3 17b · Mobile 390x844 Approval Dialog & Approval Mode Sheet', 
         });
         await expect(card).toBeVisible({ timeout: 10_000 });
         await assertCardButtonsInMobileViewport(page, card);
+        if (choice !== 'once' && choice !== 'deny') {
+          await page.getByTestId('interactive-scope').click();
+          await page.getByTestId(`interactive-range-${choice}`).click();
+          await expect(card).toBeVisible();
+        }
         await page.getByTestId(`interactive-approval-${choice}`).click();
+        if (choice === 'always') {
+          await expect(page.getByTestId('interactive-always-confirm')).toBeVisible();
+          await page.getByTestId('interactive-always-back').click();
+          await page.getByTestId('interactive-approval-always').click();
+          await page.getByTestId('interactive-always-confirm').click();
+        }
         const resp = await reqPromise;
         expect(resp?.result).toEqual({ choice });
         await expect(card).toHaveCount(0, { timeout: 10_000 });

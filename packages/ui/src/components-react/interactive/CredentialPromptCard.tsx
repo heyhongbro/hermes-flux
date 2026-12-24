@@ -68,8 +68,16 @@ export function CredentialPromptCard({
     };
   }, [prompt.canonicalKey]);
 
-  const btnSize = surface === 'mobile-dock' ? 'sm' : 'xs';
-  const mobileBtnCls = surface === 'mobile-dock' ? 'm-interact__btn px-2 text-aux' : '';
+  React.useEffect(() => {
+    if (collapsed) {
+      setShowPlain(false);
+      setValue('');
+      setPassword('');
+      setValidationError(null);
+    }
+  }, [collapsed]);
+
+  const density = surface === 'mobile-dock' ? 'mobile' : 'desktop';
   const inputSize = surface === 'mobile-dock' ? 'sm' : 'xs';
   const isSaveLogin = prompt.method === 'vault.save_login';
   const isCode = prompt.method === 'vault.code';
@@ -108,8 +116,7 @@ export function CredentialPromptCard({
       <Button
         type="button"
         variant="ghost"
-        size={btnSize}
-        className={mobileBtnCls}
+        size="action" density={density}
         disabled={submitting}
         data-testid="interactive-credential-skip"
         onClick={() => void handleSkip()}
@@ -119,8 +126,7 @@ export function CredentialPromptCard({
       <Button
         type="button"
         variant="default"
-        size={btnSize}
-        className={mobileBtnCls}
+        size="action" density={density}
         disabled={submitting}
         data-testid="interactive-credential-submit"
         onClick={() => void handleSubmit()}
@@ -137,14 +143,14 @@ export function CredentialPromptCard({
       queueIndex={queueIndex}
       queueLength={queueLength}
       collapsed={collapsed}
-      headerSubtitle={inlineSubtitle}
-      headerExtra={<Badge variant="outline">{prompt.method}</Badge>}
+      headerSubtitle={prompt.method}
       errorMessage={localError || validationError}
       actions={actionsNode}
       onToggleCollapse={onToggleCollapse}
       onSelectQueueIndex={onSelectQueueIndex}
     >
       <form className="flux-interact__cred-form" onSubmit={(e) => void handleSubmit(e)}>
+        {inlineSubtitle ? <h3 className="flux-interact__question-text">{inlineSubtitle}</h3> : null}
         {hasMetaBadges ? (
           <div className="flux-interact__meta-row">
             {prompt.envVar ? (
@@ -178,7 +184,7 @@ export function CredentialPromptCard({
         ) : null}
         {prompt.originUrl ? <p className="flux-interact__hint">{prompt.originUrl}</p> : null}
         {prompt.command ? (
-          <CodePreviewBox ariaLabel={t('interactive.approval.commandLabel')} code={prompt.command} />
+          <CodePreviewBox surface={surface} ariaLabel={t('interactive.approval.commandLabel')} code={prompt.command} />
         ) : null}
 
         {isSaveLogin ? (
@@ -226,7 +232,7 @@ export function CredentialPromptCard({
                 type="button"
                 variant="outline"
                 size={surface === 'mobile-dock' ? 'icon-sm' : 'icon-xs'}
-                className={surface === 'mobile-dock' ? 'flux-interact__icon-btn m-interact__btn' : 'flux-interact__icon-btn'}
+                density={density}
                 aria-label={showPlain ? t('interactive.credential.hideSecret') : t('interactive.credential.showSecret')}
                 aria-pressed={showPlain}
                 onClick={() => setShowPlain((v) => !v)}
@@ -268,7 +274,7 @@ export function CredentialPromptCard({
                   type="button"
                   variant="outline"
                   size={surface === 'mobile-dock' ? 'icon-sm' : 'icon-xs'}
-                  className={surface === 'mobile-dock' ? 'flux-interact__icon-btn m-interact__btn' : 'flux-interact__icon-btn'}
+                  density={density}
                   aria-label={showPlain ? t('interactive.credential.hideSecret') : t('interactive.credential.showSecret')}
                   aria-pressed={showPlain}
                   onClick={() => setShowPlain((v) => !v)}

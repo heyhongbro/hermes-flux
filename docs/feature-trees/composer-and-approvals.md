@@ -84,16 +84,18 @@
 | :--- | :--- | :---: | :---: | :---: | :--- |
 | `FT-APR-CD-01` | **真实 Docker Hermes Gateway 危险命令拦截 -> 拒绝（Deny）闭环**：切 `manual` -> 发送带唯一 nonce 的 `[TRIGGER_APPROVAL_DENY:<nonce>]` -> 真实 Gateway 暂停 `terminal` 并推送原生 `approval` -> `ApprovalCard` 呈现命令预览、工具徽章、描述与决策按钮 -> 点击 `interactive-approval-deny` -> 卡片消失，真实 Gateway 将拒绝反馈给 LLM -> 输出 `REAL_GW_APPROVAL_RESULT: DENIED_<nonce>`（**Desktop + Mobile**） | P0 | ✅ 已测 | ✅ 已测 | **强制真实 Docker Hermes Gateway + Mock OpenAI** |
 | `FT-APR-CD-02` | **真实 Docker Hermes Gateway 危险命令拦截 -> 批准本次（Once）闭环**：发送 `[TRIGGER_APPROVAL_ONCE:<nonce>]` -> 弹出真实 `ApprovalCard` -> 点击 `interactive-approval-once` -> 真实容器执行 `echo APPROVAL_RAN_<nonce>` 并回传 stdout 给 LLM -> 输出 `REAL_GW_APPROVAL_RESULT: EXECUTED_<nonce>`（**Desktop + Mobile**） | P0 | ✅ 已测 | ✅ 已测 | **强制真实 Docker Hermes Gateway + Mock OpenAI** |
-| `FT-APR-CD-03` | **审批 5 种决策全覆盖**：`once`、`session`、`workspace_session`、`always`、`deny` 全部按钮可见可点，精确断言网关收到 `{ choice }` 载荷；提交期间按钮禁用 + `createPromptSubmitGate` 防连击重复提交（**Desktop + Mobile**） | P0 | ✅ 已测 | ✅ 已测 | L3 Desktop + Mobile |
+| `FT-APR-DOCK-01` | A 版停靠卡展示操作内容、命令复制与文件差异，保留网关原始说明、拦截提示、错误重试及折叠队列。敏感凭据仅在专用输入框填写，收起时清空敏感字段并恢复遮罩。 | P0 | ✅ 已测 | ✅ 已测 | L2 + L3 + Flux Gallery |
+| `FT-APR-DOCK-02` | 多题通过下一题、上一题和进度入口切换，未锁定草稿可修改，已锁定答案只读。单选圆形、多选方形，勾选「其他」必须填写内容，锁定请求失败停留原题并允许重试，支持跳过和最终提交。 | P0 | ✅ 已测 | ✅ 已测 | L2 + Flux Gallery |
+| `FT-APR-CD-03` | **审批 5 种决策全覆盖**：`once`、`session`、`workspace_session`、`always`、`deny` 仅显示网关提供的决策。桌面菜单、移动端底部抽屉选择授权范围，选择不提交，默认仅本次，永久允许需二次确认，拒绝单独操作，精确断言网关收到 `{ choice }` 载荷；提交期间按钮禁用 + `createPromptSubmitGate` 防连击重复提交（**Desktop + Mobile**） | P0 | ✅ 已测 | ✅ 已测 | L3 Desktop + Mobile |
 | `FT-APR-CD-04` | **审批策略 `off`（YOLO）行为对照**：切 `off` 后发送唯一 nonce `[TRIGGER_APPROVAL_OFF:<nonce>]` -> 全程通过监听器确认审批卡**从未出现**，真实容器直接执行并输出 `REAL_GW_APPROVAL_RESULT: EXECUTED_<nonce>`（**Desktop + Mobile**） | P0 | ✅ 已测 | ✅ 已测 | **强制真实 Docker Hermes Gateway + Mock OpenAI** |
-| `FT-APR-CD-05` | **`smartDenied` 警告横幅、`edit` DiffBody 与紧凑标题规则**：`smartDenied=true` 显示 `flux-interact__notice-banner`；`edit` 切换为编辑审批标题并支持 `diff`/`patch`/`old_string+new_string` 渲染文件路径与增删行；短/长描述分流头部副标题与主体（**Desktop + Mobile**） | P1 | ✅ 已测 | ✅ 已测 | L3 Desktop + Mobile + L2 |
+| `FT-APR-CD-05` | **`smartDenied` 警告横幅、`edit` DiffBody 与紧凑标题规则**：`smartDenied=true` 显示 `flux-interact__notice-banner`；`edit` 切换为编辑审批标题并支持 `diff`/`patch`/`old_string+new_string` 渲染文件路径与增删行；工具名展示在头部，原始描述在主体完整保留（**Desktop + Mobile**） | P1 | ✅ 已测 | ✅ 已测 | L3 Desktop + Mobile + L2 |
 
 ### B.3 群聊审批与确认变体（`group_action` & `rpc_confirm`）
 
 | 节点编号 | 层级路径（入口 -> 交互 -> 叶子行为） | 重要度 | 桌面端状态 | 移动端状态 | 真实中间件要求 |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| `FT-APR-VAR-01` | `group_action`（`actionKind='approval'`）：经 `groups.state` 下发 `pending_actions` -> 展示成员徽章、工具徽章、命令预览与 `interactive-group-approve-once` / `deny` -> 点击发出精确 `groups.approve` 参数并收敛卡片（**Desktop + Mobile**） | P0 | ✅ 已测 | ✅ 已测 | L3 Desktop + Mobile |
-| `FT-APR-VAR-02` | `group_action`（失败任务）：展示错误详情、`interactive-group-retry` 发出 `groups.retry`，以及**两步内联丢弃确认**（`interactive-group-discard-arm` -> 点取消还原 -> 再 `arm` -> `interactive-group-discard-confirm` 发出 `groups.discard`）（**Desktop + Mobile**） | P1 | ✅ 已测 | ✅ 已测 | L3 Desktop + Mobile |
+| `FT-APR-VAR-01` | `group_action`（`actionKind='approval'`）：经 `groups.state` 下发 `pending_actions` -> 展示成员、任务、工具徽章、命令预览与 `interactive-group-approve-once` / `deny` -> 点击发出精确 `groups.approve` 参数并收敛卡片。支持多范围时复用授权选择和永久允许二次确认，禁止将未知选项映射为同意（**Desktop + Mobile**） | P0 | ✅ 已测 | ✅ 已测 | L3 Desktop + Mobile |
+| `FT-APR-VAR-02` | `group_action`（失败任务）：展示错误详情、`interactive-group-retry` 发出 `groups.retry`，以及**两步内联丢弃确认**（`interactive-group-discard-arm` -> 点取消还原 -> 再 `arm` -> `interactive-group-discard-confirm` 发出 `groups.discard`），收起或任务换轮后撤销确认（**Desktop + Mobile**） | P1 | ✅ 已测 | ✅ 已测 | L3 Desktop + Mobile |
 | `FT-APR-VAR-03` | `rpc_confirm`（真实高成本模型切换触发 `config.set` 返回 `confirm_required: true`）：展示确认说明与 `interactive-confirm-cancel`（回滚模型不发二次 RPC）/ `interactive-confirm-accept`（带 `confirm_expensive_model: true` 提交）；`secondaryConfirmLabel` 存在与缺省双形态（L2）及断连自动取消（**Desktop + Mobile**） | P1 | ✅ 已测 | ✅ 已测 | L3 Desktop + Mobile + L2 |
 
 ### B.4 审批弹框生命周期、多队列与跨会话提醒（Desktop + Mobile）

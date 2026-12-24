@@ -161,7 +161,7 @@ test('ApprovalCard 全类型、未知 choice 回退与 discard 二次确认分�
   findByTestId(rpcMount.tree, 'interactive-confirm-always').props.onClick();
   findByTestId(rpcMount.tree, 'interactive-confirm-accept').props.onClick();
 
-  // group_action approval with custom fallback choice + workspace_session
+  // group_action approval does not map unsupported choices to once
   const grpAppPrompt = basePrompt({
     kind: 'group_action',
     actionKind: 'approval',
@@ -170,7 +170,7 @@ test('ApprovalCard 全类型、未知 choice 回退与 discard 二次确认分�
     toolName: 'bash',
     command: 'ls',
     description: 'run',
-    choices: ['workspace_session', 'custom_unknown', 'deny'],
+    choices: ['once', 'workspace_session', 'custom_unknown', 'deny'],
   });
   const grpAppMount = d.mount(() =>
     React.createElement(ApprovalCard, {
@@ -185,7 +185,9 @@ test('ApprovalCard 全类型、未知 choice 回退与 discard 二次确认分�
       onSubmit: async (p) => { submitted.push(p); },
     }),
   );
-  findByTestId(grpAppMount.tree, 'interactive-group-approve-workspace_session').props.onClick();
+  assert.ok(!findByTestId(grpAppMount.tree, 'interactive-group-approve-workspace_session'));
+  assert.ok(!findByTestId(grpAppMount.tree, 'interactive-group-approve-custom_unknown'));
+  findByTestId(grpAppMount.tree, 'interactive-group-approve-once').props.onClick();
   findByTestId(grpAppMount.tree, 'interactive-group-approve-deny').props.onClick();
 
   // group_action retry -> arm -> cancel -> re-arm -> confirm -> retry
@@ -349,8 +351,11 @@ test('ClarifyCard 选项、Other、锁定、快捷键与草稿重置全交互驱
     }),
   );
 
-  // Submit empty -> validation error
-  await findByTestId(m.tree, 'interactive-clarify-submit').props.onClick();
+  // Empty first step cannot advance or submit.
+  await findByTestId(m.tree, 'interactive-clarify-next').props.onClick();
+  m.rerender();
+  assert.ok(findByTestId(m.tree, 'interactive-card-error'));
+  assert.deepEqual(submitted, []);
   m.rerender();
 
   // Select choice A twice (toggle on/off), select B, toggle other, type other text
@@ -390,19 +395,23 @@ test('ClarifyCard 选项、Other、锁定、快捷键与草稿重置全交互驱
   m.rerender();
   choiceBtns()[0].props.onClick(); // single choice X clears otherEnabled
   m.rerender();
-  const nextBtn = findAll(
-    m.tree,
-    (n) => typeof n?.props?.onClick === 'function' && JSON.stringify(n.props.children).includes(t('interactive.nextPrompt')),
-  )[0];
+  const nextBtn = findByTestId(m.tree, 'interactive-clarify-next');
   await nextBtn.props.onClick();
   await flushMicrotasks();
   m.rerender();
 
   // Click tab 0 and tab 1, then press Enter on non-next last question / submit all
+  findByTestId(m.tree, 'interactive-questions').props.onClick();
+  m.rerender();
   const tabs = findAll(m.tree, (n) => n?.props?.role === 'tab');
   assert.equal(tabs.length, 3);
   tabs[1].props.onClick();
   m.rerender();
+
+  assert.equal(choiceBtns()[0].props['aria-pressed'], true);
+  await findByTestId(m.tree, 'interactive-clarify-next').props.onClick();
+  m.rerender();
+  assert.equal(findAll(m.tree, n => n?.props?.className === 'flux-interact__locked-answer')[0].props.children, 'locked text');
 
   // Submit -> settled=false keeps draft; then settled=true evicts draft
   await findByTestId(m.tree, 'interactive-clarify-submit').props.onClick();
@@ -442,15 +451,14 @@ test('ClarifyCard 选项、Other、锁定、快捷键与草稿重置全交互驱
   m.rerender();
   ta().props.onChange({ currentTarget: { value: 'fallback ans' } });
   m.rerender();
-  const nextBlankBtn = findAll(
-    m.tree,
-    (n) => typeof n?.props?.onClick === 'function' && JSON.stringify(n.props.children).includes(t('interactive.nextPrompt')),
-  )[0];
+  const nextBlankBtn = findByTestId(m.tree, 'interactive-clarify-next');
   await nextBlankBtn.props.onClick();
   await flushMicrotasks();
   assert.deepEqual(locked.at(-1), ['0', 'fallback ans']);
 
   prompt = { ...prompt, lockedAnswers: { '0': 'fallback ans' } };
+  m.rerender();
+  findByTestId(m.tree, 'interactive-questions').props.onClick();
   m.rerender();
   findAll(m.tree, (n) => n?.props?.role === 'tab')[0].props.onClick();
   m.rerender();
