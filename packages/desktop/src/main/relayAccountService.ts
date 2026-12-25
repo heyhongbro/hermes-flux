@@ -658,6 +658,7 @@ export function createDesktopRelayAccountService(deps: {
                 challengeUrl: challenge.challengeUrl,
                 siteKey: challenge.siteKey,
                 reason: challenge.reason,
+                ...(input.locale?.trim() ? { locale: input.locale.trim() } : {}),
               });
               if (!solvedToken) {
                 return { ok: false, error: 'CHALLENGE_CANCELLED' };

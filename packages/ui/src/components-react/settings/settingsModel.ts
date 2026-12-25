@@ -578,7 +578,7 @@ export interface SettingsSnapshot {
   /** 云端中继账号及名下绑定网关快照。 */
   relayAccount?: RelayAccountSnapshot;
   theme: SkinId;
-  locale: 'zh' | 'en';
+  locale: import('@hermes-flux/core').AppLang;
   fontPrefs: FontPreferences;
   /** 左轨活动指示器动效变体（设置页卡片即真实预览，点击立即生效）。 */
   activityVariant: ActivityIndicatorVariant;
@@ -821,7 +821,7 @@ export interface SettingsActions {
   onClose: () => void;
   onSelectSection: (id: SettingsSectionId) => void;
   onThemeChange: (id: SkinId) => void;
-  onLocaleChange: (locale: 'zh' | 'en') => void;
+  onLocaleChange: (locale: import('@hermes-flux/core').AppLang) => void;
   onFontPrefsChange: (prefs: FontPreferences) => void;
   /** 切换左轨活动指示器动效变体；壳层负责持久化并向左轨推新快照。 */
   onActivityVariantChange: (variant: ActivityIndicatorVariant) => void;

@@ -59,7 +59,7 @@ export interface FontOption<T extends string> {
   source?: FontSource;
 }
 
-const SYSTEM_SANS_FALLBACK = '"Segoe UI", -apple-system, BlinkMacSystemFont, "Microsoft YaHei UI", "PingFang SC", sans-serif';
+const SYSTEM_SANS_FALLBACK = '"Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "PingFang TC", "Hiragino Sans", "Apple SD Gothic Neo", "Microsoft YaHei UI", "Microsoft JhengHei UI", "Yu Gothic UI", "Malgun Gothic", "Noto Sans CJK SC", "Noto Sans CJK TC", "Noto Sans CJK JP", "Noto Sans CJK KR", "Noto Sans Arabic", sans-serif';
 const SYSTEM_MONO_FALLBACK = 'Consolas, "Cascadia Mono", "SF Mono", monospace';
 
 export const UI_FONT_OPTIONS: readonly FontOption<UiFontId>[] = [

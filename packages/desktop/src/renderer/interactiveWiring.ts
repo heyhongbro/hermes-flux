@@ -37,7 +37,7 @@ import {
   createInteractivePromptService,
   type InteractivePromptService,
 } from './services/interactivePromptService.js';
-import { createLogger, type HermesGatewayClient, type ServerRequestFrame, type SessionHandleRegistry } from '@hermes-flux/core';
+import { createLogger, toBcp47Locale, type HermesGatewayClient, type ServerRequestFrame, type SessionHandleRegistry } from '@hermes-flux/core';
 import type { I18nKey } from '@hermes-flux/ui';
 
 const interactiveLog = createLogger('interactive');
@@ -336,7 +336,7 @@ export function createInteractiveWiring(
       prompts: visible ? deps.service.getActivePromptsForCurrentFocus() : [],
       activeCanonicalKey: visible ? deps.service.getActivePromptKeyForCurrentFocus() : null,
       collapsed: visible ? deps.service.isCollapsedForCurrentFocus() : false,
-      locale: state.lang === 'en' ? 'en-US' : 'zh-CN',
+      locale: toBcp47Locale(state.lang),
       onCollapsedChange: (collapsed) => {
         deps.service.setCollapsedForCurrentFocus(collapsed);
         requestAnimationFrame(() => deps.syncStreamBottomInset());

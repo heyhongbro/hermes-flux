@@ -34,7 +34,7 @@
 - **Mid-Flight Agent Control**: Real-time subagent spawn tree, execution stream, and live mid-flight steering (plus manual interruption and one-click summary quoting); isolated `/btw` side consultations (no main-context pollution); turn rollback, session forking, prompt queueing while running, multi-agent group rooms, prompt timeline, search, pin/rename/archive/done states, project & folder grouping, and Markdown export.
 - **Workspace & Deliverables Workbench**: Live workspace file tree (filter, refresh, collapse) and session deliverables list; inline image/chart grids, image lightbox, and streaming video playback; multi-tab code and Raw/Rendered Markdown preview (`Ctrl+F`, line numbers, fullscreen); one-click local save, open in default app, copy path/content, plus binary and >1 MB safe-download guards (including remote gateway workspaces).
 - **Native Cross-Platform & Offline-Resilient**: Electron 34 (Windows, macOS, Linux) and Capacitor 8 (iOS, Android) shells sharing `@hermes-flux/core` and `@hermes-flux/ui`; connect to local or remote Gateways (LAN, Tailscale, or HTTPS) with startup snapshot cache for instant launch and offline reading, resilient WebSocket reconnection, system tray, and sleep/wake awareness.
-- **Context Telemetry, Memory & Extensions**: Real-time input/output/reasoning/cache-hit tokens, generation throughput (TPS), context window gauge with injected-file breakdown, and manual/threshold compaction; interactive **Cognitive Memory & Skill Constellation** on desktop and mobile; model picker with favorites/recents and reasoning effort (`Off / Low / High / Max`), `@` / `/` autocomplete, and drag-and-drop/clipboard attachments; in-app model providers, OpenAI-compatible custom endpoints, MCP servers (inline OAuth & hot-reload), Skills, 5 built-in dark/light themes (`obsidian-gold`, `ayu-dark`, `ayu-light`, `warm-paper`, `jade-white`), and instant English / Simplified Chinese switching.
+- **Context Telemetry, Memory & Extensions**: Real-time input/output/reasoning/cache-hit tokens, generation throughput (TPS), context window gauge with injected-file breakdown, and manual/threshold compaction; interactive **Cognitive Memory & Skill Constellation** on desktop and mobile; model picker with favorites/recents and reasoning effort (`Off / Low / High / Max`), `@` / `/` autocomplete, and drag-and-drop/clipboard attachments; in-app model providers, OpenAI-compatible custom endpoints, MCP servers (inline OAuth & hot-reload), Skills, 5 built-in dark/light themes (`obsidian-gold`, `ayu-dark`, `ayu-light`, `warm-paper`, `jade-white`), and 17 built-in languages with automatic OS language matching.
 
 ---
 
@@ -90,7 +90,7 @@ Open **Settings → Connection** and enter your local or remote Hermes Gateway U
 hermes-flux/
 ├── packages/
 │   ├── core/       # Pure TypeScript headless core (JSON-RPC, WS FSM, token coalescer, cache, domain models)
-│   ├── ui/         # Shared React 19 UI components, design tokens, styles, and bilingual dictionaries
+│   ├── ui/         # Shared React 19 UI components, design tokens, styles, and 17-language dictionaries
 │   ├── desktop/    # Electron 34 desktop host (Windows / macOS / Linux)
 │   └── mobile/     # Capacitor 8 mobile host (iOS / Android)
 ├── scripts/        # Automated quality gates, gateway contract verification, and visual checks

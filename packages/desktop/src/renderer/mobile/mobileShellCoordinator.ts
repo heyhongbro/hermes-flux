@@ -527,7 +527,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       appVersion: state.appVersion,
       theme: state.theme,
       appearancePref,
-      locale: state.lang === 'en' ? 'en' : 'zh',
+      locale: state.lang,
       gatewayConnected: state.gatewayConnected,
       gatewayConnecting: state.gatewayConnecting,
       gatewayCount: state.gatewayCount,

@@ -5,11 +5,35 @@
 import { Tray, Menu, app, BrowserWindow, nativeImage } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
+import { getDesktopNativeStrings, onDesktopActiveLangChange } from './systemLocale';
 
 export class HermesFluxTray {
   private tray: Tray | null = null;
+  private offLang: (() => void) | null = null;
 
   constructor(private mainWindow: BrowserWindow) {}
+
+  private refreshMenu(): void {
+    if (!this.tray) return;
+    const strings = getDesktopNativeStrings();
+    const contextMenu = Menu.buildFromTemplate([
+      {
+        label: strings.showApp,
+        click: () => {
+          this.mainWindow.show();
+          this.mainWindow.focus();
+        },
+      },
+      { type: 'separator' },
+      {
+        label: strings.quit,
+        click: () => {
+          app.quit();
+        },
+      },
+    ]);
+    this.tray.setContextMenu(contextMenu);
+  }
 
   public init(): void {
     let icon: Electron.NativeImage;
@@ -34,24 +58,9 @@ export class HermesFluxTray {
       this.tray = new Tray(icon);
       this.tray.setToolTip('Hermes Flux Workspace');
 
-      const contextMenu = Menu.buildFromTemplate([
-        {
-          label: '显示 Hermes Flux',
-          click: () => {
-            this.mainWindow.show();
-            this.mainWindow.focus();
-          },
-        },
-        { type: 'separator' },
-        {
-          label: '退出',
-          click: () => {
-            app.quit();
-          },
-        },
-      ]);
-
-      this.tray.setContextMenu(contextMenu);
+      this.refreshMenu();
+      this.offLang?.();
+      this.offLang = onDesktopActiveLangChange(() => this.refreshMenu());
       this.tray.on('double-click', () => {
         this.mainWindow.show();
         this.mainWindow.focus();
@@ -62,6 +71,8 @@ export class HermesFluxTray {
   }
 
   public destroy(): void {
+    this.offLang?.();
+    this.offLang = null;
     if (this.tray) {
       this.tray.destroy();
       this.tray = null;

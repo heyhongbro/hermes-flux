@@ -212,7 +212,7 @@ export interface HermesMobileBridge extends Partial<MobileRelayRuntime['bridgeMe
   hasGatewaySecret?(key: string): Promise<boolean>;
   listGatewaySecretKeys?(): Promise<string[]>;
   getUpdateState?(): Promise<MobileUpdateState>;
-  checkForUpdates?(options?: { locale?: 'zh' | 'en' }): Promise<MobileUpdateState>;
+  checkForUpdates?(options?: { locale?: 'zh' | 'en' | string }): Promise<MobileUpdateState>;
   downloadUpdate?(): Promise<MobileUpdateState>;
   installUpdate?(): Promise<MobileUpdateState>;
   openUpdateUrl?(url: string): Promise<boolean>;
@@ -1197,7 +1197,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       return mobileUpdater.getUpdateState();
     },
 
-    async checkForUpdates(options?: { locale?: 'zh' | 'en' }): Promise<MobileUpdateState> {
+    async checkForUpdates(options?: { locale?: 'zh' | 'en' | string }): Promise<MobileUpdateState> {
       return mobileUpdater.checkForUpdates(options);
     },
 

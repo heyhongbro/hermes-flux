@@ -307,20 +307,24 @@ async function installControlPlaneRewriteHook(cdpClient, localControlPlaneUrl) {
   })()`);
 }
 
-function assertVisibleMobileLocaleCopy(info, expectedDocLang) {
+function assertVisibleMobileLocaleCopy(info, expectedDocLang, expectedDir = expectedDocLang === 'ar-SA' ? 'rtl' : 'ltr') {
   assert.equal(info.docLang, expectedDocLang, `Expected docLang=${expectedDocLang}, got ${JSON.stringify(info)}`);
+  assert.equal(info.docDir, expectedDir, `Expected docDir=${expectedDir}, got ${JSON.stringify(info)}`);
   if (expectedDocLang === 'zh-CN') {
-    assert.match(
-      info.ctaText,
-      /^通过 Flux Cloud 连接/,
-      `Expected Chinese CTA text, got: ${JSON.stringify(info)}`,
-    );
+    assert.match(info.ctaText, /^通过 Flux Cloud 连接/, `Expected Chinese CTA text, got: ${JSON.stringify(info)}`);
+  } else if (expectedDocLang === 'zh-TW') {
+    assert.match(info.ctaText, /^透過 Flux Cloud 連線/, `Expected Traditional Chinese CTA text, got: ${JSON.stringify(info)}`);
+  } else if (expectedDocLang === 'ja-JP') {
+    assert.match(info.ctaText, /Flux Cloud 経由で接続/, `Expected Japanese CTA text, got: ${JSON.stringify(info)}`);
+  } else if (expectedDocLang === 'ko-KR') {
+    assert.match(info.ctaText, /Flux Cloud로 연결/, `Expected Korean CTA text, got: ${JSON.stringify(info)}`);
+  } else if (expectedDocLang === 'ar-SA') {
+    assert.match(info.ctaText, /الاتصال عبر Flux Cloud/, `Expected Arabic CTA text, got: ${JSON.stringify(info)}`);
+  } else if (expectedDocLang === 'en-US') {
+    assert.match(info.ctaText, /^Connect via Flux Cloud/, `Expected English CTA text, got: ${JSON.stringify(info)}`);
   } else {
-    assert.match(
-      info.ctaText,
-      /^Connect via Flux Cloud/,
-      `Expected English CTA text, got: ${JSON.stringify(info)}`,
-    );
+    assert.ok(info.ctaText.trim().length > 0, `Expected non-empty CTA text for ${expectedDocLang}`);
+    assert.doesNotMatch(info.ctaText, /^Connect via Flux Cloud/, `Expected localized CTA for ${expectedDocLang}, not English fallback`);
   }
 }
 
@@ -398,8 +402,10 @@ async function runRelayWebViewE2E(deviceId) {
       );
       if (expectedDocLang === 'zh-CN') {
         assert.match(otpText, /输入 6 位验证码/, `Expected Chinese OTP verification text, got: ${otpText}`);
-      } else {
+      } else if (expectedDocLang === 'en-US') {
         assert.match(otpText, /Enter 6-digit verification code/, `Expected English OTP verification text, got: ${otpText}`);
+      } else {
+        assert.match(otpText, /6/, `Expected localized OTP verification text for ${expectedDocLang}, got: ${otpText}`);
       }
       cdpClient.assertCleanExceptions(`OTP UI (${expectedDocLang})`);
     };
@@ -432,23 +438,40 @@ async function runRelayWebViewE2E(deviceId) {
 
           const info = await cdpClient.evalExpr(`(() => ({
             docLang: document.documentElement.lang,
+            docDir: document.documentElement.dir,
+            ua: navigator.userAgent || '',
             navLang: navigator.language || '',
             languages: Array.isArray(navigator.languages) ? navigator.languages : [],
             hasSplash: Boolean(document.querySelector('[data-boot-splash="true"]')),
             storedLang: localStorage.getItem('hermes_flux_lang'),
             ctaText: (document.querySelector('[data-testid="onboard-cloud-entry-btn"]')?.innerText || '').trim(),
           }))()`);
+          assert.match(info.ua, /HermesLocales\/[^\s]+/, `Expected MainActivity.java HermesLocales/<tags> in WebView UA, got: ${info.ua}`);
 
+          const mapNav = (raw) => {
+            for (const part of String(raw || '').split(',')) {
+              const t = part.trim();
+              if (!t) continue;
+              if (/^zh-(?:hant|tw|hk|mo)/i.test(t)) return 'zh-TW';
+              if (/^zh(?:$|[-_])/i.test(t)) return 'zh-CN';
+              if (/^ja(?:$|[-_])/i.test(t)) return 'ja-JP';
+              if (/^ko(?:$|[-_])/i.test(t)) return 'ko-KR';
+              if (/^ar(?:$|[-_])/i.test(t)) return 'ar-SA';
+              if (/^fr(?:$|[-_])/i.test(t)) return 'fr-FR';
+              if (/^en(?:$|[-_])/i.test(t)) return 'en-US';
+            }
+            return 'en-US';
+          };
           const expectedDoc = localeCmd === null
-            ? (/^zh(?:$|[-_])/i.test(info.navLang) ? 'zh-CN' : 'en-US')
-            : (localeCmd === 'zh-CN' || info.storedLang === 'zh' ? 'zh-CN' : 'en-US');
-          assertVisibleMobileLocaleCopy(info, expectedDoc);
+            ? mapNav(info.navLang)
+            : (info.storedLang === 'zh' ? 'zh-CN' : mapNav(localeCmd));
+          assertVisibleMobileLocaleCopy(info, expectedDoc, expectedDoc === 'ar-SA' ? 'rtl' : 'ltr');
 
           if (email) {
             await triggerOtpViaMobileUi(email, info.docLang);
           }
           cdpClient.assertCleanExceptions(tag);
-          console.log(`  [${tag} attempt ${attempt}] Result: nav=${info.navLang} doc=${info.docLang} stored=${info.storedLang} cta="${info.ctaText}"`);
+          console.log(`  [${tag} attempt ${attempt}] Result: nav=${info.navLang} doc=${info.docLang} dir=${info.docDir} stored=${info.storedLang} cta="${info.ctaText}"`);
           return info;
         } catch (err) {
           const msg = err?.message || String(err);
@@ -467,12 +490,22 @@ async function runRelayWebViewE2E(deviceId) {
     };
 
     // 0a. Clear app data for clean cold-start Android OS-locale auto-detection + UI check
+    const androidOsLocale =
+      runAdb(['shell', 'getprop', 'persist.sys.locale'], { deviceId }).trim() ||
+      runAdb(['shell', 'getprop', 'ro.product.locale'], { deviceId }).trim();
+    console.log(`  [0a] Android OS system locale prop: ${androidOsLocale || '(empty)'}`);
     runAdb(['shell', 'pm', 'clear', 'com.hermesflux.app'], { deviceId });
     const osLocaleBoot = await inspectBootLocale({
       localeCmd: null,
       email: useRealBackend ? '' : 'android-en@example.com',
     });
-    const expectedAndroidDefault = /^zh(?:$|[-_])/i.test(osLocaleBoot.navLang) ? 'zh-CN' : 'en-US';
+    const expectedAndroidDefault = /^zh-(?:hant|tw|hk|mo)/i.test(osLocaleBoot.navLang)
+      ? 'zh-TW'
+      : /^zh(?:$|[-_])/i.test(osLocaleBoot.navLang)
+        ? 'zh-CN'
+        : /^ja(?:$|[-_])/i.test(osLocaleBoot.navLang)
+          ? 'ja-JP'
+          : 'en-US';
     assert.equal(osLocaleBoot.docLang, expectedAndroidDefault);
     assert.equal(osLocaleBoot.storedLang, null, 'Android cold start must not persist hermes_flux_lang');
 
@@ -483,13 +516,35 @@ async function runRelayWebViewE2E(deviceId) {
       assert.equal(zhSwitchBoot.docLang, 'zh-CN');
       assert.equal(zhSwitchBoot.storedLang, null);
 
-      // 0a3. Switch Android OS/app locale to unsupported ja-JP & reopen WITHOUT pm clear -> English fallback
+      // 0a2b. Additional OS LocaleList checks (no extra OTP requests so otpStats stays 5)
+      const zhTwBoot = await inspectBootLocale({ localeCmd: 'zh-TW', email: '' });
+      assert.equal(zhTwBoot.docLang, 'zh-TW');
+      assert.equal(zhTwBoot.docDir, 'ltr');
+      assert.equal(zhTwBoot.storedLang, null);
+
+      const arSwitchBoot = await inspectBootLocale({ localeCmd: 'ar-SA', email: '' });
+      assert.equal(arSwitchBoot.docLang, 'ar-SA');
+      assert.equal(arSwitchBoot.docDir, 'rtl');
+      assert.equal(arSwitchBoot.storedLang, null);
+
+      const thKoBoot = await inspectBootLocale({ localeCmd: 'th-TH,ko-KR', email: '' });
+      assert.equal(thKoBoot.docLang, 'ko-KR');
+      assert.equal(thKoBoot.docDir, 'ltr');
+      assert.equal(thKoBoot.storedLang, null);
+
+      // 0a3. Switch Android OS/app locale to supported ja-JP & reopen WITHOUT pm clear -> Japanese UI
       const jaSwitchBoot = await inspectBootLocale({ localeCmd: 'ja-JP', email: 'android-os-ja@example.com' });
       assert.match(jaSwitchBoot.navLang, /^ja(?:$|[-_])/i, `Expected Android WebView navigator.language ja*, got ${jaSwitchBoot.navLang}`);
-      assert.equal(jaSwitchBoot.docLang, 'en-US');
+      assert.equal(jaSwitchBoot.docLang, 'ja-JP');
       assert.equal(jaSwitchBoot.storedLang, null);
 
-      // 0b. Switch language manually via Mobile Settings UI -> General -> Language & persist across Activity restart under en-US
+      // 0a4. Switch Android OS/app locale to unsupported th-TH & reopen WITHOUT pm clear -> English fallback
+      const thSwitchBoot = await inspectBootLocale({ localeCmd: 'th-TH', email: 'android-os-th@example.com' });
+      assert.match(thSwitchBoot.navLang, /^th(?:$|[-_])/i, `Expected Android WebView navigator.language th*, got ${thSwitchBoot.navLang}`);
+      assert.equal(thSwitchBoot.docLang, 'en-US');
+      assert.equal(thSwitchBoot.storedLang, null);
+
+      // 0b. Switch language manually via Mobile Settings UI -> General -> Language sheet & persist across Activity restart under en-US
       await clickSelector(cdpClient, '[data-testid="mobile-onboarding-settings-btn"]');
       await waitForCondition(
         cdpClient,
@@ -498,15 +553,24 @@ async function runRelayWebViewE2E(deviceId) {
         10_000,
       );
       await clickSelector(cdpClient, '[data-testid="mobile-settings-row-general"]');
-      const languageSection = '[data-general-settings="mobile"] [data-settings-anchor="language"]';
+      const langTrigger = '[data-general-settings="mobile"] [data-testid="settings-language-select"]';
       await waitForCondition(
         cdpClient,
-        `document.querySelectorAll('${languageSection} [data-segmented-value]').length === 2 &&
-          document.querySelector('${languageSection} [data-segmented-value="en"]')?.getAttribute('aria-pressed') === 'true'`,
-        'mobile language selector with English fallback',
+        `Boolean(document.querySelector('${langTrigger}')) && /English/.test(document.querySelector('${langTrigger}')?.textContent || '')`,
+        'mobile language dropdown with English fallback',
         10_000,
       );
-      await clickSelector(cdpClient, `${languageSection} [data-segmented-value="zh"]`);
+      await clickSelector(cdpClient, langTrigger);
+      await waitForCondition(
+        cdpClient,
+        `[...document.querySelectorAll('[role="dialog"] [data-card-option="true"]')].some(el => el.textContent?.includes('简体中文'))`,
+        'mobile language bottom sheet',
+        10_000,
+      );
+      await cdpClient.evalExpr(`(() => {
+        const opt = [...document.querySelectorAll('[role="dialog"] [data-card-option="true"]')].find(el => el.textContent?.includes('简体中文'));
+        opt?.click();
+      })()`);
       await waitForCondition(
         cdpClient,
         `document.documentElement.lang === 'zh-CN' && /语言/.test(document.querySelector('.m-settings-page')?.innerText || '')`,
@@ -522,19 +586,22 @@ async function runRelayWebViewE2E(deviceId) {
       assert.equal(zhOverrideCheck.storedLang, 'zh');
 
       const otpStats = stack.getStats().otpRequests;
-      assert.equal(otpStats.length, 4, `Expected 4 Android UI OTP requests, got ${otpStats.length}`);
+      assert.equal(otpStats.length, 5, `Expected 5 Android UI OTP requests, got ${otpStats.length}`);
       assert.deepEqual(
         otpStats.map((r) => ({ locale: r.locale, acceptLanguage: r.acceptLanguage, resolvedLocale: r.resolvedLocale })),
-        [expectedAndroidDefault, 'zh-CN', 'en-US', 'zh-CN'].map((loc) => ({
-          locale: loc,
-          acceptLanguage: loc,
-          resolvedLocale: loc,
-        })),
+        [
+          { locale: expectedAndroidDefault, acceptLanguage: expectedAndroidDefault, resolvedLocale: expectedAndroidDefault === 'zh-CN' ? 'zh-CN' : 'en-US' },
+          { locale: 'zh-CN', acceptLanguage: 'zh-CN', resolvedLocale: 'zh-CN' },
+          { locale: 'ja-JP', acceptLanguage: 'ja-JP', resolvedLocale: 'en-US' },
+          { locale: 'en-US', acceptLanguage: 'en-US', resolvedLocale: 'en-US' },
+          { locale: 'zh-CN', acceptLanguage: 'zh-CN', resolvedLocale: 'zh-CN' },
+        ],
       );
       console.log('  ✔ Android WebView OS-locale switch & real-UI OTP localization E2E PASSED:', {
         coldStart: `${osLocaleBoot.navLang}->${osLocaleBoot.docLang}`,
         zhSwitch: `${zhSwitchBoot.navLang}->${zhSwitchBoot.docLang}`,
         jaSwitch: `${jaSwitchBoot.navLang}->${jaSwitchBoot.docLang}`,
+        thSwitch: `${thSwitchBoot.navLang}->${thSwitchBoot.docLang}`,
         override: `${zhOverrideCheck.navLang}->${zhOverrideCheck.docLang}`,
       });
     }

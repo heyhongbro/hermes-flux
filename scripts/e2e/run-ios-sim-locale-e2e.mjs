@@ -1,13 +1,18 @@
 #!/usr/bin/env node
 /**
  * Real iOS Simulator Build & OS-Locale Auto-Detection E2E Runner (macos-latest).
- * Builds App.app for iphonesimulator, boots an available iPhone simulator, and launches
- * cleanly under both Chinese (`(zh-Hans)` -> `docLang === 'zh-CN'` + visible Chinese UI)
- * and non-Chinese (`(ja)`, `(fr)` -> `docLang === 'en-US'` + visible English UI) iOS OS
- * locales while verifying `[flux-dom-ready]` post-mount WKWebView logs.
+ * Builds App.app for iphonesimulator, boots an available iPhone simulator, and verifies:
+ *   1. Untouched simulator OS default language with ZERO app CLI launch args.
+ *   2. Real iOS OS `AppleLanguages` (`NSUserDefaults` -> `Locale.preferredLanguages` ->
+ *      `window.__hermesNativeSystemLocales`) with ZERO app CLI args across:
+ *      zh-Hans-CN -> zh-CN, zh-Hant-TW -> zh-TW, ja-JP -> ja-JP,
+ *      ar-SA -> ar-SA (dir=rtl), [th-TH, ko-KR] -> ko-KR, th-TH -> en-US.
+ *   3. Manual WKWebView Mobile Language Select dropdown override persisting `zh-CN`
+ *      across relaunch under `en-US` OS locale with ZERO app CLI args.
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -39,8 +44,7 @@ function run(cmd, args, cwd = REPO_ROOT) {
 function findAvailableIphoneUdid() {
   const out = run('xcrun', ['simctl', 'list', 'devices', 'available', '-j']);
   const data = JSON.parse(out);
-  const runtimes = Object.values(data.devices || {});
-  for (const list of runtimes) {
+  for (const list of Object.values(data.devices || {})) {
     for (const dev of list) {
       if (dev.isAvailable && String(dev.name || '').includes('iPhone')) {
         return dev.udid;
@@ -57,6 +61,30 @@ function parseDomReadyPayload(logs) {
     return JSON.parse(match[1]);
   } catch {
     return null;
+  }
+}
+
+function setSimulatorLanguages(udid, langs, appleLocale) {
+  run('xcrun', ['simctl', 'spawn', udid, 'defaults', 'write', 'Apple Global Domain', 'AppleLanguages', '-array', ...langs], IOS_APP_DIR);
+  run('xcrun', ['simctl', 'spawn', udid, 'defaults', 'write', BUNDLE_ID, 'AppleLanguages', '-array', ...langs], IOS_APP_DIR);
+  if (appleLocale) {
+    run('xcrun', ['simctl', 'spawn', udid, 'defaults', 'write', 'Apple Global Domain', 'AppleLocale', '-string', appleLocale], IOS_APP_DIR);
+  }
+}
+
+function clearAppLanguageOverride(udid) {
+  try {
+    run('xcrun', ['simctl', 'spawn', udid, 'defaults', 'delete', BUNDLE_ID, 'AppleLanguages'], IOS_APP_DIR);
+  // gate-degrade: app domain AppleLanguages may not exist yet
+  } catch {}
+}
+
+function readSimGlobalLanguages(udid) {
+  try {
+    return run('xcrun', ['simctl', 'spawn', udid, 'defaults', 'read', 'Apple Global Domain', 'AppleLanguages'], IOS_APP_DIR).trim();
+  // gate-degrade: simulator global domain may use default en-US without explicit plist entry
+  } catch {
+    return '';
   }
 }
 
@@ -107,7 +135,7 @@ async function waitForSimulatorInstallReady(udid) {
   logPhase(`Simulator ${udid} installd is ready.`);
 }
 
-async function launchAndAwaitDomReady(udid, appleLanguagesArg) {
+async function launchAndAwaitDomReady(udid, label, extraEnv = {}) {
   let lastErr = null;
   let appAttempt = 0;
   const springboardDeadline = Date.now() + SPRINGBOARD_RETRY_WINDOW_MS;
@@ -125,11 +153,11 @@ async function launchAndAwaitDomReady(udid, appleLanguagesArg) {
       const result = await new Promise((resolve, reject) => {
         const child = spawn(
           'xcrun',
-          ['simctl', 'launch', '--terminate-running-process', '--console-pty', udid, BUNDLE_ID, '-AppleLanguages', appleLanguagesArg],
+          ['simctl', 'launch', '--terminate-running-process', '--console-pty', udid, BUNDLE_ID],
           {
             cwd: IOS_APP_DIR,
             stdio: ['ignore', 'pipe', 'pipe'],
-            env: { ...process.env, SIMCTL_CHILD_NSUnbufferedIO: 'YES' },
+            env: { ...process.env, SIMCTL_CHILD_NSUnbufferedIO: 'YES', ...extraEnv },
           },
         );
         let output = '';
@@ -148,20 +176,18 @@ async function launchAndAwaitDomReady(udid, appleLanguagesArg) {
         const onChunk = (chunk) => {
           output += chunk.toString('utf8');
           const payload = parseDomReadyPayload(output);
-          if (payload) {
-            finish(null, payload);
-          }
+          if (payload) finish(null, payload);
         };
         child.stdout.on('data', onChunk);
         child.stderr.on('data', onChunk);
         child.on('error', (err) => finish(err));
         child.on('exit', (code) => {
           if (!settled) {
-            finish(new Error(`simctl launch exited early (code=${code}) before [flux-dom-ready] for ${appleLanguagesArg}:\n${output}`));
+            finish(new Error(`simctl launch exited early (code=${code}) before [flux-dom-ready] for ${label}:\n${output}`));
           }
         });
         const timer = setTimeout(() => {
-          finish(new Error(`Timed out after ${LAUNCH_TIMEOUT_MS}ms waiting for [flux-dom-ready] (${appleLanguagesArg}). Captured:\n${output}`));
+          finish(new Error(`Timed out after ${LAUNCH_TIMEOUT_MS}ms waiting for [flux-dom-ready] (${label}). Captured:\n${output}`));
         }, LAUNCH_TIMEOUT_MS);
       });
       return result;
@@ -174,20 +200,18 @@ async function launchAndAwaitDomReady(udid, appleLanguagesArg) {
         Date.now() < springboardDeadline;
       if (isSpringBoardWarmup) {
         appAttempt -= 1;
-        logPhase(`[iOS ${appleLanguagesArg}] SpringBoard still warming up (${err.message.split(/\r?\n/)[0]}), retrying in 3s...`);
+        logPhase(`[iOS ${label}] SpringBoard still warming up, retrying in 3s...`);
         await sleep(3000);
         continue;
       }
-      if (appAttempt < 2) {
-        console.warn(`  [iOS ${appleLanguagesArg}] attach attempt ${appAttempt} failed (${err.message}), retrying once...`);
-      } else {
+      if (appAttempt >= 2) {
         try {
           const osLog = run(
             'xcrun',
             ['simctl', 'spawn', udid, 'log', 'show', '--last', '2m', '--style', 'compact', '--predicate', 'process == "App" OR subsystem CONTAINS "WebKit"'],
             IOS_APP_DIR,
           );
-          console.error(`  [iOS ${appleLanguagesArg}] Diagnostic simctl log show tail:\n${osLog.slice(-3000)}`);
+          console.error(`  [iOS ${label}] Diagnostic simctl log show tail:\n${osLog.slice(-3000)}`);
         // gate-degrade: best-effort simulator diagnostic log capture on failure
         } catch {}
       }
@@ -196,39 +220,106 @@ async function launchAndAwaitDomReady(udid, appleLanguagesArg) {
   throw lastErr;
 }
 
-async function runLocaleCase(udid, appleLanguagesArg, expectedDocLang) {
-  const { output, payload } = await launchAndAwaitDomReady(udid, appleLanguagesArg);
-  assert.ok(payload, `Missing [flux-dom-ready] JSON in iOS log for ${appleLanguagesArg}:\n${output}`);
+async function runLocaleCase(udid, label, langs, appleLocale, expectedDocLang, expectedShortLang, expectedDir = 'ltr') {
+  setSimulatorLanguages(udid, langs, appleLocale);
+  const { output, payload } = await launchAndAwaitDomReady(udid, label);
+  assert.ok(payload, `Missing [flux-dom-ready] JSON in iOS log for ${label}:\n${output}`);
   assert.equal(payload.mounted, true, `Expected mounted=true in [flux-dom-ready], got ${JSON.stringify(payload)}`);
-  assert.equal(
-    payload.docLang,
-    expectedDocLang,
-    `Expected docLang=${expectedDocLang} for ${appleLanguagesArg}, got ${JSON.stringify(payload)}`,
-  );
-  const expectedShortLang = expectedDocLang === 'zh-CN' ? 'zh' : 'en';
-  assert.equal(payload.lang, expectedShortLang, `Expected lang=${expectedShortLang}, got ${JSON.stringify(payload)}`);
+  assert.equal(payload.docLang, expectedDocLang, `Expected docLang=${expectedDocLang} for ${label}, got ${JSON.stringify(payload)}`);
+  assert.equal(payload.lang, expectedShortLang, `Expected lang=${expectedShortLang} for ${label}, got ${JSON.stringify(payload)}`);
+  assert.equal(payload.docDir, expectedDir, `Expected docDir=${expectedDir} for ${label}, got ${JSON.stringify(payload)}`);
+  assert.ok(Array.isArray(payload.nativeLocales) && payload.nativeLocales.length > 0, `Expected nativeLocales in [flux-dom-ready], got ${JSON.stringify(payload)}`);
   const uiSample = String(payload.uiSample || '').trim();
-  assert.ok(uiSample.length > 0, `Expected non-empty visible uiSample for ${appleLanguagesArg}`);
+  assert.ok(uiSample.length > 0, `Expected non-empty visible uiSample for ${label}`);
 
   if (expectedDocLang === 'zh-CN') {
-    assert.match(uiSample, /[\u4e00-\u9fff]/, `Expected visible Chinese UI copy under ${appleLanguagesArg}, got: "${uiSample}"`);
-  } else {
-    assert.match(uiSample, /[A-Za-z]/, `Expected visible English UI copy under ${appleLanguagesArg}, got: "${uiSample}"`);
-    assert.doesNotMatch(uiSample, /[\u4e00-\u9fff]/, `Unexpected Chinese copy under ${appleLanguagesArg}: "${uiSample}"`);
+    assert.match(uiSample, /通过|连接/, `Expected Simplified Chinese copy for ${label}, got: "${uiSample}"`);
+  } else if (expectedDocLang === 'zh-TW') {
+    assert.match(uiSample, /透過|連線/, `Expected Traditional Chinese copy for ${label}, got: "${uiSample}"`);
+  } else if (expectedDocLang === 'en-US') {
+    assert.match(uiSample, /Connect/i, `Expected English copy for ${label}, got: "${uiSample}"`);
+  } else if (expectedDocLang === 'ja-JP') {
+    assert.match(uiSample, /[\u3040-\u30ff]/, `Expected Japanese copy for ${label}, got: "${uiSample}"`);
+  } else if (expectedDocLang === 'ko-KR') {
+    assert.match(uiSample, /[\uac00-\ud7af]/, `Expected Korean copy for ${label}, got: "${uiSample}"`);
+  } else if (expectedDocLang === 'ar-SA') {
+    assert.match(uiSample, /[\u0600-\u06ff]/, `Expected Arabic copy for ${label}, got: "${uiSample}"`);
   }
+  console.log(`✔ iOS Simulator OS-locale PASSED: ${label} -> ${expectedDocLang} (dir=${expectedDir}, nativeLocales=${JSON.stringify(payload.nativeLocales)}, sample="${uiSample}")`);
+}
 
-  console.log(`✔ iOS Simulator locale check PASSED for ${appleLanguagesArg} -> ${expectedDocLang} (sample="${uiSample}")`);
+async function startEvalBridgeServer() {
+  const queue = [];
+  const pending = new Map();
+  let seq = 1;
+  const srv = http.createServer((req, res) => {
+    const u = new URL(req.url || '/', 'http://127.0.0.1');
+    if (req.method === 'GET' && u.pathname === '/next') {
+      if (queue.length === 0) { res.writeHead(204); res.end(); return; }
+      const payload = Buffer.from(JSON.stringify(queue.shift()), 'utf8');
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': payload.length });
+      res.end(payload);
+      return;
+    }
+    if (req.method === 'POST' && u.pathname === '/result') {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        try {
+          const msg = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const w = pending.get(msg.id);
+          if (w) { pending.delete(msg.id); w(msg); }
+        // gate-degrade: ignore malformed test bridge POST body
+        } catch {}
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end('{"ok":true}');
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${srv.address().port}`;
+  return {
+    baseUrl,
+    async evalExpr(expr, timeoutMs = 20_000) {
+      const id = `cmd_${seq++}`;
+      const script = `const __v = await (${expr}); return __v === undefined ? 'null' : JSON.stringify(__v);`;
+      const result = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { pending.delete(id); reject(new Error(`iOS eval timeout: ${expr.slice(0, 100)}`)); }, timeoutMs);
+        pending.set(id, (msg) => { clearTimeout(timer); resolve(msg); });
+        queue.push({ id, script });
+      });
+      if (!result.ok) throw new Error(result.error || 'iOS eval error');
+      return JSON.parse(result.rawJson || 'null');
+    },
+    async close() {
+      for (const [, fn] of pending) fn({ ok: false, error: 'closed' });
+      pending.clear();
+      srv.closeAllConnections?.();
+      await new Promise((resolve) => srv.close(() => resolve(undefined)));
+    },
+  };
+}
+
+async function waitForEval(bridge, expr, desc, timeoutMs = 20_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      if (await bridge.evalExpr(`Boolean(${expr})`, 8_000)) return;
+    // gate-degrade: poll WKWebView condition until ready
+    } catch {}
+    await sleep(250);
+  }
+  throw new Error(`Timed out waiting for iOS WKWebView: ${desc}`);
 }
 
 async function main() {
   const udid = process.env.IOS_SIMULATOR_UDID?.trim() || findAvailableIphoneUdid();
   logPhase(`Using iPhone simulator UDID: ${udid}`);
   try {
-    spawn('xcrun', ['simctl', 'boot', udid], {
-      cwd: IOS_APP_DIR,
-      detached: true,
-      stdio: 'ignore',
-    }).unref();
+    spawn('xcrun', ['simctl', 'boot', udid], { cwd: IOS_APP_DIR, detached: true, stdio: 'ignore' }).unref();
   // gate-degrade: simulator may already be booting or booted
   } catch {}
 
@@ -258,7 +349,7 @@ async function main() {
 
   try {
     run('xcrun', ['simctl', 'uninstall', udid, BUNDLE_ID], IOS_APP_DIR);
-  // gate-degrade: clean install once before locale switch + reopen checks
+  // gate-degrade: clean install before locale checks
   } catch {}
   let installed = false;
   let lastInstallErr = null;
@@ -273,18 +364,82 @@ async function main() {
     }
   }
   if (!installed) throw lastInstallErr;
-  logPhase('App installed; starting multi-locale checks...');
-
-  await runLocaleCase(udid, '(zh-Hans)', 'zh-CN');
-  await runLocaleCase(udid, '(ja)', 'en-US');
-  await runLocaleCase(udid, '(fr)', 'en-US');
-  await runLocaleCase(udid, '(zh-Hans)', 'zh-CN');
 
   try {
-    run('xcrun', ['simctl', 'terminate', udid, BUNDLE_ID], IOS_APP_DIR);
-  // gate-degrade: best-effort terminate at end of suite
-  } catch {}
-  logPhase('✔ iOS Simulator multi-locale E2E suite PASSED.');
+    // Step 1: untouched simulator OS default language with zero CLI args
+    clearAppLanguageOverride(udid);
+    const simDefaultRaw = readSimGlobalLanguages(udid);
+    logPhase(`Simulator global AppleLanguages default: ${simDefaultRaw || '(default en-US)'}`);
+    const defaultRun = await launchAndAwaitDomReady(udid, 'untouched-default');
+    assert.equal(defaultRun.payload.mounted, true);
+    assert.ok(Array.isArray(defaultRun.payload.nativeLocales) && defaultRun.payload.nativeLocales.length > 0);
+    logPhase(`✔ Step 1 untouched simulator cold start: docLang=${defaultRun.payload.docLang} docDir=${defaultRun.payload.docDir} nativeLocales=${JSON.stringify(defaultRun.payload.nativeLocales)}`);
+
+    // Step 2: real OS-level AppleLanguages matrix with zero app CLI args
+    await runLocaleCase(udid, 'zh-Hans-CN', ['zh-Hans-CN'], 'zh_CN', 'zh-CN', 'zh', 'ltr');
+    await runLocaleCase(udid, 'zh-Hant-TW', ['zh-Hant-TW'], 'zh_TW', 'zh-TW', 'zh-hant', 'ltr');
+    await runLocaleCase(udid, 'ja-JP', ['ja-JP'], 'ja_JP', 'ja-JP', 'ja', 'ltr');
+    await runLocaleCase(udid, 'ar-SA', ['ar-SA'], 'ar_SA', 'ar-SA', 'ar', 'rtl');
+    await runLocaleCase(udid, 'th-TH,ko-KR', ['th-TH', 'ko-KR'], 'th_TH', 'ko-KR', 'ko', 'ltr');
+    await runLocaleCase(udid, 'th-TH', ['th-TH'], 'th_TH', 'en-US', 'en', 'ltr');
+
+    // Step 3: manual WKWebView Select dropdown switch persists zh-CN over OS en-US relaunch
+    setSimulatorLanguages(udid, ['en-US'], 'en_US');
+    const bridge = await startEvalBridgeServer();
+    let appProc = null;
+    try {
+      appProc = spawn(
+        'xcrun',
+        ['simctl', 'launch', '--terminate-running-process', '--console-pty', udid, BUNDLE_ID],
+        {
+          cwd: IOS_APP_DIR,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: {
+            ...process.env,
+            SIMCTL_CHILD_NSUnbufferedIO: 'YES',
+            SIMCTL_CHILD_FLUX_IOS_E2E_BRIDGE_URL: bridge.baseUrl,
+          },
+        },
+      );
+      await waitForEval(bridge, `Boolean(document.querySelector('[data-testid="mobile-onboarding-language"]'))`, 'mobile onboarding language Select', 35_000);
+      const initial = await bridge.evalExpr(`({ docLang: document.documentElement.lang, stored: localStorage.getItem('hermes_flux_lang') })`);
+      assert.equal(initial.docLang, 'en-US');
+      assert.equal(initial.stored, null, 'Auto-detected iOS cold start must not persist hermes_flux_lang');
+      await bridge.evalExpr(`document.querySelector('[data-testid="mobile-onboarding-language"]').click()`);
+      await waitForEval(
+        bridge,
+        `[...document.querySelectorAll('[role="dialog"] [data-card-option="true"]')].some(el => el.textContent?.includes('简体中文'))`,
+        'iOS language bottom sheet option 简体中文',
+        10_000,
+      );
+      await bridge.evalExpr(`(() => { const o = [...document.querySelectorAll('[role="dialog"] [data-card-option="true"]')].find(el => el.textContent?.includes('简体中文')); o?.click(); })()`);
+      await waitForEval(
+        bridge,
+        `document.documentElement.lang === 'zh-CN' && localStorage.getItem('hermes_flux_lang') === 'zh'`,
+        'iOS manual switch persisted zh-CN',
+        10_000,
+      );
+      console.log('✔ iOS Simulator manual Select dropdown switch -> zh-CN (stored=zh)');
+    } finally {
+      try { appProc?.kill('SIGTERM'); } catch {}
+      await bridge.close();
+    }
+
+    const persistRun = await launchAndAwaitDomReady(udid, 'persist-zh-over-en');
+    assert.equal(persistRun.payload.docLang, 'zh-CN', `Expected persisted zh-CN over OS en-US, got ${JSON.stringify(persistRun.payload)}`);
+    assert.equal(persistRun.payload.lang, 'zh');
+    assert.equal(persistRun.payload.docDir, 'ltr');
+    console.log('✔ iOS Simulator manual override persisted zh-CN across zero-arg relaunch under OS en-US');
+  } finally {
+    try {
+      setSimulatorLanguages(udid, ['en-US'], 'en_US');
+      clearAppLanguageOverride(udid);
+      run('xcrun', ['simctl', 'terminate', udid, BUNDLE_ID], IOS_APP_DIR);
+    // gate-degrade: best-effort simulator language reset & app terminate
+    } catch {}
+  }
+
+  logPhase('✔ iOS Simulator native OS-locale E2E suite PASSED.');
 }
 
 main().catch((err) => {

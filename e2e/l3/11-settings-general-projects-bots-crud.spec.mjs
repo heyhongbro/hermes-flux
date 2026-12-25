@@ -44,10 +44,13 @@ test.describe('L3 11 · Settings Search, General, Appearance, Projects & Bots/MC
       await stageBtn.click();
       await expect(stageBtn).toHaveAttribute('aria-pressed', 'true');
 
-      // Language switch zh -> en
-      await dialog.getByRole('button', { name: /简体中文/i }).click();
+      // Language switch via dropdown zh -> en
+      const langSelect = dialog.getByTestId('settings-language-select');
+      await langSelect.click();
+      await page.getByRole('menuitemradio', { name: '简体中文' }).click();
       await expect(dialog.locator('#settings-dialog-title')).toContainText(/设置/);
-      await dialog.getByRole('button', { name: /English/i }).click();
+      await langSelect.click();
+      await page.getByRole('menuitemradio', { name: 'English' }).click();
       await expect(dialog.locator('#settings-dialog-title')).toContainText(/Settings/);
 
       // 3. Appearance: exactly 2 themes, 3 activity indicators, fonts, text size, conversation width

@@ -124,7 +124,7 @@ export interface MobileWorkspaceSnapshot {
   appVersion?: string;
   theme: SkinId;
   appearancePref: MobileAppearancePreference;
-  locale: 'zh' | 'en';
+  locale: import('@hermes-flux/core').AppLang;
   gatewayConnected: boolean;
   gatewayConnecting: boolean;
   gatewayCount?: number;

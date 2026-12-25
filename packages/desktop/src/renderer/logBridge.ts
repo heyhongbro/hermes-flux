@@ -105,6 +105,26 @@ export function emitRendererDomReady(getLang: () => string, attempt = 0): void {
       emitRendererDomReady(getLang, attempt + 1);
       return;
     }
-    console.log('[flux-dom-ready]', JSON.stringify({ lang: getLang(), docLang: document.documentElement.lang, mounted, uiSample }));
+    const win = typeof window !== 'undefined'
+      ? (window as { __hermesNativeSystemLocales?: readonly string[] })
+      : undefined;
+    let nativeLocales: string[] = [];
+    if (Array.isArray(win?.__hermesNativeSystemLocales) && win.__hermesNativeSystemLocales.length > 0) {
+      nativeLocales = [...win.__hermesNativeSystemLocales];
+    } else if (typeof navigator !== 'undefined') {
+      const uaMatch = /HermesLocales\/([^\s]+)/.exec(navigator.userAgent || '');
+      if (uaMatch) {
+        try {
+          nativeLocales = decodeURIComponent(uaMatch[1]).split(',').map((s) => s.trim()).filter(Boolean);
+        // gate-degrade: malformed UA locale token falls back to navigator.languages
+        } catch {}
+      }
+      if (nativeLocales.length === 0) {
+        nativeLocales = Array.isArray(navigator.languages) && navigator.languages.length > 0
+          ? [...navigator.languages]
+          : (navigator.language ? [navigator.language] : []);
+      }
+    }
+    console.log('[flux-dom-ready]', JSON.stringify({ lang: getLang(), docLang: document.documentElement.lang, docDir: document.documentElement.dir, nativeLocales, mounted, uiSample }));
   });
 }

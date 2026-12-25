@@ -23,6 +23,7 @@ import {
   DEFAULT_CACHE_GATEWAY_ID,
   normalizeModelCatalog,
   modelCatalogFingerprint,
+  toBcp47Locale,
   type HermesGatewayClient,
   type ModelDetail,
 } from '@hermes-flux/core';
@@ -746,7 +747,8 @@ export function createAppBootstrap(deps: AppBootstrapDeps): AppBootstrap {
       mountGlobalTooltip();
       mountAutoHideScrollbars();
       applyFontPreferences(fontPreferences);
-      setLocale(state.lang === 'en' ? 'en-US' : 'zh-CN');
+      setLocale(toBcp47Locale(state.lang));
+      desktopApi?.setSystemLocale?.(state.lang);
       warmUpHighlighting();
       document.documentElement.dataset.appHidden = String(document.visibilityState === 'hidden');
     }

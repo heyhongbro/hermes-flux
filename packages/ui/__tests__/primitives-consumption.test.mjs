@@ -37,7 +37,6 @@ const CONSUMPTION = {
   Button: {
     state: 'consumed',
     consumers: [
-      'components-react/mobile/MobileOnboardingScreen.tsx',
       'components-react/ConfirmModal.tsx',
       'components-react/RailEntityRow.tsx',
       'components-react/RailOrgContainers.tsx',
@@ -198,6 +197,8 @@ const CONSUMPTION = {
       'components-react/gallery/Gallery.tsx',
       'components-react/settings/BotWizardForm.tsx',
       'components-react/settings/AppearanceSettingsPanel.tsx',
+      'components-react/settings/GeneralSettingsPanel.tsx',
+      'components-react/mobile/MobileOnboardingScreen.tsx',
       'components-react/automation/AutomationDashboard.tsx',
       'components-react/automation/BlueprintLaunchDialog.tsx',
       'components-react/patterns/CollectionFilterBar.tsx',
