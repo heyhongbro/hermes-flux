@@ -247,3 +247,161 @@ test('mobileRelayAccountService handles quotaLimit enrichment, disconnectSession
   assert.equal(rtConn.ok, false);
   runtime.accountService.disposeAll();
 });
+
+test('mobileRelayAccountService and mobileRelaySecretStore cover cross-realm errors, getMe clearing, and native storage migration/fallbacks', async () => {
+  const secretStore = createMemorySecretStore();
+  let disconnectImpl = async () => ({ ok: false });
+  let meIncludesActive = false;
+  const accountClient = {
+    async login() {
+      return {
+        ok: true,
+        sessionToken: 'tok_m2',
+        expiresAtMs: Date.now() + 60_000,
+        user: { userId: 'u1', email: 'm@test.com', displayName: 'M', policyId: 'free', disabled: false, hasPassword: true, createdAtMs: 1 },
+      };
+    },
+    async getMe() {
+      return {
+        ok: true,
+        user: { userId: 'u1', email: 'm@test.com', displayName: 'M', policyId: 'free', disabled: false, hasPassword: true, createdAtMs: 1 },
+        quotaPolicy: { max_clients: 3 },
+        instances: [{ instanceId: 'inst_m', hostname: 'mh', gwPubKeyHex: GW_PUB, keyEpoch: 1, activePopId: 'p1', standbyPopId: null, activePopRegion: 'us', activePopHealthy: true, devices: [] }],
+        devices: [],
+        ...(meIncludesActive ? { activeClientSessions: [{ deviceId: 'live_1', label: 'Live', platform: 'ios', lastSeenMs: 100 }] } : {}),
+      };
+    },
+    async authorizeDevice() {
+      return { ok: true, device: { deviceId: 'self', userId: 'u1', instanceId: 'inst_m', clientPubKeyHex: 'c'.repeat(64), label: 'self', revokedAtMs: null, revocationEpoch: 0 } };
+    },
+    async assignClientTicket() {
+      throw new RelayAccountError('QUOTA_MAX_CLIENTS', 403, 'QUOTA_MAX_CLIENTS', {
+        error: 'QUOTA_MAX_CLIENTS',
+        limit: 3,
+        current: 3,
+        activeSessions: QUOTA_ERROR_INFO.activeSessions,
+      });
+    },
+    async revokeUserDevice() {
+      return { ok: true };
+    },
+    async disconnectUserSession(input) {
+      return disconnectImpl(input);
+    },
+    async logout() {
+      return { ok: true };
+    },
+  };
+
+  const bridge = createMobileRelayBridge({
+    registerSession: () => ({ connect: async () => {} }),
+    isRelayUrl: () => true,
+    disposeAll: () => {},
+  });
+  const svc = createMobileRelayAccountService({
+    relayBridge: bridge,
+    secretStore,
+    accountClient,
+    deviceLabel: 'Pixel-Edge',
+    platform: 'android',
+  });
+
+  await svc.login({ email: 'm@test.com', password: 'pw' });
+  await svc.connectInstance({ instanceId: 'inst_m', gwPubKeyHex: GW_PUB });
+  await svc.revokeDevice({ deviceId: 'dev_old' });
+  assert.deepEqual((await svc.getStatus()).onlineRelayDeviceIds, ['dev_mid', 'dev_new']);
+
+  meIncludesActive = true;
+  assert.deepEqual((await svc.getStatus()).onlineRelayDeviceIds, ['live_1']);
+
+  // { ok: false } missing fields
+  const dFalse = await svc.disconnectSession({ deviceId: 'dev_mid' });
+  assert.equal(dFalse.ok, false);
+  assert.equal(dFalse.deviceId, 'dev_mid');
+  assert.equal(dFalse.disconnectedCount, 0);
+
+  // Strict cross-realm object without/with status & code
+  disconnectImpl = async () => {
+    throw { name: 'RelayAccountError', message: 'cross realm bare' };
+  };
+  const dCrossBare = await svc.disconnectSession({ deviceId: 'dev_mid' });
+  assert.equal(dCrossBare.ok, false);
+  assert.equal(dCrossBare.status, undefined);
+
+  disconnectImpl = async () => {
+    throw { name: 'RelayAccountError', status: 401, code: 'EXPIRED', message: 'expired' };
+  };
+  const dCross401 = await svc.disconnectSession({ deviceId: 'dev_mid' });
+  assert.equal(dCross401.status, 401);
+  assert.equal(dCross401.code, 'EXPIRED');
+
+  // Native secure storage migration, cleanup, and error fallbacks exercised via createMobileRelayRuntime public API
+  const legacySessionPayload = JSON.stringify({
+    controlPlaneUrl: 'https://broker.hermesflux.com',
+    sessionToken: 'tok_legacy',
+    userId: 'u1',
+    expiresAtMs: Date.now() + 60_000,
+  });
+  const fsMem = createMemoryFilesystem();
+  fsMem.files.set('relay-secrets.json', JSON.stringify({ 'relay:account-session:v1': legacySessionPayload }));
+  const nativeMap = new Map();
+  let failNativeGet = false;
+  let failNativeSet = false;
+  let failNativeRemove = false;
+  let failWriteFile = false;
+  const rtFs = {
+    readFile: (args) => fsMem.readFile(args),
+    writeFile: async (args) => {
+      if (failWriteFile) throw new Error('disk full');
+      return fsMem.writeFile(args);
+    },
+  };
+  const nativeSecureStorage = {
+    async get({ key }) {
+      if (failNativeGet) throw new Error('native get fail');
+      return { value: nativeMap.has(key) ? nativeMap.get(key) : null };
+    },
+    async set({ key, value }) {
+      if (failNativeSet) throw new Error('native set fail');
+      nativeMap.set(key, value);
+    },
+    async remove({ key }) {
+      if (failNativeRemove) throw new Error('native remove fail');
+      nativeMap.delete(key);
+    },
+  };
+  const rt = createMobileRelayRuntime({
+    filesystemApi: rtFs,
+    deviceLabel: 'Pixel-Native',
+    platform: 'android',
+    accountClient,
+    nativeSecureStorage,
+  });
+  // Migrate legacy sandbox session into native storage on getStatus()
+  assert.equal((await rt.accountService.getStatus()).loggedIn, true);
+  assert.ok(nativeMap.has('relay:account-session:v1'));
+  // login() writes to native storage & cleans up legacy sandbox entry
+  await rt.accountService.login({ email: 'm@test.com', password: 'pw' });
+  // Native get failure falls through to sandbox file on a fresh runtime
+  fsMem.files.set('relay-secrets.json', JSON.stringify({ 'relay:account-session:v1': legacySessionPayload }));
+  failNativeGet = true;
+  failNativeSet = true;
+  const rtFallback = createMobileRelayRuntime({
+    filesystemApi: rtFs,
+    deviceLabel: 'Pixel-Fallback',
+    platform: 'android',
+    accountClient,
+    nativeSecureStorage,
+  });
+  assert.equal((await rtFallback.accountService.getStatus()).loggedIn, true);
+  // Sandbox writeFile failure on setSecret & deleteSecret with native remove failure
+  failWriteFile = true;
+  await rtFallback.accountService.login({ email: 'm@test.com', password: 'pw' });
+  failNativeRemove = true;
+  await rtFallback.accountService.logout();
+  // Successful sandbox delete after native remove failure
+  failWriteFile = false;
+  await rt.accountService.logout();
+  rt.accountService.disposeAll();
+  rtFallback.accountService.disposeAll();
+});

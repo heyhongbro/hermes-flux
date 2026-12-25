@@ -235,6 +235,9 @@ export function createRelayBrowserBridge({ secretStore, serviceOverride } = {}) 
         case '/__relay/revoke-device':
           sendJson(await svc.revokeDevice(body || {}));
           return true;
+        case '/__relay/disconnect-session':
+          sendJson(await svc.disconnectSession(body || {}));
+          return true;
         case '/__relay/reauthorize-device':
           sendJson(await svc.reauthorizeThisDevice());
           return true;

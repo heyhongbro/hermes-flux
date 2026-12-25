@@ -925,3 +925,271 @@ test('settingsRelayActions maps onlineRelayDeviceIds/maxRelayClients and handles
   assert.equal(rErr.ok, false);
   assert.equal(rErr.message, 'network exploded');
 });
+
+test('relaySessionLimitController switchToDirect switches all eligible direct-capable Relay gateways (batch & single fallback)', async () => {
+  const directEndpoint = (port) => [
+    { id: `ep_${port}`, kind: 'lan', url: `http://192.168.1.${port}:9119`, label: 'LAN', priority: 1, enabled: true },
+  ];
+  const configs = [
+    makeRelayConfig('gw1', { endpoints: directEndpoint(1) }),
+    makeRelayConfig('gw2', { endpoints: directEndpoint(2), relay: { instanceId: 'inst_2', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+    makeRelayConfig('gw3', { endpoints: [], relay: { instanceId: 'inst_3', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+    makeRelayConfig('gw4', { endpoints: directEndpoint(4), relay: { instanceId: 'inst_4', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+    makeRelayConfig('gw5', { enabled: false, endpoints: directEndpoint(5), relay: { instanceId: 'inst_5', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+    makeDirectConfig('gw6'),
+    makeRelayConfig('gw7', { endpoints: directEndpoint(7), routePolicy: 'auto', relay: { instanceId: 'inst_7', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+    makeRelayConfig('gw8', { endpoints: directEndpoint(8), relay: { instanceId: 'inst_8', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+    makeRelayConfig('gw9', { endpoints: directEndpoint(9), routePolicy: 'relay-only', relay: { instanceId: 'inst_9', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+    makeRelayConfig('gw10', { endpoints: directEndpoint(10), routePolicy: 'relay-only', relay: { instanceId: 'inst_10', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+    makeRelayConfig('gw11', { endpoints: directEndpoint(11), routePolicy: 'auto', relay: { instanceId: 'inst_11', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+  ];
+
+  // applyDirectOnlyRoutePolicy supports array and single string without stripping relay metadata
+  const updatedBatch = applyDirectOnlyRoutePolicy(configs, ['gw1', 'gw2']);
+  assert.equal(updatedBatch.find((c) => c.id === 'gw1')?.routePolicy, 'direct-only');
+  assert.equal(updatedBatch.find((c) => c.id === 'gw2')?.routePolicy, 'direct-only');
+  assert.equal(updatedBatch.find((c) => c.id === 'gw2')?.relay?.instanceId, 'inst_2');
+  assert.equal(updatedBatch.find((c) => c.id === 'gw3')?.routePolicy, 'auto');
+  const updatedSingle = applyDirectOnlyRoutePolicy(configs, 'gw1');
+  assert.equal(updatedSingle.find((c) => c.id === 'gw1')?.routePolicy, 'direct-only');
+  assert.equal(updatedSingle.find((c) => c.id === 'gw2')?.routePolicy, 'auto');
+
+  const slotMap = new Map([
+    ['gw1', makeQuotaSlot('gw1')],
+    ['gw2', makeQuotaSlot('gw2')],
+    ['gw3', makeQuotaSlot('gw3')],
+    ['gw4', makeOnlineSlot('gw4')],
+    ['gw5', makeQuotaSlot('gw5')],
+    ['gw6', { gatewayId: 'gw6', connected: false, phase: 'offline', reconnectAttempt: 0, authError: true, reason: 'ECONNREFUSED', sessionDisplaced: false }],
+    ['gw7', { gatewayId: 'gw7', connected: false, phase: 'connecting', reconnectAttempt: 0, authError: false, reason: '', sessionDisplaced: false }],
+    ['gw8', { gatewayId: 'gw8', connected: false, phase: 'offline', reconnectAttempt: 0, authError: true, reason: 'QUOTA_MAX_CLIENTS', sessionDisplaced: false }],
+    ['gw9', makeDisplacedSlot('gw9')],
+    ['gw10', { gatewayId: 'gw10', connected: false, phase: 'offline', reconnectAttempt: 0, authError: false, reason: 'RELAY_DISCONNECTED', sessionDisplaced: false }],
+    ['gw11', { gatewayId: 'gw11', connected: false, phase: 'offline', reconnectAttempt: 0, authError: true, reason: 'AUTH_INVALID', sessionDisplaced: false }],
+  ]);
+
+  const batchCalls = [];
+  const ctrl = createRelaySessionLimitController({
+    getDesktopApi: () => ({}),
+    getFocusedGatewayId: () => 'gw1',
+    getGatewayConfigs: () => configs,
+    getSlotHealth: (id) => slotMap.get(id),
+    reconnectGateway: async () => false,
+    switchGatewayToDirect: async () => false,
+    switchGatewaysToDirect: async (ids) => {
+      batchCalls.push([...ids]);
+      return Object.fromEntries(ids.map((id) => [id, true]));
+    },
+    openDevicesSettings: () => {},
+    render: () => {},
+  });
+
+  // Dismiss gw2 auto-popup first so we can verify success clears dismissal for all targets
+  ctrl.openModal('gw2');
+  ctrl.closeModal();
+  ctrl.openModal('gw1');
+  await ctrl.switchToDirect('gw1');
+  assert.deepEqual(batchCalls, [['gw1', 'gw2', 'gw7', 'gw8', 'gw9', 'gw10']]);
+  assert.equal(ctrl.getModalProps().open, false);
+
+  // gw2 dismissal was cleared so focusing gw2 re-triggers modal if it hits quota again
+  ctrl.handleHealthChange(makeSummary([slotMap.get('gw2')]), 'gw2');
+  assert.equal(ctrl.getModalProps().open, true);
+  ctrl.dispose();
+
+  // Single-callback fallback: partial failure (gw2 fails, gw1 succeeds) still closes modal; gw1 failure keeps modal open
+  const singleCalls = [];
+  let singleImpl = async (id) => id === 'gw1';
+  const fallbackConfigs = [
+    makeRelayConfig('gw1', { endpoints: directEndpoint(1) }),
+    makeRelayConfig('gw2', { endpoints: directEndpoint(2), relay: { instanceId: 'inst_2', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+  ];
+  const fallbackSlots = new Map([
+    ['gw1', makeQuotaSlot('gw1')],
+    ['gw2', makeQuotaSlot('gw2')],
+  ]);
+  const fallbackCtrl = createRelaySessionLimitController({
+    getDesktopApi: () => ({}),
+    getFocusedGatewayId: () => 'gw1',
+    getGatewayConfigs: () => fallbackConfigs,
+    getSlotHealth: (id) => fallbackSlots.get(id),
+    reconnectGateway: async () => false,
+    switchGatewayToDirect: (id) => {
+      singleCalls.push(id);
+      return singleImpl(id);
+    },
+    openDevicesSettings: () => {},
+    render: () => {},
+  });
+
+  fallbackCtrl.openModal('gw1');
+  await fallbackCtrl.switchToDirect('gw1');
+  assert.deepEqual(singleCalls, ['gw1', 'gw2']);
+  assert.equal(fallbackCtrl.getModalProps().open, false);
+
+  singleCalls.length = 0;
+  singleImpl = async (id) => id === 'gw2';
+  fallbackCtrl.openModal('gw1');
+  await fallbackCtrl.switchToDirect('gw1');
+  assert.deepEqual(singleCalls, ['gw1', 'gw2']);
+  assert.equal(fallbackCtrl.getModalProps().open, true);
+  assert.equal(fallbackCtrl.getModalProps().error?.kind, 'network');
+  fallbackCtrl.dispose();
+});
+
+test('relaySessionLimitController disconnectAndJoin and onRetryConnect reconnect all quota-blocked sibling gateways', async () => {
+  const configs = [
+    makeRelayConfig('gw1'),
+    makeRelayConfig('gw2', { relay: { instanceId: 'inst_2', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+    makeDirectConfig('gw3'),
+    makeRelayConfig('gw4', { relay: { instanceId: 'inst_4', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+    makeRelayConfig('gw5', { enabled: false, relay: { instanceId: 'inst_5', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+    makeRelayConfig('gw6', { relay: { instanceId: 'inst_6', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+    makeRelayConfig('gw7', { relay: { instanceId: 'inst_7', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+  ];
+  const slotMap = new Map([
+    ['gw1', makeQuotaSlot('gw1')],
+    ['gw2', makeQuotaSlot('gw2')],
+    ['gw3', makeOnlineSlot('gw3')],
+    ['gw4', { gatewayId: 'gw4', connected: false, phase: 'offline', reconnectAttempt: 0, authError: true, reason: 'AUTH_INVALID', sessionDisplaced: false }],
+    ['gw5', makeQuotaSlot('gw5')],
+    ['gw6', { gatewayId: 'gw6', connected: false, phase: 'offline', reconnectAttempt: 0, authError: true, reason: 'QUOTA_MAX_CLIENTS', sessionDisplaced: false }],
+    ['gw7', makeDisplacedSlot('gw7')],
+  ]);
+
+  const reconnectCalls = [];
+  let reconnectImpl = async (id) => {
+    reconnectCalls.push(id);
+    if (id === 'gw1') {
+      slotMap.set('gw1', makeOnlineSlot('gw1'));
+      return true;
+    }
+    return true;
+  };
+  let refreshCount = 0;
+
+  const ctrl = createRelaySessionLimitController({
+    getDesktopApi: () => ({
+      relayDisconnectSession: async ({ deviceId }) => ({ ok: true, deviceId, disconnectedCount: 1 }),
+    }),
+    getFocusedGatewayId: () => 'gw1',
+    getGatewayConfigs: () => configs,
+    getSlotHealth: (id) => slotMap.get(id),
+    reconnectGateway: (id) => reconnectImpl(id),
+    switchGatewayToDirect: async () => false,
+    openDevicesSettings: () => {},
+    onRefreshRelayAccount: () => {
+      refreshCount += 1;
+    },
+    render: () => {},
+  });
+
+  // Primary reconnect succeeds -> closes modal and reconnects gw2 & gw6 (skips gw3, gw4, gw5)
+  ctrl.openModal('gw1');
+  await ctrl.disconnectAndJoin('dev_old');
+  assert.equal(ctrl.getModalProps().open, false);
+  assert.equal(ctrl.getStatusBarProps().mode, 'connected');
+  assert.equal(refreshCount, 1);
+  assert.deepEqual(reconnectCalls, ['gw1', 'gw2', 'gw6', 'gw7']);
+
+  // Primary reconnect fails while STILL quota-blocked -> modal stays open and does NOT spam siblings
+  reconnectCalls.length = 0;
+  slotMap.set('gw1', makeQuotaSlot('gw1'));
+  reconnectImpl = async (id) => {
+    reconnectCalls.push(id);
+    return false;
+  };
+  ctrl.openModal('gw1');
+  await ctrl.disconnectAndJoin('dev_old');
+  assert.equal(ctrl.getModalProps().open, true);
+  assert.equal(ctrl.getModalProps().error?.kind, 'generic');
+  assert.deepEqual(reconnectCalls, ['gw1']);
+
+  // Primary reconnect fails with NON-quota error (slot freed) -> siblings still reconnect even though gw1 is no longer quota-blocked
+  reconnectCalls.length = 0;
+  reconnectImpl = async (id) => {
+    reconnectCalls.push(id);
+    if (id === 'gw1') {
+      slotMap.set('gw1', { gatewayId: 'gw1', connected: false, phase: 'offline', reconnectAttempt: 0, authError: false, reason: 'TIMEOUT', sessionDisplaced: false });
+      return false;
+    }
+    return true;
+  };
+  await ctrl.disconnectAndJoin('dev_old');
+  assert.equal(ctrl.getModalProps().open, false);
+  assert.deepEqual(reconnectCalls, ['gw1', 'gw2', 'gw6', 'gw7']);
+
+  // Modal onRetryConnect fails with NON-quota error -> siblings still reconnect
+  reconnectCalls.length = 0;
+  slotMap.set('gw1', makeQuotaSlot('gw1'));
+  reconnectImpl = async (id) => {
+    reconnectCalls.push(id);
+    if (id === 'gw1') {
+      slotMap.set('gw1', { gatewayId: 'gw1', connected: false, phase: 'offline', reconnectAttempt: 0, authError: false, reason: 'TIMEOUT', sessionDisplaced: false });
+      return false;
+    }
+    return true;
+  };
+  ctrl.getModalProps().onRetryConnect();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(reconnectCalls, ['gw1', 'gw2', 'gw6', 'gw7']);
+
+  // Modal onRetryConnect succeeds on gw1 -> also reconnects sibling quota & displaced gateways
+  reconnectCalls.length = 0;
+  slotMap.set('gw1', makeQuotaSlot('gw1'));
+  reconnectImpl = async (id) => {
+    reconnectCalls.push(id);
+    if (id === 'gw1') {
+      slotMap.set('gw1', makeOnlineSlot('gw1'));
+      return true;
+    }
+    return true;
+  };
+  ctrl.getModalProps().onRetryConnect();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(ctrl.getModalProps().open, false);
+  assert.deepEqual(reconnectCalls, ['gw1', 'gw2', 'gw6', 'gw7']);
+  ctrl.dispose();
+});
+
+test('relaySessionLimitController reclaimDisplaced wakes all enabled displaced gateways', async () => {
+  const configs = [
+    makeRelayConfig('gw1'),
+    makeRelayConfig('gw2', { relay: { instanceId: 'inst_2', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+    makeDirectConfig('gw3'),
+    makeRelayConfig('gw4', { enabled: false, relay: { instanceId: 'inst_4', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+    makeRelayConfig('gw5', { relay: { instanceId: 'inst_5', gwPubKey: GW_PUB, keyEpoch: 1 } }),
+  ];
+  const slotMap = new Map([
+    ['gw1', makeDisplacedSlot('gw1')],
+    ['gw2', makeDisplacedSlot('gw2')],
+    ['gw3', makeOnlineSlot('gw3')],
+    ['gw4', makeDisplacedSlot('gw4')],
+    ['gw5', makeQuotaSlot('gw5')],
+  ]);
+  const wakeCalls = [];
+
+  const ctrl = createRelaySessionLimitController({
+    getDesktopApi: () => ({}),
+    getFocusedGatewayId: () => 'gw1',
+    getGatewayConfigs: () => configs,
+    getSlotHealth: (id) => slotMap.get(id),
+    reconnectGateway: async () => false,
+    wakeSlot: async (id, reason) => {
+      wakeCalls.push({ id, reason });
+    },
+    switchGatewayToDirect: async () => false,
+    openDevicesSettings: () => {},
+    render: () => {},
+  });
+
+  await ctrl.reclaimDisplaced('gw1');
+  assert.deepEqual(wakeCalls, [
+    { id: 'gw1', reason: 'manual-retry' },
+    { id: 'gw2', reason: 'manual-retry' },
+    { id: 'gw5', reason: 'manual-retry' },
+  ]);
+  ctrl.dispose();
+});

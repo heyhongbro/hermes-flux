@@ -319,3 +319,35 @@ test('GatewayConnectionPool preserves quotaLimit across connect/resolveUrl, prev
 
   pool.disconnectAll();
 });
+
+test('parseRelayClientQuotaError handles invalid numeric fields, malformed entries, and null timestamps', () => {
+  const err = new RelayAccountError('QUOTA_MAX_CLIENTS', 403, 'QUOTA_MAX_CLIENTS', {
+    error: 'QUOTA_MAX_CLIENTS',
+    limit: 0,
+    current: -5,
+    activeSessions: [
+      null,
+      [],
+      { deviceId: '   ', label: 'Blank' },
+      { deviceId: 'dev_b', label: '', platform: '  ', lastSeenMs: -10 },
+      { deviceId: 'dev_a', label: 'Alpha', platform: 'macos', lastSeenMs: 2_000 },
+      { deviceId: 'dev_c', label: 'Gamma', platform: 'ios', lastSeenMs: null },
+    ],
+  });
+  const parsed = parseRelayClientQuotaError(err);
+  assert.equal(parsed?.limit, 3);
+  assert.equal(parsed?.current, 0);
+  assert.deepEqual(
+    parsed?.activeSessions.map((s) => s.deviceId),
+    ['dev_b', 'dev_c', 'dev_a'],
+  );
+  assert.equal(parsed?.activeSessions[0]?.label, 'dev_b');
+  assert.equal(parsed?.activeSessions[0]?.platform, null);
+  assert.equal(parsed?.activeSessions[0]?.lastSeenMs, null);
+
+  const nonArrayErr = new RelayAccountError('QUOTA_MAX_CLIENTS', 403, 'QUOTA_MAX_CLIENTS', {
+    error: 'QUOTA_MAX_CLIENTS',
+    activeSessions: 'not-an-array',
+  });
+  assert.deepEqual(parseRelayClientQuotaError(nonArrayErr)?.activeSessions, []);
+});

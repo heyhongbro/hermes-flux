@@ -360,3 +360,125 @@ test('GatewayDevicesSubpage Option B shows Cloud Relay quota badge, online pill,
   assert.ok(mobileHtml.includes('云端中继 1 / 3'));
   assert.ok(mobileHtml.includes('flex-col'));
 });
+
+test('RelayClientLimitModal, RelaySessionStatusBar, and GatewayDevicesSubpage cover fallback & edge branches', () => {
+  setLocale('zh-CN');
+  const now = Date.now();
+  const edgeSessions = [
+    { deviceId: 'dev_mobile_guess', label: 'Pixel 9 Pro', platform: null, lastSeenMs: null },
+    { deviceId: 'dev_desktop_guess', label: 'Workstation', platform: null, lastSeenMs: now - 15_000 },
+    { deviceId: 'dev_blank', label: '', platform: null, lastSeenMs: now - 3 * 86_400_000 },
+  ];
+
+  // Desktop direct-busy + platform inference + time edge cases + generic error fallback
+  const directBusyDesktop = renderToStaticMarkup(
+    React.createElement(RelayClientLimitModal, {
+      open: true,
+      portal: false,
+      limit: 3,
+      current: 3,
+      sessions: edgeSessions,
+      canSwitchDirect: true,
+      busyPhase: 'direct',
+      busyDeviceId: 'dev_blank',
+      error: { kind: 'generic' },
+      onClose: () => {},
+      onDisconnectAndJoin: () => {},
+      onSwitchDirect: () => {},
+    }),
+  );
+  assert.ok(directBusyDesktop.includes('dev_blank'));
+  assert.ok(directBusyDesktop.includes('Pixel 9 Pro'));
+  assert.ok(directBusyDesktop.includes('Workstation'));
+
+  // Mobile direct-busy + joining + generic error with custom message + no direct button
+  const mobileJoining = renderToStaticMarkup(
+    React.createElement(RelayClientLimitModal, {
+      open: true,
+      portal: false,
+      mobileSheet: true,
+      limit: 3,
+      current: 3,
+      sessions: edgeSessions,
+      canSwitchDirect: false,
+      busyPhase: 'joining',
+      busyDeviceId: 'dev_mobile_guess',
+      error: { kind: 'generic', message: 'custom err' },
+      onClose: () => {},
+      onDisconnectAndJoin: () => {},
+    }),
+  );
+  assert.ok(mobileJoining.includes('custom err'));
+  assert.equal(mobileJoining.includes('relay-limit-switch-direct-btn'), false);
+
+  const mobileDirectBusy = renderToStaticMarkup(
+    React.createElement(RelayClientLimitModal, {
+      open: true,
+      portal: false,
+      mobileSheet: true,
+      limit: 3,
+      current: 3,
+      sessions: edgeSessions,
+      canSwitchDirect: true,
+      busyPhase: 'direct',
+      onClose: () => {},
+      onDisconnectAndJoin: () => {},
+      onSwitchDirect: () => {},
+    }),
+  );
+  assert.ok(mobileDirectBusy.includes('aria-busy="true"'));
+
+  // RelaySessionStatusBar connected via relay (desktop & mobile)
+  const relayConnected = renderToStaticMarkup(
+    React.createElement(RelaySessionStatusBar, {
+      mode: 'connected',
+      density: 'mobile',
+      gatewayName: 'Home-Server',
+      connectedVia: 'relay',
+      disconnectedDeviceLabel: 'Old-Mac',
+      onDismissConnected: () => {},
+    }),
+  );
+  assert.ok(relayConnected.includes('Old-Mac'));
+
+  // GatewayDevicesSubpage maxRelayClients fallback chain + web/revoked devices
+  const subpageHtml = renderToStaticMarkup(
+    React.createElement(GatewayDevicesSubpage, {
+      relayAccount: {
+        status: 'signed_in',
+        controlPlaneUrl: 'https://broker.example.com',
+        deviceId: 'dev_self',
+        busy: false,
+        maxRelayClients: 5,
+        onlineRelayDeviceIds: ['dev_web'],
+        instances: [{ instanceId: 'inst_1', hostname: 'h', displayName: 'Home', gwPubKeyHex: 'aa', activePopId: null, activePopRegion: null, activePopHealthy: true, deviceCount: 2 }],
+        devices: [
+          { deviceId: 'dev_web', userId: 'u1', instanceId: 'inst_1', clientPubKeyHex: '1', label: 'Chrome', platform: 'web', revokedAtMs: null, revocationEpoch: 1 },
+          { deviceId: 'dev_revoked', userId: 'u1', instanceId: 'inst_1', clientPubKeyHex: '2', label: 'Old Phone', platform: 'ios', revokedAtMs: now - 1000, revocationEpoch: 2 },
+        ],
+      },
+      onBack: () => {},
+      onDisconnectDevice: async () => ({ ok: true }),
+      onRevokeDevice: async () => ({ ok: true }),
+    }),
+  );
+  assert.ok(subpageHtml.includes('云端中继 1 / 5'));
+  assert.ok(subpageHtml.includes('data-testid="cloud-device-relay-badge-dev_web"'));
+
+  const subpageDefaultLimit = renderToStaticMarkup(
+    React.createElement(GatewayDevicesSubpage, {
+      relayAccount: {
+        status: 'signed_in',
+        controlPlaneUrl: 'https://broker.example.com',
+        deviceId: 'dev_self',
+        busy: false,
+        onlineRelayDeviceIds: [],
+        instances: [],
+        devices: [],
+      },
+      onBack: () => {},
+      onRevokeDevice: async () => ({ ok: true }),
+    }),
+  );
+  assert.ok(subpageDefaultLimit.includes('云端中继 0 / 3'));
+});

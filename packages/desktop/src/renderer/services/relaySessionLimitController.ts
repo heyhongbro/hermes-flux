@@ -1,4 +1,5 @@
 import {
+  isRelayQuotaExceededError,
   isRelaySyntheticUrl,
   type GatewayInstanceConfig,
   type GatewayPoolHealthSummary,
@@ -20,6 +21,7 @@ export interface RelaySessionLimitControllerDeps {
   readonly reconnectGateway: (gatewayId: string) => Promise<boolean>;
   readonly wakeSlot?: (gatewayId: string, reason?: string) => Promise<unknown>;
   readonly switchGatewayToDirect: (gatewayId: string) => Promise<boolean>;
+  readonly switchGatewaysToDirect?: (gatewayIds: readonly string[]) => Promise<Record<string, boolean>>;
   readonly openDevicesSettings: () => void;
   readonly onRefreshRelayAccount?: () => Promise<void> | void;
   readonly render: () => void;
@@ -65,13 +67,14 @@ export function isGatewayDirectCapable(config: GatewayInstanceConfig | undefined
   return typeof config.url === 'string' && config.url.trim().length > 0 && !isRelaySyntheticUrl(config.url);
 }
 
-/** Pure helper: sets `routePolicy: 'direct-only'` on target gateway without erasing its Relay metadata. */
+/** Pure helper: sets `routePolicy: 'direct-only'` on target gateway(s) without erasing Relay metadata. */
 export function applyDirectOnlyRoutePolicy(
   configs: readonly GatewayInstanceConfig[],
-  gatewayId: string,
+  gatewayIds: string | readonly string[],
 ): GatewayInstanceConfig[] {
+  const targetSet = new Set(typeof gatewayIds === 'string' ? [gatewayIds] : gatewayIds);
   return configs.map((cfg) =>
-    cfg.id === gatewayId
+    targetSet.has(cfg.id)
       ? {
           ...cfg,
           routePolicy: 'direct-only',
@@ -140,6 +143,67 @@ export function createRelaySessionLimitController(
     const removed = removedDeviceIdsByGateway.get(gatewayId);
     if (!removed || removed.size === 0) return [...raw];
     return raw.filter((s) => !removed.has(s.deviceId));
+  }
+
+  function isSlotBlockedByRelayClientQuota(slot: GatewaySlotHealth | undefined): boolean {
+    return Boolean(
+      slot &&
+        !slot.connected &&
+        !slot.sessionDisplaced &&
+        (slot.quotaLimit || isRelayQuotaExceededError(slot.reason) === 'clients'),
+    );
+  }
+
+  function getRelayReconnectSiblingIds(primaryId: string): string[] {
+    return deps
+      .getGatewayConfigs()
+      .filter((cfg) => cfg.enabled !== false && cfg.id !== primaryId)
+      .filter((cfg) => {
+        const slot = deps.getSlotHealth(cfg.id);
+        return Boolean(slot && !slot.connected && (isSlotBlockedByRelayClientQuota(slot) || slot.sessionDisplaced));
+      })
+      .map((cfg) => cfg.id);
+  }
+
+  function getDirectSwitchTargets(primaryId: string): string[] {
+    const targets: string[] = [primaryId];
+    for (const cfg of deps.getGatewayConfigs()) {
+      if (cfg.enabled === false || cfg.id === primaryId) continue;
+      if (!isGatewayDirectCapable(cfg)) continue;
+      const slot = deps.getSlotHealth(cfg.id);
+      if (!slot || slot.connected) continue;
+      const blockedByQuota = isSlotBlockedByRelayClientQuota(slot);
+      const relayOnlyOffline = Boolean(cfg.relay?.instanceId) && cfg.routePolicy === 'relay-only';
+      const connectingViaRelay =
+        slot.phase === 'connecting' && Boolean(cfg.relay?.instanceId) && cfg.routePolicy !== 'direct-only';
+      if (blockedByQuota || slot.sessionDisplaced || relayOnlyOffline || connectingViaRelay) {
+        targets.push(cfg.id);
+      }
+    }
+    return targets;
+  }
+
+  function getDisplacedReclaimTargets(primaryId: string): string[] {
+    const targets: string[] = [primaryId];
+    for (const cfg of deps.getGatewayConfigs()) {
+      if (cfg.enabled === false || cfg.id === primaryId) continue;
+      const slot = deps.getSlotHealth(cfg.id);
+      if (slot && !slot.connected && (slot.sessionDisplaced || isSlotBlockedByRelayClientQuota(slot))) {
+        targets.push(cfg.id);
+      }
+    }
+    return targets;
+  }
+
+  async function reconnectSiblingQuotaGateways(primaryId: string): Promise<void> {
+    if (disposed) return;
+    const siblingIds = getRelayReconnectSiblingIds(primaryId);
+    if (siblingIds.length === 0) return;
+    for (const id of siblingIds) {
+      dismissedAutoPopupGatewayIds.delete(id);
+      removedDeviceIdsByGateway.delete(id);
+    }
+    await Promise.allSettled(siblingIds.map((id) => deps.reconnectGateway(id)));
   }
 
   function resolveTargetGatewayId(explicitId?: string): string | undefined {
@@ -380,25 +444,44 @@ export function createRelaySessionLimitController(
         sawConnected: Boolean(deps.getSlotHealth(gwId)?.connected),
       };
       void Promise.resolve(deps.onRefreshRelayAccount?.()).catch(() => {});
-    } else {
-      const latestSlot = deps.getSlotHealth(gwId);
-      error = latestSlot?.quotaLimit ? { kind: 'generic' } : { kind: 'network' };
+      deps.render();
+      await reconnectSiblingQuotaGateways(gwId);
+      if (!disposed) {
+        deps.render();
+      }
+      return;
     }
+    const latestSlot = deps.getSlotHealth(gwId);
+    const stillQuotaBlocked = isSlotBlockedByRelayClientQuota(latestSlot);
+    error = stillQuotaBlocked ? { kind: 'generic' } : { kind: 'network' };
     deps.render();
+    if (!stillQuotaBlocked) {
+      await reconnectSiblingQuotaGateways(gwId);
+      if (!disposed) {
+        deps.render();
+      }
+    }
   }
 
   async function switchToDirect(explicitId?: string): Promise<void> {
     if (disposed || busyPhase !== null) return;
     const gwId = explicitId || modalGatewayId || resolveTargetGatewayId();
     if (!gwId) return;
+    const targetIds = getDirectSwitchTargets(gwId);
     if (modalGatewayId === gwId) {
       busyPhase = 'direct';
       error = null;
       deps.render();
     }
-    let ok = false;
+    let results: Record<string, boolean> = {};
     try {
-      ok = await deps.switchGatewayToDirect(gwId);
+      if (deps.switchGatewaysToDirect) {
+        results = await deps.switchGatewaysToDirect(targetIds);
+      } else {
+        for (const id of targetIds) {
+          results[id] = Boolean(await deps.switchGatewayToDirect(id));
+        }
+      }
     } catch (err) {
       if (disposed) return;
       busyPhase = null;
@@ -410,8 +493,14 @@ export function createRelaySessionLimitController(
     }
     if (disposed) return;
     busyPhase = null;
-    if (ok) {
-      dismissedAutoPopupGatewayIds.delete(gwId);
+    for (const id of targetIds) {
+      if (results[id] === true) {
+        dismissedAutoPopupGatewayIds.delete(id);
+        removedDeviceIdsByGateway.delete(id);
+      }
+    }
+    const primaryOk = Boolean(results[gwId]);
+    if (primaryOk) {
       lastFailedDeviceId = null;
       if (modalGatewayId === gwId) {
         modalGatewayId = null;
@@ -443,14 +532,17 @@ export function createRelaySessionLimitController(
     if (disposed || reclaimingGatewayId !== null) return;
     const gwId = resolveTargetGatewayId(explicitId);
     if (!gwId) return;
+    const targetIds = getDisplacedReclaimTargets(gwId);
     reclaimingGatewayId = gwId;
-    markManualTrigger(gwId);
+    for (const id of targetIds) {
+      markManualTrigger(id);
+    }
     try {
-      if (deps.wakeSlot) {
-        await deps.wakeSlot(gwId, 'manual-retry');
-      } else {
-        await deps.reconnectGateway(gwId);
-      }
+      await Promise.allSettled(
+        targetIds.map((id) =>
+          deps.wakeSlot ? deps.wakeSlot(id, 'manual-retry') : deps.reconnectGateway(id),
+        ),
+      );
     // gate-degrade: 手动接管触发异常由底层连接状态机上报，不抛出未捕获 rejection
     } catch {
       // handled by pool health state
@@ -592,11 +684,23 @@ export function createRelaySessionLimitController(
               via: 'relay',
               sawConnected: Boolean(deps.getSlotHealth(gwId)?.connected),
             };
-          } else {
-            const latest = deps.getSlotHealth(gwId);
-            error = latest?.quotaLimit ? { kind: 'generic' } : { kind: 'network' };
+            deps.render();
+            await reconnectSiblingQuotaGateways(gwId);
+            if (!disposed) {
+              deps.render();
+            }
+            return;
           }
+          const latest = deps.getSlotHealth(gwId);
+          const stillQuotaBlocked = isSlotBlockedByRelayClientQuota(latest);
+          error = stillQuotaBlocked ? { kind: 'generic' } : { kind: 'network' };
           deps.render();
+          if (!stillQuotaBlocked) {
+            await reconnectSiblingQuotaGateways(gwId);
+            if (!disposed) {
+              deps.render();
+            }
+          }
         })();
       },
       onOpenDevices: () => {
