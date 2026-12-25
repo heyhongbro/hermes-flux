@@ -59,6 +59,7 @@ import { MobileSettingsPage } from './MobileSettingsPage.js';
 import { MobileBotSubpagePanel, MobileBotWizardSheet } from './MobileBotSubpage.js';
 import type { MobileAutomationOverlayState } from '../automation/MobileAutomationScreen.js';
 import { ConnectionStatusPill } from '../ConnectionStatusPill.js';
+import { RelayClientLimitModal } from '../patterns/RelayClientLimitModal.js';
 import { MediaLightbox } from '../conversation/MediaLightbox.js';
 
 export interface MobileWorkspaceShellProps {
@@ -486,6 +487,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
             connectionReconnectAttempt={snapshot.connectionReconnectAttempt}
             connectionAuthError={snapshot.connectionAuthError}
             connectionReason={snapshot.connectionReason}
+            relaySessionBar={snapshot.relaySessionBar}
             onRetryConnect={actions.onRetryConnect}
             activeFocus={snapshot.activeFocus}
             activeBotDisplayName={snapshot.activeBotDisplayName}
@@ -718,6 +720,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
 
       {!isMobileOnboardingActive &&
       snapshot.connectionPhase !== undefined &&
+      !(snapshot.relaySessionBar && snapshot.relaySessionBar.mode !== 'hidden') &&
       (snapshot.activePane !== 'stage' || snapshot.settingsOpen || snapshot.botSubpage !== null) &&
       !(snapshot.settingsOpen && snapshot.settingsSubpage === 'gateway') ? (
         <div className="m-conn-floating-host">
@@ -1172,6 +1175,9 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
               </div>
             )}
         </ModalShell>
+      ) : null}
+      {snapshot.relayLimitModal?.open ? (
+        <RelayClientLimitModal {...snapshot.relayLimitModal} mobileSheet portal />
       ) : null}
     </div>
   );

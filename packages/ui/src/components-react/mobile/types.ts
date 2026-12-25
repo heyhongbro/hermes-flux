@@ -2,6 +2,8 @@
  * 移动端表现壳完整快照与回调契约（Mobile Shell UI Contracts）。
  */
 
+import type { RelayClientLimitModalProps } from '../patterns/RelayClientLimitModal.js';
+import type { RelaySessionStatusBarProps } from '../patterns/RelaySessionStatusBar.js';
 import type {
   BackgroundWaitingSummary,
   ClarifyPrompt,
@@ -131,6 +133,8 @@ export interface MobileWorkspaceSnapshot {
   connectionReconnectAttempt?: number;
   connectionAuthError?: boolean;
   connectionReason?: string;
+  relaySessionBar?: RelaySessionStatusBarProps;
+  relayLimitModal?: RelayClientLimitModalProps;
   homeModel: MobileHomeModel;
   homeTab: MobileHomeTab;
   allProfiles: LeftRailProfile[];

@@ -388,6 +388,8 @@ async function buildAll() {
     nodeModuleTask('src/renderer/gateway/relayRpcSocket.ts', 'dist/renderer/gateway/relayRpcSocket.mjs'),
     nodeModuleTask('src/renderer/gateway/relaySessionResume.ts', 'dist/renderer/gateway/relaySessionResume.mjs'),
     nodeModuleTask('src/renderer/services/settingsRelayActions.ts', 'dist/renderer/services/settingsRelayActions.mjs'),
+    nodeModuleTask('src/renderer/services/relaySessionLimitController.ts', 'dist/renderer/services/relaySessionLimitController.mjs'),
+    nodeModuleTask('src/renderer/services/relaySessionOverlaySync.ts', 'dist/renderer/services/relaySessionOverlaySync.mjs'),
     nodeModuleTask('src/renderer/gateway/gatewayPurgeService.ts', 'dist/renderer/gateway/gatewayPurgeService.mjs'),
     nodeModuleTask('src/renderer/gateway/multiGatewayRuntime.ts', 'dist/renderer/gateway/multiGatewayRuntime.mjs'),
     nodeModuleTask('src/renderer/gateway/multiGatewayCoordinator.ts', 'dist/renderer/gateway/multiGatewayCoordinator.mjs'),

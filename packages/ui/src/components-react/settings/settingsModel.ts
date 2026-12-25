@@ -547,6 +547,8 @@ export interface RelayAccountSnapshot {
   readonly usage?: RelayUsageView;
   readonly instances: readonly RelayAccountInstanceView[];
   readonly devices?: readonly RelayDeviceView[];
+  readonly onlineRelayDeviceIds?: readonly string[];
+  readonly maxRelayClients?: number;
   readonly bindingCode?: RelayBindingCodeView | null;
   readonly busy: boolean;
   readonly connectingInstanceId?: string;
@@ -983,6 +985,9 @@ export interface SettingsActions {
   }) => Promise<SettingsActionResult & { instanceId?: string }>;
   onRelayUnbindInstance?: (instanceId: string) => Promise<SettingsActionResult>;
   onRelayRevokeDevice?: (deviceId: string) => Promise<SettingsActionResult>;
+  onRelayDisconnectDevice?: (
+    deviceId: string,
+  ) => Promise<SettingsActionResult & { status?: number; code?: string; retryAfterSec?: number | null }>;
   onRelayReauthorizeDevice?: () => Promise<SettingsActionResult>;
   onReauthGateway?: (gatewayId: string, credentials: { username: string; password: string }) => Promise<SettingsActionResult>;
   /** false means the current route was retained, including skipped probes. */

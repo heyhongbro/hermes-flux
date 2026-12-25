@@ -21,6 +21,7 @@
 import { DEFAULT_CACHE_GATEWAY_ID } from '../cache/types.js';
 
 import type { GatewayConnectionPhase } from '../rpc/connectionPhase.js';
+import type { RelayClientQuotaLimitInfo } from '../relay/accountClient.js';
 import type { CredentialRef } from './credential.js';
 
 export type GatewayInstanceId = string;
@@ -84,6 +85,8 @@ export interface GatewaySlotHealth {
   reconnectAttempt: number;
   authError: boolean;
   reason?: string;
+  quotaLimit?: RelayClientQuotaLimitInfo;
+  sessionDisplaced?: boolean;
   installId?: string;
   version?: string;
   protocolMode?: GatewayProtocolMode;

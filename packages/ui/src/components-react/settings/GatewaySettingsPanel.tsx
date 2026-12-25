@@ -659,6 +659,7 @@ export function GatewaySettingsPanel({
           mobileSheet={isMobileShell}
           onBack={() => setSubpage(null)}
           onRefreshDevices={actions.onRelayRefreshInstances}
+          onDisconnectDevice={actions.onRelayDisconnectDevice}
           onRevokeDevice={async (deviceId) => {
             if (!actions.onRelayRevokeDevice) {
               return { ok: false, message: t('settings.loadFailed') };

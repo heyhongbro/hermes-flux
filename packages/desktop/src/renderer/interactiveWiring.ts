@@ -113,10 +113,14 @@ export function syncInteractiveTopPillOffset(): void {
   if (!pillHost) return;
 
   const connHost = document.getElementById('react-conv-connection-host');
+  const relayBarHost = document.getElementById('react-conv-relay-bar-host');
   const hasVisibleConnectionPill = Boolean(
-    connHost &&
+    (connHost &&
       ((typeof connHost.childElementCount === 'number' && connHost.childElementCount > 0) ||
-        Boolean(connHost.firstElementChild)),
+        Boolean(connHost.firstElementChild))) ||
+      (relayBarHost &&
+        ((typeof relayBarHost.childElementCount === 'number' && relayBarHost.childElementCount > 0) ||
+          Boolean(relayBarHost.firstElementChild))),
   );
   if (hasVisibleConnectionPill) {
     if (pillHost.dataset) {

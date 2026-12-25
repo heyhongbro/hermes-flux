@@ -13,3 +13,6 @@ export * from './GatewayScope.js';
 export * from './SearchField.js';
 export * from './BotAvatarDeck.js';
 export * from './BotRosterList.js';
+export * from './RelayClientLimitModal.js';
+export * from './RelaySessionStatusBar.js';
+export * from './mountRelaySessionOverlay.js';

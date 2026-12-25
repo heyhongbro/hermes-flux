@@ -1,5 +1,4 @@
-import { Capacitor } from '@capacitor/core';
-import { Directory, Encoding, type Filesystem } from '@capacitor/filesystem';
+import { type Filesystem } from '@capacitor/filesystem';
 import {
   authorizeRotatedRelayIdentity,
   base64ToBytes,
@@ -21,6 +20,8 @@ import {
   parseOtpChallengeError,
   parseOtpRateLimitRetryAfter,
   parseRelayAccountCache,
+  parseRelayClientQuotaError,
+  parseRelayRateLimitError,
   parseRelaySyntheticOrigin,
   RELAY_ACCOUNT_CACHE_SECRET_KEY,
   RelayAccountError,
@@ -32,11 +33,26 @@ import {
   type IRpcSocket,
   type RelayAccountClient,
   type RelayAccountStatusView,
+  type RelayClientQuotaLimitInfo,
   type RelayLoginResult,
   type StoredRelayAccountCache,
   type StoredRelayAccountSession,
   type StoredRelayClientIdentity,
 } from '@hermes-flux/core';
+import {
+  assertNonReservedRelaySecretKey,
+  createIsolatedRelaySecretStore,
+  isReservedRelaySecretKey,
+  resolveCapacitorSecureStoragePlugin,
+  type NativeSecureStoragePlugin,
+  type RelaySecretStore,
+} from './mobileRelaySecretStore';
+export {
+  assertNonReservedRelaySecretKey,
+  isReservedRelaySecretKey,
+  type NativeSecureStoragePlugin,
+  type RelaySecretStore,
+};
 import {
   createMobileRelayBridge,
   type MobileOtpChallengeSolver,
@@ -47,7 +63,6 @@ const RELAY_IDENTITY_SECRET_KEY = 'relay:client-identity:v1';
 const RELAY_IDENTITY_V2_PREFIX = 'relay:client-identity:v2:';
 const RELAY_SESSION_SECRET_KEY = 'relay:account-session:v1';
 const RELAY_PINNED_GW_KEYS_SECRET_KEY = 'relay:pinned-gw-keys:v1';
-const RELAY_SECRET_STORE_PATH = 'relay-secrets.json';
 
 const EMPTY_LOGGED_OUT_IDENTITY: StoredClientIdentity = {
   deviceId: '',
@@ -59,18 +74,6 @@ type StoredClientIdentity = StoredRelayClientIdentity;
 type StoredAccountSession = StoredRelayAccountSession;
 export type { RelayAccountStatusView };
 
-export interface RelaySecretStore {
-  getSecret(key: string): Promise<string | null>;
-  setSecret(key: string, value: string): Promise<boolean>;
-  deleteSecret(key: string): Promise<boolean>;
-}
-
-export interface NativeSecureStoragePlugin {
-  get(options: { key: string }): Promise<{ value: string | null }>;
-  set(options: { key: string; value: string }): Promise<{ value: boolean } | void>;
-  remove(options: { key: string }): Promise<{ value: boolean } | void>;
-}
-
 export interface RelayConnectResult {
   readonly ok: boolean;
   readonly instanceId?: string;
@@ -80,6 +83,18 @@ export interface RelayConnectResult {
   readonly error?: string;
   readonly code?: string;
   readonly status?: number;
+  readonly quotaLimit?: RelayClientQuotaLimitInfo;
+}
+
+export interface RelayDisconnectSessionActionResult {
+  readonly ok: boolean;
+  readonly deviceId?: string;
+  readonly disconnectedCount?: number;
+  readonly error?: string;
+  readonly status?: number;
+  readonly code?: string;
+  readonly retryAfterSec?: number | null;
+  readonly accountStatus?: RelayAccountStatusView;
 }
 
 export interface RelayRpcEventPayload {
@@ -120,6 +135,9 @@ export interface MobileRelayAccountService {
   revokeDevice(input: {
     deviceId: string;
   }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  disconnectSession(input: {
+    deviceId: string;
+  }): Promise<RelayDisconnectSessionActionResult>;
   reauthorizeThisDevice(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
   logout(): Promise<{ ok: boolean }>;
   refreshInstances(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
@@ -201,6 +219,9 @@ export interface MobileRelayRuntime {
     relayRevokeDevice(input: {
       deviceId: string;
     }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+    relayDisconnectSession(input: {
+      deviceId: string;
+    }): Promise<RelayDisconnectSessionActionResult>;
     relayReauthorizeDevice?(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
     relayLogout(): Promise<{ ok: boolean }>;
     relayRefreshInstances(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
@@ -209,6 +230,7 @@ export interface MobileRelayRuntime {
       gwPubKeyHex?: string;
       keyEpoch?: number;
       label?: string;
+      forceRefreshPop?: boolean;
     }): Promise<RelayConnectResult>;
     relayDisconnectInstance(instanceId: string): Promise<boolean>;
     relayIsTunnelConnected(instanceId: string): boolean;
@@ -233,16 +255,23 @@ function parseJsonSafe<T>(raw: string | null): T | null {
   }
 }
 
-function isUnauthorizedRelayError(err: unknown): boolean {
+function readRelayErrorMeta(err: unknown): { status?: number; code?: string } {
   if (err instanceof RelayAccountError) {
-    return err.status === 401;
+    return { status: err.status, ...(err.code ? { code: err.code } : {}) };
   }
-  return (
-    err instanceof Error &&
-    err.name === 'RelayAccountError' &&
-    'status' in err &&
-    (err as { status?: unknown }).status === 401
-  );
+  if (typeof err === 'object' && err !== null && Reflect.get(err, 'name') === 'RelayAccountError') {
+    const rawStatus = Reflect.get(err, 'status');
+    const rawCode = Reflect.get(err, 'code');
+    return {
+      ...(typeof rawStatus === 'number' ? { status: rawStatus } : {}),
+      ...(typeof rawCode === 'string' && rawCode ? { code: rawCode } : {}),
+    };
+  }
+  return {};
+}
+
+function isUnauthorizedRelayError(err: unknown): boolean {
+  return readRelayErrorMeta(err).status === 401;
 }
 
 function generateRandomDeviceId(): string {
@@ -252,193 +281,6 @@ function generateRandomDeviceId(): string {
   }
   globalThis.crypto.getRandomValues(rand);
   return bytesToHex(rand);
-}
-
-export function isReservedRelaySecretKey(key: string): boolean {
-  return typeof key === 'string' && key.trim().toLowerCase().startsWith('relay:');
-}
-
-export function assertNonReservedRelaySecretKey(key: string): void {
-  if (isReservedRelaySecretKey(key)) {
-    throw new Error('Access denied to reserved relay secret key');
-  }
-}
-
-function isNativeSecureStoragePlugin(candidate: unknown): candidate is NativeSecureStoragePlugin {
-  if (!candidate || typeof candidate !== 'object') return false;
-  return (
-    typeof Reflect.get(candidate, 'get') === 'function' &&
-    typeof Reflect.get(candidate, 'set') === 'function' &&
-    typeof Reflect.get(candidate, 'remove') === 'function'
-  );
-}
-
-function resolveCapacitorSecureStoragePlugin(): NativeSecureStoragePlugin | undefined {
-  const plugins = Reflect.get(Capacitor, 'Plugins');
-  if (!plugins || typeof plugins !== 'object') return undefined;
-  for (const pluginName of ['SecureStoragePlugin', 'NativeSecureStorage', 'Keychain']) {
-    if (typeof Capacitor.isPluginAvailable === 'function' && !Capacitor.isPluginAvailable(pluginName)) {
-      continue;
-    }
-    const candidate = Reflect.get(plugins, pluginName);
-    if (isNativeSecureStoragePlugin(candidate)) {
-      return candidate;
-    }
-  }
-  return undefined;
-}
-
-function createIsolatedRelaySecretStore(
-  filesystemApi: Pick<typeof Filesystem, 'readFile' | 'writeFile'>,
-  nativeSecureStorage?: NativeSecureStoragePlugin,
-): RelaySecretStore {
-  const cache = new Map<string, string>();
-  let writeQueue: Promise<unknown> = Promise.resolve();
-  const enqueueWrite = <T>(task: () => Promise<T>): Promise<T> => {
-    const next = writeQueue.then(task, task);
-    writeQueue = next.then(
-      () => undefined,
-      // gate-degrade: 串行写队列链尾吞掉单次写入异常，避免阻塞后续写入
-      () => undefined,
-    );
-    return next;
-  };
-
-  const readStoreFile = async (): Promise<Record<string, string>> => {
-    try {
-      const res = await filesystemApi.readFile({
-        path: RELAY_SECRET_STORE_PATH,
-        directory: Directory.Data,
-        encoding: Encoding.UTF8,
-      });
-      if (typeof res.data !== 'string' || !res.data.trim()) return {};
-      const parsed: unknown = JSON.parse(res.data);
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-      const out: Record<string, string> = {};
-      for (const [k, v] of Object.entries(parsed)) {
-        if (typeof v === 'string') out[k] = v;
-      }
-      return out;
-    // gate-degrade: 首次运行或 Relay 密钥库不存在时返回空映射
-    } catch {
-      return {};
-    }
-  };
-
-  const writeStoreFile = async (data: Record<string, string>): Promise<void> => {
-    await filesystemApi.writeFile({
-      path: RELAY_SECRET_STORE_PATH,
-      data: JSON.stringify(data, null, 2),
-      directory: Directory.Data,
-      encoding: Encoding.UTF8,
-      recursive: true,
-    });
-  };
-
-  return {
-    async getSecret(key: string): Promise<string | null> {
-      const normalizedKey = (key || '').trim();
-      if (!normalizedKey) return null;
-      const memVal = cache.get(normalizedKey);
-      if (typeof memVal === 'string') return memVal;
-      if (nativeSecureStorage) {
-        try {
-          const nativeRes = await nativeSecureStorage.get({ key: normalizedKey });
-          if (typeof nativeRes?.value === 'string') {
-            cache.set(normalizedKey, nativeRes.value);
-            return nativeRes.value;
-          }
-          // gate-degrade: 原生安全存储读取失败时回退到旧沙盒文件迁移校验
-        } catch {
-          // fall through to legacy sandbox migration check
-        }
-      }
-      try {
-        const stored = await readStoreFile();
-        const diskVal = stored[normalizedKey];
-        if (typeof diskVal === 'string') {
-          cache.set(normalizedKey, diskVal);
-          if (nativeSecureStorage) {
-            try {
-              await nativeSecureStorage.set({ key: normalizedKey, value: diskVal });
-            // gate-degrade: 迁移写入原生密钥库失败时保留沙盒文件兜底，下次继续重试
-            } catch {
-              // keep sandbox value if native migration fails
-            }
-          }
-          return diskVal;
-        }
-        return null;
-      // gate-degrade: Relay 密钥库读取失败按缺失处理
-      } catch {
-        return null;
-      }
-    },
-    async setSecret(key: string, value: string): Promise<boolean> {
-      const normalizedKey = (key || '').trim();
-      if (!normalizedKey) return false;
-      cache.set(normalizedKey, value);
-      return enqueueWrite(async () => {
-        if (nativeSecureStorage) {
-          try {
-            await nativeSecureStorage.set({ key: normalizedKey, value });
-            try {
-              const existing = await readStoreFile();
-              if (normalizedKey in existing) {
-                delete existing[normalizedKey];
-                await writeStoreFile(existing);
-              }
-            // gate-degrade: 清理旧沙盒明文文件失败不影响原生安全存储成功状态
-            } catch {
-              // ignore cleanup failure on optional legacy file
-            }
-            return true;
-          // gate-degrade: 原生安全存储不可用或抛出异常时降级写入应用沙盒隔离文件
-          } catch {
-            // fall through to sandbox file when native plugin throws
-          }
-        }
-        try {
-          const existing = await readStoreFile();
-          existing[normalizedKey] = value;
-          await writeStoreFile(existing);
-          return true;
-        // gate-degrade: 持久化失败保留内存会话并明确返回 false
-        } catch {
-          return false;
-        }
-      });
-    },
-    async deleteSecret(key: string): Promise<boolean> {
-      const normalizedKey = (key || '').trim();
-      if (!normalizedKey) return false;
-      return enqueueWrite(async () => {
-        const memRemoved = cache.delete(normalizedKey);
-        let nativeRemoved = false;
-        if (nativeSecureStorage) {
-          try {
-            await nativeSecureStorage.remove({ key: normalizedKey });
-            nativeRemoved = true;
-          // gate-degrade: 原生安全存储删除异常时不阻断继续清理旧沙盒文件
-          } catch {
-            // ignore native remove failure
-          }
-        }
-        try {
-          const existing = await readStoreFile();
-          if (!(normalizedKey in existing)) {
-            return memRemoved || nativeRemoved;
-          }
-          delete existing[normalizedKey];
-          await writeStoreFile(existing);
-          return true;
-        // gate-degrade: 删除失败保留内存清理
-        } catch {
-          return memRemoved || nativeRemoved;
-        }
-      });
-    },
-  };
 }
 
 function extractSetCookieHeaders(headers: Headers): string[] {
@@ -475,6 +317,8 @@ export function createMobileRelayAccountService(deps: {
   const rpcSocketInstances = new Map<number, string>();
   const activePopMeta = new Map<string, { popId: string; regionId: string }>();
   const connectingByInstance = new Map<string, Promise<RelayConnectResult>>();
+  let lastQuotaOnlineDeviceIds: Set<string> | null = null;
+  let lastQuotaMaxClients: number | undefined;
   let nextSocketId = 1;
   let pinWriteQueue: Promise<void> = Promise.resolve();
 
@@ -546,6 +390,8 @@ export function createMobileRelayAccountService(deps: {
   }
 
   async function clearStoredSession(): Promise<void> {
+    lastQuotaOnlineDeviceIds = null;
+    lastQuotaMaxClients = undefined;
     await Promise.all([
       deps.secretStore.deleteSecret(RELAY_SESSION_SECRET_KEY),
       deps.secretStore.deleteSecret(RELAY_ACCOUNT_CACHE_SECRET_KEY),
@@ -677,8 +523,22 @@ export function createMobileRelayAccountService(deps: {
         identity,
         overview: me,
       });
-      await writeStoredAccountCache(view, session.userId);
-      return view;
+      if (view.onlineRelayDeviceIds) {
+        lastQuotaOnlineDeviceIds = null;
+        lastQuotaMaxClients = undefined;
+      }
+      const enrichedView: RelayAccountStatusView =
+        !view.onlineRelayDeviceIds && lastQuotaOnlineDeviceIds
+          ? {
+              ...view,
+              onlineRelayDeviceIds: Array.from(lastQuotaOnlineDeviceIds),
+              ...(view.maxRelayClients === undefined && lastQuotaMaxClients !== undefined
+                ? { maxRelayClients: lastQuotaMaxClients }
+                : {}),
+            }
+          : view;
+      await writeStoredAccountCache(enrichedView, session.userId);
+      return enrichedView;
     } catch (err) {
       if (isUnauthorizedRelayError(err)) {
         await clearStoredSession();
@@ -949,7 +809,63 @@ export function createMobileRelayAccountService(deps: {
           sessionToken: session.sessionToken,
           deviceId: input.deviceId,
         });
+        lastQuotaOnlineDeviceIds?.delete(input.deviceId);
       });
+    },
+
+    async disconnectSession(input) {
+      const deviceId = typeof input?.deviceId === 'string' ? input.deviceId.trim() : '';
+      if (!deviceId) {
+        return { ok: false, error: 'Missing deviceId', status: 400, code: 'INVALID_ARGUMENT' };
+      }
+      const session = await readStoredSession();
+      if (!session) {
+        return { ok: false, error: 'Relay account not logged in', status: 401 };
+      }
+      try {
+        const res = await accountClient.disconnectUserSession({
+          controlPlaneUrl: session.controlPlaneUrl,
+          sessionToken: session.sessionToken,
+          deviceId,
+        });
+        const ok = res.ok ?? true;
+        if (ok) {
+          lastQuotaOnlineDeviceIds?.delete(deviceId);
+        }
+        return {
+          ok,
+          deviceId: res.deviceId ?? deviceId,
+          disconnectedCount: typeof res.disconnectedCount === 'number' ? res.disconnectedCount : 0,
+        };
+      } catch (err) {
+        const { status, code } = readRelayErrorMeta(err);
+        if (isUnauthorizedRelayError(err)) {
+          await clearStoredSession();
+          return {
+            ok: false,
+            error: formatRelayFetchError(err),
+            status: 401,
+            ...(code ? { code } : {}),
+            accountStatus: buildCachedRelayAccountStatus({
+              session: null,
+              identity: EMPTY_LOGGED_OUT_IDENTITY,
+              cache: null,
+              defaultControlPlaneUrl: session.controlPlaneUrl,
+            }),
+          };
+        }
+        if (status === 404) {
+          lastQuotaOnlineDeviceIds?.delete(deviceId);
+        }
+        const rateLimit = parseRelayRateLimitError(err);
+        return {
+          ok: false,
+          error: formatRelayFetchError(err),
+          ...(typeof status === 'number' ? { status } : {}),
+          ...(code ? { code } : {}),
+          ...(rateLimit ? { retryAfterSec: rateLimit.retryAfterSec } : {}),
+        };
+      }
     },
 
     async logout() {
@@ -1147,6 +1063,8 @@ export function createMobileRelayAccountService(deps: {
             popId: assign.primaryPop.popId,
             regionId: assign.primaryPop.regionId,
           });
+          lastQuotaOnlineDeviceIds = null;
+          lastQuotaMaxClients = undefined;
 
           return {
             ok: true,
@@ -1159,13 +1077,18 @@ export function createMobileRelayAccountService(deps: {
           if (isUnauthorizedRelayError(err)) {
             await clearStoredSession();
           }
-          const code = err instanceof RelayAccountError ? err.code : undefined;
-          const status = err instanceof RelayAccountError ? err.status : undefined;
+          const quotaLimit = parseRelayClientQuotaError(err);
+          if (quotaLimit) {
+            lastQuotaOnlineDeviceIds = new Set(quotaLimit.activeSessions.map((s) => s.deviceId));
+            lastQuotaMaxClients = quotaLimit.limit;
+          }
+          const { status, code } = readRelayErrorMeta(err);
           return {
             ok: false,
             error: formatRelayFetchError(err),
             ...(code ? { code } : {}),
             ...(typeof status === 'number' ? { status } : {}),
+            ...(quotaLimit ? { quotaLimit } : {}),
           };
         }
       })().finally(() => {
@@ -1424,6 +1347,7 @@ export function createMobileRelayRuntime(deps: {
       relayUpsertDirectInstance: (input) => activeService.upsertDirectInstance(input),
       relayUnbindInstance: (input) => activeService.unbindInstance(input),
       relayRevokeDevice: (input) => activeService.revokeDevice(input),
+      relayDisconnectSession: (input) => activeService.disconnectSession(input),
       relayReauthorizeDevice: () => activeService.reauthorizeThisDevice(),
       relayLogout: () => activeService.logout(),
       relayRefreshInstances: () => activeService.refreshInstances(),

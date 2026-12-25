@@ -31,6 +31,10 @@ import type {
 } from '../input-dock/inputDockModel.js';
 import type { LeftRailActiveFocus } from '../leftRailModel.js';
 import { ConnectionStatusPill } from '../ConnectionStatusPill.js';
+import {
+  RelaySessionStatusBar,
+  type RelaySessionStatusBarProps,
+} from '../patterns/RelaySessionStatusBar.js';
 import { Button } from '../primitives/Button.js';
 import { InteractivePromptHost } from '../interactive/InteractivePromptHost.js';
 import { BackgroundPromptTopPill } from '../interactive/BackgroundPromptTopPill.js';
@@ -45,6 +49,7 @@ export interface MobileConversationScreenProps {
   connectionReconnectAttempt?: number;
   connectionAuthError?: boolean;
   connectionReason?: string;
+  relaySessionBar?: RelaySessionStatusBarProps;
   onRetryConnect?: () => void;
   activeFocus: LeftRailActiveFocus;
   activeBotDisplayName: string;
@@ -112,6 +117,7 @@ export function MobileConversationScreen({
   connectionReconnectAttempt,
   connectionAuthError,
   connectionReason,
+  relaySessionBar,
   onRetryConnect,
   activeFocus,
   activeBotDisplayName,
@@ -250,7 +256,7 @@ export function MobileConversationScreen({
           data-replaced={pillMounted ? 'true' : 'false'}
           className="m-stage__presence-host"
         />
-        {connectionPhase !== undefined ? (
+        {connectionPhase !== undefined && !(relaySessionBar && relaySessionBar.mode !== 'hidden') ? (
           <ConnectionStatusPill
             phase={connectionPhase}
             attempt={connectionReconnectAttempt}
@@ -290,6 +296,9 @@ export function MobileConversationScreen({
         className="conversation-stream m-stage__stream"
         onScroll={handleStreamScroll}
       >
+        {relaySessionBar && relaySessionBar.mode !== 'hidden' ? (
+          <RelaySessionStatusBar {...relaySessionBar} density="mobile" />
+        ) : null}
         {showOfflineCard ? (
           <div className="m-stage__offline-card">
             <p className="m-stage__offline-title">{t('mobile.home.offlineTitle')}</p>

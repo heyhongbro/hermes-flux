@@ -19,6 +19,8 @@ import {
   parseOtpChallengeError,
   parseOtpRateLimitRetryAfter,
   parseRelayAccountCache,
+  parseRelayClientQuotaError,
+  parseRelayRateLimitError,
   parseRelaySyntheticOrigin,
   RELAY_ACCOUNT_CACHE_SECRET_KEY,
   RelayAccountError,
@@ -30,6 +32,7 @@ import {
   type IRpcSocket,
   type RelayAccountClient,
   type RelayAccountStatusView,
+  type RelayClientQuotaLimitInfo,
   type RelayLoginResult,
   type StoredRelayAccountCache,
   type StoredRelayAccountSession,
@@ -83,6 +86,18 @@ export interface RelayConnectResult {
   readonly error?: string;
   readonly code?: string;
   readonly status?: number;
+  readonly quotaLimit?: RelayClientQuotaLimitInfo;
+}
+
+export interface RelayDisconnectSessionActionResult {
+  readonly ok: boolean;
+  readonly deviceId?: string;
+  readonly disconnectedCount?: number;
+  readonly error?: string;
+  readonly status?: number;
+  readonly code?: string;
+  readonly retryAfterSec?: number | null;
+  readonly accountStatus?: RelayAccountStatusView;
 }
 
 export interface RelayRpcEventPayload {
@@ -150,6 +165,9 @@ export interface DesktopRelayAccountService {
   revokeDevice(input: {
     deviceId: string;
   }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
+  disconnectSession(input: {
+    deviceId: string;
+  }): Promise<RelayDisconnectSessionActionResult>;
   reauthorizeThisDevice(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
   logout(): Promise<{ ok: boolean }>;
   refreshInstances(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
@@ -183,16 +201,23 @@ function parseJsonSafe<T>(raw: string | null): T | null {
   }
 }
 
-function isUnauthorizedRelayError(err: unknown): boolean {
+function readRelayErrorMeta(err: unknown): { status?: number; code?: string } {
   if (err instanceof RelayAccountError) {
-    return err.status === 401;
+    return { status: err.status, ...(err.code ? { code: err.code } : {}) };
   }
-  return (
-    err instanceof Error &&
-    err.name === 'RelayAccountError' &&
-    'status' in err &&
-    (err as { status?: unknown }).status === 401
-  );
+  if (typeof err === 'object' && err !== null && Reflect.get(err, 'name') === 'RelayAccountError') {
+    const rawStatus = Reflect.get(err, 'status');
+    const rawCode = Reflect.get(err, 'code');
+    return {
+      ...(typeof rawStatus === 'number' ? { status: rawStatus } : {}),
+      ...(typeof rawCode === 'string' && rawCode ? { code: rawCode } : {}),
+    };
+  }
+  return {};
+}
+
+function isUnauthorizedRelayError(err: unknown): boolean {
+  return readRelayErrorMeta(err).status === 401;
 }
 
 export function createDesktopRelayAccountService(deps: {
@@ -221,6 +246,8 @@ export function createDesktopRelayAccountService(deps: {
   const activePopMeta = new Map<string, { popId: string; regionId: string }>();
   const connectingByInstance = new Map<string, Promise<RelayConnectResult>>();
   const authorizedDeviceKeys = new Set<string>();
+  let lastQuotaOnlineDeviceIds: Set<string> | null = null;
+  let lastQuotaMaxClients: number | undefined;
   let nextSocketId = 1;
 
   async function generateFreshIdentity(): Promise<StoredClientIdentity> {
@@ -296,6 +323,8 @@ export function createDesktopRelayAccountService(deps: {
 
   async function clearStoredSession(): Promise<void> {
     authorizedDeviceKeys.clear();
+    lastQuotaOnlineDeviceIds = null;
+    lastQuotaMaxClients = undefined;
     const store = deps.getSecretStore();
     await Promise.all([
       store.deleteSecret(RELAY_SESSION_SECRET_KEY),
@@ -429,8 +458,22 @@ export function createDesktopRelayAccountService(deps: {
         identity,
         overview: me,
       });
-      await writeStoredAccountCache(view, session.userId);
-      return view;
+      if (view.onlineRelayDeviceIds) {
+        lastQuotaOnlineDeviceIds = null;
+        lastQuotaMaxClients = undefined;
+      }
+      const enrichedView: RelayAccountStatusView =
+        !view.onlineRelayDeviceIds && lastQuotaOnlineDeviceIds
+          ? {
+              ...view,
+              onlineRelayDeviceIds: Array.from(lastQuotaOnlineDeviceIds),
+              ...(view.maxRelayClients === undefined && lastQuotaMaxClients !== undefined
+                ? { maxRelayClients: lastQuotaMaxClients }
+                : {}),
+            }
+          : view;
+      await writeStoredAccountCache(enrichedView, session.userId);
+      return enrichedView;
     } catch (err) {
       if (isUnauthorizedRelayError(err)) {
         await clearStoredSession();
@@ -723,7 +766,63 @@ export function createDesktopRelayAccountService(deps: {
         for (const k of [...authorizedDeviceKeys]) {
           if (k.includes(`:${input.deviceId}:`)) authorizedDeviceKeys.delete(k);
         }
+        lastQuotaOnlineDeviceIds?.delete(input.deviceId);
       });
+    },
+
+    async disconnectSession(input) {
+      const deviceId = typeof input?.deviceId === 'string' ? input.deviceId.trim() : '';
+      if (!deviceId) {
+        return { ok: false, error: 'Missing deviceId', status: 400, code: 'INVALID_ARGUMENT' };
+      }
+      const session = await readStoredSession();
+      if (!session) {
+        return { ok: false, error: 'Relay account not logged in', status: 401 };
+      }
+      try {
+        const res = await accountClient.disconnectUserSession({
+          controlPlaneUrl: session.controlPlaneUrl,
+          sessionToken: session.sessionToken,
+          deviceId,
+        });
+        const ok = res.ok ?? true;
+        if (ok) {
+          lastQuotaOnlineDeviceIds?.delete(deviceId);
+        }
+        return {
+          ok,
+          deviceId: res.deviceId ?? deviceId,
+          disconnectedCount: typeof res.disconnectedCount === 'number' ? res.disconnectedCount : 0,
+        };
+      } catch (err) {
+        const { status, code } = readRelayErrorMeta(err);
+        if (isUnauthorizedRelayError(err)) {
+          await clearStoredSession();
+          return {
+            ok: false,
+            error: formatRelayFetchError(err),
+            status: 401,
+            ...(code ? { code } : {}),
+            accountStatus: buildCachedRelayAccountStatus({
+              session: null,
+              identity: EMPTY_LOGGED_OUT_IDENTITY,
+              cache: null,
+              defaultControlPlaneUrl: session.controlPlaneUrl,
+            }),
+          };
+        }
+        if (status === 404) {
+          lastQuotaOnlineDeviceIds?.delete(deviceId);
+        }
+        const rateLimit = parseRelayRateLimitError(err);
+        return {
+          ok: false,
+          error: formatRelayFetchError(err),
+          ...(typeof status === 'number' ? { status } : {}),
+          ...(code ? { code } : {}),
+          ...(rateLimit ? { retryAfterSec: rateLimit.retryAfterSec } : {}),
+        };
+      }
     },
 
     async logout() {
@@ -971,6 +1070,8 @@ export function createDesktopRelayAccountService(deps: {
             popId: assign.primaryPop.popId,
             regionId: assign.primaryPop.regionId,
           });
+          lastQuotaOnlineDeviceIds = null;
+          lastQuotaMaxClients = undefined;
 
           return {
             ok: true,
@@ -983,13 +1084,18 @@ export function createDesktopRelayAccountService(deps: {
           if (isUnauthorizedRelayError(err)) {
             await clearStoredSession();
           }
-          const code = err instanceof RelayAccountError ? err.code : undefined;
-          const status = err instanceof RelayAccountError ? err.status : undefined;
+          const quotaLimit = parseRelayClientQuotaError(err);
+          if (quotaLimit) {
+            lastQuotaOnlineDeviceIds = new Set(quotaLimit.activeSessions.map((s) => s.deviceId));
+            lastQuotaMaxClients = quotaLimit.limit;
+          }
+          const { status, code } = readRelayErrorMeta(err);
           return {
             ok: false,
             error: formatRelayFetchError(err),
             ...(code ? { code } : {}),
             ...(typeof status === 'number' ? { status } : {}),
+            ...(quotaLimit ? { quotaLimit } : {}),
           };
         }
       })().finally(() => {
