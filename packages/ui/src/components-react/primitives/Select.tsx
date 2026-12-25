@@ -175,7 +175,7 @@ export function Select({
                           setSheetOpen(false);
                         }}
                         className={cn(
-                          'flex min-h-11 w-full shrink-0 cursor-pointer items-center gap-2 rounded-card border px-3 py-2 text-left text-body transition-colors disabled:opacity-50',
+                          'flex min-h-11 w-full shrink-0 cursor-pointer items-center gap-2 rounded-card border px-3 py-2 text-start text-body transition-colors disabled:opacity-50',
                           selected
                             ? 'border-border-strong bg-card-active font-medium text-foreground'
                             : 'border-transparent bg-transparent text-foreground hover:bg-card-hover',

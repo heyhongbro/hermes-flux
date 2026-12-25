@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { GeneralSettingsPanel, MobileSettingsPage, DEFAULT_CONVERSATION_ORG_PREFS, Switch, setLocale, t } from '../dist/index.js';
+import { GeneralSettingsPanel, MobileSettingsPage, DEFAULT_CONVERSATION_ORG_PREFS, Select, Switch, setLocale, t } from '../dist/index.js';
 import { SettingRow } from '../dist/components-react/settings/SettingRow.js';
 import { SegmentedControl } from '../dist/components-react/patterns/SegmentedControl.js';
 import { createHookDriver, findAll } from './helpers/reactHookDriver.mjs';
@@ -25,22 +25,23 @@ function panel(mobile, actions, data, onSetConversationOrgPrefs) {
   }) : React.createElement(GeneralSettingsPanel, { ...props, actions });
 }
 function mount(element) {
-  const driver = createHookDriver({}, {shallowComponents:[Switch,SettingRow,SegmentedControl]});
+  const driver = createHookDriver({}, {shallowComponents:[Select,Switch,SettingRow,SegmentedControl]});
   return driver.mount(()=>element);
 }
 
 for (const mobile of [false,true]) {
   const density = mobile ? 'mobile' : 'desktop';
   test(density + ' general uses one panel, stable search targets and the existing locale', () => {
-    for (const en of [false,true]) {
-      setLocale(en ? 'en-US' : 'zh-CN');
-      const html = renderToStaticMarkup(panel(mobile, {}, {locale:en?'en':'zh'}));
+    for (const [locale, docLocale, expectedLabel] of [['zh', 'zh-CN', '简体中文'], ['en', 'en-US', 'English'], ['ja', 'ja-JP', '日本語']]) {
+      setLocale(docLocale);
+      const html = renderToStaticMarkup(panel(mobile, {}, {locale}));
       assert.match(html, new RegExp('data-general-settings="'+density+'"'));
-      assert.ok(html.includes(en ? (mobile ? 'Show Row Subtitles' : 'Show list subtitles') : '显示列表副标题'));
-      for (const locale of ['zh','en']) {
-        const option = html.split('<button').find(part => part.split('>')[0].includes('data-segmented-value="' + locale + '"'));
-        assert.ok(option?.split('>')[0].includes('aria-pressed="' + (locale === (en ? 'en' : 'zh')) + '"'));
-      }
+      if (locale === 'zh') assert.ok(html.includes('显示列表副标题'));
+      if (locale === 'en') assert.ok(html.includes(mobile ? 'Show Row Subtitles' : 'Show list subtitles'));
+      assert.match(html, /id="settings-language-select"/);
+      assert.match(html, /data-atom="select"/);
+      assert.ok(html.includes(expectedLabel), `expected endonym ${expectedLabel} in ${locale}`);
+      assert.doesNotMatch(html, /data-segmented-value="(?:zh|en)"/);
       for(const [,anchor] of fields) assert.equal(html.split('data-settings-anchor="'+anchor+'"').length,2);
       assert.equal(html.includes('data-settings-anchor="presence-layout"'),!mobile);
       assert.equal(html.includes('data-settings-anchor="follow-up-mode"'),!mobile);
@@ -96,18 +97,28 @@ for (const mobile of [false,true]) {
       onLocaleChange:action('lang'), onTelemetryToggle:action('privacy'),
       onPresenceLayoutChange:action('presence'), onFollowUpModeChange:action('follow'),
     }, {}));
+    const selects = findAll(view.tree,n=>n.type===Select);
+    assert.equal(selects.length,1);
+    assert.equal(selects[0].props.groups[0].options.length,17);
+    selects[0].props.onChange('en');
+    selects[0].props.onChange('zh-hant');
+    selects[0].props.onChange('ja');
+    selects[0].props.onChange('ar');
+    selects[0].props.onChange('unknown-lang');
+    selects[0].props.onChange('zh');
     const controls = findAll(view.tree,n=>n.type===SegmentedControl);
-    assert.equal(controls.length,mobile?1:3);
-    controls[0].props.onChange('en');
-    controls[0].props.onChange('zh');
+    assert.equal(controls.length,mobile?0:2);
     const [privacy] = findAll(view.tree,n=>n.type===SettingRow && n.props.anchorId==='telemetry-opt-in');
     privacy.props.onLabelActivate();
     findAll(view.tree,n=>n.type===Switch).at(-1).props.onCheckedChange(true);
-    assert.deepEqual(log.splice(0),[['lang','en'],['lang','zh'],['privacy',true],['privacy',true]]);
+    assert.deepEqual(log.splice(0),[
+      ['lang','en'],['lang','zh-hant'],['lang','ja'],['lang','ar'],['lang','zh'],
+      ['privacy',true],['privacy',true],
+    ]);
     if(!mobile) {
-      assert.equal(controls[2].props.value,'steer');
-      controls[1].props.onChange('dock');
-      controls[2].props.onChange('queue');
+      assert.equal(controls[1].props.value,'steer');
+      controls[0].props.onChange('dock');
+      controls[1].props.onChange('queue');
       assert.deepEqual(log,[['presence','dock'],['follow','queue']]);
     }
     view.unmount();

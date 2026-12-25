@@ -683,11 +683,11 @@ export function createMobileRelayAccountService(deps: {
         let turnstileToken: string | undefined;
         let challengeAttempts = 0;
 
+        const effectiveLocale =
+          input.locale?.trim() ||
+          (typeof document !== 'undefined' ? document.documentElement?.lang?.trim() : '');
         while (true) {
           try {
-            const effectiveLocale =
-              input.locale?.trim() ||
-              (typeof document !== 'undefined' ? document.documentElement?.lang?.trim() : '');
             const res = await accountClient.requestOtp({
               controlPlaneUrl,
               email: input.email,
@@ -711,6 +711,7 @@ export function createMobileRelayAccountService(deps: {
                 challengeUrl: challenge.challengeUrl,
                 siteKey: challenge.siteKey,
                 reason: challenge.reason,
+                ...(effectiveLocale ? { locale: effectiveLocale } : {}),
               });
               if (!solvedToken) {
                 return { ok: false, error: 'CHALLENGE_CANCELLED' };

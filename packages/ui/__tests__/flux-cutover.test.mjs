@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { SKINS, SKIN_IDS, resolveSkinId, getToggleTheme } from '../dist/tokens/skins.js';
 import { fluxSurface } from '../dist/tokens/flux.js';
-import { zhDict, enDict, t, setLocale, getLocale } from '../dist/i18n/index.js';
+import { DICTIONARIES, zhDict, enDict, t, setLocale, getLocale } from '../dist/i18n/index.js';
 
 const root = path.resolve(import.meta.dirname, '../../..');
 const retired = new Set('--bg-window --bg-card --bg-card-hover --bg-card-active --bg-elevated --bg-rail --bg-panel --bg-input --bg-code --bg-backdrop --text-main --text-secondary --text-muted --text-faint --accent --accent-hover --accent-dim --accent-glow --accent-subtle --accent-border --accent-text --jade-pulse --jade-glow --danger-color --border-medium'.split(' '));
@@ -49,13 +49,70 @@ test('no retired CSS roles or skin selectors in any product shell', () => {
   assert.deepEqual(hits, []);
 });
 
-test('English and Chinese have the same non-empty messages and named placeholders', () => {
-  assert.deepEqual(Object.keys(zhDict).sort(), Object.keys(enDict).sort());
+test('all 17 locales have identical non-empty keys and named placeholders without unintended Han leakage', () => {
+  const localeIds = Object.keys(DICTIONARIES);
+  assert.equal(localeIds.length, 17);
+  const zhKeys = Object.keys(zhDict).sort();
+  assert.deepEqual(zhKeys, Object.keys(enDict).sort());
   const params = text => (text.match(/\{[\w.-]+\}/g) ?? []).sort();
-  for (const [key, zh] of Object.entries(zhDict)) {
-    assert.ok(zh.trim() && enDict[key].trim(), key);
-    assert.deepEqual(params(zh), params(enDict[key]), key);
-    if (!['settings.languageZh', 'mobile.settings.langZh'].includes(key)) assert.doesNotMatch(enDict[key], /\p{Script=Han}/u, key);
+  const hanAllowedLocales = new Set(['zh-CN', 'zh-TW', 'ja-JP']);
+  const endonymKeys = new Set(['settings.languageZh', 'mobile.settings.langZh']);
+  for (const [localeId, dict] of Object.entries(DICTIONARIES)) {
+    assert.deepEqual(Object.keys(dict).sort(), zhKeys, `${localeId} key mismatch`);
+    for (const [key, zh] of Object.entries(zhDict)) {
+      const value = dict[key];
+      assert.ok(zh.trim() && value.trim(), `${localeId}:${key} empty`);
+      assert.deepEqual(params(zh), params(value), `${localeId}:${key} placeholder mismatch`);
+      if (!hanAllowedLocales.has(localeId) && !endonymKeys.has(key)) {
+        assert.doesNotMatch(value, /\p{Script=Han}/u, `${localeId}:${key} contains Han`);
+      }
+    }
+  }
+});
+
+test('setLocale updates document lang and RTL direction for Arabic and restores LTR for other locales', () => {
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const prevLocale = getLocale();
+  const html = { lang: '', dir: '' };
+  try {
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: { documentElement: html },
+    });
+    setLocale('ar');
+    assert.equal(getLocale(), 'ar-SA');
+    assert.equal(html.lang, 'ar-SA');
+    assert.equal(html.dir, 'rtl');
+    setLocale('ar-SA');
+    assert.equal(html.dir, 'rtl');
+    setLocale('ja');
+    assert.equal(getLocale(), 'ja-JP');
+    assert.equal(html.lang, 'ja-JP');
+    assert.equal(html.dir, 'ltr');
+    setLocale('en-US');
+    assert.equal(html.lang, 'en-US');
+    assert.equal(html.dir, 'ltr');
+  } finally {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+    setLocale(prevLocale);
+  }
+});
+
+test('gatewayFeedback localizes bridge responses across newly added locales with parameters preserved', async () => {
+  const { gatewayFeedback } = await import('../dist/i18n/gatewayFeedback.js');
+  const saved = getLocale();
+  try {
+    for (const loc of ['zh-TW', 'ja-JP', 'fr-FR', 'ar-SA']) {
+      setLocale(loc);
+      const statusMsg = gatewayFeedback('服务返回异常 HTTP 403');
+      assert.ok(statusMsg.includes('403'), `${loc}: ${statusMsg}`);
+      assert.notEqual(statusMsg, '服务返回异常 HTTP 403', `${loc} should translate HTTP status feedback`);
+      const latencyMsg = gatewayFeedback('网关直连就绪 (无需认证) · 延迟 123ms');
+      assert.ok(latencyMsg.includes('123'), `${loc}: ${latencyMsg}`);
+    }
+  } finally {
+    setLocale(saved);
   }
 });
 

@@ -426,6 +426,14 @@ test('TC-SW-P0-05: OTP step-up challenge helpers: requestOtp metadata, error par
     buildOtpChallengeUrl('http://[::1]:18787', '/auth/challenge', 'mobile'),
     'http://[::1]:18787/auth/challenge?mode=mobile',
   );
+  assert.equal(
+    buildOtpChallengeUrl('https://cloud.hermesflux.com', '/auth/challenge', 'desktop', 'ja-JP'),
+    'https://cloud.hermesflux.com/auth/challenge?mode=desktop&lang=ja-JP',
+  );
+  assert.equal(
+    buildOtpChallengeUrl('https://cloud.hermesflux.com', '/auth/challenge?lang=fr-FR', 'mobile', 'ja-JP'),
+    'https://cloud.hermesflux.com/auth/challenge?lang=fr-FR&mode=mobile',
+  );
   assert.throws(
     () => buildOtpChallengeUrl('https://cloud.hermesflux.com', 'https://evil.example/auth/challenge', 'desktop'),
     /cross-origin/,

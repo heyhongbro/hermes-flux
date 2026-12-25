@@ -33,7 +33,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { t, type I18nKey } from '../../i18n/index.js';
+import { getLanguageEndonym, t, type I18nKey } from '../../i18n/index.js';
 import {
   DEFAULT_CONVERSATION_ORG_PREFS,
   isProjectHidden,
@@ -291,7 +291,7 @@ export function MobileSettingsPage({
     }
   };
 
-  const generalSummary = snapshot.locale === 'en' ? t('mobile.settings.langEn') : t('mobile.settings.langZh');
+  const generalSummary = getLanguageEndonym(snapshot.locale);
   const appearanceSummary = t(MOBILE_SKIN_LABEL_KEY[appearancePref]);
   const relayAccount = snapshot.relayAccount;
   const gatewaySummary =

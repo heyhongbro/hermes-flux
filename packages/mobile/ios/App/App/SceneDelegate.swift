@@ -1,8 +1,18 @@
 import UIKit
 import Capacitor
-#if DEBUG && targetEnvironment(simulator)
 import WebKit
-#endif
+
+private final class FluxBridgeViewController: CAPBridgeViewController {
+    override func webView(with frame: CGRect, configuration: WKWebViewConfiguration) -> WKWebView {
+        if let data = try? JSONSerialization.data(withJSONObject: Locale.preferredLanguages),
+           let json = String(data: data, encoding: .utf8) {
+            let source = "window.__hermesNativeSystemLocales = \(json);"
+            let script = WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+            configuration.userContentController.addUserScript(script)
+        }
+        return super.webView(with: frame, configuration: configuration)
+    }
+}
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
@@ -14,7 +24,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
-        let bridgeVC = CAPBridgeViewController()
+        let bridgeVC = FluxBridgeViewController()
         window?.rootViewController = bridgeVC
         window?.makeKeyAndVisible()
 

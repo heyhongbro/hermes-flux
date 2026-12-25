@@ -1,3 +1,4 @@
+export * from './i18n/locales.js';
 export * from './pal/IPlatformBridge.js';
 export * from './session/guardedRun.js';
 export * from './session/SessionLifecycleService.js';

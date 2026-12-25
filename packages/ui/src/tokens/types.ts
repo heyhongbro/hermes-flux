@@ -1,8 +1,10 @@
+import type { AppLang } from '@hermes-flux/core';
+
 export type ThemeMode = import('./skins.js').SkinId;
 
 export interface UIState {
   theme: ThemeMode;
-  lang: 'zh' | 'en';
+  lang: AppLang;
   leftRailCollapsed: boolean;
   inspectorCollapsed: boolean;
   activeInspectorTab: 'artifacts' | 'automation' | 'browser' | 'git' | 'profile';

@@ -93,6 +93,7 @@ export const SUITES = {
       'packages/desktop/__tests__/unit/desktop-signing-config.test.mjs',
       'packages/desktop/__tests__/unit/gateway-proxy-timeout.test.mjs',
       'packages/desktop/__tests__/unit/otp-challenge-window.test.mjs',
+      'packages/desktop/__tests__/unit/system-locale.test.mjs',
       'packages/core/__tests__/relay/relay-review-risks-red.test.mjs',
       'packages/core/__tests__/relay/relay-transport-profile-compat.test.mjs',
       'packages/mobile/__tests__/unit/relay-review-risks-mobile-red.test.mjs',

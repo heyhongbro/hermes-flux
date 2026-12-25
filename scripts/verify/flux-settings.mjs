@@ -801,7 +801,7 @@ async function checkPage(page, dir, scenario) {
     await page.locator('[data-mcp-test="figma"]').waitFor();
     await capture('bot-mobile-mcp-detail');
   } else {
-    for (const [screen, count] of [['general', 3], ['appearance', 2]]) {
+    for (const [screen, count] of [['general', 2], ['appearance', 2]]) {
       await open(screen);
       const groups = id('settings-dialog').getByRole('group').filter({ has: page.getByRole('button', { pressed: true }) });
       await groups.first().waitFor();
@@ -820,6 +820,17 @@ async function checkPage(page, dir, scenario) {
         assert.equal(await group.locator('svg').count(), 0);
         assert.equal(m.overflow, false);
         await buttons.nth(original).click();
+      }
+      if (screen === 'general') {
+        const langTrigger = id('settings-language-select');
+        await langTrigger.waitFor();
+        await langTrigger.click();
+        const menu = page.getByRole('menu');
+        await menu.waitFor();
+        const items = menu.getByRole('menuitemradio');
+        assert.equal(await items.count(), 17, 'language dropdown must list all 17 endonyms');
+        await page.keyboard.press('Escape');
+        await menu.waitFor({ state: 'hidden' });
       }
       await capture(screen);
     }

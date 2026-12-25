@@ -9,6 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { appendExternalLogRecord, getLogDir } from './logFile';
 import { resolveTitlebarMaximized, resolveWindowToggle } from './windowControl';
+import { getDesktopNativeStrings, resolveDesktopSystemLocales, setDesktopActiveLang } from './systemLocale';
 import { extractCookieHeader } from './cookieHeader';
 import {
   assertNoProxyRedirect,
@@ -250,7 +251,7 @@ export function registerIpcHandlers(
           minimizable: false,
           maximizable: false,
           autoHideMenuBar: true,
-          title: '安全验证 · Hermes Flux',
+          title: getDesktopNativeStrings().securityVerifyTitle,
           webPreferences: {
             nodeIntegration: false,
             contextIsolation: true,
@@ -598,17 +599,10 @@ export function registerIpcHandlers(
   });
 
   // System & Platform Info
-  ipcMain.handle('system:get-info', () => {
-    return {
-      platform: process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux',
-      arch: process.arch,
-      osVersion: process.getSystemVersion?.() || 'unknown',
-      appVersion: app.getVersion(),
-      isDesktop: true,
-      isMobile: false,
-      isWeb: false,
-    };
-  });
+  const getSystemLocales = () => resolveDesktopSystemLocales({ getPreferredSystemLanguages: () => app.getPreferredSystemLanguages?.() ?? [], getLocale: () => app.getLocale?.() ?? '' });
+  ipcMain.on('system:get-locales-sync', (event) => { event.returnValue = getSystemLocales(); });
+  ipcMain.on('system:set-locale', (_event, lang: unknown) => { if (typeof lang === 'string') setDesktopActiveLang(lang); });
+  ipcMain.handle('system:get-info', () => ({ platform: process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux', arch: process.arch, osVersion: process.getSystemVersion?.() || 'unknown', appVersion: app.getVersion(), isDesktop: true, isMobile: false, isWeb: false, systemLocales: getSystemLocales().locales }));
 
   // Desktop Native Clipboard Bridge (100% reliable copy without focus restriction)
   ipcMain.handle('clipboard:write-text', (_event, text: string) => {
@@ -1363,7 +1357,7 @@ export function registerIpcHandlers(
         filters.push({ name: 'All Files', extensions: ['*'] });
 
         const result = await dialog.showSaveDialog(mainWindow, {
-          title: '保存文件',
+          title: getDesktopNativeStrings().saveFileTitle,
           defaultPath: path.join(app.getPath('downloads'), defaultName),
           filters,
         });
@@ -1391,7 +1385,7 @@ export function registerIpcHandlers(
           return { success: false, savedCount: 0, failedCount: 0, error: '没有可下载的文件' };
         }
         const dirRes = await dialog.showOpenDialog(mainWindow, {
-          title: options.title || '选择保存目录',
+          title: options.title || getDesktopNativeStrings().selectSaveDirTitle,
           defaultPath: app.getPath('downloads'),
           properties: ['openDirectory', 'createDirectory'],
         });

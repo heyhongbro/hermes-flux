@@ -8,7 +8,7 @@ import { InteractivePromptHost } from '../../packages/ui/src/components-react/in
 import { TurnGroup } from '../../packages/ui/src/components-react/conversation/TurnGroup.js';
 import { renderToolCapsuleSlot } from '../../packages/ui/src/lib/middlePodHelpers.js';
 import { replaceToolMarkup } from '../../packages/ui/src/components-react/conversation/toolDisclosure.js';
-import { setLocale } from '../../packages/ui/src/i18n/index.js';
+import { localeToAppLang, setLocale } from '../../packages/ui/src/i18n/index.js';
 import { fluxAppearance, fluxSurface } from '../../packages/ui/src/tokens/flux.js';
 import { MobileBotHubScreen } from '../../packages/ui/src/components-react/mobile/MobileBotHubScreen.js';
 import { MobileBotSubpagePanel } from '../../packages/ui/src/components-react/mobile/MobileBotSubpage.js';
@@ -63,7 +63,7 @@ function ProjectSettings() {
 }
 function DesktopPreferences() {
   const [prefs, setPrefs] = React.useState({
-    locale: locale === 'zh-CN' ? 'zh' : 'en', presenceLayout: 'stage', followUpMode: 'steer',
+    locale: localeToAppLang(locale), presenceLayout: 'stage', followUpMode: 'steer',
     fontPrefs: { sizeScale, uiFont: 'inter', monoFont: 'jetbrains-mono' }, conversationWidth: 'wide',
   });
   const set = key => value => setPrefs(prev => ({ ...prev, [key]: value }));
@@ -214,7 +214,7 @@ function BotPreview({ mode }) {
     summary: [], totalSkills: 1, totalMemories: 1, totalSkillLinks: 1, axisStart: '', axisEnd: '',
   };
   const snapshot = {
-    isOpen: true, section: 'agents', theme, locale: en ? 'en' : 'zh', fontPrefs: { sizeScale },
+    isOpen: true, section: 'agents', theme, locale: localeToAppLang(locale), fontPrefs: { sizeScale },
     gateway: currentGw, gateways, selectedGatewayId: selectedGwId,
     botDirectory: directory,
     learningState: { status: 'ready', profile: activeBotId, graph: learningGraph },

@@ -117,8 +117,9 @@ test('TC-SW-P0-06: createElectronOtpChallengeSolver handles will-redirect token,
     challengeUrl: '/auth/challenge',
     siteKey: '0x4AAA',
     reason: 'EMAIL_RESEND',
+    locale: 'ja-JP',
   });
-  assert.equal(loadedUrl, 'https://cloud.hermesflux.com/auth/challenge?mode=desktop');
+  assert.equal(loadedUrl, 'https://cloud.hermesflux.com/auth/challenge?mode=desktop&lang=ja-JP');
   assert.equal(activeFake.emitNav('will-navigate', 'https://challenges.cloudflare.com/turnstile'), false);
   assert.equal(activeFake.emitNav('will-navigate', 'file:///etc/passwd'), true);
   assert.equal(activeFake.emitNav('will-redirect', 'hermesflux-challenge://ok?token=desk_tok_1'), true);

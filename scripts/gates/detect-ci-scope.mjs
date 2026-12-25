@@ -108,14 +108,14 @@ const DESKTOP_E2E_PATTERNS = [
 ];
 
 const MACOS_E2E_PATTERNS = [
-  /^packages\/desktop\/src\/main\/(?:index|window|windowControl|ipc|secretStore|tray|powerEvents|appUpdater|controlPlaneFetch|relayHostBridge|relayAccountService|nodeBinaryWsTransport|gatewayCookiePool|stateBackupStore|otpChallengeWindow|telemetryStore|logFile|mediaStreamProtocol|previewProtocol|workspaceFs)\.ts$/,
+  /^packages\/desktop\/src\/main\/(?:index|window|windowControl|systemLocale|ipc|secretStore|tray|powerEvents|appUpdater|controlPlaneFetch|relayHostBridge|relayAccountService|nodeBinaryWsTransport|gatewayCookiePool|stateBackupStore|otpChallengeWindow|telemetryStore|logFile|mediaStreamProtocol|previewProtocol|workspaceFs)\.ts$/,
   /^packages\/desktop\/src\/preload\//,
   /^packages\/desktop\/build\//,
   'packages/desktop/electron-builder.json',
   /^packages\/desktop\/scripts\/(?:package-mac|desktop-signing-config)\.mjs$/,
   'packages/desktop/src/renderer/state/appState.ts',
   'packages/desktop/src/renderer/bootstrap/appBootstrap.ts',
-  /^packages\/core\/src\/(?:relay|rpc)\//,
+  /^packages\/core\/src\/(?:relay|rpc|i18n)\//,
   /^packages\/ui\/src\/i18n\//,
   /^packages\/ui\/src\/components-react\/onboarding\//,
   /^scripts\/e2e\/run-electron-[^/]+\.mjs$/,
@@ -140,7 +140,7 @@ const ANDROID_E2E_PATTERNS = [
   'packages/ui/src/components-react/onboarding/GatewayOnboardingDirectForm.tsx',
   /^packages\/desktop\/src\/renderer\/services\/settings[^/]*Actions\.ts$/,
   'packages/desktop/scripts/build.mjs',
-  /^packages\/core\/src\/(?:relay|rpc|gateway|pal)\//,
+  /^packages\/core\/src\/(?:relay|rpc|gateway|pal|i18n)\//,
   'packages/core/src/index.ts',
   'e2e/l3/harness/relay-e2e-stack.mjs',
   'e2e/l3/harness/ephemeral-gateway-harness.mjs',
@@ -157,6 +157,7 @@ const IOS_E2E_PATTERNS = [
   'packages/mobile/package.json',
   /^packages\/mobile\/scripts\/(?:prepare-assets|build-ios|ios-signing-config)\.mjs$/,
   /^packages\/mobile\/src\//,
+  /^packages\/core\/src\/i18n\//,
   /^packages\/ui\/src\/i18n\//,
   'packages/ui/src/index.ts',
   'packages/core/src/index.ts',

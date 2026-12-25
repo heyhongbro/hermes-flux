@@ -9,6 +9,7 @@ export interface OtpChallengeRequest {
   readonly challengeUrl: string;
   readonly siteKey: string;
   readonly reason: string;
+  readonly locale?: string;
 }
 
 export type OtpChallengeSolver = (req: OtpChallengeRequest) => Promise<string | null>;
@@ -64,7 +65,7 @@ export function createElectronOtpChallengeSolver(
   let activeWindow: OtpChallengeWindowLike | null = null;
 
   return async (req: OtpChallengeRequest): Promise<string | null> => {
-    const targetUrl = buildOtpChallengeUrl(req.controlPlaneUrl, req.challengeUrl, 'desktop');
+    const targetUrl = buildOtpChallengeUrl(req.controlPlaneUrl, req.challengeUrl, 'desktop', req.locale);
 
     if (activeWindow && !activeWindow.isDestroyed()) {
       try {

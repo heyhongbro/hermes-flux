@@ -17,11 +17,12 @@
  */
 
 import type { NormalizedSession, AgentProfile, ModelDetail } from '../rpc/types.js';
+import type { AppLang } from '../i18n/locales.js';
 
 export interface UniversalAppState {
   platform: 'windows' | 'macos' | 'linux' | 'ios' | 'android' | 'web';
   theme: 'obsidian-gold' | 'suet-jade' | 'jade-white' | 'warm-paper' | 'ayu-light' | 'ayu-dark';
-  lang: 'zh' | 'en';
+  lang: AppLang;
   isMaximized: boolean;
   leftRailCollapsed: boolean;
   inspectorCollapsed: boolean;

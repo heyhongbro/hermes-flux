@@ -139,12 +139,13 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
       expect(overlayCheck.cornerInOverlay).toBe(true);
       expect(overlayCheck.cornerInOnboarding).toBe(false);
 
-      // Switch language EN -> verify onboarding heading live-translates -> switch back ZH
-      const enBtn = settingsDlg.getByRole('button', { name: 'English' });
-      await enBtn.click();
+      // Switch language via dropdown EN -> verify onboarding heading live-translates -> switch back ZH
+      const langSelect = settingsDlg.getByTestId('settings-language-select');
+      await langSelect.click();
+      await page.getByRole('menuitemradio', { name: 'English' }).click();
       await expect(page.getByTestId('desktop-onboarding-page')).toContainText('Direct connection');
-      const zhBtn = settingsDlg.getByRole('button', { name: '简体中文' });
-      await zhBtn.click();
+      await langSelect.click();
+      await page.getByRole('menuitemradio', { name: '简体中文' }).click();
       await expect(page.getByTestId('desktop-onboarding-page')).toContainText('直连网关');
 
       // Switch theme to light skin -> verify light appearance & background on onboarding -> switch back dark
@@ -373,10 +374,11 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
       await expect(page.getByTestId('onboard-mobile-direct-screen')).toBeVisible();
       await assertNoHorizontalOverflow(page);
 
-      const mobilePage = page.getByTestId('mobile-onboarding-page');
+      const directScreen = page.getByTestId('onboard-mobile-direct-screen');
       await expect(
-        mobilePage.locator('[data-testid="onboard-direct-proto"], [data-atom="select"], select, [role="combobox"]'),
+        directScreen.locator('[data-testid="onboard-direct-proto"], [data-atom="select"], select, [role="combobox"]'),
       ).toHaveCount(0);
+      await expect(page.getByTestId('mobile-onboarding-language')).toHaveAttribute('data-atom', 'select');
       for (const id of [
         'onboard-direct-host',
         'onboard-direct-user',

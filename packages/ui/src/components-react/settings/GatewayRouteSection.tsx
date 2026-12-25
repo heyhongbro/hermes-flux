@@ -181,7 +181,7 @@ export function GatewayRouteSection({
             density={density}
             variant="compact"
             fullWidth={density === 'desktop'}
-            className={density === 'desktop' ? (getLocale() === 'en-US' ? 'w-76 max-w-full shrink-0' : 'w-64 max-w-full shrink-0') : undefined}
+            className={density === 'desktop' ? (!/^zh(?:-|$)/i.test(getLocale()) ? 'w-76 max-w-full shrink-0' : 'w-64 max-w-full shrink-0') : undefined}
             disabled={busy}
             ariaLabel={t('settings.cloudRoutesBtn')}
             value={normalizedPolicy}

@@ -55,8 +55,10 @@ import type { AutomationViewTab, ConversationWidthMode, OpenFilePreviewProjectio
 
 import {
   normalizeWorkspacePath,
+  resolveInitialLang as resolveCoreInitialLang,
   scopedBotKey,
   scopedEntityKey,
+  type AppLang,
   type AutomationLoadState,
   type BlueprintItem,
   type CronJobItem,
@@ -90,7 +92,7 @@ function isReasoningLevelRecord(raw: unknown): raw is Record<string, AppState['r
 export interface AppState {
   platform: 'windows' | 'macos' | 'linux' | 'ios' | 'android' | 'web';
   theme: ReturnType<typeof resolveSkinId>;
-  lang: 'zh' | 'en';
+  lang: AppLang;
   isMaximized: boolean;
   isFullScreen?: boolean;
   leftRailCollapsed: boolean;
@@ -323,42 +325,72 @@ export interface InitialStateParams {
   leftRailCollapsedDefault?: boolean;
 }
 
+export function readSystemLocaleCandidates(): string[] {
+  const candidates: string[] = [];
+  const pushAll = (items: readonly string[] | undefined): void => {
+    if (!items) return;
+    for (const item of items) {
+      if (typeof item === 'string' && item.trim().length > 0) {
+        candidates.push(item.trim());
+      }
+    }
+  };
+  const win =
+    typeof window !== 'undefined'
+      ? (window as {
+        hermesDesktop?: { getSystemLocaleInfo?: () => { explicitArg?: boolean; locales?: readonly string[] } };
+        __hermesNativeSystemLocales?: readonly string[];
+      })
+      : undefined;
+  let nativeInfo: { explicitArg?: boolean; locales?: readonly string[] } | undefined;
+  try {
+    nativeInfo = win?.hermesDesktop?.getSystemLocaleInfo?.();
+  // gate-degrade: preload bridge may be absent in browser/unit-test environments
+  } catch {}
+  if (Array.isArray(nativeInfo?.locales) && nativeInfo.locales.length > 0) {
+    pushAll(nativeInfo.locales);
+    if (candidates.length > 0) return candidates;
+  }
+  if (Array.isArray(win?.__hermesNativeSystemLocales) && win.__hermesNativeSystemLocales.length > 0) {
+    pushAll(win.__hermesNativeSystemLocales);
+    if (candidates.length > 0) return candidates;
+  }
+  if (typeof navigator !== 'undefined') {
+    const uaMatch = /HermesLocales\/([^\s]+)/.exec(navigator.userAgent || '');
+    if (uaMatch) {
+      try {
+        pushAll(decodeURIComponent(uaMatch[1]).split(','));
+        if (candidates.length > 0) return candidates;
+      // gate-degrade: malformed UA locale token falls back to navigator.languages
+      } catch {}
+    }
+    if (Array.isArray(navigator.languages) && navigator.languages.length > 0) {
+      pushAll(navigator.languages);
+    } else if (navigator.language) {
+      pushAll([navigator.language]);
+    }
+  }
+  return candidates;
+}
+
 export function readSystemLocaleTag(): string {
-  if (typeof navigator === 'undefined') return '';
-  const candidates =
-    Array.isArray(navigator.languages) && navigator.languages.length > 0
-      ? navigator.languages
-      : navigator.language
-        ? [navigator.language]
-        : [];
-  return candidates.find((item) => typeof item === 'string' && item.trim().length > 0)?.trim() || '';
+  return readSystemLocaleCandidates()[0] || '';
 }
 
 /**
  * Resolve initial UI language:
  *   1. Saved user preference (`hermes_flux_lang`)
- *   2. OS / browser preferred locales (`systemLocales` or `readSystemLocaleTag()`)
- *   3. Chinese (`/^zh(?:$|[-_])/i`) -> 'zh'; all other languages or unknown -> 'en' fallback
+ *   2. OS / browser preferred locales (`systemLocales` or `readSystemLocaleCandidates()`)
+ *   3. Matched supported `AppLang` (17 locales), or `'en'` fallback when none match
  */
 export function resolveInitialLang(
   savedLang: string | null | undefined,
   systemLocales?: readonly string[] | string | null,
-): 'zh' | 'en' {
-  if (savedLang === 'zh' || savedLang === 'en') {
-    return savedLang;
-  }
-  let primary = '';
+): AppLang {
   if (systemLocales !== undefined) {
-    const candidates = Array.isArray(systemLocales)
-      ? systemLocales
-      : typeof systemLocales === 'string'
-        ? [systemLocales]
-        : [];
-    primary = candidates.find((item) => typeof item === 'string' && item.trim().length > 0)?.trim() || '';
-  } else {
-    primary = readSystemLocaleTag();
+    return resolveCoreInitialLang(savedLang, systemLocales);
   }
-  return /^zh(?:$|[-_])/i.test(primary) ? 'zh' : 'en';
+  return resolveCoreInitialLang(savedLang, readSystemLocaleCandidates());
 }
 
 export function createInitialState(params: InitialStateParams): AppState {

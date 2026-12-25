@@ -19,6 +19,7 @@ export interface MobileOtpChallengeRequest {
   readonly challengeUrl: string;
   readonly siteKey: string;
   readonly reason: string;
+  readonly locale?: string;
 }
 
 export type MobileOtpChallengeSolver = (req: MobileOtpChallengeRequest) => Promise<string | null>;
@@ -101,7 +102,7 @@ export function createMobileOtpChallengeSolver(deps: {
     ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
 
   return async (req: MobileOtpChallengeRequest): Promise<string | null> => {
-    const targetUrl = buildOtpChallengeUrl(req.controlPlaneUrl, req.challengeUrl, 'mobile');
+    const targetUrl = buildOtpChallengeUrl(req.controlPlaneUrl, req.challengeUrl, 'mobile', req.locale);
 
     return await new Promise<string | null>((resolve) => {
       let settled = false;
