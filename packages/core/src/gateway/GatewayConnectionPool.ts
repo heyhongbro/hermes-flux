@@ -24,11 +24,15 @@ import { GroupRoomStore } from '../group/groupService.js';
 import type { GroupLogPollerManager } from '../group/groupLogPollerManager.js';
 import { createLogger } from '../log/logger.js';
 import { isRelaySyntheticUrl } from '../relay/origin.js';
-import type { RelayClientQuotaLimitInfo } from '../relay/accountClient.js';
+import type {
+  RelayClientQuotaLimitInfo,
+  RelayGatewayQuotaLimitInfo,
+} from '../relay/accountClient.js';
 import {
   classifyConnectionError,
   computeColdStartRetryDelayMs,
   isRelayDeviceIdentityError,
+  isRelayGatewayDisabledError,
   isRelayQuotaExceededError,
   isRelaySessionDisplacedError,
   resolveAggregateTitlebarStatus,
@@ -72,6 +76,7 @@ export interface GatewayAuthAttemptResult {
   installId?: string;
   authError?: boolean;
   quotaLimit?: RelayClientQuotaLimitInfo;
+  gatewayQuotaLimit?: RelayGatewayQuotaLimitInfo;
   activeRouteKind?: GatewayRouteKind;
   activeEndpointUrl?: string;
 }
@@ -100,6 +105,7 @@ export interface GatewayRuntimeSlot {
   hasConnectedOnce: boolean;
   reason: string;
   quotaLimit?: RelayClientQuotaLimitInfo;
+  gatewayQuotaLimit?: RelayGatewayQuotaLimitInfo;
   sessionDisplaced: boolean;
   readonly botForeverChatCache: Map<string, string>;
   readonly runningSessionIds: Set<string>;
@@ -340,6 +346,7 @@ export class GatewayConnectionPool {
       record.slot.connected = false;
       record.slot.reconnectAttempt = 0;
       record.slot.quotaLimit = undefined;
+      record.slot.gatewayQuotaLimit = undefined;
       record.slot.sessionDisplaced = false;
       record.slot.phase = record.slot.config.url.trim() ? 'offline' : 'unconfigured';
       this.clearSlotTransientState(record.slot);
@@ -397,6 +404,7 @@ export class GatewayConnectionPool {
     slot.authError = false;
     slot.reason = '';
     slot.quotaLimit = undefined;
+    slot.gatewayQuotaLimit = undefined;
     slot.sessionDisplaced = false;
 
     let wsUrl = wsUrlOverride || '';
@@ -426,7 +434,14 @@ export class GatewayConnectionPool {
         if (epoch !== record.epoch) return false;
         if (!auth.ok) {
           const reasonMsg = auth.message || 'Authentication failed';
-          this.handleColdStartAuthFailure(record, epoch, reasonMsg, auth.authError, auth.quotaLimit);
+          this.handleColdStartAuthFailure(
+            record,
+            epoch,
+            reasonMsg,
+            auth.authError,
+            auth.quotaLimit,
+            auth.gatewayQuotaLimit,
+          );
           poolLog.warn('gateway slot auth rejected', {
             gatewayId,
             authError: slot.authError,
@@ -436,6 +451,7 @@ export class GatewayConnectionPool {
         }
         slot.reconnectAttempt = 0;
         slot.quotaLimit = undefined;
+        slot.gatewayQuotaLimit = undefined;
         slot.sessionDisplaced = false;
         slot.ticket = auth.ticket;
         slot.latencyMs = auth.latency;
@@ -480,6 +496,7 @@ export class GatewayConnectionPool {
     slot.phase = 'offline';
     slot.reconnectAttempt = 0;
     slot.quotaLimit = undefined;
+    slot.gatewayQuotaLimit = undefined;
     slot.sessionDisplaced = false;
     slot.sessionAuthority = false;
     slot.replayEpoch = null;
@@ -518,6 +535,7 @@ export class GatewayConnectionPool {
       slot.authError = false;
       slot.reason = '';
       slot.quotaLimit = undefined;
+      slot.gatewayQuotaLimit = undefined;
       slot.sessionDisplaced = false;
       slot.reconnectAttempt = 0;
       await this.connectGateway(gatewayId);
@@ -558,12 +576,13 @@ export class GatewayConnectionPool {
       }
       return res;
     }
-    if (slot.authError || slot.sessionDisplaced) {
-      poolLog.info('wakeSlot skipped due to authError or sessionDisplaced', {
+    if (slot.authError || slot.sessionDisplaced || slot.gatewayQuotaLimit) {
+      poolLog.info('wakeSlot skipped due to authError, sessionDisplaced, or gatewayQuotaLimit', {
         gatewayId,
         reason,
         authError: slot.authError,
         sessionDisplaced: slot.sessionDisplaced,
+        hasGatewayQuotaLimit: Boolean(slot.gatewayQuotaLimit),
       });
       return 'disconnected';
     }
@@ -589,6 +608,7 @@ export class GatewayConnectionPool {
         slot.manualDisconnected ||
         slot.authError ||
         slot.sessionDisplaced ||
+        Boolean(slot.gatewayQuotaLimit) ||
         !slot.config.url.trim()
       ) {
         continue;
@@ -627,6 +647,7 @@ export class GatewayConnectionPool {
       authError: slot.authError,
       reason: slot.reason || undefined,
       ...(slot.quotaLimit ? { quotaLimit: slot.quotaLimit } : {}),
+      ...(slot.gatewayQuotaLimit ? { gatewayQuotaLimit: slot.gatewayQuotaLimit } : {}),
       sessionDisplaced: slot.sessionDisplaced,
       installId: slot.installId,
       version: slot.version,
@@ -708,20 +729,36 @@ export class GatewayConnectionPool {
     reasonMsg: string,
     explicitAuthError?: boolean,
     quotaLimit?: RelayClientQuotaLimitInfo,
+    gatewayQuotaLimit?: RelayGatewayQuotaLimitInfo,
   ): void {
     const { slot } = record;
     const kind = classifyConnectionError(reasonMsg);
     const quotaKind = isRelayQuotaExceededError(reasonMsg);
-    const isQuotaExceeded = quotaKind !== null;
+    const isGatewayPaused = isRelayGatewayDisabledError(reasonMsg);
+    const isGatewayQuota =
+      Boolean(gatewayQuotaLimit) || isGatewayPaused || quotaKind === 'gateways';
+    const isClientQuota = quotaKind === 'clients';
     const isNonRetryable =
-      isQuotaExceeded ||
+      isClientQuota ||
+      isGatewayQuota ||
       (typeof explicitAuthError === 'boolean' ? explicitAuthError : kind === 'auth' || kind === 'config');
     slot.connected = false;
     slot.reason = reasonMsg;
-    slot.quotaLimit = quotaKind === 'clients' ? quotaLimit : undefined;
+    slot.quotaLimit = isClientQuota ? quotaLimit : undefined;
+    slot.gatewayQuotaLimit = isGatewayQuota
+      ? gatewayQuotaLimit ?? {
+          kind: isGatewayPaused ? 'paused' : 'max_gateways',
+          instanceId: slot.config.relay?.instanceId ?? null,
+          limit: 2,
+          admittedCount: 0,
+          onlineCount: 0,
+          gateways: [],
+        }
+      : undefined;
     if (isNonRetryable || this.options.enableColdStartRetry === false || slot.manualDisconnected || slot.config.enabled === false) {
       this.clearColdStartTimer(record);
-      slot.authError = isNonRetryable;
+      // Gateway relay limit/paused states are NOT auth failures (never show red auth error or login modal).
+      slot.authError = isGatewayQuota ? false : isNonRetryable;
       record.coldStartAttempt = 0;
       slot.reconnectAttempt = 0;
       slot.phase = 'offline';
@@ -779,11 +816,24 @@ export class GatewayConnectionPool {
         if (!auth.ok) {
           const reasonMsg = auth.message || 'Authentication failed';
           const quotaKind = isRelayQuotaExceededError(reasonMsg);
-          const isQuotaExceeded = quotaKind !== null;
-          slot.authError = isQuotaExceeded || Boolean(auth.authError);
+          const isGatewayPaused = isRelayGatewayDisabledError(reasonMsg);
+          const isGatewayQuota =
+            Boolean(auth.gatewayQuotaLimit) || isGatewayPaused || quotaKind === 'gateways';
+          const isClientQuota = quotaKind === 'clients';
+          slot.authError = isGatewayQuota ? false : isClientQuota || Boolean(auth.authError);
           slot.reason = reasonMsg;
-          slot.quotaLimit = quotaKind === 'clients' ? auth.quotaLimit : undefined;
-          if (slot.authError) {
+          slot.quotaLimit = isClientQuota ? auth.quotaLimit : undefined;
+          slot.gatewayQuotaLimit = isGatewayQuota
+            ? auth.gatewayQuotaLimit ?? {
+                kind: isGatewayPaused ? 'paused' : 'max_gateways',
+                instanceId: slot.config.relay?.instanceId ?? null,
+                limit: 2,
+                admittedCount: 0,
+                onlineCount: 0,
+                gateways: [],
+              }
+            : undefined;
+          if (slot.authError || isGatewayQuota) {
             slot.connected = false;
             slot.phase = 'offline';
             slot.reconnectAttempt = 0;
@@ -795,6 +845,7 @@ export class GatewayConnectionPool {
         slot.authError = false;
         slot.reason = '';
         slot.quotaLimit = undefined;
+        slot.gatewayQuotaLimit = undefined;
         slot.sessionDisplaced = false;
         slot.ticket = auth.ticket;
         slot.latencyMs = auth.latency;
@@ -956,6 +1007,7 @@ export class GatewayConnectionPool {
         slot.authError = false;
         slot.reason = '';
         slot.quotaLimit = undefined;
+        slot.gatewayQuotaLimit = undefined;
         slot.sessionDisplaced = false;
       }
       slot.connected = isConnected;
@@ -1021,6 +1073,7 @@ export class GatewayConnectionPool {
         slot.connected = false;
         slot.authError = false;
         slot.quotaLimit = undefined;
+        slot.gatewayQuotaLimit = undefined;
         slot.sessionDisplaced = true;
         slot.reason = closeInfo?.reason || 'SESSION_DISPLACED';
         record.coldStartAttempt = 0;

@@ -1048,6 +1048,12 @@ async function checkPage(page, dir, scenario) {
   assert.notEqual(start.bg, start.card);
   assert.notEqual(start.bg, 'rgba(0, 0, 0, 0)');
   await capture('bind');
+  await open('relay-access');
+  await id('gateway-relay-access-subpage').waitFor();
+  assert.match(await id('gateway-relay-access-quota-badge').innerText(), /2\s*\/\s*2/);
+  assert.ok(await id('gateway-relay-access-swap-banner').isVisible());
+  assert.ok(await id('gateway-relay-access-switch-inst_3').isDisabled());
+  await capture('relay-access');
 }
 
 export async function verifySettings(browser, dir, css) {

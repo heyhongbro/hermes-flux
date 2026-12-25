@@ -34,6 +34,9 @@ export interface GatewayDirectInstallModalProps {
   onBack?: () => void;
   onSwitchToManualInstall: () => void;
   onSwitchPolicy: (policy: 'auto' | 'relay-only') => void;
+  admittedRelayCount?: number;
+  maxRelayGateways?: number;
+  onManageRelayAccess?: () => void;
 }
 
 export interface DirectInstallHeaderInfo {
@@ -48,8 +51,28 @@ export function resolveDirectInstallHeader(
   installState?: GatewayRelayInstallState,
   gateway?: SettingsGatewayItem,
   density: 'desktop' | 'mobile' = 'desktop',
+  admittedRelayCount?: number,
+  maxRelayGateways?: number,
 ): DirectInstallHeaderInfo {
   const version = formatPluginVersionOrRef(gateway?.pluginUpdate?.currentVersion ?? gateway?.pluginUpdate?.currentSha, '');
+  if (phase === 'done' && gateway?.hasRelay && gateway.relayEnabled === false) {
+    return {
+      title: t('settings.directInstallDonePausedTitle'),
+      description: t('settings.directInstallDonePausedDesc', {
+        admitted: String(admittedRelayCount ?? maxRelayGateways ?? 2),
+        limit: String(maxRelayGateways ?? 2),
+      }),
+      leading: (
+        <span
+          data-testid="gateway-direct-install-done-paused-icon"
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded-full badge-tint-cloud"
+          aria-hidden="true"
+        >
+          <Check size={15} strokeWidth={2.4} />
+        </span>
+      ),
+    };
+  }
   if (phase === 'done' && !(gateway?.hasRelay && gateway.relayOnline)) {
     return { title: t('settings.directInstallWaiting'), description: t('settings.directInstallSidecarStartingHint') };
   }
@@ -149,6 +172,9 @@ export function GatewayDirectInstallModal({
   onBack,
   onSwitchToManualInstall,
   onSwitchPolicy,
+  admittedRelayCount,
+  maxRelayGateways,
+  onManageRelayAccess,
 }: GatewayDirectInstallModalProps): React.ReactElement | null {
   const [techOpen, setTechOpen] = React.useState(false);
   const [copiedCmd, setCopiedCmd] = React.useState<boolean | null>(null);
@@ -176,7 +202,8 @@ export function GatewayDirectInstallModal({
   const isRunning = phase === 'installing' || phase === 'restarting' || phase === 'enrolling';
   const isTerminal =
     phase === 'done' || phase === 'failed' || phase === 'conflict_409' || phase === 'scan_blocked';
-  const canSwitchRelay = Boolean(gateway.hasRelay && gateway.relayOnline === true);
+  const isDonePaused = phase === 'done' && Boolean(gateway.hasRelay && gateway.relayEnabled === false);
+  const canSwitchRelay = Boolean(gateway.hasRelay && gateway.relayEnabled !== false && gateway.relayOnline === true);
   const isConsent = phase === 'consent_required' || phase === 'scan_caution';
   const reset = (): void => actions.onResetDirectRelayInstall?.(gateway.id);
 
@@ -207,7 +234,7 @@ export function GatewayDirectInstallModal({
     }
   };
 
-  const headerInfo = resolveDirectInstallHeader(phase, isBindOnly, installState, gateway, density);
+  const headerInfo = resolveDirectInstallHeader(phase, isBindOnly, installState, gateway, density, admittedRelayCount, maxRelayGateways);
   const formattedVersion = gateway.version
     ? gateway.version.startsWith('v')
       ? gateway.version
@@ -389,6 +416,18 @@ export function GatewayDirectInstallModal({
       >
         {t('settings.directInstallCloseBtn')}
       </Button>
+    ) : phase === 'done' && isDonePaused ? (
+      <Button
+        density={density}
+        type="button"
+        variant="default"
+        size="action"
+        fullWidth={isInlineMobile}
+        data-testid="gateway-direct-install-keep-direct-btn"
+        onClick={handleClose}
+      >
+        {t('settings.directInstallKeepDirectBtn')}
+      </Button>
     ) : phase === 'done' ? (
       <Button
         density={density}
@@ -436,7 +475,27 @@ export function GatewayDirectInstallModal({
   const showDesktopFooterLeft = !isInlineMobile && (phase === 'ready' || phase === 'bind_only' || phase === 'failed' || phase === 'scan_caution' || phase === 'scan_blocked');
 
   const footerContent = isInlineMobile ? (
-    phase === 'done' ? (
+    phase === 'done' && isDonePaused ? (
+      <>
+        {primaryAction}
+        {onManageRelayAccess ? (
+          <Button
+            density={density}
+            type="button"
+            variant="outline"
+            size="action"
+            fullWidth={isInlineMobile}
+            data-testid="gateway-direct-install-manage-relay-btn"
+            onClick={() => {
+              handleClose();
+              onManageRelayAccess();
+            }}
+          >
+            {t('settings.directInstallManageRelayAccessBtn')}
+          </Button>
+        ) : null}
+      </>
+    ) : phase === 'done' ? (
       <>
         {primaryAction}
         <Button
@@ -475,6 +534,25 @@ export function GatewayDirectInstallModal({
         {phase === 'ready' ? backButton : null}
       </>
     )
+  ) : phase === 'done' && isDonePaused ? (
+    <>
+      {onManageRelayAccess ? (
+        <Button
+          density={density}
+          type="button"
+          variant="outline"
+          size="action"
+          data-testid="gateway-direct-install-manage-relay-btn"
+          onClick={() => {
+            handleClose();
+            onManageRelayAccess();
+          }}
+        >
+          {t('settings.directInstallManageRelayAccessBtn')}
+        </Button>
+      ) : null}
+      {primaryAction}
+    </>
   ) : phase === 'done' ? (
     <>
       <Button
@@ -538,6 +616,19 @@ export function GatewayDirectInstallModal({
     }
 
     if (phase === 'done') {
+      if (isDonePaused) {
+        return (
+          <div
+            data-testid="gateway-direct-install-target-strip"
+            className="flex items-center justify-between gap-3 rounded-card border border-border-subtle bg-card px-3 py-2"
+          >
+            <span className="break-words text-body font-semibold text-foreground">{gateway.name}</span>
+            <Badge size="status" variant="secondary" data-testid="gateway-install-relay-paused-badge">
+              {t('settings.gatewayStatusRelayPaused')}
+            </Badge>
+          </div>
+        );
+      }
       if (!canSwitchRelay) {
         return <p role="status" className="break-words text-body font-medium" data-testid="gateway-direct-install-starting-hint">{gateway.name}</p>;
       }

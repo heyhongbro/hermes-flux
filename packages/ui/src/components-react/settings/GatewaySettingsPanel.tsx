@@ -40,6 +40,7 @@ import { MobileGatewayAddChoiceView, MobileGatewayListCard } from './GatewayMobi
 import { GatewayDirectSubpage } from './GatewayDirectSubpage.js';
 import { GatewayManageSubpage } from './GatewayManageSubpage.js';
 import { GatewayDevicesSubpage } from './GatewayDevicesSubpage.js';
+import { GatewayRelayAccessSubpage } from './GatewayRelayAccessSubpage.js';
 import { GatewaySettingsDialogs } from './GatewaySettingsDialogs.js';
 import {
   isGatewayTestStale,
@@ -66,6 +67,7 @@ type GatewaySubpage =
   | { kind: 'add-direct' }
   | { kind: 'manage'; gatewayId: string; installId?: string; url?: string; autoOpenDirectInstall?: boolean }
   | { kind: 'devices' }
+  | { kind: 'relay-access'; targetInstanceId?: string }
   | null;
 
 type PendingRelayAfterAuth =
@@ -117,6 +119,9 @@ function statusLabel(item: SettingsGatewayItem): string {
   if (!item.enabled || item.status === 'disabled') {
     return t('settings.gatewayStatusDisabled');
   }
+  if (item.hasRelay && item.relayEnabled === false && item.status === 'offline') {
+    return t('settings.gatewayStatusRelayPaused');
+  }
   return t(resolveGatewayStatusVisual(item.status).labelKey);
 }
 
@@ -151,6 +156,7 @@ function buildUnifiedGateways(
       matched.hasRelay = Boolean(matched.hasRelay || instHasRelay);
       matched.relayInstanceId = matched.relayInstanceId ?? inst.instanceId;
       matched.relayOnline = inst.online;
+      if (typeof inst.relayEnabled === 'boolean') matched.relayEnabled = inst.relayEnabled;
       if (!matched.activePopRegion && inst.activePopRegion) {
         matched.activePopRegion = inst.activePopRegion;
       }
@@ -177,6 +183,7 @@ function buildUnifiedGateways(
             ? 'lan'
             : 'direct',
         hasRelay: instHasRelay,
+        ...(typeof inst.relayEnabled === 'boolean' ? { relayEnabled: inst.relayEnabled } : {}),
         relayInstanceId: inst.instanceId,
         installId: inst.installId ?? undefined,
         activePopRegion: inst.activePopRegion,
@@ -281,6 +288,17 @@ export function GatewaySettingsPanel({
     () => (relayAccount?.instances ?? []).filter((inst) => inst.online).length,
     [relayAccount?.instances],
   );
+  const relayBoundInstances = useMemo(
+    () => (relayAccount?.instances ?? []).filter((inst) => (typeof inst.hasRelay === 'boolean' ? inst.hasRelay : Boolean(inst.gwPubKeyHex))),
+    [relayAccount?.instances],
+  );
+  const admittedRelayIds = useMemo(
+    () => relayBoundInstances.filter((inst) => inst.relayEnabled !== false).map((inst) => inst.instanceId),
+    [relayBoundInstances],
+  );
+  const admittedRelayCount = admittedRelayIds.length;
+  const maxRelayGateways = relayAccount?.maxRelayGateways ?? 2;
+  const isRelayQuotaFull = maxRelayGateways > 0 && admittedRelayCount >= maxRelayGateways;
 
   const lastFocusSeqRef = useRef<number>(0);
   const openManageSubpage = React.useCallback((item: SettingsGatewayItem): void => {
@@ -293,6 +311,11 @@ export function GatewaySettingsPanel({
     lastFocusSeqRef.current = focusRequest.seq;
     if (focusRequest.anchorId === 'cloud-account') {
       setSubpage(null);
+      return;
+    }
+    if (focusRequest.anchorId === 'gateway-relay-access') {
+      const target = focusRequest.gatewayId ? unifiedGateways.find((g) => g.id === focusRequest.gatewayId) : undefined;
+      setSubpage({ kind: 'relay-access', ...(target?.relayInstanceId ? { targetInstanceId: target.relayInstanceId } : {}) });
       return;
     }
     if (unifiedGateways.length > 0) {
@@ -402,6 +425,8 @@ export function GatewaySettingsPanel({
       }
     } else if (subpage.kind === 'devices') {
       title = t('settings.gatewaySubpageDevices');
+    } else if (subpage.kind === 'relay-access') {
+      title = t('settings.gatewayRelayAccessTitle');
     } else if (subpage.kind === 'cloud-auth') {
       title = t('settings.gatewayCloudPitchTitle');
     }
@@ -459,7 +484,19 @@ export function GatewaySettingsPanel({
       const targetId = reauthTarget.id;
       const creds = { username: reauthUser.trim(), password: reauthPass };
       if (actions.onReauthGateway) {
-        const res = await actions.onReauthGateway(targetId, creds);
+        const isPausedRelayOnly = Boolean(
+          reauthTarget.hasRelay &&
+            reauthTarget.relayEnabled === false &&
+            !(reauthTarget.endpoints ?? []).some((ep) => ep.enabled !== false) &&
+            (!reauthTarget.url ||
+              reauthTarget.url.includes('.relay.hermes.internal') ||
+              reauthTarget.url.includes('.relay.internal')),
+        );
+        const res = await actions.onReauthGateway(
+          targetId,
+          creds,
+          isPausedRelayOnly ? { saveOfflineOnly: true } : undefined,
+        );
         if (!res.ok) {
           setReauthError(res.message || t('settings.gatewayStatusAuthError'));
           return;
@@ -549,6 +586,37 @@ export function GatewaySettingsPanel({
         return next;
       });
     }
+  };
+
+  const applyRelayAccessUpdate = async (ids: readonly string[]): Promise<{ ok: boolean; message?: string }> => {
+    if (!actions.onRelayUpdateGatewayAccess) return { ok: false, message: t('settings.loadFailed') };
+    const nextSet = new Set(ids);
+    const pausedHybrid = unifiedGateways.filter((g) => g.relayInstanceId && admittedRelayIds.includes(g.relayInstanceId) && !nextSet.has(g.relayInstanceId) && g.routePolicy === 'relay-only' && (g.endpoints ?? []).some((ep) => ep.enabled !== false));
+    // Downgrade paused hybrid relay-only gateways BEFORE updating Relay access so re-sync routes directly.
+    for (const gw of pausedHybrid) {
+      const dr = actions.onUpdateGateway
+        ? await actions.onUpdateGateway(gw.id, { name: gw.name, url: gw.url, username: gw.username ?? '', password: '', profileName: gw.profileName || 'default', enabled: gw.enabled, installId: gw.installId, endpoints: gw.endpoints, routePolicy: 'auto' })
+        : gw.relayInstanceId && actions.onRelayUpdateInstanceRoutes
+          ? await actions.onRelayUpdateInstanceRoutes(gw.relayInstanceId, gw.endpoints ?? [], 'auto')
+          : null;
+      if (dr && !dr.ok) actions.onNotify(dr.message || t('settings.saveFailed'));
+    }
+    return actions.onRelayUpdateGatewayAccess(ids);
+  };
+  const handleToggleGatewayRelayAccess = async (item: SettingsGatewayItem, nextEnabled: boolean): Promise<void> => {
+    const instId = item.relayInstanceId || (item.id.startsWith('relay_') ? item.id.slice(6) : '');
+    if (!instId || !actions.onRelayUpdateGatewayAccess) return;
+    const nextIds = new Set(admittedRelayIds);
+    if (nextEnabled) {
+      if (!nextIds.has(instId) && nextIds.size >= maxRelayGateways) {
+        setSubpage({ kind: 'relay-access', targetInstanceId: instId });
+        return;
+      }
+      nextIds.add(instId);
+    } else {
+      nextIds.delete(instId);
+    }
+    await applyRelayAccessUpdate(Array.from(nextIds));
   };
 
   let body: React.ReactNode = null;
@@ -669,6 +737,24 @@ export function GatewaySettingsPanel({
         />
       </div>
     );
+  } else if (subpage?.kind === 'relay-access' && relayAccount) {
+    body = (
+      <div key="subpage-relay-access" className="hf-nav-push">
+        <GatewayRelayAccessSubpage
+          relayAccount={relayAccount}
+          gateways={unifiedGateways}
+          targetInstanceId={subpage.targetInstanceId}
+          hideBackHeader={isMobileShell}
+          mobileSheet={isMobileShell}
+          onBack={() => setSubpage(null)}
+          onSave={async (ids) => {
+            const res = await applyRelayAccessUpdate(ids);
+            if (res.ok) actions.onNotify(t('settings.gatewayRelayAccessSavedToast'));
+            return res;
+          }}
+        />
+      </div>
+    );
   } else if (subpage?.kind === 'manage') {
     const manageTarget =
       unifiedGateways.find((item) => item.id === subpage.gatewayId) ??
@@ -700,6 +786,10 @@ export function GatewaySettingsPanel({
               />
             ) : undefined}
             autoOpenDirectInstall={Boolean(subpage.autoOpenDirectInstall)}
+            admittedRelayCount={admittedRelayCount}
+            maxRelayGateways={maxRelayGateways}
+            onToggleRelayAccess={actions.onRelayUpdateGatewayAccess ? (next) => void handleToggleGatewayRelayAccess(manageTarget, next) : undefined}
+            onOpenRelayAccess={() => setSubpage({ kind: 'relay-access', targetInstanceId: manageTarget.relayInstanceId })}
             onDirectInstallAutoOpened={() => {
               setSubpageState((current) =>
                 current?.kind === 'manage' && current.autoOpenDirectInstall
@@ -748,11 +838,15 @@ export function GatewaySettingsPanel({
             relayAccount={relayAccount}
             syncedGatewayCount={unifiedGateways.length}
             onlineRelayCount={onlineRelayCount}
+            relayGatewayCount={relayBoundInstances.length}
+            admittedRelayCount={admittedRelayCount}
+            maxRelayGateways={maxRelayGateways}
             mobileSheet={isMobileShell}
             hideMobileDevicesButton={Boolean(mobileShell?.onHeaderActionChange)}
             onOpenCloudLogin={() => setSubpage({ kind: 'cloud-auth' })}
             onRefresh={() => actions.onRelayRefreshInstances?.()}
             onOpenDevices={() => setSubpage({ kind: 'devices' })}
+            onOpenRelayAccess={() => setSubpage({ kind: 'relay-access' })}
             onLogout={() => actions.onRelayLogout?.()}
           />
         </SettingSection>
@@ -867,6 +961,17 @@ export function GatewaySettingsPanel({
                   );
                 }
                 if (item.status === 'offline') {
+                  if (item.hasRelay && item.relayEnabled === false) {
+                    return !isRelayQuotaFull && actions.onRelayUpdateGatewayAccess ? (
+                      <Button density="mobile" type="button" variant="outline" size="sm" className="hf-press" onClick={() => void handleToggleGatewayRelayAccess(item, true)} data-testid={`gateway-enable-relay-btn-${item.id}`}>
+                        {t('settings.gatewayEnableRelayAccessBtn')}
+                      </Button>
+                    ) : (
+                      <Button density="mobile" type="button" variant="outline" size="sm" className="hf-press" onClick={() => setSubpage({ kind: 'relay-access', targetInstanceId: item.relayInstanceId })} data-testid={`gateway-switch-relay-btn-${item.id}`}>
+                        {t('settings.gatewaySwitchRelayAccessBtn')}
+                      </Button>
+                    );
+                  }
                   return (
                     <Button
                       density="mobile"
@@ -963,6 +1068,17 @@ export function GatewaySettingsPanel({
                     );
                   }
                   if (item.status === 'offline') {
+                    if (item.hasRelay && item.relayEnabled === false) {
+                      return !isRelayQuotaFull && actions.onRelayUpdateGatewayAccess ? (
+                        <Button density={density} type="button" variant="outline" size="xs" className={compact ? 'hf-press' : 'hf-press shrink-0'} onClick={() => void handleToggleGatewayRelayAccess(item, true)} data-testid={`gateway-enable-relay-btn-${item.id}`}>
+                          {t('settings.gatewayEnableRelayAccessBtn')}
+                        </Button>
+                      ) : (
+                        <Button density={density} type="button" variant="outline" size="xs" className={compact ? 'hf-press' : 'hf-press shrink-0'} onClick={() => setSubpage({ kind: 'relay-access', targetInstanceId: item.relayInstanceId })} data-testid={`gateway-switch-relay-btn-${item.id}`}>
+                          {t('settings.gatewaySwitchRelayAccessBtn')}
+                        </Button>
+                      );
+                    }
                     return (
                       <Button
                         density={density}

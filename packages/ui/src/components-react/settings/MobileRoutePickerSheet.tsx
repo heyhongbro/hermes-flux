@@ -38,6 +38,9 @@ export interface MobileRoutePickerSheetProps {
   manualInstall?: React.ReactNode;
   onBindRelay: () => void;
   onOpenCloudLogin?: () => void;
+  admittedRelayCount?: number;
+  maxRelayGateways?: number;
+  onOpenRelayAccess?: () => void;
 }
 
 export function MobileRoutePickerSheet({
@@ -58,6 +61,9 @@ export function MobileRoutePickerSheet({
   manualInstall,
   onBindRelay,
   onOpenCloudLogin,
+  admittedRelayCount,
+  maxRelayGateways,
+  onOpenRelayAccess,
 }: MobileRoutePickerSheetProps): React.ReactElement {
   const normalizedHasRelay = hasRelay ?? Boolean(
     gateway.hasRelay === true ||
@@ -66,6 +72,7 @@ export function MobileRoutePickerSheet({
   const relayAccess = evaluateGatewayRelayAccess({
     cloudSignedIn,
     hasRelay: normalizedHasRelay,
+    relayEnabled: gateway.relayEnabled,
     status: gateway.status,
     activeRouteKind: gateway.activeRouteKind,
     routeKind: gateway.routeKind,
@@ -197,6 +204,9 @@ export function MobileRoutePickerSheet({
           }}
           onSwitchToManualInstall={switchToManual}
           onSwitchPolicy={onChangePolicy}
+          admittedRelayCount={admittedRelayCount}
+          maxRelayGateways={maxRelayGateways}
+          onManageRelayAccess={onOpenRelayAccess}
         />
       ) : view === 'picker' ? (
         <div className="flex flex-col gap-3">
@@ -328,6 +338,11 @@ export function MobileRoutePickerSheet({
               disabled={busy}
               onClick={() => {
                 if (!canSelectRelay) {
+                  if (relayAccess.unavailableReason === 'relay_paused' && onOpenRelayAccess) {
+                    onViewChange('closed');
+                    onOpenRelayAccess();
+                    return;
+                  }
                   onViewChange(canDirectInstall ? 'direct-install' : 'relay-guide');
                   return;
                 }
@@ -367,7 +382,13 @@ export function MobileRoutePickerSheet({
                     <Check size={16} className="shrink-0 text-info" aria-hidden="true" />
                   ) : !canSelectRelay ? (
                     <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-aux font-medium text-info">
-                      <span>{t('settings.gatewayMobileRelayEnableCta')}</span>
+                      <span>
+                        {t(
+                          relayAccess.unavailableReason === 'relay_paused'
+                            ? 'settings.gatewaySwitchRelayAccessBtn'
+                            : 'settings.gatewayMobileRelayEnableCta',
+                        )}
+                      </span>
                       <ChevronRight size={14} aria-hidden="true" />
                     </span>
                   ) : null}

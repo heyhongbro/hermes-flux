@@ -56,6 +56,7 @@ export interface RelayAccountInstance {
   readonly gwPubKeyHex: string;
   readonly keyEpoch?: number;
   readonly hasRelay?: boolean;
+  readonly relayEnabled?: boolean;
   readonly endpoints?: readonly GatewayEndpointConfig[];
   readonly routePolicy?: GatewayRoutePolicy;
   readonly activePopId: string | null;
@@ -78,6 +79,34 @@ export interface RelayClientQuotaLimitInfo {
   readonly limit: number;
   readonly current: number;
   readonly activeSessions: readonly RelayActiveClientSession[];
+}
+
+export interface RelayGatewayQuotaItem {
+  readonly instanceId: string;
+  readonly label: string;
+  readonly hostname: string;
+  readonly relayEnabled: boolean;
+  readonly online: boolean;
+  readonly hasDirectEndpoints: boolean;
+  readonly lastSeenMs: number | null;
+}
+
+export interface RelayGatewayQuotaLimitInfo {
+  readonly kind: 'paused' | 'max_gateways';
+  readonly instanceId: string | null;
+  readonly limit: number;
+  readonly admittedCount: number;
+  readonly onlineCount: number;
+  readonly gateways: readonly RelayGatewayQuotaItem[];
+}
+
+export interface RelayUpdateGatewayAccessResult {
+  readonly ok: boolean;
+  readonly limit: number;
+  readonly admittedCount: number;
+  readonly admittedInstanceIds: readonly string[];
+  readonly pausedInstanceIds: readonly string[];
+  readonly stoppedInstanceIds: readonly string[];
 }
 
 export interface RelayRateLimitInfo {
@@ -265,6 +294,71 @@ export function parseRelayClientQuotaError(err: unknown): RelayClientQuotaLimitI
   return { limit, current, activeSessions };
 }
 
+/** Parse cross-realm 403 GATEWAY_RELAY_DISABLED / QUOTA_MAX_GATEWAYS errors into structured UI state. */
+export function parseRelayGatewayQuotaError(err: unknown): RelayGatewayQuotaLimitInfo | null {
+  const parsed = asRelayAccountErrorLike(err);
+  if (!parsed || parsed.status !== 403) {
+    return null;
+  }
+  const kind: 'paused' | 'max_gateways' | null =
+    parsed.code === 'GATEWAY_RELAY_DISABLED'
+      ? 'paused'
+      : parsed.code === 'QUOTA_MAX_GATEWAYS'
+        ? 'max_gateways'
+        : null;
+  if (!kind) {
+    return null;
+  }
+  const details = parsed.details ?? {};
+  const instanceId =
+    typeof details.instanceId === 'string' && details.instanceId.trim()
+      ? details.instanceId.trim()
+      : null;
+  const limit =
+    typeof details.limit === 'number' && Number.isFinite(details.limit) && details.limit >= 0
+      ? Math.floor(details.limit)
+      : 2;
+  const admittedCount =
+    typeof details.admittedCount === 'number' && Number.isFinite(details.admittedCount) && details.admittedCount >= 0
+      ? Math.floor(details.admittedCount)
+      : 0;
+  const onlineCount =
+    typeof details.onlineCount === 'number' && Number.isFinite(details.onlineCount) && details.onlineCount >= 0
+      ? Math.floor(details.onlineCount)
+      : 0;
+  const rawGateways = Array.isArray(details.gateways) ? details.gateways : [];
+  const gateways: RelayGatewayQuotaItem[] = [];
+  for (const item of rawGateways) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.instanceId === 'string' ? rec.instanceId.trim() : '';
+    if (!id) continue;
+    const label = typeof rec.label === 'string' && rec.label.trim() ? rec.label.trim() : id;
+    const hostname = typeof rec.hostname === 'string' ? rec.hostname.trim() : '';
+    const lastSeenMs =
+      typeof rec.lastSeenMs === 'number' && Number.isFinite(rec.lastSeenMs) && rec.lastSeenMs > 0
+        ? rec.lastSeenMs
+        : null;
+    gateways.push({
+      instanceId: id,
+      label,
+      hostname,
+      relayEnabled: Boolean(rec.relayEnabled),
+      online: Boolean(rec.online),
+      hasDirectEndpoints: Boolean(rec.hasDirectEndpoints),
+      lastSeenMs,
+    });
+  }
+  return {
+    kind,
+    instanceId,
+    limit,
+    admittedCount,
+    onlineCount,
+    gateways,
+  };
+}
+
 function isLoopbackHostname(hostname: string): boolean {
   const lower = hostname.trim().toLowerCase();
   return lower === '127.0.0.1' || lower === 'localhost' || lower === '[::1]' || lower === '::1';
@@ -396,6 +490,11 @@ export interface RelayAccountClient {
     sessionToken: string;
     deviceId: string;
   }): Promise<RelayDisconnectSessionResult>;
+  updateGatewayAccess(input: {
+    controlPlaneUrl?: string;
+    sessionToken: string;
+    admittedInstanceIds: readonly string[];
+  }): Promise<RelayUpdateGatewayAccessResult>;
   logout(input: {
     controlPlaneUrl?: string;
     sessionToken: string;
@@ -888,6 +987,19 @@ export function createRelayAccountClient(opts?: {
         method: 'POST',
         retryMode: 'connect-only',
         sessionToken: input.sessionToken,
+      });
+    },
+
+    async updateGatewayAccess(input) {
+      return callControlPlane<RelayUpdateGatewayAccessResult>(fetchImpl, {
+        controlPlaneUrl: input.controlPlaneUrl,
+        path: '/v1/me/instances/relay-access',
+        method: 'PUT',
+        retryMode: 'idempotent',
+        sessionToken: input.sessionToken,
+        body: {
+          admittedInstanceIds: [...input.admittedInstanceIds],
+        },
       });
     },
 

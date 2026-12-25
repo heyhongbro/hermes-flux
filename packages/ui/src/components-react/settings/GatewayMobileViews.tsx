@@ -98,6 +98,9 @@ function resolveStatusTextClass(status: SettingsGatewayItem['status'], isEnabled
 
 function resolveStatusText(item: SettingsGatewayItem, isEnabled: boolean): string {
   if (!isEnabled || item.status === 'disabled') return t('settings.gatewayStatusDisabled');
+  if (item.hasRelay && item.relayEnabled === false && item.status === 'offline') {
+    return t('settings.gatewayStatusRelayPaused');
+  }
   return t(resolveGatewayStatusVisual(item.status).labelKey);
 }
 
@@ -351,6 +354,7 @@ function TopologyPulseLine({ active }: { active: boolean }): React.ReactElement 
 const RELAY_UNAVAILABLE_REASON_KEYS: Record<GatewayRelayUnavailableReason, Parameters<typeof t>[0]> = {
   not_signed_in: 'settings.gatewayMobileRelayUnavailNotSignedIn',
   not_signed_in_only: 'settings.gatewayMobileRelayUnavailNotSignedInOnly',
+  relay_paused: 'settings.gatewayRelayUnavailPaused',
   offline: 'settings.gatewayDesktopRouteOfflineFallback',
   not_bound: 'settings.gatewayMobileRelayUnavailNotBound',
   no_plugin: 'settings.gatewayMobileRelayUnavailNoPlugin',
@@ -397,6 +401,10 @@ export interface MobileGatewayManageViewProps {
   onError: (msg: string | null) => void;
   autoOpenDirectInstall?: boolean;
   onDirectInstallAutoOpened?: () => void;
+  admittedRelayCount?: number;
+  maxRelayGateways?: number;
+  onToggleRelayAccess?: (nextEnabled: boolean) => void;
+  onOpenRelayAccess?: () => void;
   actions: SettingsActions;
 }
 
@@ -440,15 +448,22 @@ export function MobileGatewayManageView({
   onError,
   autoOpenDirectInstall,
   onDirectInstallAutoOpened,
+  admittedRelayCount = 0,
+  maxRelayGateways = 2,
+  onToggleRelayAccess,
+  onOpenRelayAccess,
   actions,
 }: MobileGatewayManageViewProps): React.ReactElement {
   const [serviceSheetOpen, setServiceSheetOpen] = React.useState(false);
   const [pluginSheetOpen, setPluginSheetOpen] = React.useState(false);
   const [routeSheetView, setRouteSheetView] = React.useState<MobileRouteSheetView>('closed');
+  const isRelayPaused = Boolean(hasRelay && gateway.relayEnabled === false);
+  const isRelayQuotaFull = maxRelayGateways > 0 && admittedRelayCount >= maxRelayGateways;
 
   const relayAccess = evaluateGatewayRelayAccess({
     cloudSignedIn,
     hasRelay,
+    relayEnabled: gateway.relayEnabled,
     status: gateway.status,
     activeRouteKind: gateway.activeRouteKind,
     routeKind: gateway.routeKind,
@@ -666,6 +681,43 @@ export function MobileGatewayManageView({
               />
             ) : null}
           </div>
+
+          {((onToggleRelayAccess || onOpenRelayAccess) && (relayAccess.canSelectRelay || relayAccess.unavailableReason === 'relay_paused')) ? (
+            <div
+              data-settings-anchor="gateway-relay-access"
+              data-testid="gateway-detail-relay-access-row"
+              className="flex min-h-14 items-center justify-between gap-3 px-4 py-2"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <Cloud size={18} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="truncate text-body font-medium text-foreground">
+                  {t('settings.gatewayRelayAccessRowLabel')}
+                </span>
+              </div>
+              {isRelayPaused && isRelayQuotaFull && onOpenRelayAccess ? (
+                <Button
+                  density="mobile"
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  data-testid="gateway-detail-switch-relay-btn"
+                  onClick={onOpenRelayAccess}
+                >
+                  {t('settings.gatewaySwitchRelayAccessBtn')}
+                </Button>
+              ) : onToggleRelayAccess ? (
+                <Switch
+                  density="mobile"
+                  checked={!isRelayPaused}
+                  disabled={busy}
+                  aria-label={`${t('settings.gatewayRelayAccessRowLabel')} ${gateway.name}`}
+                  data-testid="gateway-detail-relay-access-switch"
+                  onCheckedChange={(checked) => onToggleRelayAccess(checked)}
+                />
+              ) : null}
+            </div>
+          ) : null}
 
           <button
             type="button"
@@ -1167,6 +1219,9 @@ export function MobileGatewayManageView({
         manualInstall={manualInstall}
         onBindRelay={onBindRelay}
         onOpenCloudLogin={onOpenCloudLogin}
+        admittedRelayCount={admittedRelayCount}
+        maxRelayGateways={maxRelayGateways}
+        onOpenRelayAccess={onOpenRelayAccess}
       />
     </div>
   );

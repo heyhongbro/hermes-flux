@@ -1,7 +1,11 @@
 import { test, expect } from './harness/pw.mjs';
 import { startEphemeralBrowserLive } from './harness/ephemeral-gateway-harness.mjs';
 import { startMultiRelayE2EStack, startRelayE2EStack } from './harness/relay-e2e-stack.mjs';
-import { attachPageErrorGuard, openDesktopGatewaySettings } from './harness/ui-helpers.mjs';
+import {
+  assertNoHorizontalOverflow,
+  attachPageErrorGuard,
+  openDesktopGatewaySettings,
+} from './harness/ui-helpers.mjs';
 
 test.describe('L3 09 · Browser Live (9120) Relay-Only E2EE Full-Stack Connection', () => {
   let stack;
@@ -623,6 +627,206 @@ test.describe('L3 09C · UNAUTHORIZED_CLIENT Stop-Spin, Revoked Identity Auto-Ro
       guard.dispose();
       await live.close();
       await stack.close();
+    }
+  });
+});
+
+test.describe('L3 09D · Zero-Modal Gateway Limit (max_gateways=2): Offline Creds, Swap & Real E2EE Handover', () => {
+  test('desktop zero-modal login, offline credential save, settings relay swap -> live chat echo, and mobile swap', async ({
+    page,
+    browser,
+  }) => {
+    const multi = await startMultiRelayE2EStack({
+      maxGateways: 2,
+      instances: [
+        {
+          instanceId: 'inst_cap_a',
+          displayName: 'AlphaGW',
+          hostname: 'alpha-cap.local',
+          gatewayTag: 'AlphaGW',
+          installId: 'install_cap_a',
+          gatewayUsername: 'admin',
+          gatewayPassword: 'cap-a-password',
+          routePolicy: 'relay-only',
+          endpoints: [],
+          relayEnabled: true,
+        },
+        {
+          instanceId: 'inst_cap_b',
+          displayName: 'BetaGW',
+          hostname: 'beta-cap.local',
+          gatewayTag: 'BetaGW',
+          installId: 'install_cap_b',
+          gatewayUsername: 'admin',
+          gatewayPassword: 'cap-b-password',
+          routePolicy: 'relay-only',
+          endpoints: [],
+          relayEnabled: true,
+        },
+        {
+          instanceId: 'inst_cap_c',
+          displayName: 'GammaGW',
+          hostname: 'gamma-cap.local',
+          gatewayTag: 'GammaGW',
+          installId: 'install_cap_c',
+          gatewayUsername: 'admin',
+          gatewayPassword: 'cap-c-password',
+          routePolicy: 'relay-only',
+          endpoints: [],
+          relayEnabled: false,
+        },
+      ],
+    });
+    const live = await startEphemeralBrowserLive({ controlPlaneUrl: multi.controlPlaneUrl });
+    let liveMobile = null;
+    const guard = attachPageErrorGuard(page);
+
+    try {
+      await page.goto(`${live.baseUrl}/?reset=1`);
+      await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId('onboard-cloud-entry-btn').click();
+      await page.getByTestId('onboard-toggle-auth-mode').click();
+      await page.getByTestId('onboard-cloud-email-input').fill(multi.email);
+      await page.getByTestId('onboard-cloud-password-input').fill(multi.password);
+
+      await guard.allowExpectedHttpErrors(
+        { urlPattern: /\/(?:__gw\/auth|__relay\/|auth\/password-login)/, statuses: [401, 403] },
+        async () => {
+          await page.getByTestId('onboard-cloud-login-btn').click();
+          await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 15_000 });
+        },
+      );
+
+      // Zero-modal workspace invariant: no blocking modal or client-limit popup on over-quota login
+      await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+      await expect(page.getByTestId('relay-client-limit-modal')).toHaveCount(0);
+
+      // Open Settings -> Gateways: account card shows 2/2, GammaGW paused with switch CTA
+      await openDesktopGatewaySettings(page);
+      const openAccessBtn = page.getByTestId('gateway-open-relay-access-btn');
+      await expect(openAccessBtn).toBeVisible({ timeout: 15_000 });
+      await expect(openAccessBtn).toContainText('2/2');
+
+      // Authenticate AlphaGW -> live Relay E2EE connection
+      await page.getByTestId('gateway-reauth-btn-relay_inst_cap_a').click();
+      await page.getByTestId('gateway-reauth-username-relay_inst_cap_a').fill('admin');
+      await page.getByTestId('gateway-reauth-password-relay_inst_cap_a').fill('cap-a-password');
+      await page.getByTestId('gateway-reauth-submit-relay_inst_cap_a').click();
+      await expect(page.getByTestId('gateway-reauth-dialog')).toHaveCount(0, { timeout: 15_000 });
+      await expect(page.getByTestId('gateway-active-route-relay_inst_cap_a')).toBeVisible({ timeout: 15_000 });
+
+      // Save GammaGW credentials offline via its Manage subpage while paused (no Noise handshake yet)
+      await expect(page.getByTestId('gateway-switch-relay-btn-relay_inst_cap_c')).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('gateway-row-body-relay_inst_cap_c').click();
+      await page.getByTestId('gateway-manage-credentials-btn').click();
+      await expect(page.getByTestId('gateway-reauth-paused-hint')).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('gateway-reauth-username-relay_inst_cap_c').fill('admin');
+      await page.getByTestId('gateway-reauth-password-relay_inst_cap_c').fill('cap-c-password');
+      await page.getByTestId('gateway-reauth-submit-relay_inst_cap_c').click();
+      await expect(page.getByTestId('gateway-reauth-dialog')).toHaveCount(0, { timeout: 15_000 });
+      expect(multi.getStats().byInstance.inst_cap_c.noiseHandshakes).toBe(0);
+      await page.getByTestId('gateway-subpage-back-btn').click();
+
+      // Click switch CTA on GammaGW -> Relay Access subpage with swap banner & locked Gamma switch
+      await page.getByTestId('gateway-switch-relay-btn-relay_inst_cap_c').click();
+      await expect(page.getByTestId('gateway-relay-access-subpage')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('gateway-relay-access-swap-banner')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('gateway-relay-access-quota-badge')).toContainText('2 / 2');
+      const gammaSwitch = page.getByTestId('gateway-relay-access-switch-inst_cap_c');
+      const betaSwitch = page.getByTestId('gateway-relay-access-switch-inst_cap_b');
+      await expect(gammaSwitch).toBeDisabled();
+
+      // Swap BetaGW OFF -> GammaGW ON -> Save & Apply
+      await betaSwitch.click();
+      await expect(page.getByTestId('gateway-relay-access-quota-badge')).toContainText('1 / 2');
+      await expect(gammaSwitch).toBeEnabled();
+      await gammaSwitch.click();
+      await expect(page.getByTestId('gateway-relay-access-quota-badge')).toContainText('2 / 2');
+
+      await guard.allowExpectedHttpErrors(
+        { urlPattern: /\/(?:__gw\/auth|__relay\/)/, statuses: [401, 403] },
+        async () => {
+          await page.getByTestId('gateway-relay-access-save-btn').click();
+          await expect(page.getByTestId('gateway-relay-access-subpage')).toHaveCount(0, { timeout: 15_000 });
+        },
+      );
+
+      await expect
+        .poll(() => multi.getStats().relayAccessUpdates.at(-1)?.slice().sort(), { timeout: 10_000 })
+        .toEqual(['inst_cap_a', 'inst_cap_c']);
+
+      // GammaGW connects automatically using offline-saved credentials (zero password re-prompt!)
+      await expect(page.getByTestId('gateway-active-route-relay_inst_cap_c')).toBeVisible({ timeout: 20_000 });
+      await expect
+        .poll(() => multi.getStats().byInstance.inst_cap_c.noiseHandshakes, { timeout: 20_000 })
+        .toBeGreaterThanOrEqual(1);
+
+      // Switch workspace to GammaGW session and verify real encrypted chat reply
+      await page.keyboard.press('Escape');
+      const gammaSession = page.getByTestId('react-left-rail').locator('.session-item', { hasText: 'GammaGW' }).first();
+      await expect(gammaSession).toBeVisible({ timeout: 15_000 });
+      await gammaSession.click();
+      const input = page.locator('#dock-prompt-input');
+      await expect(input).toBeEnabled({ timeout: 15_000 });
+      await input.fill('Gamma Live After Relay Swap');
+      await page.locator('#dock-send-btn').click();
+      await expect(page.locator('#conversation-stream')).toContainText(
+        'L3 Echo [GammaGW]: Gamma Live After Relay Swap',
+        { timeout: 15_000 },
+      );
+
+      // Isolated Mobile (390x844) flow: verify no horizontal overflow and swap GammaGW -> BetaGW
+      liveMobile = await startEphemeralBrowserLive({ controlPlaneUrl: multi.controlPlaneUrl });
+      const mobileCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true });
+      const mobilePage = await mobileCtx.newPage();
+      const mobileGuard = attachPageErrorGuard(mobilePage);
+      try {
+        await mobilePage.goto(`${liveMobile.baseUrl}/?shell=mobile&reset=1`);
+        await expect(mobilePage.getByTestId('gateway-onboarding-flow')).toBeVisible({ timeout: 15_000 });
+        await mobilePage.getByTestId('onboard-cloud-entry-btn').click();
+        await mobilePage.getByTestId('onboard-toggle-auth-mode').click();
+        await mobilePage.getByTestId('onboard-cloud-email-input').fill(multi.email);
+        await mobilePage.getByTestId('onboard-cloud-password-input').fill(multi.password);
+        await mobileGuard.allowExpectedHttpErrors(
+          { urlPattern: /\/(?:__gw\/auth|__relay\/|auth\/password-login)/, statuses: [401, 403] },
+          async () => {
+            await mobilePage.getByTestId('onboard-cloud-login-btn').click();
+            await expect(mobilePage.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 15_000 });
+          },
+        );
+        await mobilePage.getByTestId('mobile-settings-trigger').click();
+        await mobilePage.getByTestId('mobile-settings-row-gateway').click();
+        await mobilePage.getByTestId('gateway-open-relay-access-btn').click();
+        await expect(mobilePage.getByTestId('gateway-relay-access-subpage')).toBeVisible({ timeout: 10_000 });
+        await assertNoHorizontalOverflow(mobilePage, 'mobile relay access subpage');
+
+        await mobilePage.getByTestId('gateway-relay-access-switch-inst_cap_c').click();
+        await expect(mobilePage.getByTestId('gateway-relay-access-quota-badge')).toContainText('1 / 2');
+        await mobilePage.getByTestId('gateway-relay-access-switch-inst_cap_b').click();
+        await expect(mobilePage.getByTestId('gateway-relay-access-quota-badge')).toContainText('2 / 2');
+
+        await mobileGuard.allowExpectedHttpErrors(
+          { urlPattern: /\/(?:__gw\/auth|__relay\/)/, statuses: [401, 403] },
+          async () => {
+            await mobilePage.getByTestId('gateway-relay-access-save-btn').click();
+            await expect(mobilePage.getByTestId('gateway-relay-access-subpage')).toHaveCount(0, { timeout: 15_000 });
+          },
+        );
+        await expect
+          .poll(() => multi.getStats().relayAccessUpdates.at(-1)?.slice().sort(), { timeout: 10_000 })
+          .toEqual(['inst_cap_a', 'inst_cap_b']);
+        mobileGuard.assertClean();
+      } finally {
+        mobileGuard.dispose();
+        await mobileCtx.close();
+      }
+
+      guard.assertClean();
+    } finally {
+      guard.dispose();
+      await liveMobile?.close();
+      await live.close();
+      await multi.close();
     }
   });
 });

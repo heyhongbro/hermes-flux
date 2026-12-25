@@ -21,6 +21,7 @@ import {
   parseOtpRateLimitRetryAfter,
   parseRelayAccountCache,
   parseRelayClientQuotaError,
+  parseRelayGatewayQuotaError,
   parseRelayRateLimitError,
   parseRelaySyntheticOrigin,
   RELAY_ACCOUNT_CACHE_SECRET_KEY,
@@ -34,6 +35,7 @@ import {
   type RelayAccountClient,
   type RelayAccountStatusView,
   type RelayClientQuotaLimitInfo,
+  type RelayGatewayQuotaLimitInfo,
   type RelayLoginResult,
   type StoredRelayAccountCache,
   type StoredRelayAccountSession,
@@ -84,6 +86,21 @@ export interface RelayConnectResult {
   readonly code?: string;
   readonly status?: number;
   readonly quotaLimit?: RelayClientQuotaLimitInfo;
+  readonly gatewayQuotaLimit?: RelayGatewayQuotaLimitInfo;
+}
+
+export interface MobileUpdateGatewayAccessActionResult {
+  readonly ok: boolean;
+  readonly limit?: number;
+  readonly admittedCount?: number;
+  readonly admittedInstanceIds?: readonly string[];
+  readonly pausedInstanceIds?: readonly string[];
+  readonly stoppedInstanceIds?: readonly string[];
+  readonly status?: RelayAccountStatusView;
+  readonly error?: string;
+  readonly code?: string;
+  readonly statusCode?: number;
+  readonly retryAfterSec?: number | null;
 }
 
 export interface RelayDisconnectSessionActionResult {
@@ -138,6 +155,9 @@ export interface MobileRelayAccountService {
   disconnectSession(input: {
     deviceId: string;
   }): Promise<RelayDisconnectSessionActionResult>;
+  updateGatewayAccess(input: {
+    admittedInstanceIds: readonly string[];
+  }): Promise<MobileUpdateGatewayAccessActionResult>;
   reauthorizeThisDevice(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
   logout(): Promise<{ ok: boolean }>;
   refreshInstances(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
@@ -222,6 +242,9 @@ export interface MobileRelayRuntime {
     relayDisconnectSession(input: {
       deviceId: string;
     }): Promise<RelayDisconnectSessionActionResult>;
+    relayUpdateGatewayAccess(input: {
+      admittedInstanceIds: readonly string[];
+    }): Promise<MobileUpdateGatewayAccessActionResult>;
     relayReauthorizeDevice?(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
     relayLogout(): Promise<{ ok: boolean }>;
     relayRefreshInstances(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
@@ -868,6 +891,72 @@ export function createMobileRelayAccountService(deps: {
       }
     },
 
+    async updateGatewayAccess(input) {
+      const rawIds = Array.isArray(input?.admittedInstanceIds)
+        ? input.admittedInstanceIds
+            .filter((id): id is string => typeof id === 'string')
+            .map((id) => id.trim())
+            .filter(Boolean)
+        : null;
+      if (!rawIds) {
+        return {
+          ok: false,
+          error: 'Invalid admittedInstanceIds',
+          statusCode: 400,
+          code: 'INVALID_ADMITTED_INSTANCES',
+        };
+      }
+      const session = await readStoredSession();
+      if (!session) {
+        return { ok: false, error: 'Relay account not logged in', statusCode: 401 };
+      }
+      try {
+        const res = await accountClient.updateGatewayAccess({
+          controlPlaneUrl: session.controlPlaneUrl,
+          sessionToken: session.sessionToken,
+          admittedInstanceIds: rawIds,
+        });
+        const status = await buildStatusFromSession(session);
+        for (const pausedId of res.pausedInstanceIds ?? []) {
+          activePopMeta.delete(pausedId.trim().toLowerCase());
+        }
+        return {
+          ok: res.ok ?? true,
+          limit: res.limit,
+          admittedCount: res.admittedCount,
+          admittedInstanceIds: res.admittedInstanceIds,
+          pausedInstanceIds: res.pausedInstanceIds,
+          stoppedInstanceIds: res.stoppedInstanceIds,
+          status,
+        };
+      } catch (err) {
+        const { status: httpStatus, code } = readRelayErrorMeta(err);
+        if (isUnauthorizedRelayError(err)) {
+          await clearStoredSession();
+          return {
+            ok: false,
+            error: formatRelayFetchError(err),
+            statusCode: 401,
+            ...(code ? { code } : {}),
+            status: buildCachedRelayAccountStatus({
+              session: null,
+              identity: EMPTY_LOGGED_OUT_IDENTITY,
+              cache: null,
+              defaultControlPlaneUrl: session.controlPlaneUrl,
+            }),
+          };
+        }
+        const rateLimit = parseRelayRateLimitError(err);
+        return {
+          ok: false,
+          error: formatRelayFetchError(err),
+          ...(typeof httpStatus === 'number' ? { statusCode: httpStatus } : {}),
+          ...(code ? { code } : {}),
+          ...(rateLimit ? { retryAfterSec: rateLimit.retryAfterSec } : {}),
+        };
+      }
+    },
+
     async logout() {
       const session = await readStoredSession();
       if (session) {
@@ -1078,6 +1167,7 @@ export function createMobileRelayAccountService(deps: {
             await clearStoredSession();
           }
           const quotaLimit = parseRelayClientQuotaError(err);
+          const gatewayQuotaLimit = parseRelayGatewayQuotaError(err);
           if (quotaLimit) {
             lastQuotaOnlineDeviceIds = new Set(quotaLimit.activeSessions.map((s) => s.deviceId));
             lastQuotaMaxClients = quotaLimit.limit;
@@ -1089,6 +1179,7 @@ export function createMobileRelayAccountService(deps: {
             ...(code ? { code } : {}),
             ...(typeof status === 'number' ? { status } : {}),
             ...(quotaLimit ? { quotaLimit } : {}),
+            ...(gatewayQuotaLimit ? { gatewayQuotaLimit } : {}),
           };
         }
       })().finally(() => {
@@ -1348,6 +1439,7 @@ export function createMobileRelayRuntime(deps: {
       relayUnbindInstance: (input) => activeService.unbindInstance(input),
       relayRevokeDevice: (input) => activeService.revokeDevice(input),
       relayDisconnectSession: (input) => activeService.disconnectSession(input),
+      relayUpdateGatewayAccess: (input) => activeService.updateGatewayAccess(input),
       relayReauthorizeDevice: () => activeService.reauthorizeThisDevice(),
       relayLogout: () => activeService.logout(),
       relayRefreshInstances: () => activeService.refreshInstances(),

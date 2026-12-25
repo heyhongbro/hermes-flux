@@ -153,6 +153,7 @@ export function isDirectRelayInstallEligible(input: {
 export type GatewayRelayUnavailableReason =
   | 'not_signed_in'
   | 'not_signed_in_only'
+  | 'relay_paused'
   | 'offline'
   | 'not_bound'
   | 'no_plugin'
@@ -161,6 +162,7 @@ export type GatewayRelayUnavailableReason =
 export interface GatewayRelayAccessInput {
   readonly cloudSignedIn: boolean;
   readonly hasRelay: boolean;
+  readonly relayEnabled?: boolean;
   readonly status?: string;
   readonly activeRouteKind?: string;
   readonly routeKind?: string;
@@ -193,6 +195,7 @@ export function evaluateGatewayRelayAccess(
   const pluginConfirmedNotInstalled = isPluginConfirmedNotInstalled(input.pluginUpdate);
   const pluginChecking = !pluginInstalled && input.pluginUpdate?.phase === 'checking';
   const pluginCheckFailed = !pluginInstalled && input.pluginUpdate?.phase === 'failed';
+  const isRelayPaused = Boolean(input.hasRelay && input.relayEnabled === false);
   const directInstallEligibility = isDirectRelayInstallEligible({
     status: input.status,
     activeRouteKind: input.activeRouteKind,
@@ -208,7 +211,7 @@ export function evaluateGatewayRelayAccess(
       input.hasDirectInstallAction !== false,
   );
   const canSelectRelay = Boolean(
-    input.hasRelay && input.cloudSignedIn && !pluginConfirmedNotInstalled,
+    input.hasRelay && input.cloudSignedIn && !pluginConfirmedNotInstalled && !isRelayPaused,
   );
   const needsPluginInstallOrBind = !input.hasRelay || pluginConfirmedNotInstalled;
 
@@ -216,6 +219,8 @@ export function evaluateGatewayRelayAccess(
   if (!canSelectRelay) {
     if (!input.cloudSignedIn) {
       unavailableReason = pluginInstalled ? 'not_signed_in_only' : 'not_signed_in';
+    } else if (!pluginConfirmedNotInstalled && isRelayPaused) {
+      unavailableReason = 'relay_paused';
     } else if (input.status !== 'connected') {
       unavailableReason = 'offline';
     } else if (pluginInstalled) {

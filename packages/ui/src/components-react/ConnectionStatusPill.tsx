@@ -20,7 +20,7 @@
 
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { isRelayQuotaExceededError, type GatewayConnectionPhase } from '@hermes-flux/core';
+import { isRelayGatewayDisabledError, isRelayQuotaExceededError, type GatewayConnectionPhase } from '@hermes-flux/core';
 import { t } from '../i18n/index.js';
 import { useMotionPresence, type UseMotionPresenceOptions } from '../motion/useMotionPresence.js';
 import { Button } from './primitives/Button.js';
@@ -80,6 +80,7 @@ function resolveStatusLabel(snapshot: VisiblePillSnapshot): string {
     case 'synced':
       return t('conn.synced');
     case 'offline': {
+      if (isRelayGatewayDisabledError(snapshot.reason)) return t('conn.gatewayRelayPausedTitle');
       const quotaKind = isRelayQuotaExceededError(snapshot.reason);
       if (quotaKind === 'clients') return t('conn.quotaMaxClientsTitle');
       if (quotaKind === 'gateways') return t('conn.quotaMaxGatewaysTitle');
@@ -139,8 +140,11 @@ export const ConnectionStatusPill: React.FC<ConnectionStatusPillProps> = ({
 
   const label = resolveStatusLabel(display);
   const isAllDisabled = display.phase === 'disabled';
+  const isRelayGatewayPaused =
+    display.phase === 'offline' &&
+    (isRelayGatewayDisabledError(display.reason) || isRelayQuotaExceededError(display.reason) === 'gateways');
   const showSettingsAction =
-    ((display.phase === 'offline' && display.isAuthError) || isAllDisabled) &&
+    ((display.phase === 'offline' && (display.isAuthError || isRelayGatewayPaused)) || isAllDisabled) &&
     typeof onOpenSettings === 'function';
   const showRetryAction =
     !showSettingsAction &&

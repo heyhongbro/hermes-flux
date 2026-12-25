@@ -31,6 +31,10 @@ import {
   upsertGatewayConfig,
 } from '../gateway/gatewayRegistryStore.js';
 import type { AppState } from '../state/appState.js';
+import {
+  resolveAffectedRelayConfigsAfterAccessChange,
+  waitForAdmittedRelaysOnline,
+} from '../gateway/relayGatewayAccessRuntime.js';
 import { reportStorageFailure, resetStateForZeroGateways } from './settingsStorageHelpers.js';
 
 export interface SettingsRelayControllerDeps {
@@ -87,6 +91,7 @@ export interface SettingsRelayController {
     | 'onRelayUnbindInstance'
     | 'onRelayRevokeDevice'
     | 'onRelayDisconnectDevice'
+    | 'onRelayUpdateGatewayAccess'
     | 'onRelayReauthorizeDevice'
   >;
 }
@@ -162,6 +167,7 @@ export function createSettingsRelayController(
         gwPubKeyHex: inst.gwPubKeyHex,
         ...(inst.keyEpoch !== undefined ? { keyEpoch: inst.keyEpoch } : {}),
         ...(inst.hasRelay !== undefined ? { hasRelay: inst.hasRelay } : {}),
+        ...(inst.relayEnabled !== undefined ? { relayEnabled: inst.relayEnabled } : {}),
         ...(inst.endpoints !== undefined ? { endpoints: inst.endpoints } : {}),
         ...(inst.routePolicy !== undefined ? { routePolicy: inst.routePolicy } : {}),
         activePopId: inst.activePopId,
@@ -174,6 +180,7 @@ export function createSettingsRelayController(
       ...(devices ? { devices } : {}),
       ...(view.onlineRelayDeviceIds ? { onlineRelayDeviceIds: view.onlineRelayDeviceIds } : {}),
       ...(view.maxRelayClients !== undefined ? { maxRelayClients: view.maxRelayClients } : {}),
+      ...(view.maxRelayGateways !== undefined ? { maxRelayGateways: view.maxRelayGateways } : {}),
       bindingCode: view.loggedIn ? getActiveBindingCode() : null,
       busy: false,
       ...(view.error ? { error: view.error } : {}),
@@ -375,7 +382,12 @@ export function createSettingsRelayController(
     });
 
     const onlineConnectIds = instances
-      .filter((inst) => inst.online ?? inst.activePopHealthy)
+      .filter((inst) => {
+        const hasRelay = inst.hasRelay ?? Boolean(inst.gwPubKeyHex);
+        const hasDirect = (inst.endpoints ?? []).some((ep) => ep.enabled !== false);
+        if (hasRelay && inst.relayEnabled === false && !hasDirect) return false;
+        return Boolean(inst.online ?? inst.activePopHealthy);
+      })
       .map((inst) => `relay_${inst.instanceId}`)
       .filter((id) => {
         const cfg = nextConfigs.find((c) => c.id === id);
@@ -995,6 +1007,111 @@ export function createSettingsRelayController(
           return { ok: true };
         } catch (err) {
           return { ok: false, message: err instanceof Error ? err.message : String(err) };
+        }
+      },
+
+      onRelayUpdateGatewayAccess: async (admittedInstanceIds) => {
+        const desktopApi = deps.getDesktopApi();
+        const updateFn = desktopApi?.relayUpdateGatewayAccess;
+        if (!updateFn) {
+          return { ok: false, message: 'Relay bridge unavailable' };
+        }
+        const prevAdmitted = new Set(
+          snapshot.instances
+            .filter((i) => (i.hasRelay ?? Boolean(i.gwPubKeyHex)) && i.relayEnabled !== false)
+            .map((i) => i.instanceId),
+        );
+        const nextAdmittedSet = new Set(admittedInstanceIds.map((id) => id.trim()).filter(Boolean));
+        snapshot = { ...snapshot, busy: true, error: undefined };
+        deps.render();
+        try {
+          const res = await updateFn({ admittedInstanceIds: Array.from(nextAdmittedSet) });
+          if (!res.ok) {
+            if (res.statusCode === 401 && res.status) {
+              applyStatusView(res.status);
+            }
+            const msg =
+              res.statusCode === 429
+                ? typeof res.retryAfterSec === 'number' && res.retryAfterSec > 0
+                  ? deps.t('conn.relayLimitRateLimitCountdown', { seconds: res.retryAfterSec })
+                  : deps.t('conn.relayLimitRateLimitNoTimer')
+                : res.error || deps.t('settings.cloudActionFailed');
+            snapshot = { ...snapshot, busy: false, error: msg };
+            deps.render();
+            return { ok: false, message: msg };
+          }
+          if (res.status) {
+            applyStatusView(res.status);
+          } else {
+            snapshot = {
+              ...snapshot,
+              busy: false,
+              instances: snapshot.instances.map((i) =>
+                i.hasRelay ?? Boolean(i.gwPubKeyHex)
+                  ? { ...i, relayEnabled: nextAdmittedSet.has(i.instanceId) }
+                  : i,
+              ),
+            };
+          }
+          const pausedIds = Array.from(prevAdmitted).filter((id) => !nextAdmittedSet.has(id));
+          const newlyAdmittedIds = Array.from(nextAdmittedSet).filter((id) => !prevAdmitted.has(id));
+          const currentConfigs = deps.getGatewayConfigs();
+          if (pausedIds.length > 0) {
+            for (const id of pausedIds) {
+              await desktopApi?.relayDisconnectInstance?.(id);
+            }
+            const affected = resolveAffectedRelayConfigsAfterAccessChange(currentConfigs, pausedIds);
+            const connectIds: string[] = [];
+            const disconnectIds: string[] = [];
+            for (const cfgId of affected.configIds) {
+              const cfg = currentConfigs.find((c) => c.id === cfgId);
+              const hasDirect = (cfg?.endpoints ?? []).some((ep) => ep.enabled !== false);
+              if (hasDirect) connectIds.push(cfgId);
+              else disconnectIds.push(cfgId);
+            }
+            if (connectIds.length > 0 || disconnectIds.length > 0) {
+              await deps.syncConfiguredGateways?.({ configs: currentConfigs, connectIds, disconnectIds });
+            }
+          }
+          deps.render();
+          if (newlyAdmittedIds.length > 0 && desktopApi?.relayGetAccountStatus) {
+            const gen = authGeneration;
+            void waitForAdmittedRelaysOnline({
+              targetInstanceIds: newlyAdmittedIds,
+              intervalMs: 1_200,
+              timeoutMs: 12_000,
+              refreshAccount: async () => {
+                if (gen !== authGeneration) return null;
+                try {
+                  const view = await desktopApi.relayGetAccountStatus!();
+                  if (gen !== authGeneration || !view.loggedIn) return null;
+                  applyStatusView(view);
+                  deps.render();
+                  return view.instances;
+                // gate-degrade: polling refresh failures retry until deadline
+                } catch {
+                  return null;
+                }
+              },
+              onInstanceOnline: async (instanceId) => {
+                if (gen !== authGeneration) return;
+                const cfgs = deps.getGatewayConfigs();
+                const matchedCfg = cfgs.find(
+                  (c) => (c.relay?.instanceId === instanceId || c.id === `relay_${instanceId}`) && c.enabled !== false,
+                );
+                if (matchedCfg) {
+                  await deps.syncConfiguredGateways?.({ configs: cfgs, connectIds: [matchedCfg.id] });
+                  deps.render();
+                }
+              },
+            });
+          }
+          return { ok: true };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          snapshot = { ...snapshot, busy: false, error: msg };
+          deps.render();
+          return { ok: false, message: msg };
         }
       },
 

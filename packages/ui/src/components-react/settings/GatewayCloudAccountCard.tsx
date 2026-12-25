@@ -10,11 +10,15 @@ export interface GatewayCloudAccountCardProps {
   relayAccount?: RelayAccountSnapshot;
   syncedGatewayCount: number;
   onlineRelayCount: number;
+  relayGatewayCount?: number;
+  admittedRelayCount?: number;
+  maxRelayGateways?: number;
   mobileSheet?: boolean;
   hideMobileDevicesButton?: boolean;
   onOpenCloudLogin: () => void;
   onRefresh: () => Promise<void> | void;
   onOpenDevices: () => void;
+  onOpenRelayAccess?: () => void;
   onLogout: () => Promise<void> | void;
 }
 
@@ -27,13 +31,19 @@ export function GatewayCloudAccountCard({
   relayAccount,
   syncedGatewayCount,
   onlineRelayCount,
+  relayGatewayCount = 0,
+  admittedRelayCount = 0,
+  maxRelayGateways = 0,
   mobileSheet = false,
   hideMobileDevicesButton = false,
   onOpenCloudLogin,
   onRefresh,
   onOpenDevices,
+  onOpenRelayAccess,
   onLogout,
 }: GatewayCloudAccountCardProps): React.ReactElement {
+  const showRelayAccess = Boolean(onOpenRelayAccess && relayGatewayCount > 0 && maxRelayGateways > 0);
+  const isOverQuota = relayGatewayCount > maxRelayGateways;
   const density = mobileSheet ? 'mobile' : 'desktop';
   const [logoutOpen, setLogoutOpen] = React.useState(false);
   const [busyLogout, setBusyLogout] = React.useState(false);
@@ -275,6 +285,32 @@ export function GatewayCloudAccountCard({
           </div>
         </div>
 
+        {showRelayAccess ? (
+          <button
+            type="button"
+            data-card-option="true"
+            data-settings-anchor="gateway-relay-access"
+            data-testid="gateway-open-relay-access-btn"
+            onClick={onOpenRelayAccess}
+            className="hf-press flex min-h-11 w-full items-center justify-between gap-3 px-4 py-2 text-left transition-colors hover:bg-card-hover active:bg-card-active"
+          >
+            <span className="min-w-0 truncate text-aux font-medium text-foreground">
+              {t('settings.gatewayMobileRelayAccessRow')}
+            </span>
+            <span className="flex shrink-0 items-center gap-2">
+              <span
+                className={cn(
+                  'font-code text-aux tabular-nums',
+                  isOverQuota ? 'font-medium text-warning' : 'text-muted-foreground',
+                )}
+              >
+                {admittedRelayCount} / {maxRelayGateways}
+              </span>
+              <ChevronRight size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+            </span>
+          </button>
+        ) : null}
+
         {logoutDialog}
       </div>
     );
@@ -308,6 +344,26 @@ export function GatewayCloudAccountCard({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 sm:w-auto sm:shrink-0 sm:justify-end sm:pt-0">
+        {showRelayAccess ? (
+          <Button
+            density={density}
+            type="button"
+            variant="outline"
+            size="xs"
+            className="hf-press whitespace-nowrap tabular-nums"
+            data-settings-anchor="gateway-relay-access"
+            data-testid="gateway-open-relay-access-btn"
+            onClick={onOpenRelayAccess}
+          >
+            {isOverQuota ? <span className="size-1 rounded-full bg-warning" aria-hidden="true" /> : null}
+            <span>
+              {t('settings.gatewayCloudRelayAccessBtn', {
+                admitted: String(admittedRelayCount),
+                limit: String(maxRelayGateways),
+              })}
+            </span>
+          </Button>
+        ) : null}
         <Button
           density={density}
           type="button"
