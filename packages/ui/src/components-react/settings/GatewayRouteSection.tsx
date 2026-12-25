@@ -3,6 +3,7 @@ import { Info, Lock, Plus } from 'lucide-react';
 import { evaluateGatewayRelayAccess, type GatewayRelayUnavailableReason } from '@hermes-flux/core';
 import { getLocale, t, type I18nKey } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
+import { Switch } from '../primitives/Switch.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import {
   endpointKindLabelKey,
@@ -31,11 +32,16 @@ export interface GatewayRouteSectionProps {
   onUndoRemoveAddress: () => void;
   onBindRelay: () => void;
   onOpenCloudLogin?: () => void;
+  admittedRelayCount?: number;
+  maxRelayGateways?: number;
+  onToggleRelayAccess?: (nextEnabled: boolean) => void;
+  onOpenRelayAccess?: () => void;
 }
 
 const RELAY_UNAVAILABLE_REASON_KEYS: Record<GatewayRelayUnavailableReason, I18nKey> = {
   not_signed_in: 'settings.gatewayMobileRelayUnavailNotSignedIn',
   not_signed_in_only: 'settings.gatewayMobileRelayUnavailNotSignedInOnly',
+  relay_paused: 'settings.gatewayRelayUnavailPaused',
   offline: 'settings.gatewayDesktopRouteOfflineFallback',
   not_bound: 'settings.gatewayMobileRelayUnavailNotBound',
   no_plugin: 'settings.gatewayMobileRelayUnavailNoPlugin',
@@ -67,10 +73,15 @@ export function GatewayRouteSection({
   onUndoRemoveAddress,
   onBindRelay,
   onOpenCloudLogin,
+  admittedRelayCount = 0,
+  maxRelayGateways = 2,
+  onToggleRelayAccess,
+  onOpenRelayAccess,
 }: GatewayRouteSectionProps): React.ReactElement {
   const access = evaluateGatewayRelayAccess({
     cloudSignedIn,
     hasRelay,
+    relayEnabled: gateway.relayEnabled,
     status: gateway.status,
     activeRouteKind: gateway.activeRouteKind,
     routeKind: gateway.routeKind,
@@ -79,6 +90,8 @@ export function GatewayRouteSection({
     pluginUpdate: gateway.pluginUpdate,
     hasDirectInstallAction: canInstallDirectly,
   });
+  const isRelayPaused = Boolean(hasRelay && gateway.relayEnabled === false);
+  const isRelayQuotaFull = maxRelayGateways > 0 && admittedRelayCount >= maxRelayGateways;
   const pluginInstalled = access.pluginInstalled;
   const canSelectRelay = access.canSelectRelay;
   const canSelectDirect = directEndpoints.length > 0;
@@ -93,6 +106,14 @@ export function GatewayRouteSection({
     : 'settings.gatewayMobileRelayUnavailNoPlugin';
 
   const triggerRelayAction = (): void => {
+    if (effectiveReason === 'relay_paused') {
+      if (!isRelayQuotaFull && onToggleRelayAccess) {
+        onToggleRelayAccess(true);
+      } else {
+        onOpenRelayAccess?.();
+      }
+      return;
+    }
     if (!cloudSignedIn && onOpenCloudLogin) {
       onOpenCloudLogin();
       return;
@@ -124,17 +145,22 @@ export function GatewayRouteSection({
     });
   }
   if (!canSelectRelay) {
+    const isPausedReason = effectiveReason === 'relay_paused';
     notices.push({
       testId: 'gateway-desktop-relay-unavail-hint',
       text: t(relayUnavailableReasonKey),
-      ctaLabel: !cloudSignedIn
-        ? t('settings.gatewayDesktopRouteLoginCta')
-        : pluginInstalled
-          ? t('settings.gatewayMobileRelayGuideStep2BindCta')
-          : !canInstall
-            ? t('settings.directInstallManualBtn')
-            : t('settings.gatewayDesktopRouteDirectInstallCta'),
-      ctaTestId: 'gateway-manage-bind-relay-btn',
+      ctaLabel: isPausedReason
+        ? !isRelayQuotaFull && onToggleRelayAccess
+          ? t('settings.gatewayEnableRelayAccessBtn')
+          : t('settings.gatewaySwitchRelayAccessBtn')
+        : !cloudSignedIn
+          ? t('settings.gatewayDesktopRouteLoginCta')
+          : pluginInstalled
+            ? t('settings.gatewayMobileRelayGuideStep2BindCta')
+            : !canInstall
+              ? t('settings.directInstallManualBtn')
+              : t('settings.gatewayDesktopRouteDirectInstallCta'),
+      ctaTestId: isPausedReason ? 'gateway-manage-relay-access-cta' : 'gateway-manage-bind-relay-btn',
       onCta: triggerRelayAction,
     });
   }
@@ -219,6 +245,52 @@ export function GatewayRouteSection({
                 ) : null}
               </div>
             ))}
+          </div>
+        ) : null}
+        {((onToggleRelayAccess || onOpenRelayAccess) && (access.canSelectRelay || access.unavailableReason === 'relay_paused')) ? (
+          <div
+            data-settings-anchor="gateway-relay-access"
+            data-testid="gateway-detail-relay-access-row"
+            className="flex flex-wrap items-center justify-between gap-3 border-t border-border-subtle pt-3"
+          >
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <span className="text-aux font-medium text-foreground">
+                {t('settings.gatewayRelayAccessRowLabel')}
+              </span>
+              <span className="text-caption text-muted-foreground">
+                {isRelayPaused && isRelayQuotaFull
+                  ? t('settings.gatewayRelayAccessRowHintFull', {
+                      admitted: String(admittedRelayCount),
+                      limit: String(maxRelayGateways),
+                    })
+                  : isRelayPaused
+                    ? t('settings.gatewayRelayAccessRowHintOff')
+                    : t('settings.gatewayRelayAccessRowHintOn')}
+              </span>
+            </div>
+            {isRelayPaused && isRelayQuotaFull && onOpenRelayAccess ? (
+              <Button
+                density={density}
+                type="button"
+                variant="outline"
+                size="xs"
+                className="hf-press shrink-0"
+                disabled={busy}
+                data-testid="gateway-detail-switch-relay-btn"
+                onClick={onOpenRelayAccess}
+              >
+                {t('settings.gatewaySwitchRelayAccessBtn')}
+              </Button>
+            ) : onToggleRelayAccess ? (
+              <Switch
+                density={density}
+                checked={!isRelayPaused}
+                disabled={busy}
+                aria-label={`${t('settings.gatewayRelayAccessRowLabel')} ${gateway.name}`}
+                data-testid="gateway-detail-relay-access-switch"
+                onCheckedChange={(checked) => onToggleRelayAccess(checked)}
+              />
+            ) : null}
           </div>
         ) : null}
       </section>

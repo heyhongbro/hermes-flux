@@ -52,6 +52,7 @@ import type {
   GatewayPluginUpdateState,
   GatewayPluginUpdateSummary,
   GatewayRelayInstallState,
+  RelayGatewayQuotaLimitInfo,
 } from '@hermes-flux/core';
 import type { BotDetailTab } from './botPanelLogic.js';
 
@@ -216,6 +217,7 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = Object.fr
   { id: 'gateway-username', sectionId: 'gateway', labelKey: 'settings.gatewayUsername' },
   { id: 'gateway-password', sectionId: 'gateway', labelKey: 'settings.gatewayPassword' },
   { id: 'gateway-plugin-update', sectionId: 'gateway', labelKey: 'settings.pluginUpdateTitle' },
+  { id: 'gateway-relay-access', sectionId: 'gateway', labelKey: 'settings.gatewayRelayAccessRowLabel', aliasKey: 'settings.gatewayMobileRelayAccessRow' },
   { id: 'cloud-account', sectionId: 'gateway', labelKey: 'settings.sectionCloud' },
   { id: 'about-version', sectionId: 'about', labelKey: 'settings.aboutVersion' },
   { id: 'about-platform', sectionId: 'about', labelKey: 'settings.aboutPlatform' },
@@ -331,6 +333,8 @@ export interface SettingsGatewayItem {
   endpoints?: readonly RelayEndpointView[];
   routePolicy?: RelayRoutePolicyView;
   hasRelay?: boolean;
+  relayEnabled?: boolean;
+  gatewayQuotaLimit?: RelayGatewayQuotaLimitInfo;
   relayInstanceId?: string;
   activePopRegion?: string | null;
   relayOnline?: boolean;
@@ -527,6 +531,7 @@ export interface RelayAccountInstanceView {
   readonly gwPubKeyHex: string;
   readonly keyEpoch?: number;
   readonly hasRelay?: boolean;
+  readonly relayEnabled?: boolean;
   readonly endpoints?: readonly RelayEndpointView[];
   readonly routePolicy?: RelayRoutePolicyView;
   readonly activePopId: string | null;
@@ -549,6 +554,7 @@ export interface RelayAccountSnapshot {
   readonly devices?: readonly RelayDeviceView[];
   readonly onlineRelayDeviceIds?: readonly string[];
   readonly maxRelayClients?: number;
+  readonly maxRelayGateways?: number;
   readonly bindingCode?: RelayBindingCodeView | null;
   readonly busy: boolean;
   readonly connectingInstanceId?: string;
@@ -988,8 +994,15 @@ export interface SettingsActions {
   onRelayDisconnectDevice?: (
     deviceId: string,
   ) => Promise<SettingsActionResult & { status?: number; code?: string; retryAfterSec?: number | null }>;
+  onRelayUpdateGatewayAccess?: (
+    admittedInstanceIds: readonly string[],
+  ) => Promise<SettingsActionResult>;
   onRelayReauthorizeDevice?: () => Promise<SettingsActionResult>;
-  onReauthGateway?: (gatewayId: string, credentials: { username: string; password: string }) => Promise<SettingsActionResult>;
+  onReauthGateway?: (
+    gatewayId: string,
+    credentials: { username: string; password: string },
+    options?: { saveOfflineOnly?: boolean },
+  ) => Promise<SettingsActionResult>;
   /** false means the current route was retained, including skipped probes. */
   onReprobeGatewayRoutes?: (gatewayId: string) => Promise<boolean | void> | void;
 

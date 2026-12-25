@@ -512,10 +512,21 @@ export function OnboardingPluginWizardStep({
   const [codeError, setCodeError] = React.useState<string | null>(null);
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
   const [nowMs, setNowMs] = React.useState(() => Date.now());
+  const baselineLatchedRef = React.useRef<boolean>(relay?.status === 'signed_in');
   const baselineIdsRef = React.useRef<Set<string>>(
     new Set((relay?.instances ?? []).map((i) => i.instanceId)),
   );
   const autoRequestedRef = React.useRef(false);
+  const [swapTargetId, setSwapTargetId] = React.useState<string>('');
+  const [swapBusy, setSwapBusy] = React.useState(false);
+  const [swapError, setSwapError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!baselineLatchedRef.current && relay?.status === 'signed_in' && !relay?.busy) {
+      baselineLatchedRef.current = true;
+      baselineIdsRef.current = new Set((relay.instances ?? []).map((i) => i.instanceId));
+    }
+  }, [relay?.status, relay?.busy, relay?.instances]);
 
   React.useEffect(() => {
     if (relay?.bindingCode) {
@@ -570,9 +581,127 @@ export function OnboardingPluginWizardStep({
     };
   }, [actions]);
 
-  const discovered = (relay?.instances ?? []).find(
-    (inst) => !baselineIdsRef.current.has(inst.instanceId) && (inst.online ?? inst.activePopHealthy),
+  const discovered = (relay?.instances ?? []).find((inst) => {
+    if (baselineIdsRef.current.has(inst.instanceId)) return false;
+    const isOnline = Boolean(inst.online ?? inst.activePopHealthy);
+    const hasRelay = typeof inst.hasRelay === 'boolean' ? inst.hasRelay : Boolean(inst.gwPubKeyHex);
+    return isOnline || (hasRelay && inst.relayEnabled === false);
+  });
+  const isDiscoveredPaused = Boolean(
+    discovered &&
+      (typeof discovered.hasRelay === 'boolean' ? discovered.hasRelay : Boolean(discovered.gwPubKeyHex)) &&
+      discovered.relayEnabled === false,
   );
+  const admittedInstances = (relay?.instances ?? []).filter(
+    (i) => (typeof i.hasRelay === 'boolean' ? i.hasRelay : Boolean(i.gwPubKeyHex)) && i.relayEnabled !== false,
+  );
+  const maxRelayGateways = relay?.maxRelayGateways ?? 2;
+  const effectiveSwapId =
+    admittedInstances.some((i) => i.instanceId === swapTargetId)
+      ? swapTargetId
+      : admittedInstances[0]?.instanceId ?? '';
+
+  const handleSwapAndLogin = async (): Promise<void> => {
+    if (!discovered || !effectiveSwapId || !actions.onRelayUpdateGatewayAccess || swapBusy) return;
+    setSwapBusy(true);
+    setSwapError(null);
+    try {
+      const nextAdmitted = [
+        ...admittedInstances.filter((i) => i.instanceId !== effectiveSwapId).map((i) => i.instanceId),
+        discovered.instanceId,
+      ];
+      const res = await actions.onRelayUpdateGatewayAccess(nextAdmitted);
+      if (!res.ok) {
+        setSwapError(res.message || t('settings.cloudActionFailed'));
+        return;
+      }
+      onSelectGatewayForLogin(`relay_${discovered.instanceId}`);
+    } catch (err) {
+      setSwapError(err instanceof Error ? err.message : t('settings.cloudActionFailed'));
+    } finally {
+      setSwapBusy(false);
+    }
+  };
+
+  const pausedDiscoveredCard = isDiscoveredPaused && discovered ? (
+    <Surface
+      level="card"
+      padding="normal"
+      className="flex flex-col gap-3"
+      data-testid="onboard-discovered-paused-card"
+    >
+      <div className="flex flex-col gap-1">
+        <span className="text-body font-semibold text-foreground">
+          {t('settings.onboardWizardBoundPausedTitle', {
+            admitted: String(admittedInstances.length),
+            limit: String(maxRelayGateways),
+          })}
+        </span>
+        <p className="text-caption text-muted-foreground">
+          {t('settings.onboardWizardBoundPausedDesc', { limit: String(maxRelayGateways) })}
+        </p>
+      </div>
+      {admittedInstances.length > 0 && actions.onRelayUpdateGatewayAccess ? (
+        <div className="flex flex-col gap-2">
+          <span className="text-caption font-medium text-secondary-foreground">
+            {t('settings.onboardWizardSwapSelectLabel')}
+          </span>
+          <div className="divide-y divide-border-subtle overflow-hidden rounded-card border border-border-subtle bg-secondary/40">
+            {admittedInstances.map((inst) => {
+              const selected = inst.instanceId === effectiveSwapId;
+              return (
+                <button
+                  key={inst.instanceId}
+                  type="button"
+                  aria-pressed={selected}
+                  data-testid={`onboard-swap-option-${inst.instanceId}`}
+                  disabled={swapBusy}
+                  onClick={() => setSwapTargetId(inst.instanceId)}
+                  className={`flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors ${
+                    selected ? 'bg-info/10' : 'hover:bg-card-hover'
+                  }`}
+                >
+                  <span className="truncate text-aux font-medium text-foreground">
+                    {inst.displayName || inst.hostname || inst.instanceId}
+                  </span>
+                  {selected ? <Check size={14} className="shrink-0 text-info" aria-hidden="true" /> : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+      {swapError ? <p className="text-caption text-destructive">{swapError}</p> : null}
+      <div className="flex flex-col gap-2">
+        {admittedInstances.length > 0 && actions.onRelayUpdateGatewayAccess ? (
+          <Button
+            density={isMobile ? 'mobile' : 'desktop'}
+            type="button"
+            variant="default"
+            size="action"
+            fullWidth
+            disabled={swapBusy || !effectiveSwapId}
+            data-testid="onboard-discovered-swap-login-btn"
+            onClick={() => void handleSwapAndLogin()}
+          >
+            {t('settings.onboardWizardSwapAndLoginBtn')}
+          </Button>
+        ) : null}
+        <Button
+          density={isMobile ? 'mobile' : 'desktop'}
+          type="button"
+          variant="outline"
+          size="action"
+          fullWidth
+          disabled={swapBusy}
+          data-testid="onboard-discovered-save-offline-btn"
+          onClick={() => onSelectGatewayForLogin(`relay_${discovered.instanceId}`)}
+        >
+          {t('settings.onboardWizardSaveCredsOfflineBtn')}
+        </Button>
+      </div>
+    </Surface>
+  ) : null;
 
   const handleCopy = async (id: string, text: string): Promise<void> => {
     if (!text) return;
@@ -649,7 +778,8 @@ export function OnboardingPluginWizardStep({
           onBindTabChange={setBindTab}
           copiedId={copiedId}
           onCopy={(id, text) => void handleCopy(id, text)}
-          discovered={discovered ?? null}
+          discovered={isDiscoveredPaused ? null : discovered ?? null}
+          pausedDiscoveredNode={pausedDiscoveredCard}
           onSelectGatewayForLogin={onSelectGatewayForLogin}
           hasHeaderHost={Boolean(onHeaderActionChange)}
         />
@@ -702,7 +832,9 @@ export function OnboardingPluginWizardStep({
         pollingHint={t('settings.onboardWizardPollingHint')}
       />
 
-      {discovered ? (
+      {pausedDiscoveredCard ? (
+        pausedDiscoveredCard
+      ) : discovered ? (
         <Surface
           level="card"
           padding="normal"
@@ -768,6 +900,8 @@ export function OnboardingGatewayLoginStep({
       url: `https://${inst.instanceId}.relay.hermes.internal`,
       enabled: true,
       routeKind: 'relay',
+      hasRelay: typeof inst.hasRelay === 'boolean' ? inst.hasRelay : Boolean(inst.gwPubKeyHex),
+      ...(typeof inst.relayEnabled === 'boolean' ? { relayEnabled: inst.relayEnabled } : {}),
       status: inst.online ? 'connected' : 'offline',
       latencyMs: 0,
       isDefault: false,
@@ -789,6 +923,8 @@ export function OnboardingGatewayLoginStep({
   const [password, setPassword] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [savedOffline, setSavedOffline] = React.useState(false);
+  const isTargetPausedRelay = Boolean(target?.hasRelay && target.relayEnabled === false);
 
   if (!target) {
     return (
@@ -808,9 +944,15 @@ export function OnboardingGatewayLoginStep({
     try {
       const instanceId = target.id.startsWith('relay_') ? target.id.slice('relay_'.length) : target.id;
       if (actions.onReauthGateway) {
-        const res = await actions.onReauthGateway(target.id, { username: user, password: pass });
+        const res = await actions.onReauthGateway(
+          target.id,
+          { username: user, password: pass },
+          isTargetPausedRelay ? { saveOfflineOnly: true } : undefined,
+        );
         if (!res.ok) {
           setErrorMsg(res.message || t('settings.cloudActionFailed'));
+        } else if (isTargetPausedRelay) {
+          setSavedOffline(true);
         }
         return;
       }
@@ -959,7 +1101,20 @@ export function OnboardingGatewayLoginStep({
               onChange={(e) => setPassword(e.target.value)}
             />
           </div>
+          {isTargetPausedRelay ? (
+            <p
+              className="rounded-card border border-border-subtle bg-secondary/60 px-3 py-2 text-caption text-secondary-foreground"
+              data-testid="onboard-gw-login-paused-banner"
+            >
+              {t('settings.onboardGwLoginPausedBanner')}
+            </p>
+          ) : null}
           {errorMsg ? <p className="text-caption text-destructive">{errorMsg}</p> : null}
+          {savedOffline ? (
+            <p className="text-caption text-success" data-testid="onboard-gw-login-saved-offline">
+              {t('settings.onboardGwLoginSavedOfflineHint')}
+            </p>
+          ) : null}
           <Button
             density={density}
             fullWidth={isMobile}
@@ -969,7 +1124,9 @@ export function OnboardingGatewayLoginStep({
             data-testid="onboard-gw-submit-btn"
             onClick={() => void submitCredentials(username.trim(), password)}
           >
-            {t('settings.onboardGwLoginSubmitBtn')}
+            {isTargetPausedRelay
+              ? t('settings.onboardGwLoginSaveOfflineBtn')
+              : t('settings.onboardGwLoginSubmitBtn')}
           </Button>
           <Button
             density={density}

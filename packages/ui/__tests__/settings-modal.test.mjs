@@ -2498,6 +2498,7 @@ test('检索索引与锚点双向一致：索引项都能跳到，面板锚点�
     readSettingsSource('GatewaySettingsPanel.tsx'),
     readSettingsSource('GatewayManageSubpage.tsx'),
     readSettingsSource('GatewayPluginSection.tsx'),
+    readSettingsSource('GatewayRelayAccessSubpage.tsx'),
     readSettingsSource('BotManagerView.tsx'),
     readSettingsSource('BotBasicInfoForm.tsx'),
     readSettingsSource('BotSoulEditorForm.tsx'),

@@ -45,7 +45,7 @@
 | `FT-PU-DISC-04` | Git SHA vs SemVer 格式化：`catalog` 版本（如 `0.1.9`）显示 `v0.1.9`；Git 安装 40 位 SHA（`a1b2c3d4...`）显示 7 位短 SHA `a1b2c3d`，**严禁**出现 `va1b2c3d...` | P0 | ✅ 已测 | ✅ 已测 | L2 域模型单测 |
 | `FT-PU-DISC-05` | 全 provenance 来源分支：`git`/`catalog` 展示一键更新；`manual` 展示迁移条 `hermes plugins install https://github.com/heyhongbro/hermes-flux-relay-plugin --force && hermes gateway restart`（配合只读 `latest.json` 提示新版）；`self_cloned` 若 `reason` 含 `linked to` 显示网关原话，否则引导 `hermes plugins adopt hermes-flux-relay`；`pinned` / `needs_fixing` / `min_hermes` / `legacy` 分别展示对应提示与命令行 | P0 | ✅ 已测 | ✅ 已测 | L2 + L3 UI 单测 |
 | `FT-PU-DISC-06` | 会话去重发现 Toast：同一 `(gatewayId, targetRef)` 新版首次检出时弹出 `.flux-floating-toast` 提醒一次，刷新/重查不重复轰炸 | P1 | ✅ 已测 | ✅ 已测 | L2 + Playwright L3 |
-| `FT-PU-DISC-07` | 云端中继准入锁定与一键安装单一真值源：双端网关设置（`GatewayRouteSection` / `GatewayManageSubpage` / `GatewayPluginSection` / `GatewayMobileViews` / `MobileRoutePickerSheet`）统一委托 `@hermes-flux/core` 的 `evaluateGatewayRelayAccess`；即使残留 `hasRelay: true`，只要插件确认未安装（`isPluginConfirmedNotInstalled`）即锁定云端中继并开放一键安装/登录引导，同时在 `checking`/`failed`/`undefined` 态保持 PR #67 防误弹守卫 | P0 | ✅ 已测 | ✅ 已测 | L2 + 形式化 `INV-RELAY-01/02` + `relayInstallAccess` 变异域 |
+| `FT-PU-DISC-07` | 云端中继准入锁定与一键安装单一真值源：双端网关设置（`GatewayRouteSection` / `GatewayManageSubpage` / `GatewayPluginSection` / `GatewayMobileViews` / `MobileRoutePickerSheet`）统一委托 `@hermes-flux/core` 的 `evaluateGatewayRelayAccess`；即使残留 `hasRelay: true`，只要插件确认未安装（`isPluginConfirmedNotInstalled`）即锁定云端中继并开放一键安装/登录引导，且当账号级中继接入已暂停（`relayEnabled === false`）时返回 `unavailableReason: 'relay_paused'` 锁定仅中继路由并引导开启/切换中继接入（`GatewayRelayAccessSubpage`），同时在 `checking`/`failed`/`undefined` 态保持 PR #67 防误弹守卫 | P0 | ✅ 已测 | ✅ 已测 | L2 + 形式化 `INV-RELAY-01/02` + `relayInstallAccess` 变异域 |
 
 ---
 

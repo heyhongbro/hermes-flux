@@ -16,6 +16,7 @@ import { MobileSettingsPage } from '../../packages/ui/src/components-react/mobil
 import { MobileNewChatSheet } from '../../packages/ui/src/components-react/mobile/MobileNewChatSheet.js';
 import { NewChatDialog } from '../../packages/ui/src/components-react/NewChatDialog.js';
 import { GatewayManageSubpage } from '../../packages/ui/src/components-react/settings/GatewayManageSubpage.js';
+import { GatewayRelayAccessSubpage } from '../../packages/ui/src/components-react/settings/GatewayRelayAccessSubpage.js';
 import { SettingsModal } from '../../packages/ui/src/components-react/settings/SettingsModal.js';
 import { draftFromDetail } from '../../packages/core/src/profile/botManagement.js';
 
@@ -479,6 +480,24 @@ if (['new-chat', 'new-chat-offline', 'new-chat-ten', 'new-chat-long', 'new-chat-
     }
   }
   createRoot(slot).render(<BotPreview mode={screen === 'bot-desktop' ? 'desktop' : 'mobile'} />);
+} else if (screen === 'relay-access') {
+  const relayInstances = [
+    { instanceId: 'inst_1', hostname: 'mac-studio', displayName: 'Studio Mac', gwPubKeyHex: 'a'.repeat(64), hasRelay: true, relayEnabled: true, online: true, activePopId: 'p1', activePopRegion: 'Tokyo', activePopHealthy: true, deviceCount: 1 },
+    { instanceId: 'inst_2', hostname: 'home-nas', displayName: 'Home NAS', gwPubKeyHex: 'b'.repeat(64), hasRelay: true, relayEnabled: true, online: false, activePopId: null, activePopRegion: null, activePopHealthy: false, deviceCount: 1 },
+    { instanceId: 'inst_3', hostname: 'lab-node', displayName: 'Lab Node', gwPubKeyHex: 'c'.repeat(64), hasRelay: true, relayEnabled: false, online: false, activePopId: null, activePopRegion: null, activePopHealthy: false, deviceCount: 0, endpoints: [{ id: 'ep_lan', kind: 'lan', url: 'http://192.168.1.50:9119', enabled: true }] },
+  ];
+  const relayAccount = { status: 'signed_in', email: 'dev@example.com', maxRelayGateways: 2, instances: relayInstances, devices: [], busy: false };
+  const relayGws = [
+    { ...gateway, id: 'relay_inst_1', name: 'Studio Mac', relayInstanceId: 'inst_1', hasRelay: true, relayEnabled: true, status: 'connected' },
+    { ...gateway, id: 'relay_inst_2', name: 'Home NAS', relayInstanceId: 'inst_2', hasRelay: true, relayEnabled: true, status: 'offline' },
+    { ...gateway, id: 'relay_inst_3', name: 'Lab Node', relayInstanceId: 'inst_3', hasRelay: true, relayEnabled: false, status: 'offline' },
+  ];
+  createRoot(slot).render(<div data-flux-island="" data-open="true" data-variant={fluxAppearance(theme)}
+    className={mobile ? 'm-settings-page m-no-swipe m-settings-embedded-panel' : 'flux-settings'}
+    style={{ ...fluxSurface(theme, density, sizeScale), background: 'var(--panel)', color: 'var(--foreground)', padding: mobile ? 16 : 24 }}>
+    <GatewayRelayAccessSubpage relayAccount={relayAccount} gateways={relayGws} targetInstanceId="inst_3"
+      hideBackHeader={mobile} mobileSheet={mobile} onBack={noop} onSave={async () => ({ ok: true })} />
+  </div>);
 } else if (screen === 'general' || screen === 'appearance') {
   createRoot(slot).render(<DesktopPreferences />);
 } else if (screen === 'providers' || screen === 'provider-error') {

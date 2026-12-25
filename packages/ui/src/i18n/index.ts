@@ -12,6 +12,7 @@
 import { zhChrome, enChrome } from './messages/chrome.js';
 import { zhSettings, enSettings } from './messages/settings.js';
 import { zhGatewayDetails, enGatewayDetails } from './messages/gatewayDetails.js';
+import { zhRelayAccess, enRelayAccess } from './messages/relayAccess.js';
 import { zhSlash, enSlash } from './messages/slash.js';
 import { zhBot, enBot } from './messages/bot.js';
 import { zhConversation, enConversation } from './messages/conversation.js';
@@ -28,6 +29,7 @@ export const zhDict = {
   ...zhChrome,
   ...zhSettings,
   ...zhGatewayDetails,
+  ...zhRelayAccess,
   ...zhSlash,
   ...zhBot,
   ...zhConversation,
@@ -47,6 +49,7 @@ export const enDict: Record<I18nKey, string> = {
   ...enChrome,
   ...enSettings,
   ...enGatewayDetails,
+  ...enRelayAccess,
   ...enSlash,
   ...enBot,
   ...enConversation,

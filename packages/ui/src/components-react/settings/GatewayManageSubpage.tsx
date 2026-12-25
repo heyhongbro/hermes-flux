@@ -76,6 +76,10 @@ export interface GatewayManageSubpageProps {
   onOpenRemoveConfirm: () => void;
   autoOpenDirectInstall?: boolean;
   onDirectInstallAutoOpened?: () => void;
+  admittedRelayCount?: number;
+  maxRelayGateways?: number;
+  onToggleRelayAccess?: (nextEnabled: boolean) => void;
+  onOpenRelayAccess?: () => void;
   actions: SettingsActions;
 }
 
@@ -121,6 +125,10 @@ export function GatewayManageSubpage({
   onOpenRemoveConfirm,
   autoOpenDirectInstall,
   onDirectInstallAutoOpened,
+  admittedRelayCount,
+  maxRelayGateways,
+  onToggleRelayAccess,
+  onOpenRelayAccess,
   actions,
 }: GatewayManageSubpageProps): React.ReactElement {
   const density = mobileSheet || hideBackHeader ? 'mobile' : 'desktop';
@@ -168,6 +176,7 @@ export function GatewayManageSubpage({
   const relayAccess = evaluateGatewayRelayAccess({
     cloudSignedIn,
     hasRelay,
+    relayEnabled: gateway.relayEnabled,
     status: gateway.status,
     activeRouteKind: gateway.activeRouteKind,
     routeKind: gateway.routeKind,
@@ -935,6 +944,10 @@ export function GatewayManageSubpage({
           onOpenCloudLogin={onOpenCloudLogin}
           autoOpenDirectInstall={autoOpenDirectInstall}
           onDirectInstallAutoOpened={onDirectInstallAutoOpened}
+          admittedRelayCount={admittedRelayCount}
+          maxRelayGateways={maxRelayGateways}
+          onToggleRelayAccess={onToggleRelayAccess}
+          onOpenRelayAccess={onOpenRelayAccess}
           onReprobe={handleReprobe}
           onSetDefault={handleSetDefault}
           onError={setErrorMsg}
@@ -1230,6 +1243,10 @@ export function GatewayManageSubpage({
           onUndoRemoveAddress={() => void handleUndoRemoveAddress()}
           onBindRelay={handleTriggerBindRelay}
           onOpenCloudLogin={onOpenCloudLogin ? () => setInstallView('login') : undefined}
+          admittedRelayCount={admittedRelayCount}
+          maxRelayGateways={maxRelayGateways}
+          onToggleRelayAccess={onToggleRelayAccess}
+          onOpenRelayAccess={onOpenRelayAccess}
         />
       ) : null}
       {!mobileSheet && !addressesOpen && <>
@@ -1440,6 +1457,9 @@ export function GatewayManageSubpage({
             }
           }}
           onSwitchPolicy={(policy) => void persistEndpointsAndPolicy(directEndpoints, policy)}
+          admittedRelayCount={admittedRelayCount}
+          maxRelayGateways={maxRelayGateways}
+          onManageRelayAccess={onOpenRelayAccess}
         />
         </>
       ) : null}

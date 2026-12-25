@@ -81,18 +81,20 @@ test('Formal invariant (INV-RELAY-01): evaluateGatewayRelayAccess enforces relay
     fc.property(
       fc.boolean(),
       fc.boolean(),
+      fc.option(fc.boolean(), { nil: undefined }),
       fc.constantFrom(...STATUSES),
       fc.constantFrom(...ROUTE_KINDS),
       fc.constantFrom(...URL_KINDS),
       fc.constantFrom(...PLUGIN_KINDS),
       fc.boolean(),
       fc.boolean(),
-      (cloudSignedIn, hasRelay, status, activeRouteKind, urlKind, pluginKind, nativeManageSupported, hasDirectInstallAction) => {
+      (cloudSignedIn, hasRelay, relayEnabled, status, activeRouteKind, urlKind, pluginKind, nativeManageSupported, hasDirectInstallAction) => {
         const pluginUpdate = buildPluginState(pluginKind, nativeManageSupported);
         const confirmedMissing = isPluginConfirmedNotInstalled(pluginUpdate);
         const decision = evaluateGatewayRelayAccess({
           cloudSignedIn,
           hasRelay,
+          relayEnabled,
           status,
           activeRouteKind,
           url: URL_BY_KIND[urlKind],
@@ -100,10 +102,15 @@ test('Formal invariant (INV-RELAY-01): evaluateGatewayRelayAccess enforces relay
           hasDirectInstallAction,
         });
 
-        const shouldSelectRelay = Boolean(cloudSignedIn && hasRelay && !confirmedMissing);
+        const isRelayPaused = Boolean(hasRelay && relayEnabled === false);
+        const shouldSelectRelay = Boolean(cloudSignedIn && hasRelay && !confirmedMissing && !isRelayPaused);
         assert.equal(decision.canSelectRelay, shouldSelectRelay);
         assert.equal(decision.unavailableReason === null, shouldSelectRelay);
         assert.equal(decision.needsPluginInstallOrBind, !hasRelay || confirmedMissing);
+
+        if (cloudSignedIn && hasRelay && !confirmedMissing && relayEnabled === false) {
+          assert.equal(decision.unavailableReason, 'relay_paused');
+        }
 
         // PR #67 protection: checking / failed / undefined on a relay gateway must not ask to install
         if (hasRelay && !confirmedMissing) {

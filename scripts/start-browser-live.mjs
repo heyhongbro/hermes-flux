@@ -1474,6 +1474,7 @@ async function start() {
           relayUnbindInstance: (input) => relayPost('/__relay/unbind-instance', input),
           relayRevokeDevice: (input) => relayPost('/__relay/revoke-device', input),
           relayDisconnectSession: (input) => relayPost('/__relay/disconnect-session', input),
+          relayUpdateGatewayAccess: (input) => relayPost('/__relay/update-gateway-access', input),
           relayReauthorizeDevice: async () => relayPost('/__relay/reauthorize-device', {}),
           relayLogout: async () => relayPost('/__relay/logout', {}),
           relayRefreshInstances: async () => relayPost('/__relay/refresh', {}),

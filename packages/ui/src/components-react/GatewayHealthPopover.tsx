@@ -21,6 +21,7 @@ import * as React from 'react';
 import {
   formatPluginVersionOrRef,
   isRelayDeviceIdentityError,
+  isRelayGatewayDisabledError,
   isRelayQuotaExceededError,
   type GatewayRouteKind,
   type TitlebarConnectionStatus,
@@ -84,6 +85,9 @@ export function formatGatewayHealthMeta(item: TitlebarGatewayHealthItem): string
       return `${routeText} · ${Math.round(item.latencyMs)}ms`;
     }
     return `${routeText} · ${t('titlebar.online')}`;
+  }
+  if (isRelayGatewayDisabledError(item.reason)) {
+    return `${routeText} · ${t('conn.gatewayRelayPausedTitle')}`;
   }
   const quotaKind = isRelayQuotaExceededError(item.reason);
   if (quotaKind === 'clients') {
@@ -215,6 +219,21 @@ export function GatewayHealthPopover({
                             onClick={() => onDisconnectGateway(item.gatewayId)}
                           >
                             {t('gateway.disconnect')}
+                          </Button>
+                        )
+                      : !item.connected && (isRelayGatewayDisabledError(item.reason) || isRelayQuotaExceededError(item.reason) === 'gateways') && onManageGateways
+                        ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="xs"
+                            data-testid={`gw-health-action-${item.gatewayId}`}
+                            onClick={() => {
+                              onClose();
+                              onManageGateways();
+                            }}
+                          >
+                            {t('conn.settings')}
                           </Button>
                         )
                       : item.authError && isRelayQuotaExceededError(item.reason) && onReconnectGateway

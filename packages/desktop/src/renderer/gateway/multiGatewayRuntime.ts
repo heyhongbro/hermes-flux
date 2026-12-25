@@ -26,6 +26,8 @@ import {
   aggregateMultiGatewaySnapshots,
   buildSlotDefaultWsUrl,
   isRelayDeviceIdentityError,
+  isRelayGatewayDisabledError,
+  isRelayQuotaExceededError,
   isRelaySessionDisplacedError,
   isRelaySyntheticUrl,
   ROUTE_PROBE_DEFAULTS,
@@ -50,6 +52,7 @@ import {
   type NormalizedSession,
   type ProbeOrWakeResult,
   type RelayClientQuotaLimitInfo,
+  type RelayGatewayQuotaLimitInfo,
   type RouteCandidate,
   type RouteKind,
   type RouteQualityMetrics,
@@ -58,6 +61,7 @@ import {
   type ServerRequestFrame,
 } from '@hermes-flux/core';
 import type { HermesDesktopBridge } from '../../preload/index.js';
+import { resolveGatewayQuotaLimitFromConnectFailure } from './relayGatewayAccessRuntime.js';
 
 export interface SlotSnapshotData {
   profiles: readonly AgentProfile[];
@@ -386,6 +390,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     code?: string;
     status?: number;
     quotaLimit?: RelayClientQuotaLimitInfo;
+    gatewayQuotaLimit?: RelayGatewayQuotaLimitInfo;
   }> => {
     if (!config.relay?.instanceId) {
       return { ok: false, error: 'Relay instance config missing' };
@@ -401,12 +406,18 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       ...(forceRefresh ? { forceRefreshPop: true } : {}),
     });
     if (!relayRes.ok || !relayRes.gatewayUrl) {
+      const gwQuota = resolveGatewayQuotaLimitFromConnectFailure({
+        instanceId: config.relay.instanceId,
+        code: relayRes.code,
+        gatewayQuotaLimit: relayRes.gatewayQuotaLimit,
+      });
       return {
         ok: false,
         error: relayRes.error || 'Relay tunnel connect failed',
         ...(relayRes.code ? { code: relayRes.code } : {}),
         ...(typeof relayRes.status === 'number' ? { status: relayRes.status } : {}),
         ...(relayRes.quotaLimit ? { quotaLimit: relayRes.quotaLimit } : {}),
+        ...(gwQuota ? { gatewayQuotaLimit: gwQuota } : {}),
       };
     }
     return { ok: true, url: relayRes.gatewayUrl };
@@ -445,6 +456,8 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       const hasMultiCandidate = candidates.length > 1;
       const isQuotaMaxClientsFailure = (res: { code?: string; quotaLimit?: RelayClientQuotaLimitInfo }): boolean =>
         res.code === 'QUOTA_MAX_CLIENTS' || Boolean(res.quotaLimit);
+      const isQuotaMaxGatewaysFailure = (res: { error?: string; code?: string; gatewayQuotaLimit?: RelayGatewayQuotaLimitInfo }): boolean =>
+        res.code === 'GATEWAY_RELAY_DISABLED' || res.code === 'QUOTA_MAX_GATEWAYS' || Boolean(res.gatewayQuotaLimit) || isRelayGatewayDisabledError(res.error) || isRelayQuotaExceededError(res.error) === 'gateways';
       let cachedRelayTargetUrl: string | null = null;
       let cachedRelayFailure: {
         ok: false;
@@ -452,10 +465,14 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         code?: string;
         status?: number;
         quotaLimit?: RelayClientQuotaLimitInfo;
+        gatewayQuotaLimit?: RelayGatewayQuotaLimitInfo;
       } | null = null;
       let lastRelayQuotaLimit: RelayClientQuotaLimitInfo | undefined;
       let lastRelayQuotaMessage = '';
       let sawRelayQuotaMaxClients = false;
+      let lastRelayGwQuotaLimit: RelayGatewayQuotaLimitInfo | undefined;
+      let lastRelayGwQuotaMessage = '';
+      let sawRelayGwQuota = false;
       const connectRelayRoute = async (): Promise<{
         ok: boolean;
         url?: string;
@@ -463,6 +480,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         code?: string;
         status?: number;
         quotaLimit?: RelayClientQuotaLimitInfo;
+        gatewayQuotaLimit?: RelayGatewayQuotaLimitInfo;
       }> => {
         if (cachedRelayTargetUrl) {
           return { ok: true, url: cachedRelayTargetUrl };
@@ -478,6 +496,10 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
             sawRelayQuotaMaxClients = true;
             if (res.quotaLimit) lastRelayQuotaLimit = res.quotaLimit;
             lastRelayQuotaMessage = res.error || 'QUOTA_MAX_CLIENTS';
+          } else if (isQuotaMaxGatewaysFailure(res)) {
+            sawRelayGwQuota = true;
+            if (res.gatewayQuotaLimit) lastRelayGwQuotaLimit = res.gatewayQuotaLimit;
+            lastRelayGwQuotaMessage = res.error || 'GATEWAY_RELAY_DISABLED';
           }
           if (
             isRelayDeviceIdentityError(res.error, res.status) ||
@@ -489,6 +511,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
               code: res.code,
               status: res.status,
               ...(res.quotaLimit ? { quotaLimit: res.quotaLimit } : {}),
+              ...(res.gatewayQuotaLimit ? { gatewayQuotaLimit: res.gatewayQuotaLimit } : {}),
             };
           }
         }
@@ -501,6 +524,9 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         if (routeKind === 'relay' && config.relay?.instanceId && desktopApi.relayConnectInstance) {
           const relayConn = await connectRelayRoute();
           if (!relayConn.ok) {
+            if (isQuotaMaxGatewaysFailure(relayConn)) {
+              return { ok: false, message: relayConn.error || 'GATEWAY_RELAY_DISABLED', authError: false, ...(relayConn.gatewayQuotaLimit ? { gatewayQuotaLimit: relayConn.gatewayQuotaLimit } : {}) };
+            }
             return {
               ok: false,
               message: relayConn.error || 'Relay tunnel connect failed',
@@ -605,6 +631,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
               const msg = relayConn.error || 'Relay tunnel connect failed';
               if (
                 !isQuotaMaxClientsFailure(relayConn) &&
+                !isQuotaMaxGatewaysFailure(relayConn) &&
                 (isRelayDeviceIdentityError(msg, relayConn.status) ||
                   classifyConnectionError(msg, relayConn.status) !== 'transient')
               ) {
@@ -630,6 +657,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
                 const msg = relayConn.error || 'Relay tunnel connect failed';
                 if (
                   !isQuotaMaxClientsFailure(relayConn) &&
+                  !isQuotaMaxGatewaysFailure(relayConn) &&
                   (isRelayDeviceIdentityError(msg, relayConn.status) ||
                     classifyConnectionError(msg, relayConn.status) !== 'transient')
                 ) {
@@ -725,6 +753,9 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
             ...(lastRelayQuotaLimit ? { quotaLimit: lastRelayQuotaLimit } : {}),
           };
         }
+        if (!sawAuthRejection && (sawRelayGwQuota || lastRelayGwQuotaLimit)) {
+          return { ok: false, message: lastRelayGwQuotaMessage || lastAuthMessage || (err instanceof Error ? err.message : String(err)), authError: false, ...(lastRelayGwQuotaLimit ? { gatewayQuotaLimit: lastRelayGwQuotaLimit } : {}) };
+        }
         return {
           ok: false,
           message: lastAuthMessage || (err instanceof Error ? err.message : String(err)),
@@ -788,6 +819,11 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
                     ...(lastRelayQuotaLimit ? { quotaLimit: lastRelayQuotaLimit } : {}),
                   };
                 }
+                continue;
+              }
+              if (isQuotaMaxGatewaysFailure(relayConn)) {
+                if (orderedFallback.slice(idx + 1).some((c) => c.kind !== 'relay')) continue;
+                if (!sawAuthRejection) return { ok: false, message: lastRelayGwQuotaMessage || relayMsg, authError: false, ...(lastRelayGwQuotaLimit ? { gatewayQuotaLimit: lastRelayGwQuotaLimit } : {}) };
                 continue;
               }
               if (
@@ -875,6 +911,9 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
           authError: true,
           ...(lastRelayQuotaLimit ? { quotaLimit: lastRelayQuotaLimit } : {}),
         };
+      }
+      if (!sawAuthRejection && (sawRelayGwQuota || lastRelayGwQuotaLimit)) {
+        return { ok: false, message: lastRelayGwQuotaMessage || lastAuthMessage || 'GATEWAY_RELAY_DISABLED', authError: false, ...(lastRelayGwQuotaLimit ? { gatewayQuotaLimit: lastRelayGwQuotaLimit } : {}) };
       }
       return {
         ok: false,

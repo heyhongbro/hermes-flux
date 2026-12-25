@@ -333,6 +333,12 @@ export function registerIpcHandlers(
     (_event, input: { deviceId: string }) =>
       relayAccountService.disconnectSession(input),
   );
+  ipcMain.removeHandler('relay:update-gateway-access');
+  ipcMain.handle(
+    'relay:update-gateway-access',
+    (_event, input: { admittedInstanceIds: readonly string[] }) =>
+      relayAccountService.updateGatewayAccess(input),
+  );
   ipcMain.removeHandler('relay:reauthorize-device');
   ipcMain.handle('relay:reauthorize-device', () => relayAccountService.reauthorizeThisDevice());
   ipcMain.removeHandler('relay:account-logout');

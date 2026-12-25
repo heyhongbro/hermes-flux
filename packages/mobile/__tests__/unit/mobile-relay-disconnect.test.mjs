@@ -405,3 +405,121 @@ test('mobileRelayAccountService and mobileRelaySecretStore cover cross-realm err
   rt.accountService.disposeAll();
   rtFallback.accountService.disposeAll();
 });
+
+test('mobileRelayAccountService.updateGatewayAccess and connectInstance gatewayQuotaLimit cover 200/400/401/429', async () => {
+  const secretStore = createMemorySecretStore();
+  let updateImpl = async () => ({
+    ok: true,
+    limit: 2,
+    admittedCount: 1,
+    admittedInstanceIds: ['inst_m'],
+    pausedInstanceIds: ['inst_p'],
+    stoppedInstanceIds: ['inst_p'],
+  });
+  let assignImpl = async () => {
+    throw new RelayAccountError('GATEWAY_RELAY_DISABLED', 403, 'GATEWAY_RELAY_DISABLED', {
+      instanceId: 'inst_m',
+      limit: 2,
+      admittedCount: 2,
+      onlineCount: 2,
+      gateways: [],
+    });
+  };
+  const accountClient = {
+    async login() {
+      return {
+        ok: true,
+        sessionToken: 'tok_gw_lim',
+        expiresAtMs: Date.now() + 60_000,
+        user: { userId: 'u1', email: 'm@test.com', displayName: 'M', policyId: 'free', disabled: false, hasPassword: true, createdAtMs: 1 },
+      };
+    },
+    async getMe() {
+      return {
+        ok: true,
+        user: { userId: 'u1', email: 'm@test.com', displayName: 'M', policyId: 'free', disabled: false, hasPassword: true, createdAtMs: 1 },
+        quotaPolicy: { max_clients: 3, max_gateways: 2 },
+        instances: [
+          { instanceId: 'inst_m', hostname: 'mh', gwPubKeyHex: GW_PUB, keyEpoch: 1, relayEnabled: false, activePopId: null, standbyPopId: null, activePopRegion: null, activePopHealthy: false, devices: [] },
+        ],
+        devices: [],
+      };
+    },
+    async authorizeDevice() {
+      return { ok: true, device: { deviceId: 'self', userId: 'u1', instanceId: 'inst_m', clientPubKeyHex: 'b'.repeat(64), label: 'self', revokedAtMs: null, revocationEpoch: 0 } };
+    },
+    async assignClientTicket() {
+      return assignImpl();
+    },
+    async updateGatewayAccess(input) {
+      return updateImpl(input);
+    },
+    async logout() {
+      return { ok: true };
+    },
+  };
+  const bridge = createMobileRelayBridge({
+    registerSession: () => ({ connect: async () => {}, isConnected: () => true, dispose: () => {} }),
+    isRelayUrl: () => true,
+    disposeAll: () => {},
+  });
+  const svc = createMobileRelayAccountService({
+    relayBridge: bridge,
+    secretStore,
+    accountClient,
+    deviceLabel: 'Pixel-GW',
+    platform: 'android',
+  });
+
+  // 400 invalid input & 401 signed out
+  assert.equal((await svc.updateGatewayAccess({ admittedInstanceIds: null })).statusCode, 400);
+  assert.equal((await svc.updateGatewayAccess({ admittedInstanceIds: ['inst_m'] })).statusCode, 401);
+
+  await svc.login({ email: 'm@test.com', password: 'pw' });
+  const r200 = await svc.updateGatewayAccess({ admittedInstanceIds: ['inst_m'] });
+  assert.equal(r200.ok, true);
+  assert.equal(r200.limit, 2);
+  assert.deepEqual(r200.pausedInstanceIds, ['inst_p']);
+
+  // 403 GATEWAY_RELAY_DISABLED enriches connectInstance with gatewayQuotaLimit
+  const connRes = await svc.connectInstance({ instanceId: 'inst_m', gwPubKeyHex: GW_PUB });
+  assert.equal(connRes.ok, false);
+  assert.equal(connRes.gatewayQuotaLimit?.kind, 'paused');
+
+  // 429 rate limited
+  updateImpl = async () => {
+    throw new RelayAccountError('RATE_LIMITED', 429, 'RATE_LIMITED', { retryAfterSec: 18 });
+  };
+  const r429 = await svc.updateGatewayAccess({ admittedInstanceIds: ['inst_m'] });
+  assert.equal(r429.ok, false);
+  assert.equal(r429.statusCode, 429);
+  assert.equal(r429.retryAfterSec, 18);
+
+  // Generic error, non-RelayAccountError, missing ok/pausedInstanceIds
+  updateImpl = async () => { throw new Error('mobile boom'); };
+  assert.equal((await svc.updateGatewayAccess({ admittedInstanceIds: ['inst_m'] })).ok, false);
+  updateImpl = async () => ({ limit: 2, admittedCount: 0, admittedInstanceIds: [], pausedInstanceIds: undefined });
+  assert.equal((await svc.updateGatewayAccess({ admittedInstanceIds: [] })).ok, true);
+  updateImpl = async () => { throw new RelayAccountError('ERR', 500, 'SERVER_ERR', {}); };
+  assert.equal((await svc.updateGatewayAccess({ admittedInstanceIds: ['inst_m'] })).statusCode, 500);
+
+  // 401 clears session
+  updateImpl = async () => {
+    throw new RelayAccountError('UNAUTHORIZED', 401, 'UNAUTHORIZED', {});
+  };
+  const r401 = await svc.updateGatewayAccess({ admittedInstanceIds: ['inst_m'] });
+  assert.equal(r401.ok, false);
+  assert.equal(r401.statusCode, 401);
+  assert.equal(r401.status?.loggedIn, false);
+
+  const runtime = createMobileRelayRuntime({
+    filesystemApi: createMemoryFilesystem(),
+    deviceLabel: 'Pixel-RT',
+    platform: 'android',
+    accountClient,
+    nativeSecureStorage: undefined,
+  });
+  assert.equal(typeof runtime.bridgeMethods.relayUpdateGatewayAccess, 'function');
+  assert.equal((await runtime.bridgeMethods.relayUpdateGatewayAccess({ admittedInstanceIds: ['inst_m'] })).statusCode, 401);
+  runtime.accountService.disposeAll();
+});

@@ -1,4 +1,4 @@
-import { isRouteConfigError } from '@hermes-flux/core';
+import { isRelayGatewayDisabledError, isRelayQuotaExceededError, isRouteConfigError } from '@hermes-flux/core';
 import { t, zhDict, type I18nKey } from './index.js';
 
 // Desktop IPC and Capacitor return the same human-readable messages. Match only
@@ -29,6 +29,8 @@ const templates = feedbackKeys.map(key => {
 export function gatewayFeedback(message?: string | null): string {
   if (!message) return '';
   if (isRouteConfigError(message)) return t('gateway.feedback.noRoute');
+  if (isRelayGatewayDisabledError(message)) return t('conn.gatewayRelayPausedTitle');
+  if (isRelayQuotaExceededError(message) === 'gateways') return t('conn.quotaMaxGatewaysTitle');
   for (const { key, re, names } of templates) {
     const match = re.exec(message);
     if (!match) continue;

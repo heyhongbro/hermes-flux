@@ -19,6 +19,7 @@ import path from 'node:path';
 import * as chrome from '../dist/i18n/messages/chrome.js';
 import * as settings from '../dist/i18n/messages/settings.js';
 import * as gatewayDetails from '../dist/i18n/messages/gatewayDetails.js';
+import * as relayAccess from '../dist/i18n/messages/relayAccess.js';
 import * as slash from '../dist/i18n/messages/slash.js';
 import * as bot from '../dist/i18n/messages/bot.js';
 import * as conversation from '../dist/i18n/messages/conversation.js';
@@ -35,6 +36,7 @@ const PARTS = [
   ['chrome', chrome.zhChrome, chrome.enChrome],
   ['settings', settings.zhSettings, settings.enSettings],
   ['gatewayDetails', gatewayDetails.zhGatewayDetails, gatewayDetails.enGatewayDetails],
+  ['relayAccess', relayAccess.zhRelayAccess, relayAccess.enRelayAccess],
   ['slash', slash.zhSlash, slash.enSlash],
   ['bot', bot.zhBot, bot.enBot],
   ['conversation', conversation.zhConversation, conversation.enConversation],

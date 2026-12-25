@@ -53,6 +53,16 @@ export type RelayQuotaExceededKind = 'clients' | 'gateways';
 
 const RELAY_QUOTA_MAX_CLIENTS_PATTERN = /\bQUOTA_MAX_CLIENTS\b|max_clients exceeded/i;
 const RELAY_QUOTA_MAX_GATEWAYS_PATTERN = /\bQUOTA_MAX_GATEWAYS\b|max_gateways exceeded/i;
+const RELAY_GATEWAY_DISABLED_PATTERN = /\bGATEWAY_RELAY_DISABLED\b/i;
+
+/**
+ * 判定是否为账号级主动暂停的云端中继网关拒绝（`GATEWAY_RELAY_DISABLED`）：
+ * 不得误分类为 `auth` 凭据错误或弹出登录框。
+ */
+export function isRelayGatewayDisabledError(message?: string): boolean {
+  const text = typeof message === 'string' ? message.trim() : '';
+  return Boolean(text && RELAY_GATEWAY_DISABLED_PATTERN.test(text));
+}
 
 /**
  * 判定是否为中继套餐配额上限拒绝（`QUOTA_MAX_CLIENTS` / `QUOTA_MAX_GATEWAYS`）：
@@ -107,7 +117,7 @@ export function classifyConnectionError(
   if (text && RELAY_TRANSIENT_AUTH_PATTERN.test(text)) {
     return 'transient';
   }
-  if (isRelayQuotaExceededError(text)) {
+  if (isRelayGatewayDisabledError(text) || isRelayQuotaExceededError(text)) {
     return 'config';
   }
   if (

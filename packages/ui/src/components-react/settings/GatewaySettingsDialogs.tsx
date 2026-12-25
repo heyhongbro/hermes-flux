@@ -58,6 +58,14 @@ export function GatewaySettingsDialogs({
   onConfirmRemove: () => void;
 }): React.ReactElement {
   const removeActionSize = isMobileShell ? 'xs' : 'action';
+  const isPausedRelayOnly = Boolean(
+    reauthTarget?.hasRelay &&
+      reauthTarget.relayEnabled === false &&
+      !(reauthTarget.endpoints ?? []).some((ep) => ep.enabled !== false) &&
+      (!reauthTarget.url ||
+        reauthTarget.url.includes('.relay.hermes.internal') ||
+        reauthTarget.url.includes('.relay.internal')),
+  );
   const credentialActions = reauthTarget ? (
     <>
       <Button
@@ -78,13 +86,23 @@ export function GatewaySettingsDialogs({
         disabled={reauthSubmitting}
         data-testid={`gateway-reauth-submit-${reauthTarget.id}`}
       >
-        {t('settings.gatewayReauthSubmit')}
+        {isPausedRelayOnly
+          ? t('settings.onboardGwLoginSaveOfflineBtn')
+          : t('settings.gatewayReauthSubmit')}
       </Button>
     </>
   ) : null;
 
   const credentialFields = reauthTarget ? (
     <div className="flex flex-col gap-3">
+      {isPausedRelayOnly ? (
+        <p
+          className="rounded-card border border-border-subtle bg-secondary/60 px-3 py-2 text-caption text-secondary-foreground"
+          data-testid="gateway-reauth-paused-hint"
+        >
+          {t('settings.gatewayCredentialsPausedHint')}
+        </p>
+      ) : null}
       <SettingField label={t('settings.gatewayUsername')}>
         <Input
           density={density}

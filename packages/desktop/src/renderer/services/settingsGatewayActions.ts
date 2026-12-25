@@ -10,6 +10,8 @@
 import {
   DEFAULT_CACHE_GATEWAY_ID,
   deriveGatewayShortLabel,
+  isRelayGatewayDisabledError,
+  isRelayQuotaExceededError,
   isRouteConfigError,
   normalizeGatewayOriginUrl,
   type GatewayEndpointConfig,
@@ -118,6 +120,17 @@ export function resolveSelectedGatewayIdFromState(
   return configs[0].id;
 }
 
+function isNonAuthRelayGatewayBlock(
+  reason: string | undefined,
+  slotHealth?: GatewayPoolHealthSummary['slots'][number],
+): boolean {
+  return Boolean(
+    slotHealth?.gatewayQuotaLimit ||
+      isRelayGatewayDisabledError(reason) ||
+      isRelayQuotaExceededError(reason) === 'gateways',
+  );
+}
+
 function resolveGatewayItemStatus(
   cfg: GatewayInstanceConfig,
   slotHealth: GatewayPoolHealthSummary['slots'][number] | undefined,
@@ -130,7 +143,13 @@ function resolveGatewayItemStatus(
   if (cfg.enabled === false) return 'disabled';
   if (slotHealth) {
     if (slotHealth.connected) return 'connected';
-    if (slotHealth.authError && !isRouteConfigError(slotHealth.reason)) return 'auth_error';
+    if (
+      slotHealth.authError &&
+      !isRouteConfigError(slotHealth.reason) &&
+      !isNonAuthRelayGatewayBlock(slotHealth.reason, slotHealth)
+    ) {
+      return 'auth_error';
+    }
     if (
       slotHealth.status === 'reconnecting' ||
       slotHealth.status === 'syncing' ||
@@ -143,7 +162,13 @@ function resolveGatewayItemStatus(
   if (inFlightConnectingIds?.has(cfg.id)) return 'connecting';
   if (totalConfigs <= 1) {
     if (singleLegacyState.gatewayConnected) return 'connected';
-    if (singleLegacyState.connectionAuthError && !isRouteConfigError(singleLegacyState.connectionReason)) return 'auth_error';
+    if (
+      singleLegacyState.connectionAuthError &&
+      !isRouteConfigError(singleLegacyState.connectionReason) &&
+      !isNonAuthRelayGatewayBlock(singleLegacyState.connectionReason)
+    ) {
+      return 'auth_error';
+    }
     if (singleLegacyState.gatewayConnecting) return 'connecting';
   }
   return 'offline';
@@ -177,6 +202,14 @@ export function buildSettingsGatewayItems(input: {
         cfg.id === `relay_${r.instanceId}`,
     );
     const hasRelay = Boolean(cfg.relay?.instanceId) || Boolean(matchedRelay?.hasRelay ?? matchedRelay?.gwPubKeyHex);
+    const relayEnabled =
+      slotHealth?.gatewayQuotaLimit?.kind === 'paused'
+        ? false
+        : typeof matchedRelay?.relayEnabled === 'boolean'
+          ? matchedRelay.relayEnabled
+          : hasRelay
+            ? true
+            : undefined;
     const mergedEndpoints = (cfg.endpoints && cfg.endpoints.length > 0 ? cfg.endpoints : matchedRelay?.endpoints) ?? undefined;
     const resolvedInstallId = cfg.installId ?? matchedRelay?.installId ?? undefined;
     const activeRouteKind = slotHealth?.activeRouteKind ?? slotHealth?.routeKind ?? cfg.routeKind;
@@ -201,6 +234,8 @@ export function buildSettingsGatewayItems(input: {
       ...(mergedEndpoints ? { endpoints: mergedEndpoints as readonly RelayEndpointView[] } : {}),
       ...(cfg.routePolicy || matchedRelay?.routePolicy ? { routePolicy: (cfg.routePolicy ?? matchedRelay?.routePolicy) as RelayRoutePolicyView } : {}),
       hasRelay,
+      ...(typeof relayEnabled === 'boolean' ? { relayEnabled } : {}),
+      ...(slotHealth?.gatewayQuotaLimit ? { gatewayQuotaLimit: slotHealth.gatewayQuotaLimit } : {}),
       ...(cfg.relay?.instanceId || matchedRelay?.instanceId ? { relayInstanceId: cfg.relay?.instanceId || matchedRelay?.instanceId } : {}),
       ...(resolvedPopRegion ? { activePopRegion: resolvedPopRegion } : {}),
       ...(matchedRelay ? { relayOnline: Boolean(matchedRelay.online ?? matchedRelay.activePopHealthy) } : {}),
@@ -925,7 +960,11 @@ export function createSettingsGatewayController(
         deps.disconnect();
       },
 
-      onReauthGateway: async (gatewayId: string, credentials: { username: string; password: string }) => {
+      onReauthGateway: async (
+        gatewayId: string,
+        credentials: { username: string; password: string },
+        options?: { saveOfflineOnly?: boolean },
+      ) => {
         const configs = await ensureSeedPrimaryConfig(deps.getGatewayConfigs());
         const existing = configs.find((c) => c.id === gatewayId);
         if (!existing) {
@@ -950,6 +989,21 @@ export function createSettingsGatewayController(
         await desktopApi?.clearGatewayCookie?.(updated.url);
         const nextConfigs = upsertGatewayConfig(configs, updated);
         reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(nextConfigs));
+        const matchedRelay = deps.getRelayInstances?.().find(
+          (r) =>
+            (updated.relay?.instanceId && r.instanceId === updated.relay.instanceId) ||
+            (updated.installId && r.installId && r.installId === updated.installId) ||
+            updated.id === `relay_${r.instanceId}`,
+        );
+        const hasEnabledDirect = (updated.endpoints ?? []).some((ep) => ep.enabled !== false);
+        const skipConnect = Boolean(
+          options?.saveOfflineOnly || (matchedRelay?.relayEnabled === false && !hasEnabledDirect),
+        );
+        if (skipConnect) {
+          await deps.syncConfiguredGateways?.({ configs: nextConfigs });
+          deps.render();
+          return { ok: true };
+        }
         if (deps.syncConfiguredGateways) {
           await deps.syncConfiguredGateways({
             configs: nextConfigs,

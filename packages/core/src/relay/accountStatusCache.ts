@@ -45,6 +45,7 @@ export interface RelayAccountStatusView {
   readonly devices?: readonly RelayAccountDevice[];
   readonly onlineRelayDeviceIds?: readonly string[];
   readonly maxRelayClients?: number;
+  readonly maxRelayGateways?: number;
   readonly error?: string;
 }
 
@@ -212,6 +213,11 @@ export function buildRelayAccountStatusFromOverview(input: {
     typeof rawMaxClients === 'number' && Number.isFinite(rawMaxClients) && rawMaxClients > 0
       ? rawMaxClients
       : undefined;
+  const rawMaxGateways = overview.quotaPolicy?.max_gateways;
+  const maxRelayGateways =
+    typeof rawMaxGateways === 'number' && Number.isFinite(rawMaxGateways) && rawMaxGateways >= 0
+      ? Math.floor(rawMaxGateways)
+      : undefined;
   return {
     loggedIn: true,
     controlPlaneUrl,
@@ -226,5 +232,6 @@ export function buildRelayAccountStatusFromOverview(input: {
     devices: Array.isArray(overview.devices) ? overview.devices : [],
     ...(onlineRelayDeviceIds ? { onlineRelayDeviceIds } : {}),
     ...(maxRelayClients !== undefined ? { maxRelayClients } : {}),
+    ...(maxRelayGateways !== undefined ? { maxRelayGateways } : {}),
   };
 }

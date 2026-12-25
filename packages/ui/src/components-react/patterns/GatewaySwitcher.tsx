@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { isRelayDeviceIdentityError, isRelayQuotaExceededError } from '@hermes-flux/core';
+import { isRelayDeviceIdentityError, isRelayGatewayDisabledError, isRelayQuotaExceededError } from '@hermes-flux/core';
 import { KeyRound, Power, RefreshCw, Server, Settings2 } from 'lucide-react';
 import { t, type I18nKey } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
@@ -290,6 +290,7 @@ export function GatewayScopeGuard({
           <div className="flex min-w-0 flex-col gap-1">
             <span className="text-body font-medium text-foreground">
               {(() => {
+                if (isRelayGatewayDisabledError(selected.error)) return t('conn.gatewayRelayPausedTitle');
                 const qk = isRelayQuotaExceededError(selected.error);
                 if (qk === 'clients') return t('conn.quotaMaxClientsTitle');
                 if (qk === 'gateways') return t('conn.quotaMaxGatewaysTitle');
@@ -298,6 +299,7 @@ export function GatewayScopeGuard({
             </span>
             <span className="text-caption text-muted-foreground">
               {(() => {
+                if (isRelayGatewayDisabledError(selected.error)) return t('conn.gatewayRelayPausedDesc');
                 const qk = isRelayQuotaExceededError(selected.error);
                 if (qk === 'clients') return t('conn.quotaMaxClientsDesc');
                 if (qk === 'gateways') return t('conn.quotaMaxGatewaysDesc');
@@ -333,7 +335,7 @@ export function GatewayScopeGuard({
                 {relayBusy ? t('settings.cloudDeviceReauthorizingBtn') : t('settings.cloudDeviceReauthorizeBtn')}
               </Button>
             ) : null
-          ) : onConnectGateway ? (
+          ) : isRelayGatewayDisabledError(selected.error) || isRelayQuotaExceededError(selected.error) === 'gateways' ? null : onConnectGateway ? (
             <Button
               type="button"
               variant="outline"

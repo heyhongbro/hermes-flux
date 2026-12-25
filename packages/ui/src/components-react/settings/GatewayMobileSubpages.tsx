@@ -36,6 +36,7 @@ export interface MobileCloudBindPageProps {
   copiedId: string | null;
   onCopy: (id: string, text: string) => void;
   discovered?: RelayAccountInstanceView | null;
+  pausedDiscoveredNode?: React.ReactNode;
   onSelectGatewayForLogin: (gatewayId: string) => void;
   hasHeaderHost?: boolean;
 }
@@ -52,6 +53,7 @@ export function MobileCloudBindPage({
   copiedId,
   onCopy,
   discovered = null,
+  pausedDiscoveredNode = null,
   onSelectGatewayForLogin,
   hasHeaderHost = false,
 }: MobileCloudBindPageProps): React.ReactElement {
@@ -147,7 +149,9 @@ export function MobileCloudBindPage({
     <div className="flex flex-col gap-5 pb-6" data-testid="cloud-bind-section">
       {/* Compact Pairing Status & Code Card */}
       <section className="hf-gw-mobile-hero divide-y divide-border-subtle overflow-hidden rounded-panel border border-border-subtle bg-card">
-        {discovered ? (
+        {pausedDiscoveredNode ? (
+          pausedDiscoveredNode
+        ) : discovered ? (
           <div
             className="flex min-h-14 items-center gap-3 px-4 py-3"
             data-testid="onboard-discovered-banner"
