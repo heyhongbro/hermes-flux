@@ -3,7 +3,7 @@ import {
   createEphemeralGateway,
   startEphemeralBrowserLive,
 } from './harness/ephemeral-gateway-harness.mjs';
-import { startRelayE2EStack } from './harness/relay-e2e-stack.mjs';
+import { startMultiRelayE2EStack, startRelayE2EStack } from './harness/relay-e2e-stack.mjs';
 import {
   addLocalGatewayInSettings,
   assertNoHorizontalOverflow,
@@ -310,6 +310,118 @@ test.describe('L3 18c · Direct-Gateway One-Click Relay Plugin Install & Auto-Bi
       await expect(page.getByTestId('gateway-direct-install-conflict-box')).toContainText('hermes relay unbind');
       await expect(page.getByTestId('gateway-direct-install-conflict-ack-btn')).toBeVisible();
     } finally {
+      await live.close();
+      await gw.close();
+      await stack.close();
+    }
+  });
+
+  test('18cD · Over-quota Direct Gateway 1-click install binds with relayEnabled=false and opens Relay Access subpage', async ({
+    page,
+  }) => {
+    const stack = await startMultiRelayE2EStack({
+      maxGateways: 2,
+      instances: [
+        {
+          instanceId: 'inst_full_1',
+          displayName: 'Full One',
+          hostname: 'full-1.local',
+          gatewayTag: 'Full1',
+          installId: 'install_full_1',
+          routePolicy: 'relay-only',
+          endpoints: [],
+          relayEnabled: true,
+        },
+        {
+          instanceId: 'inst_full_2',
+          displayName: 'Full Two',
+          hostname: 'full-2.local',
+          gatewayTag: 'Full2',
+          installId: 'install_full_2',
+          routePolicy: 'relay-only',
+          endpoints: [],
+          relayEnabled: true,
+        },
+      ],
+    });
+    const mock = createDirectInstallMock();
+    const baseHttpHandler = mock.customHttpHandler;
+    let addedDynamic = false;
+    const gw = await createEphemeralGateway({
+      tag: 'DI-OVER',
+      installId: 'inst_direct_e2e_001',
+      customRpcHandler: mock.customRpcHandler,
+      customHttpHandler: async (req, res, urlObj, p, ctx) => {
+        if (req.method === 'POST' && p === '/api/plugins/hermes-flux-relay/enroll') {
+          if (!addedDynamic) {
+            addedDynamic = true;
+            await stack.addDynamicRelayInstance({
+              instanceId: 'inst_local_enrolled',
+              displayName: 'Direct OverQuota Lab',
+              hostname: 'di-over.local',
+              gatewayTag: 'DI-OVER-R',
+              installId: 'inst_direct_e2e_001',
+              routePolicy: 'auto',
+              endpoints: [],
+              relayEnabled: false,
+            });
+          }
+          ctx.sendJson(res, 200, {
+            ok: true,
+            instanceId: 'inst_local_enrolled',
+            installId: 'inst_direct_e2e_001',
+            relayEnabled: false,
+            relayQuota: { limit: 2, admittedCount: 2 },
+          });
+          return true;
+        }
+        return baseHttpHandler(req, res, urlObj, p, ctx);
+      },
+    });
+    const live = await startEphemeralBrowserLive({ controlPlaneUrl: stack.controlPlaneUrl });
+    const guard = attachPageErrorGuard(page);
+
+    try {
+      await page.goto(`${live.baseUrl}/?reset=1`);
+      await expect(page.getByTestId('gateway-onboarding-flow')).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId('onboard-cloud-entry-btn').click();
+      await page.getByTestId('onboard-toggle-auth-mode').click();
+      await page.getByTestId('onboard-cloud-email-input').fill(stack.email);
+      await page.getByTestId('onboard-cloud-password-input').fill(stack.password);
+      await guard.allowExpectedHttpErrors(
+        { urlPattern: /\/(?:__gw\/auth|__relay\/|auth\/password-login)/, statuses: [401, 403] },
+        async () => {
+          await page.getByTestId('onboard-cloud-login-btn').click();
+          await expect(page.getByTestId('gateway-onboarding-flow')).toHaveCount(0, { timeout: 15_000 });
+        },
+      );
+
+      await page.getByTestId('rail-open-settings-btn').click();
+      await page.locator('[data-settings-section="gateway"]').click();
+      await addLocalGatewayInSettings(page, gw, 'Direct OverQuota Lab');
+
+      const directRow = page.locator('[data-testid^="gateway-row-body-"]').filter({ hasText: 'Direct OverQuota Lab' }).first();
+      await expect(directRow).toBeVisible({ timeout: 15_000 });
+      await directRow.click();
+
+      await page.getByTestId('gateway-manage-bind-relay-btn').click();
+      await expect(page.getByTestId('gateway-direct-install-dialog')).toBeVisible({ timeout: 10_000 });
+
+      await guard.allowExpectedHttpErrors(
+        { urlPattern: /\/__gw\/proxy/, statuses: [502] },
+        async () => {
+          await page.getByTestId('gateway-direct-install-start-btn').click();
+          await expect(page.getByTestId('gateway-direct-install-keep-direct-btn')).toBeVisible({ timeout: 20_000 });
+        },
+      );
+      await expect(page.getByTestId('gateway-direct-install-manage-relay-btn')).toBeVisible();
+      await page.getByTestId('gateway-direct-install-manage-relay-btn').click();
+      await expect(page.getByTestId('gateway-direct-install-dialog')).toHaveCount(0, { timeout: 10_000 });
+      await expect(page.getByTestId('gateway-relay-access-subpage')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByTestId('gateway-relay-access-quota-badge')).toContainText('2 / 2');
+      await expect(page.getByTestId('gateway-relay-access-row-inst_local_enrolled')).toBeVisible();
+    } finally {
+      guard.dispose();
       await live.close();
       await gw.close();
       await stack.close();

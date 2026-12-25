@@ -230,9 +230,10 @@ async function startRelayInstancePop(spec) {
   };
 
   let currentRoutePolicy = spec.routePolicy ?? 'relay-only';
-  let currentEndpoints = [
-    { id: `ep_direct_${instanceId}`, kind: 'public', url: gw.baseUrl, priority: 1, enabled: true },
-  ];
+  let currentRelayEnabled = spec.relayEnabled !== false;
+  let currentEndpoints = Array.isArray(spec.endpoints)
+    ? [...spec.endpoints]
+    : [{ id: `ep_direct_${instanceId}`, kind: 'public', url: gw.baseUrl, priority: 1, enabled: true }];
   let currentDisplayName = displayName;
 
   const popSockets = new Set();
@@ -658,6 +659,26 @@ async function startRelayInstancePop(spec) {
     stats,
     getRoutePolicy: () => currentRoutePolicy,
     setRoutePolicy: (pol) => { currentRoutePolicy = pol; },
+    getRelayEnabled: () => currentRelayEnabled,
+    setRelayEnabled: (enabled) => { currentRelayEnabled = Boolean(enabled); },
+    hardStopPopConnections: () => {
+      for (const s of [...popSockets]) {
+        // gate-degrade: ignore socket close/destroy errors during simulated POP hard-stop
+        try {
+          if (!s.destroyed) {
+            const reasonBuf = Buffer.from('GATEWAY_MIGRATED', 'utf8');
+            const body = Buffer.alloc(2 + reasonBuf.length);
+            body.writeUInt16BE(4012, 0);
+            reasonBuf.copy(body, 2);
+            s.write(encodeWsBinaryFrame(body, 0x8));
+            s.end();
+          }
+        } catch {}
+        // gate-degrade: ensure socket is torn down after close frame
+        try { s.destroy(); } catch {}
+      }
+      popSockets.clear();
+    },
     getEndpoints: () => currentEndpoints,
     setEndpoints: (eps) => { currentEndpoints = eps; },
     getDisplayName: () => currentDisplayName,
@@ -695,9 +716,21 @@ export async function startMultiRelayE2EStack(opts = {}) {
         { instanceId: 'inst_relay_b', displayName: 'Relay Beta', gatewayTag: 'RelayB' },
       ];
 
-  const pops = await Promise.all(instanceSpecs.map((spec) => startRelayInstancePop(spec)));
+  const maxGateways = typeof opts.maxGateways === 'number' ? opts.maxGateways : 10;
+  const maxClients = typeof opts.maxClients === 'number' ? opts.maxClients : 10;
+  const normalizedSpecs = [];
+  let autoAdmitted = 0;
+  for (const rawSpec of instanceSpecs) {
+    let relayEnabled = rawSpec.relayEnabled;
+    if (relayEnabled === undefined) {
+      relayEnabled = maxGateways <= 0 || autoAdmitted < maxGateways;
+    }
+    if (relayEnabled) autoAdmitted += 1;
+    normalizedSpecs.push({ ...rawSpec, relayEnabled });
+  }
+  const pops = await Promise.all(normalizedSpecs.map((spec) => startRelayInstancePop(spec)));
   const byInstanceId = new Map(pops.map((p) => [p.instanceId.toLowerCase(), p]));
-  const cpStats = { logins: 0, deviceAuthCalls: 0, otpRequests: [] };
+  const cpStats = { logins: 0, deviceAuthCalls: 0, otpRequests: [], relayAccessUpdates: [] };
   const userId = 'usr_relay_e2e';
   const sessions = new Set();
   const sessionBoundDevice = new Map(); // sessionToken -> deviceId
@@ -827,6 +860,7 @@ export async function startMultiRelayE2EStack(opts = {}) {
           createdAtMs: 1,
         },
         usage: { monthlyBytes: 0, limitBytes: 10 * 1024 * 1024 * 1024 },
+        quotaPolicy: { max_gateways: maxGateways, max_clients: maxClients },
         devices: allActiveDevices,
         instances: pops.map((inst) => ({
           instanceId: inst.instanceId,
@@ -836,13 +870,14 @@ export async function startMultiRelayE2EStack(opts = {}) {
           gwPubKeyHex: inst.gwPubKeyHex,
           keyEpoch: 1,
           hasRelay: true,
+          relayEnabled: inst.getRelayEnabled(),
           endpoints: inst.getEndpoints(),
           routePolicy: inst.getRoutePolicy(),
           activePopId: `pop-${inst.instanceId}`,
           standbyPopId: null,
           activePopRegion: 'ci-local',
           activePopHealthy: true,
-          online: true,
+          online: inst.getRelayEnabled(),
           lastSeenMs: Date.now(),
           devices: [...inst.authorizedClients.values(), ...inst.revokedDevices.values()],
         })),
@@ -900,6 +935,26 @@ export async function startMultiRelayE2EStack(opts = {}) {
       const body = await readJsonReqBody(req);
       const targetId = String(body.instance_id || body.instanceId || '').trim().toLowerCase();
       const target = byInstanceId.get(targetId) ?? pops[0];
+      if (!target.getRelayEnabled()) {
+        const admittedCount = pops.filter((inst) => inst.getRelayEnabled()).length;
+        return send(403, {
+          error: 'GATEWAY_RELAY_DISABLED',
+          code: 'GATEWAY_RELAY_DISABLED',
+          instanceId: target.instanceId,
+          limit: maxGateways,
+          admittedCount,
+          onlineCount: admittedCount,
+          gateways: pops.map((inst) => ({
+            instanceId: inst.instanceId,
+            label: inst.getDisplayName() || inst.hostname || inst.instanceId,
+            hostname: inst.hostname,
+            relayEnabled: inst.getRelayEnabled(),
+            online: inst.getRelayEnabled(),
+            hasDirectEndpoints: inst.getEndpoints().some((e) => e.enabled !== false),
+            lastSeenMs: Date.now(),
+          })),
+        });
+      }
       target.stats.assigns += 1;
       return send(200, {
         primaryPop: {
@@ -910,6 +965,56 @@ export async function startMultiRelayE2EStack(opts = {}) {
         standbyPop: null,
         popTicketB64: Buffer.from(`ci-pop-ticket-${target.instanceId}`).toString('base64'),
         popManifestB64: '',
+      });
+    }
+
+    if (req.method === 'PUT' && p === '/v1/me/instances/relay-access') {
+      const body = await readJsonReqBody(req);
+      if (!Array.isArray(body?.admittedInstanceIds)) {
+        return send(400, { error: 'INVALID_REQUEST', code: 'INVALID_REQUEST' });
+      }
+      const uniqueIds = Array.from(
+        new Set(body.admittedInstanceIds.map((id) => String(id ?? '').trim()).filter(Boolean)),
+      );
+      for (const id of uniqueIds) {
+        if (!byInstanceId.has(id.toLowerCase())) {
+          return send(404, { error: 'INSTANCE_NOT_FOUND', code: 'INSTANCE_NOT_FOUND' });
+        }
+      }
+      if (maxGateways > 0 && uniqueIds.length > maxGateways) {
+        return send(403, {
+          error: 'QUOTA_MAX_GATEWAYS',
+          code: 'QUOTA_MAX_GATEWAYS',
+          limit: maxGateways,
+          current: uniqueIds.length,
+        });
+      }
+      const admitSet = new Set(uniqueIds.map((id) => id.toLowerCase()));
+      const admittedInstanceIds = [];
+      const pausedInstanceIds = [];
+      const stoppedInstanceIds = [];
+      for (const inst of pops) {
+        const prev = inst.getRelayEnabled();
+        const next = admitSet.has(inst.instanceId.toLowerCase());
+        inst.setRelayEnabled(next);
+        if (next) {
+          admittedInstanceIds.push(inst.instanceId);
+        } else {
+          pausedInstanceIds.push(inst.instanceId);
+          if (prev) {
+            inst.hardStopPopConnections();
+            stoppedInstanceIds.push(inst.instanceId);
+          }
+        }
+      }
+      cpStats.relayAccessUpdates.push([...admittedInstanceIds]);
+      return send(200, {
+        ok: true,
+        maxGateways,
+        admittedCount: admittedInstanceIds.length,
+        admittedInstanceIds,
+        pausedInstanceIds,
+        stoppedInstanceIds,
       });
     }
 
@@ -987,10 +1092,25 @@ export async function startMultiRelayE2EStack(opts = {}) {
         wsOpens,
         wsMessages,
         otpRequests: [...cpStats.otpRequests],
+        relayAccessUpdates: cpStats.relayAccessUpdates.map((ids) => [...ids]),
         authorizedDevices: pops.flatMap((inst) => [...inst.authorizedClients.values()].map((d) => ({ ...d }))),
         revokedDevices: pops.flatMap((inst) => [...inst.revokedDevices.values()].map((d) => ({ ...d }))),
         sessionMismatchDeviceIds: [...sessionMismatchDeviceIds],
         byInstance,
+      };
+    },
+    addDynamicRelayInstance: async (spec) => {
+      const inst = await startRelayInstancePop(spec);
+      pops.push(inst);
+      byInstanceId.set(inst.instanceId.toLowerCase(), inst);
+      return {
+        instanceId: inst.instanceId,
+        displayName: inst.displayName,
+        popPort: inst.popPort,
+        popWsUrl: inst.popWsUrl,
+        gwPubKeyHex: inst.gwPubKeyHex,
+        relayEnabled: inst.getRelayEnabled(),
+        getStats: () => inst.getStats(),
       };
     },
     seedDeviceIdConflict: (deviceId) => {
