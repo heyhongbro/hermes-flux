@@ -481,7 +481,7 @@ const multiGateway = createDesktopMultiGatewayWiring({
   onMultiGatewayDisconnected: (gwId) => { statusIntegration.onDisconnected(gwId); queueLifecycle.pruneRemoteOnDisconnect(gwId); if (!gwId || gwId === resolveFocusedGatewayId(state)) deliverableCoordinator.clear(); if (multiGateway.runtime.getHealthSummary().onlineCount === 0) stopProfileAutoRefresh(); },
   // 设置里新增/启用网关后，槽位快照先落进 state.profiles；这里再按该网关补拉头像。
   // 只复核头像，复用 refreshAvatars 的网关隔离与并发合并，绝不为此触发全量同步。
-  onSlotSlicesRefreshed: (gwId) => { void profileManagementService.refreshAvatars(gwId); }, onHealthSummary: (summary) => { relaySessionLimit?.handleHealthChange(summary, resolveFocusedGatewayId(state)); },
+  onSlotSlicesRefreshed: (gwId) => { void profileManagementService.refreshAvatars(gwId); void profileManagementService.warmGatewayForeverChats(gwId); }, getBotActivitySnapshot: () => botActivityStore.snapshot(), onHealthSummary: (summary) => { relaySessionLimit?.handleHealthChange(summary, resolveFocusedGatewayId(state)); },
   onForwardSlotEvent: (params, gwId) => gatewayEventDispatcher.handleGatewayEvent(params, gwId),
   onSlotInteractiveRequest: (gwId, frame, client) => interactiveSubsystem.handleSlotServerRequest(gwId, frame, client),
   onSlotSocketClosed: (gwId, closedGen) => interactiveSubsystem.handleSlotSocketClosed(gwId, closedGen),

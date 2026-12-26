@@ -453,6 +453,20 @@ export class ProfileService {
   }
 
   /**
+   * 仅失效指定 Bot 的主工位缓存，避免清掉同网关其他 Bot 的缓存与在途请求。
+   */
+  public invalidateForeverChat(botProfile: string): void {
+    if (!botProfile) return;
+    const lower = botProfile.toLowerCase();
+    this.foreverChatCache.delete(botProfile);
+    this.foreverChatInFlight.delete(botProfile);
+    if (lower !== botProfile) {
+      this.foreverChatCache.delete(lower);
+      this.foreverChatInFlight.delete(lower);
+    }
+  }
+
+  /**
    * 清除本地缓存
    */
   public clearCache(): void {

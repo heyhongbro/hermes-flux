@@ -20,6 +20,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMultiGatewayCoordinator } from '../../dist/renderer/gateway/multiGatewayCoordinator.mjs';
+import { persistAgentsToCache } from '../../dist/renderer/cache/desktopCacheBridge.mjs';
 import { aggregateMultiGatewaySnapshots, applyBotActivity, projectProfileActivity, syncActiveSessionToBot, syncBotProfiles } from '@hermes-flux/core';
 import { profilesDiffer } from '../../dist/renderer/profileRefresh.mjs';
 import { createInitialState } from '../../dist/renderer/state/appState.mjs';
@@ -1040,4 +1041,68 @@ test('核心回归：profiles.list 同时带更新的普通会话 last_session �
   assert.equal(healed?.updatedTimestamp, canonicalTs);
   assert.equal(actMap.get('gw-a:default')?.lastMessage, 'OK');
   assert.equal(actMap.get('gw-a:default')?.timestamp, canonicalTs);
+});
+
+test('multiGatewayCoordinator + syncBotProfiles + persistAgentsToCache: healed 11/28 with verifiedCanonicalTs survives 60s refresh and IndexedDB persistence', () => {
+  const T_REAL_1128 = Date.UTC(2026, 10, 28, 12, 0, 0);
+  const T_CRON_0903 = Date.UTC(2026, 11, 26, 1, 3, 0);
+  const T_NEW_1000 = Date.UTC(2026, 11, 26, 2, 0, 0);
+  const state = createInitialState({ platform: 'windows', gatewayCount: 2 });
+  const actMap = new Map([
+    [
+      'gw-b:default',
+      { lastMessage: '已生成并校验：120×80', timestamp: T_REAL_1128, verifiedCanonicalTs: T_CRON_0903 },
+    ],
+  ]);
+  const incomingView = (lastActive, preview) => ({
+    isMultiGateway: true,
+    effectiveGatewayCount: 2,
+    profiles: [
+      rawProfile('gw-b', {
+        displayName: '纯牛马',
+        canonical_session: {
+          id: 'S_FN2',
+          resolved_id: 'S_FN2',
+          title: 'Bot Chat',
+          preview,
+          last_active: lastActive,
+          message_count: 10,
+        },
+      }),
+    ],
+    sessions: [],
+    groups: [],
+  });
+
+  const coord = createMultiGatewayCoordinator({
+    runtime: createStubRuntime(incomingView(T_CRON_0903, '一、本期新增（与我们直接相关）')),
+    getState: () => state,
+    getBotActivitySnapshot: () => actMap,
+    render: () => {},
+  });
+  coord.syncPoolToState();
+  state.profiles = syncBotProfiles({
+    profiles: state.profiles,
+    activityMap: actMap,
+    foreverChatCache: new Map([['gw-b:default', 'S_FN2']]),
+    sessionMessagesCache: new Map(),
+    formatTime: (ts) => formatLeftRailTime(ts),
+  });
+  assert.equal(state.profiles[0].lastMessage, '已生成并校验：120×80');
+  assert.equal(state.profiles[0].timestamp, T_REAL_1128);
+
+  let persisted = [];
+  persistAgentsToCache(state.profiles, { writeAgents: async (rows) => { persisted = rows; } }, 'gw-b');
+  assert.equal(persisted[0].lastSessionLastActive, T_REAL_1128, 'persistAgentsToCache must keep reconciled timestamp instead of raw cron canonical last_active');
+
+  // Genuinely newer real message (10:00 > 09:03 watermark) advances cleanly
+  const coord2 = createMultiGatewayCoordinator({
+    runtime: createStubRuntime(incomingView(T_NEW_1000, '最新真实消息')),
+    getState: () => state,
+    getBotActivitySnapshot: () => actMap,
+    render: () => {},
+  });
+  coord2.syncPoolToState();
+  assert.equal(state.profiles[0].lastMessage, '最新真实消息');
+  assert.equal(state.profiles[0].timestamp, T_NEW_1000);
 });

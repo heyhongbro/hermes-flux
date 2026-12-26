@@ -22,7 +22,7 @@
  *   3. 时间戳必须经 core 的纯函数归一化，不在此处做任何时间解析。
  */
 
-import { applyBotActivity } from '@hermes-flux/core';
+import { applyBotActivity, botActivityKey } from '@hermes-flux/core';
 import type { AgentProfile, BotActivityRecord } from '@hermes-flux/core';
 
 export const BOT_ACTIVITY_PERSISTENCE_KEY = 'hermes_flux_bot_activity';
@@ -30,6 +30,7 @@ export const BOT_ACTIVITY_PERSISTENCE_KEY = 'hermes_flux_bot_activity';
 interface PersistedBotActivityRecord {
   lastMessage?: string;
   timestamp?: number;
+  verifiedCanonicalTs?: number;
 }
 
 /** 宿主任���：本领域只需要读写 Agent 档案列表 */
@@ -48,7 +49,15 @@ export interface BotActivityStore {
   /** 从存储恢复（启动时调用一次） */
   restore(): void;
   /** 原子更新指定 Bot 的最新交互状态并落盘 */
-  updateLatestActivity(botName: string, text: string, rawTimestamp: number | string, gatewayId?: string): void;
+  updateLatestActivity(
+    botName: string,
+    text: string,
+    rawTimestamp: number | string,
+    gatewayId?: string,
+    options?: { verifiedCanonicalTs?: number | string },
+  ): void;
+  /** 清除指定 Bot 的被污染活动记录并落盘 */
+  clearActivity?(botName: string, gatewayId?: string): boolean;
   /** 只读快照（供测试与诊断） */
   snapshot(): ReadonlyMap<string, BotActivityRecord>;
   /**
@@ -83,6 +92,9 @@ export function createBotActivityStore(host: BotActivityHost): BotActivityStore 
         activityMap.set(k, {
           lastMessage: String(rec.lastMessage || ''),
           timestamp: rec.timestamp,
+          ...(typeof rec.verifiedCanonicalTs === 'number' && Number.isFinite(rec.verifiedCanonicalTs) && rec.verifiedCanonicalTs > 0
+            ? { verifiedCanonicalTs: rec.verifiedCanonicalTs }
+            : {}),
         });
       }
     } catch (err) {
@@ -110,7 +122,13 @@ export function createBotActivityStore(host: BotActivityHost): BotActivityStore 
    *   时间戳畸变、序号单调性这些性质已有形式化不变量守护（见 invariants.json），
    *   在渲染层重新实现一份只会让两套口径漂移。
    */
-  function updateLatestActivity(botName: string, text: string, rawTimestamp: number | string, gatewayId?: string): void {
+  function updateLatestActivity(
+    botName: string,
+    text: string,
+    rawTimestamp: number | string,
+    gatewayId?: string,
+    options?: { verifiedCanonicalTs?: number | string },
+  ): void {
     const res = applyBotActivity({
       profiles: [...host.profiles()],
       activityMap,
@@ -119,14 +137,29 @@ export function createBotActivityStore(host: BotActivityHost): BotActivityStore 
       timestamp: rawTimestamp,
       formatTime: host.formatTime,
       gatewayId,
+      verifiedCanonicalTs: options?.verifiedCanonicalTs,
     });
     host.setProfiles(res.profiles);
     persist();
   }
 
+  function clearActivity(botName: string, gatewayId?: string): boolean {
+    if (!botName) return false;
+    const exact = botActivityKey(botName, gatewayId);
+    const lower = botActivityKey(botName.toLowerCase(), gatewayId);
+    const deletedExact = activityMap.delete(exact);
+    const deletedLower = lower !== exact ? activityMap.delete(lower) : false;
+    if (deletedExact || deletedLower) {
+      persist();
+      return true;
+    }
+    return false;
+  }
+
   return {
     restore,
     updateLatestActivity,
+    clearActivity,
     snapshot: () => activityMap,
     withActivityMap: (fn) => fn(activityMap),
     persist,

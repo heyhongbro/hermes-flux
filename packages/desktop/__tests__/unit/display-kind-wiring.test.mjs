@@ -93,7 +93,7 @@ test('display_kind 宿主编排接线（精确字符串契约）', async (t) => 
     const start = targetSrc.indexOf('syncActiveSessionPreviewToRail(sessionId: string');
     const block = targetSrc.slice(start, start + 2400);
     assert.ok(
-      block.includes("const visibleMessages = messages.filter((m) => (m.displayKind ?? 'user') === 'user');"),
+      block.includes("const visibleMessages = messages.filter((m) => (m.displayKind || 'user') === 'user');"),
       '预览必须只用可上屏的人类行，否则副标题会显示 [System:] 或后台回执'
     );
     assert.ok(
