@@ -67,6 +67,7 @@ import {
   describeRpcError,
   executeSessionCreateRpc,
   isExtraInputsError,
+  resolveNewSessionProfile,
   rpcErrorCode,
 } from './sessionCreatePayload.js';
 
@@ -273,7 +274,9 @@ export class SessionOperationService {
       return null;
     }
 
-    const targetProfile = options?.profile || state.profileName || 'default';
+    const targetProfile = resolveNewSessionProfile({
+      explicitProfile: options?.profile, stateProfileName: state.profileName, gatewaySkinProfile: gatewayClient.getGatewayReadyState?.().skinProfile, gatewayProfiles: state.profiles, targetGatewayId: targetGw,
+    });
     const targetTitle = options?.title || this.deps.t('chat.defaultTaskTitle');
     const targetProjectId = options?.projectId;
     const targetContainerId = options?.containerId;

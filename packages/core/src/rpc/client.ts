@@ -1472,6 +1472,15 @@ export class HermesGatewayClient {
       if (frame.kind === 'notification') {
         if (frame.method === 'gateway.ready') {
           this.gatewayReadyState = parseGatewayReadyParams(frame.params);
+        } else if (
+          frame.method === 'event' &&
+          frame.params &&
+          typeof frame.params === 'object' &&
+          (frame.params as Record<string, unknown>).type === 'gateway.ready'
+        ) {
+          this.gatewayReadyState = parseGatewayReadyParams(
+            (frame.params as Record<string, unknown>).payload,
+          );
         }
         const handlers = this.notificationHandlers.get(frame.method);
         if (handlers) {

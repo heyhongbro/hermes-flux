@@ -430,6 +430,24 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       );
 
       state.profiles = list;
+      const activeGw = state.activeGatewayId;
+      const activeGwProfiles = list.filter((p) => !activeGw || !p.gatewayId || p.gatewayId === activeGw);
+      const activeSkinProfile = activeClient?.getGatewayReadyState?.().skinProfile?.trim() || '';
+      if (state.activeFocus.type !== 'bot') {
+        if (
+          activeSkinProfile &&
+          activeSkinProfile !== 'default' &&
+          state.profileName === 'default' &&
+          activeGwProfiles.some((p) => p.name === activeSkinProfile)
+        ) {
+          state.profileName = activeSkinProfile;
+        } else if (
+          activeGwProfiles.length > 0 &&
+          !activeGwProfiles.some((p) => p.name === state.profileName)
+        ) {
+          state.profileName = activeGwProfiles[0].name;
+        }
+      }
       // 数据已到达（含空列表）：无论内容如何都必须离开骨架相位，否则永久假加载。
       state.profilesPhase = 'ready';
       deps.persistAgentsToCache(list);

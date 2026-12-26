@@ -72,6 +72,7 @@ import {
 
 export { formatTimestamp };
 import { uploadTurnAttachments } from './turnAttachmentUploader.js';
+import { callSessionResumeForProbe, executePromptSubmitWithRecovery } from './promptSubmitRpc.js';
 export { describeRpcError };
 import type { I18nKey, MessageViewModel } from '@hermes-flux/ui';
 import type { SessionDraftStore } from '../persistence/sessionDrafts.js';
@@ -355,37 +356,6 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
       slidingWatchdog.arm();
     } else {
       activeWatchdogGatewayId = undefined;
-    }
-  }
-
-  async function callSessionResumeForProbe(
-    client: NonNullable<ReturnType<TurnExecutionDeps['getGatewayClient']>>,
-    storedSessionId: string,
-    profile: string,
-  ): Promise<Record<string, unknown>> {
-    try {
-      return await client.call<Record<string, unknown>>('session.resume', {
-        session_id: storedSessionId,
-        profile,
-        omit_messages: true,
-      });
-    } catch (firstErr: unknown) {
-      if (!describeRpcError(firstErr).includes('Extra inputs')) {
-        throw firstErr;
-      }
-      try {
-        return await client.call<Record<string, unknown>>('session.resume', {
-          session_id: storedSessionId,
-          profile,
-        });
-      } catch (secondErr: unknown) {
-        if (!describeRpcError(secondErr).includes('Extra inputs')) {
-          throw secondErr;
-        }
-        return await client.call<Record<string, unknown>>('session.resume', {
-          session_id: storedSessionId,
-        });
-      }
     }
   }
 
@@ -1255,11 +1225,23 @@ export function createTurnExecutionService(deps: TurnExecutionDeps): TurnExecuti
           sessionId: liveId,
           text: finalText,
           rowId: armedRowId,
+          ...(submittedProfile ? { profile: submittedProfile } : {}),
         });
       } else {
-        submitResult = await client.call<PromptSubmitResult>('prompt.submit', {
-          session_id: liveId,
+        submitResult = await executePromptSubmitWithRecovery({
+          client,
+          liveId,
+          storedSessionId: targetStoredSessionId || '',
           text: finalText,
+          submittedProfile,
+          submittedProfileName,
+          resumeForProbe: callSessionResumeForProbe,
+          onResumedLiveId: (resumedLiveId) => {
+            resolveHandleReg(turnGatewayId).register({ liveId: resumedLiveId, storedId: targetStoredSessionId });
+            if (isFocusedGatewaySession(state, targetStoredSessionId, turnGatewayId)) {
+              state.activeLiveSessionId = resumedLiveId;
+            }
+          },
         });
       }
 

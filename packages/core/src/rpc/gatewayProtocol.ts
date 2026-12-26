@@ -21,6 +21,7 @@ export interface GatewayReadyState {
   readonly sessionAuthority: boolean;
   readonly heartbeat: boolean | null;
   readonly changeEvents: boolean;
+  readonly skinProfile?: string | null;
 }
 
 export const DEFAULT_GATEWAY_READY_STATE: GatewayReadyState = {
@@ -40,11 +41,16 @@ export function parseGatewayReadyParams(raw: unknown): GatewayReadyState {
     typeof rec.replay_epoch === 'string' && rec.replay_epoch.trim()
       ? rec.replay_epoch.trim()
       : null;
+  const skinProfile =
+    typeof rec.skin_profile === 'string' && rec.skin_profile.trim()
+      ? rec.skin_profile.trim()
+      : null;
   return {
     replayEpoch,
     sessionAuthority: rec.session_authority === true,
     heartbeat: typeof rec.heartbeat === 'boolean' ? rec.heartbeat : null,
     changeEvents: rec.change_events === true,
+    ...(skinProfile ? { skinProfile } : {}),
   };
 }
 

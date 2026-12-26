@@ -393,3 +393,30 @@ test('profileManagementService: startAvatarRefresh caps concurrent profiles.get_
   assert.equal(fetched.length, 5);
   assert.equal(maxInFlight <= 2, true, `expected <=2 concurrent avatar fetches, got ${maxInFlight}`);
 });
+
+test('profileManagementService: fetchProfiles aligns default profileName to gateway.ready skinProfile', async () => {
+  const deps = createMockProfileDeps({
+    state: { profileName: 'default', profiles: [], sessions: [] },
+    gatewayClient: {
+      getGatewayReadyState: () => ({
+        replayEpoch: 'ep-1',
+        sessionAuthority: true,
+        heartbeat: true,
+        changeEvents: true,
+        skinProfile: 'e2e-local',
+      }),
+      listProfiles: async () => [
+        { name: 'e2e-local', displayName: 'e2e-local' },
+        { name: 'default', displayName: 'default', isDefault: true },
+      ],
+      call: async () => ({ sessions: [] }),
+      request: async () => null,
+      fetchSessionMessages: async () => ({ status: 'success', messages: [] }),
+    },
+  });
+
+  const service = createProfileManagementService(deps);
+  await service.fetchProfiles();
+
+  assert.equal(deps.getState().profileName, 'e2e-local');
+});

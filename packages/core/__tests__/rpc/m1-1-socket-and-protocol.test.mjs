@@ -614,3 +614,39 @@ test('M1.1: 心跳分支、无全局 WebSocket、重复 connect 短路与默认 
     globalThis.WebSocket = savedWs;
   }
 });
+
+test('M1.1: wrapped event gateway.ready extracts skin_profile into gatewayReadyState', async () => {
+  const harness = createMockSocketHarness();
+  const client = new HermesGatewayClient({
+    url: 'ws://gw-wrap/api/ws',
+    socketFactory: harness.socketFactory,
+    autoConnect: true,
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+
+  try {
+    const sock = harness.sockets[0];
+    sock.triggerOpen();
+    sock.deliver({
+      jsonrpc: '2.0',
+      method: 'event',
+      params: {
+        type: 'gateway.ready',
+        payload: {
+          session_authority: true,
+          replay_epoch: 'ep-wrap',
+          skin_profile: 'e2e-local',
+        },
+      },
+    });
+    sock.deliver({ jsonrpc: '2.0', id: sock.sent[0].id, result: { pong: true } });
+    await flushMicrotasks();
+
+    assert.equal(client.getGatewayReadyState().skinProfile, 'e2e-local');
+    assert.equal(client.getGatewayReadyState().sessionAuthority, true);
+    assert.equal(client.getGatewayReadyState().replayEpoch, 'ep-wrap');
+  } finally {
+    client.disconnect();
+  }
+});

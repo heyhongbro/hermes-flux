@@ -33,6 +33,27 @@ export function isExtraInputsError(error: unknown): boolean {
   return msg.includes('Extra inputs');
 }
 
+export function resolveNewSessionProfile(input: {
+  explicitProfile?: string;
+  stateProfileName?: string;
+  gatewaySkinProfile?: string | null;
+  gatewayProfiles: ReadonlyArray<{ readonly name: string; readonly gatewayId?: string }>;
+  targetGatewayId?: string;
+}): string {
+  const requestedProfile = input.explicitProfile || input.stateProfileName || 'default';
+  const gwSkinProfile = input.gatewaySkinProfile?.trim() || '';
+  if (!input.explicitProfile && requestedProfile === 'default' && gwSkinProfile && gwSkinProfile !== 'default') {
+    return gwSkinProfile;
+  }
+  const gwProfiles = input.gatewayProfiles.filter(
+    (p) => !input.targetGatewayId || !p.gatewayId || p.gatewayId === input.targetGatewayId,
+  );
+  if (!input.explicitProfile && gwProfiles.length > 0 && !gwProfiles.some((p) => p.name === requestedProfile)) {
+    return gwProfiles[0].name;
+  }
+  return requestedProfile;
+}
+
 /**
  * 调用 `session.create`，并在老版本网关拒收 `cwd_explicit` 或 `cwd` 时自动逐档回退重发。
  */
