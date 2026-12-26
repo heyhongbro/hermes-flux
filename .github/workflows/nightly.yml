@@ -3,6 +3,20 @@ name: Nightly Full Mutation, macOS/iOS & Real Cloud E2E
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '.gitignore'
+      - 'LICENSE'
+      - 'packages/mobile/**'
+      - 'packages/core/src/i18n/**'
+      - 'packages/ui/src/i18n/**'
+      - 'packages/ui/src/components-react/mobile/**'
+      - 'packages/ui/src/styles/mobile-shell.css'
+      - '**/__tests__/**'
+      - 'scripts/design-audit/**'
+      - 'scripts/gates/**'
+      - 'scripts/release/**'
   pull_request:
     branches: [main]
     types: [labeled]
