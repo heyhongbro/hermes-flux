@@ -50,6 +50,7 @@ import {
 import type { I18nKey, MessageViewModel } from '@hermes-flux/ui';
 import { profilesDiffer } from '../profileRefresh.js';
 import type { BotActivityStore } from '../persistence/botActivityStore.js';
+import { extractWarmMessageSummary } from './botWarmHistoryHelper.js';
 
 export type ProfileAnchorCapturer = () => unknown;
 
@@ -106,6 +107,7 @@ export interface ProfileManagementService {
   fetchProfiles(options?: { refresh?: boolean }): Promise<void>;
   refreshAvatars(gatewayId?: string): Promise<void>;
   warmBotForeverChats(list: AgentProfile[], client: HermesGatewayClient | null): Promise<void>;
+  warmGatewayForeverChats(gatewayId: string): Promise<void>;
   startProfileAutoRefresh(): void;
   stopProfileAutoRefresh(): void;
   refreshProfilesFromServer(): Promise<void>;
@@ -195,7 +197,7 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
    *   否则 A 的资产会被当成 B 的权威答复覆盖 B 的缓存。
    *   无归属网关（单网关旧装配）才允许使用注入的兜底客户端。
    */
-  const resolveAvatarClient = (
+  const resolveScopedProfileClient = (
     profile: AgentProfile,
     fallbackClient: HermesGatewayClient | null,
   ): HermesGatewayClient | null => {
@@ -203,6 +205,7 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
     if (!profile.gatewayId) return fallbackClient;
     return deps.getClientForGateway ? deps.getClientForGateway(profile.gatewayId) : null;
   };
+  const resolveAvatarClient = resolveScopedProfileClient;
 
   const isSameProfileIdentity = (
     a: Pick<AgentProfile, 'name' | 'gatewayId'>,
@@ -419,11 +422,15 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       // 无论展示字段是否变化，先向会话组织协同器同步 ui_meta（文件夹 / 已完成群聊）
       deps.onProfilesFetched?.(list);
 
-      // 主工位预取必须早于「展示字段无变化就提前返回」：头像拉取/短路都不能跳过它。
-      void warmBotForeverChats(list, activeClient);
-
-      // 定时/聚焦刷新：关键展示字段完全一致时直接返回，不产生 render、资产拉取与预取。
-      if (options.refresh && !profilesDiffer(prevProfiles, list)) return;
+      // 定时/聚焦刷新：关键展示字段完全一致时仍要重对齐活动与主工位预取（防 canonical_session 回写）。
+      if (options.refresh && !profilesDiffer(prevProfiles, list)) {
+        if (usePerSlotPool) {
+          deps.syncProfileLastMessages();
+          deps.render();
+        }
+        void warmBotForeverChats(list, activeClient);
+        return;
+      }
       const profileTopologyChanged = options.refresh && (
         prevProfiles.length !== list.length
         || list.some((p) => !prevProfiles.some((old) => old.name === p.name && old.gatewayId === p.gatewayId))
@@ -450,10 +457,12 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       }
       // 数据已到达（含空列表）：无论内容如何都必须离开骨架相位，否则永久假加载。
       state.profilesPhase = 'ready';
-      deps.persistAgentsToCache(list);
       syncSessionBotDisplayNames(list);
       deps.syncProfileLastMessages();
+      deps.persistAgentsToCache(state.profiles);
       deps.render();
+      // 主工位预取必须早于头像补拉，且放在 state.profiles = list 与 syncProfileLastMessages 之后，避免早退/覆盖。
+      void warmBotForeverChats(list, activeClient);
       // 会话列表拓扑变化必须立刻对账：头像 RPC 慢/挂起时也不能把会话列表挡在后面。
       if (profileTopologyChanged) void deps.fetchSessions();
       void deps.applyColdStartFocus();
@@ -509,6 +518,8 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
     );
   }
 
+  const WARM_FETCH_LIMIT = 30;
+
   async function warmBotForeverChats(
     list: AgentProfile[],
     client: HermesGatewayClient | null,
@@ -518,44 +529,108 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       for (;;) {
         const p = queue.shift();
         if (!p) return;
+        const targetClient = resolveScopedProfileClient(p, client);
+        if (!targetClient) continue;
         const state = deps.getState();
         const targetGw = p.gatewayId || state.activeGatewayId;
         const cacheKey = resolveScopedBotRuntimeKey(p.name, targetGw, state.gatewayCount);
-        if (botForeverChatCache.has(cacheKey)) continue;
-        const targetClient = (deps.getClientForGateway ? deps.getClientForGateway(targetGw) : null) ?? client;
-        if (!targetClient) continue;
+        const canonicalSessionId = p.canonical_session?.resolved_id || p.canonical_session?.id || '';
+        const existingCachedId = botForeverChatCache.get(cacheKey);
+        const exactActKey = botActivityKey(p.name, targetGw);
+        const lowerActKey = botActivityKey(p.name.toLowerCase(), targetGw);
+        const existingRec = deps.botActivityStore.withActivityMap?.(
+          (m) => m.get(exactActKey) ?? (lowerActKey !== exactActKey ? m.get(lowerActKey) : undefined),
+        );
+        const existingTs = existingRec?.timestamp ?? 0;
+        const canonicalLastActive = p.canonical_session?.last_active
+          ? normalizeTimestamp(p.canonical_session.last_active, 0)
+          : 0;
+        const knownWatermark = Math.max(existingTs, existingRec?.verifiedCanonicalTs ?? 0);
+        const staleCachedId = Boolean(canonicalSessionId && existingCachedId && existingCachedId !== canonicalSessionId);
+        const canonicalAdvanced = Boolean(canonicalLastActive > 0 && canonicalLastActive > knownWatermark);
+        if (botForeverChatCache.has(cacheKey) && !staleCachedId && !canonicalAdvanced) continue;
         try {
-          let foreverSessionId = p.canonical_session?.resolved_id || p.canonical_session?.id || '';
+          let foreverSessionId = canonicalSessionId;
+          if (staleCachedId) {
+            resolveProfileService(targetGw).invalidateForeverChat(p.name);
+          }
           if (!foreverSessionId) {
             const forever = await resolveProfileService(targetGw).getOrCreateForeverChat(p.name, targetClient);
             foreverSessionId = forever?.sessionId || '';
           }
           if (!foreverSessionId) continue;
           botForeverChatCache.set(cacheKey, foreverSessionId);
-          const histRes = await targetClient.fetchSessionMessages(foreverSessionId, { limit: 1, offset: 0, order: 'latest', profile: p.name });
-          if (histRes.status === 'success' && histRes.messages.length > 0) {
-            const last = histRes.messages[0];
-            const parts = Array.isArray(last.parts) ? (last.parts as Array<{ type?: string; text?: string }>) : [];
-            const textPart = parts.find((pt) => pt.type === 'text');
-            const previewText = textPart?.text || (typeof last.content === 'string' ? last.content : '');
-            const ts = last.created_at || last.timestamp;
-            const numTs = normalizeTimestamp(typeof ts === 'number' || typeof ts === 'string' ? ts : null, 0);
-            const actKey = botActivityKey(p.name, targetGw);
-            const existingRec = deps.botActivityStore.withActivityMap?.((m) => m.get(actKey));
-            const existingTs = existingRec?.timestamp ?? 0;
+          const histRes = await targetClient.fetchSessionMessages(foreverSessionId, {
+            limit: WARM_FETCH_LIMIT,
+            offset: 0,
+            order: 'latest',
+            profile: p.name,
+          });
+          if (histRes.status !== 'success') continue;
+          const summary = extractWarmMessageSummary(histRes.messages);
+          const observedWatermark = Math.max(summary.maxRawTs, canonicalLastActive);
+          const cleanExisting = cleanMessageSnippet(existingRec?.lastMessage);
+          const lastSessPreview = cleanMessageSnippet(p.last_session?.preview || p.last_session?.title || '');
+          const lastSessActiveMs = p.last_session?.last_active ? normalizeTimestamp(p.last_session.last_active, 0) : 0;
+          const isPoisonedByNonUserRow = Boolean(
+            existingRec &&
+              ((cleanExisting && summary.nonUserPreviews.has(cleanExisting)) ||
+                (existingTs > 0 && summary.nonUserTimestamps.has(existingTs))),
+          );
+
+          if (summary.latestVisible) {
+            const { preview: previewText, timestamp: numTs } = summary.latestVisible;
             const cleanPreview = cleanMessageSnippet(previewText);
-            const cleanExisting = cleanMessageSnippet(existingRec?.lastMessage);
-            const lastSessPreview = cleanMessageSnippet(p.last_session?.preview || p.last_session?.title || '');
-            const lastSessActiveMs = p.last_session?.last_active ? normalizeTimestamp(p.last_session.last_active, 0) : 0;
             const isPoisonedByRegularSession = Boolean(
               existingRec &&
-              ((lastSessPreview && cleanExisting === lastSessPreview && cleanPreview !== lastSessPreview) ||
-                (lastSessActiveMs > 0 && existingTs === lastSessActiveMs && numTs !== existingTs)),
+                ((lastSessPreview && cleanExisting === lastSessPreview && cleanPreview !== lastSessPreview) ||
+                  (lastSessActiveMs > 0 && existingTs === lastSessActiveMs && numTs !== existingTs)),
             );
-            if (numTs > 0 && cleanPreview && (numTs >= existingTs || isPoisonedByRegularSession)) {
-              deps.botActivityStore.updateLatestActivity(p.name, previewText, numTs, targetGw);
+            const isPoisonedByCanonicalNotice = Boolean(
+              existingRec && canonicalLastActive > numTs && existingTs === canonicalLastActive,
+            );
+            const isPoisonedByCrossGateway = Boolean(staleCachedId);
+            const needsWatermarkOnly = Boolean(
+              observedWatermark > numTs &&
+                (existingRec?.verifiedCanonicalTs ?? 0) < observedWatermark &&
+                numTs === existingTs,
+            );
+            if (
+              numTs > 0 &&
+              cleanPreview &&
+              (numTs >= existingTs ||
+                isPoisonedByRegularSession ||
+                isPoisonedByNonUserRow ||
+                isPoisonedByCanonicalNotice ||
+                isPoisonedByCrossGateway ||
+                needsWatermarkOnly)
+            ) {
+              if (staleCachedId) {
+                deps.botActivityStore.clearActivity?.(p.name, targetGw);
+              }
+              deps.botActivityStore.updateLatestActivity(
+                p.name,
+                previewText,
+                numTs,
+                targetGw,
+                observedWatermark > numTs ? { verifiedCanonicalTs: observedWatermark } : undefined,
+              );
               deps.render();
             }
+          } else if (
+            existingRec &&
+            (isPoisonedByNonUserRow ||
+              (histRes.messages.length < WARM_FETCH_LIMIT &&
+                (staleCachedId ||
+                  (lastSessPreview && cleanExisting === lastSessPreview) ||
+                  (lastSessActiveMs > 0 && existingTs === lastSessActiveMs))))
+          ) {
+            deps.botActivityStore.clearActivity?.(p.name, targetGw);
+            if (observedWatermark > 0) {
+              deps.botActivityStore.updateLatestActivity(p.name, '', 0, targetGw, { verifiedCanonicalTs: observedWatermark });
+            }
+            deps.syncProfileLastMessages();
+            deps.render();
           }
         // gate-degrade: 单条主工位探测失败按跳过处理，不影响其余 Bot 资产渲染
         } catch {
@@ -564,6 +639,15 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       }
     };
     await Promise.all(Array.from({ length: Math.min(3, queue.length) }, () => worker()));
+  }
+
+  async function warmGatewayForeverChats(gatewayId: string): Promise<void> {
+    if (!gatewayId) return;
+    const client = deps.getClientForGateway ? deps.getClientForGateway(gatewayId) : deps.getGatewayClient();
+    if (!client) return;
+    const list = deps.getState().profiles.filter((p) => (p.gatewayId ?? '') === gatewayId);
+    if (list.length === 0) return;
+    await warmBotForeverChats(list, client);
   }
 
   function stopProfileAutoRefresh(): void {
@@ -615,10 +699,11 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
     deps.cancelColdStartFocus();
 
     const state = deps.getState();
-    const matchedProfile =
-      state.profiles.find(
-        (p) => p.name === botProfile && (!gatewayId || !p.gatewayId || p.gatewayId === gatewayId),
-      ) ?? state.profiles.find((p) => p.name === botProfile);
+    const matchedProfile = gatewayId
+      ? state.profiles.find(
+          (p) => p.name === botProfile && (p.gatewayId === gatewayId || (!p.gatewayId && isSingleGateway())),
+        )
+      : state.profiles.find((p) => p.name === botProfile);
     const targetGw =
       gatewayId ||
       matchedProfile?.gatewayId ||
@@ -644,9 +729,15 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
     //    注意：必须在调用 selectSession 之前保持 outgoing activeSessionId / activeGatewayId / activeFocus /
     //    profileName 原值，否则 selectSession 会误判为“未切换会话与网关”而跳过清理旧 activeLiveSessionId 与快照。
     if (cachedSessionId) {
+      const authoritativeId = matchedProfile?.canonical_session?.resolved_id || matchedProfile?.canonical_session?.id || '';
+      const effectiveSessionId = authoritativeId && authoritativeId !== cachedSessionId ? authoritativeId : cachedSessionId;
+      if (effectiveSessionId !== cachedSessionId) {
+        botForeverChatCache.set(botCacheKey, effectiveSessionId);
+        resolveProfileService(targetGw).invalidateForeverChat(botProfile);
+      }
       const alreadyMounted =
         wasBotFocused &&
-        outgoingSessionId === cachedSessionId &&
+        outgoingSessionId === effectiveSessionId &&
         Boolean(state.activeLiveSessionId) &&
         state.messages.length > 0;
       if (typeof localStorage !== 'undefined') {
@@ -656,16 +747,16 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
       applyEnteredRead(deps.unreadBotNames, botCacheKey);
       deps.activityTransitionTracker.clear('bot', botCacheKey);
       deps.disarmRollbackOnLeave();
-      void deps.selectSession(cachedSessionId, { preserveFocus: true, botName: botProfile, gatewayId: targetGw });
+      void deps.selectSession(effectiveSessionId, { preserveFocus: true, botName: botProfile, gatewayId: targetGw });
       const focusSynced =
         state.activeFocus.type === 'bot' &&
         state.activeFocus.botName === botProfile &&
         (state.activeFocus.gatewayId || '') === (targetGw || '') &&
-        state.activeSessionId === cachedSessionId;
+        state.activeSessionId === effectiveSessionId;
       if (!focusSynced) {
         state.profileName = botProfile;
         state.activeGatewayId = targetGw;
-        state.activeSessionId = cachedSessionId;
+        state.activeSessionId = effectiveSessionId;
         state.activeFocus = targetGw ? { type: 'bot', botName: botProfile, gatewayId: targetGw } : { type: 'bot', botName: botProfile };
         deps.onActiveFocusChanged?.();
       }
@@ -697,7 +788,7 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
     // 离线容错：缓存未命中且网关离线时仍允许更新焦点并加载本地持久主工位，等重连后再补拉权威会话
     if (!client) {
       const localForever = state.sessions.find(
-        (s) => s.hidden && s.botName === botProfile && (!targetGw || !s.gatewayId || s.gatewayId === targetGw),
+        (s) => s.hidden && s.botName === botProfile && (!targetGw || s.gatewayId === targetGw || (!s.gatewayId && isSingleGateway())),
       );
       if (localForever) {
         void deps.selectSession(localForever.id, { preserveFocus: true, botName: botProfile, gatewayId: targetGw });
@@ -821,6 +912,7 @@ export function createProfileManagementService(deps: ProfileManagementDeps): Pro
     fetchProfiles,
     refreshAvatars,
     warmBotForeverChats,
+    warmGatewayForeverChats,
     startProfileAutoRefresh,
     stopProfileAutoRefresh,
     refreshProfilesFromServer,

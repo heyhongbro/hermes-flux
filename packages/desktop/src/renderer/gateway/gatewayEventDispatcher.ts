@@ -542,9 +542,10 @@ export function createGatewayEventDispatcher(deps: GatewayEventDispatcherDeps): 
           if (completedBotName) {
             const completedBotKey = scopedBot(completedBotName);
             const isBotFocused = isFocusedOnBot(state, completedBotName, sourceGatewayId);
-            const finalMsg = isBotFocused
-              ? (state.messages.length > 0 ? state.messages[state.messages.length - 1] : null)
-              : (completedTargetId ? deps.getSessionMessagesCache().get(scopedSess(completedTargetId))?.slice(-1)[0] || null : null);
+            const candidateMsgs = isBotFocused
+              ? state.messages
+              : (completedTargetId ? deps.getSessionMessagesCache().get(scopedSess(completedTargetId)) ?? [] : []);
+            const finalMsg = [...candidateMsgs].reverse().find((m) => (m.displayKind || 'user') === 'user') ?? null;
             if (finalMsg?.content) {
               deps.getBotActivityStore().updateLatestActivity(completedBotName, finalMsg.content, Date.now(), sourceGatewayId);
             }

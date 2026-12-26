@@ -278,7 +278,12 @@ export function persistAgentsToCache(
         hasCanonicalHistory && typeof cs?.last_active === 'number'
           ? normalizeTimestamp(cs.last_active, 0)
           : 0;
-      const lastSessionLastActive = canonicalActiveMs > 0 ? canonicalActiveMs : p.timestamp;
+      const lastSessionLastActive =
+        typeof p.timestamp === 'number' && Number.isFinite(p.timestamp) && p.timestamp > 0
+          ? p.timestamp
+          : canonicalActiveMs > 0
+            ? canonicalActiveMs
+            : p.timestamp;
       return {
         ...(resolvedGateway ? { gatewayId: resolvedGateway } : {}),
         name: p.name,

@@ -674,7 +674,7 @@ test('warmBotForeverChats: 时钟串或过期消息时间戳绝不会覆盖更�
   const msgBySid = new Map([
     ['fc-clock', { content: 'clock reply', timestamp: '14:23' }],
     ['fc-older', { content: 'older reply', timestamp: 1700000000 }],
-    ['fc-fresh', { content: 'fresh reply', timestamp: 1800000000 }],
+    ['fc-fresh', { content: 'fresh reply', timestamp: 1750000000 }],
   ]);
   const client = {
     request: async (method, params) => {
@@ -722,7 +722,7 @@ test('warmBotForeverChats: 时钟串或过期消息时间戳绝不会覆盖更�
 
   await svc.warmBotForeverChats(state.profiles, client);
   assert.deepEqual(updated, [
-    { bot: 'bot-fresh', text: 'fresh reply', ts: 1800000000000, gw: 'gw-1' },
+    { bot: 'bot-fresh', text: 'fresh reply', ts: 1750000000000, gw: 'gw-1' },
   ]);
 });
 

@@ -453,6 +453,7 @@ async function buildAll() {
       'projectDirectoryActions',
       'groupOperationService',
       'profileManagementService',
+      'botWarmHistoryHelper',
       'settingsDataService',
       'settingsGatewayActions',
       'gatewayPluginUpdateService',

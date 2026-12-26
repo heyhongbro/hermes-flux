@@ -27,6 +27,8 @@ import type { AgentProfile } from '../rpc/types.js';
 export interface BotActivityRecord {
   lastMessage: string;
   timestamp: number;
+  /** 已经过主工位历史检查的最高原始消息/canonical_session 时间戳（用于防止被 filtered 的系统通知反复回写）。 */
+  verifiedCanonicalTs?: number;
 }
 
 export interface MinimalMessageLike {
@@ -35,6 +37,7 @@ export interface MinimalMessageLike {
   rawTimestamp?: number;
   timestamp?: string | number;
   created_at?: string | number;
+  displayKind?: string;
 }
 
 /**
@@ -97,6 +100,70 @@ function compareProfilesStable(a: AgentProfile, b: AgentProfile): number {
   return a.name.localeCompare(b.name);
 }
 
+function pickFresherRecord(
+  a: BotActivityRecord | undefined,
+  b: BotActivityRecord | undefined,
+): BotActivityRecord | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  const freshA = Math.max(
+    positiveTimestamp(normalizeTimestamp(a.timestamp, 0)) ?? 0,
+    positiveTimestamp(normalizeTimestamp(a.verifiedCanonicalTs, 0)) ?? 0,
+  );
+  const freshB = Math.max(
+    positiveTimestamp(normalizeTimestamp(b.timestamp, 0)) ?? 0,
+    positiveTimestamp(normalizeTimestamp(b.verifiedCanonicalTs, 0)) ?? 0,
+  );
+  return freshB > freshA ? b : a;
+}
+
+function lookupScopedActivity(
+  activityMap: ReadonlyMap<string, BotActivityRecord> | undefined,
+  profile: Pick<AgentProfile, 'name' | 'displayName'>,
+  gatewayId?: string,
+): BotActivityRecord | undefined {
+  if (!activityMap) return undefined;
+  const lowerName = profile.name.toLowerCase();
+  const candidates = gatewayId
+    ? [
+        activityMap.get(botActivityKey(profile.name, gatewayId)),
+        lowerName !== profile.name ? activityMap.get(botActivityKey(lowerName, gatewayId)) : undefined,
+        profile.displayName ? activityMap.get(botActivityKey(profile.displayName, gatewayId)) : undefined,
+        profile.displayName && profile.displayName.toLowerCase() !== profile.displayName
+          ? activityMap.get(botActivityKey(profile.displayName.toLowerCase(), gatewayId))
+          : undefined,
+      ]
+    : [
+        activityMap.get(profile.name),
+        lowerName !== profile.name ? activityMap.get(lowerName) : undefined,
+        profile.displayName ? activityMap.get(profile.displayName) : undefined,
+        profile.displayName && profile.displayName.toLowerCase() !== profile.displayName
+          ? activityMap.get(profile.displayName.toLowerCase())
+          : undefined,
+      ];
+  let best: BotActivityRecord | undefined;
+  for (const c of candidates) best = pickFresherRecord(best, c);
+  return best;
+}
+
+function lookupScopedForeverChat(
+  foreverChatCache: ReadonlyMap<string, string>,
+  profile: Pick<AgentProfile, 'name'>,
+  gatewayId?: string,
+): string | undefined {
+  const lowerName = profile.name.toLowerCase();
+  if (gatewayId) {
+    return (
+      foreverChatCache.get(botActivityKey(profile.name, gatewayId))
+      ?? (lowerName !== profile.name ? foreverChatCache.get(botActivityKey(lowerName, gatewayId)) : undefined)
+    );
+  }
+  return (
+    foreverChatCache.get(profile.name)
+    ?? (lowerName !== profile.name ? foreverChatCache.get(lowerName) : undefined)
+  );
+}
+
 export function applyBotActivity(params: {
   profiles: AgentProfile[];
   activityMap: Map<string, BotActivityRecord>;
@@ -105,23 +172,38 @@ export function applyBotActivity(params: {
   timestamp: number | string;
   formatTime: (ts: number) => string;
   gatewayId?: string;
+  verifiedCanonicalTs?: number | string;
 }): { updatedProfile?: AgentProfile; profiles: AgentProfile[] } {
-  const { profiles, activityMap, botName, text, timestamp, formatTime, gatewayId } = params;
+  const { profiles, activityMap, botName, text, timestamp, formatTime, gatewayId, verifiedCanonicalTs } = params;
   if (!botName) {
     return { profiles };
   }
 
   const actKey = botActivityKey(botName, gatewayId);
+  const lowerActKey = botActivityKey(botName.toLowerCase(), gatewayId);
   // 生成端也过界：超前/畸变时间不得写进活动映射，否则会被持久化并在下次启动复活
   const parsedTs = positiveTimestamp(normalizeTimestamp(timestamp, 0)) ?? 0;
-  const existingTs = positiveTimestamp(normalizeTimestamp(activityMap.get(actKey)?.timestamp, 0)) ?? 0;
+  const existing = pickFresherRecord(
+    activityMap.get(actKey),
+    lowerActKey !== actKey ? activityMap.get(lowerActKey) : undefined,
+  );
+  const existingTs = positiveTimestamp(normalizeTimestamp(existing?.timestamp, 0)) ?? 0;
+  const existingWatermark = positiveTimestamp(normalizeTimestamp(existing?.verifiedCanonicalTs, 0)) ?? 0;
   const numTs = parsedTs > 0 ? parsedTs : existingTs;
+  const effectiveWatermark =
+    verifiedCanonicalTs !== undefined
+      ? (positiveTimestamp(normalizeTimestamp(verifiedCanonicalTs, 0)) ?? 0)
+      : existingWatermark;
   const cleanText = cleanMessageSnippet(text);
 
   activityMap.set(actKey, {
     lastMessage: cleanText,
     timestamp: numTs,
+    ...(effectiveWatermark > numTs ? { verifiedCanonicalTs: effectiveWatermark } : {}),
   });
+  if (lowerActKey !== actKey) {
+    activityMap.delete(lowerActKey);
+  }
 
   const nextProfiles = profiles.map((p) => {
     const matchesName = p.name.toLowerCase() === botName.toLowerCase();
@@ -240,9 +322,10 @@ function extractCanonicalSessionActivity(profile: AgentProfile): {
 export function projectProfileActivity(params: {
   incoming: readonly AgentProfile[];
   previous?: readonly AgentProfile[];
+  activityMap?: ReadonlyMap<string, BotActivityRecord>;
   formatTime: (timestamp: number) => string;
 }): AgentProfile[] {
-  const { incoming, previous = [], formatTime } = params;
+  const { incoming, previous = [], activityMap, formatTime } = params;
   if (incoming.length === 0) return [...incoming];
 
   const priorByIdentity = new Map<string, AgentProfile>();
@@ -250,6 +333,9 @@ export function projectProfileActivity(params: {
 
   return incoming.map((profile) => {
     const prior = priorByIdentity.get(profileActivityIdentity(profile));
+    const localAct = lookupScopedActivity(activityMap, profile, profile.gatewayId);
+    const localActTs = positiveTimestamp(normalizeTimestamp(localAct?.timestamp, 0));
+    const localWatermark = positiveTimestamp(normalizeTimestamp(localAct?.verifiedCanonicalTs, 0));
     // 载荷与上一轮都可能来自旧版本/磁盘缓存，统一归一到毫秒后再比较，避免秒与毫秒互相压制。
     const payloadTs = positiveTimestamp(normalizeTimestamp(profile.timestamp, 0));
     const priorTs = positiveTimestamp(normalizeTimestamp(prior?.timestamp, 0));
@@ -258,28 +344,41 @@ export function projectProfileActivity(params: {
     const priorMessage = priorTs !== undefined ? prior?.lastMessage ?? '' : '';
 
     const canonical = extractCanonicalSessionActivity(profile);
-    const canonicalLastActive = canonical.lastActive;
-    const canonicalStartedAt = canonical.startedAt;
-    const canonicalMessage = canonical.message;
+    const canonicalCoveredByWatermark = Boolean(
+      localWatermark !== undefined
+      && canonical.lastActive !== undefined
+      && canonical.lastActive <= localWatermark,
+    );
+    const canonicalLastActive = canonicalCoveredByWatermark ? undefined : canonical.lastActive;
+    const canonicalStartedAt = canonicalCoveredByWatermark ? undefined : canonical.startedAt;
+    const canonicalMessage = canonicalCoveredByWatermark ? '' : canonical.message;
 
     // 若本地/缓存仅有裸时间戳而无任何摘要（旧版本缓存污染残留），以 canonical_session 为权威自愈
-    const isBareTimestampStub = canonicalMessage !== '' && priorMessage === '' && payloadMessage === '';
-    const nextTimestamp = isBareTimestampStub
-      ? (canonicalLastActive ?? canonicalStartedAt ?? latestTimestamp([payloadTs, priorTs]))
-      : (latestTimestamp([payloadTs, priorTs, canonicalLastActive]) ?? canonicalStartedAt);
+    const isBareTimestampStub = canonicalMessage !== '' && priorMessage === '' && payloadMessage === '' && !localAct?.lastMessage;
+    const isAllNoticeEmptyWatermark = Boolean(
+      canonicalCoveredByWatermark && localAct && !localAct.lastMessage && localActTs === undefined,
+    );
+    const baseCandidates = canonicalCoveredByWatermark && localAct?.lastMessage && localActTs !== undefined
+      ? [localActTs]
+      : canonicalCoveredByWatermark
+        ? [localActTs, payloadTs, priorTs]
+        : [localActTs, payloadTs, priorTs, canonicalLastActive];
+    const nextTimestamp = isAllNoticeEmptyWatermark
+      ? 0
+      : isBareTimestampStub
+        ? (canonicalLastActive ?? canonicalStartedAt ?? latestTimestamp([payloadTs, priorTs]))
+        : (latestTimestamp(baseCandidates) ?? canonicalStartedAt);
 
-    /**
-     * 摘要与时间分开收敛：
-     * - 时间取所有来源里最新的毫秒值；
-     * - 摘要优先用网关 canonical_session（它代表该 Bot 唯一主工位，缺时间字段也要能接管），
-     *   只有网关摘要时间严格更旧时才让位给更新的本地/缓存摘要；
-     * - 网关没有摘要时沿用上一轮，其次载荷；
-     * - 全部没有则保持 incoming 原样。
-     */
     let nextLastMessage = '';
-    const localLatestTs = Math.max(payloadTs ?? 0, priorTs ?? 0);
-    if (canonicalMessage && (canonicalLastActive === undefined || canonicalLastActive >= localLatestTs || isBareTimestampStub)) {
+    const localLatestTs = Math.max(payloadTs ?? 0, priorTs ?? 0, localActTs ?? 0);
+    if (isAllNoticeEmptyWatermark) {
+      nextLastMessage = profile.description ? cleanMessageSnippet(profile.description) : '';
+    } else if (canonicalCoveredByWatermark && localAct?.lastMessage) {
+      nextLastMessage = localAct.lastMessage;
+    } else if (canonicalMessage && (canonicalLastActive === undefined || canonicalLastActive >= localLatestTs || isBareTimestampStub)) {
       nextLastMessage = canonicalMessage;
+    } else if (localAct?.lastMessage && localActTs !== undefined && localActTs >= Math.max(payloadTs ?? 0, priorTs ?? 0)) {
+      nextLastMessage = localAct.lastMessage;
     } else if (priorMessage && (payloadMessage === '' || (priorTs ?? 0) >= (payloadTs ?? 0))) {
       nextLastMessage = priorMessage;
     } else if (payloadMessage) {
@@ -288,8 +387,8 @@ export function projectProfileActivity(params: {
       nextLastMessage = canonicalMessage;
     }
 
-    const nextLastTime = nextTimestamp !== undefined ? formatTime(nextTimestamp) : profile.lastTime;
-    const resolvedMessage = nextLastMessage || profile.lastMessage;
+    const nextLastTime = nextTimestamp !== undefined && nextTimestamp > 0 ? formatTime(nextTimestamp) : (isAllNoticeEmptyWatermark ? '' : profile.lastTime);
+    const resolvedMessage = isAllNoticeEmptyWatermark ? nextLastMessage : (nextLastMessage || profile.lastMessage);
 
     if (
       nextTimestamp === profile.timestamp
@@ -336,53 +435,66 @@ export function syncBotProfiles(params: {
      * 否则 60s 刷新会把刚显示的新摘要/时间推回旧值，甚至清空成时间戳 0。
      */
     const carriedTs = positiveTimestamp(normalizeTimestamp(p.timestamp, 0));
-    // 1. 本地最新交互最高优先（多网关按 gatewayId:botName 隔离，防止同名 default 串台）
-    const localAct = gw
-      ? (activityMap.get(botActivityKey(p.name, gw)) || (p.displayName ? activityMap.get(botActivityKey(p.displayName, gw)) : undefined))
-      : (activityMap.get(p.name) || (p.displayName ? activityMap.get(p.displayName) : undefined));
+    // 1. 本地最新交互最高优先（多网关按 gatewayId:botName 隔离，兼容小写 scopedBotKey）
+    const localAct = lookupScopedActivity(activityMap, p, gw);
     const rawLocalTs = localAct ? normalizeTimestamp(localAct.timestamp, 0) : 0;
     const localActTs = positiveTimestamp(rawLocalTs);
+    const localWatermark = localAct ? positiveTimestamp(normalizeTimestamp(localAct.verifiedCanonicalTs, 0)) : undefined;
+    const effectiveLocalFreshness = Math.max(localActTs ?? 0, localWatermark ?? 0);
     // 超前/畸变时间戳的本地记录直接丢弃，绝不写回行的棘轮
     const localActPoisoned = rawLocalTs > 0 && localActTs === undefined;
-    if (localAct && !localActPoisoned && (carriedTs === undefined || (localActTs ?? 0) >= carriedTs)) {
+    if (localAct && !localActPoisoned && (carriedTs === undefined || effectiveLocalFreshness >= carriedTs)) {
       const resolvedLocalTs = localActTs ?? 0;
+      const isEmptyWatermark = resolvedLocalTs === 0 && !localAct.lastMessage && localWatermark !== undefined;
       return {
         ...p,
-        lastMessage: localAct.lastMessage,
+        lastMessage: isEmptyWatermark ? (p.description ? cleanMessageSnippet(p.description) : '') : localAct.lastMessage,
         timestamp: resolvedLocalTs,
-        lastTime: formatTime(resolvedLocalTs),
+        lastTime: isEmptyWatermark ? '' : formatTime(resolvedLocalTs),
       };
     }
 
-    // 2. 探查专职 Bot 终身主工位（Forever Chat）缓存中的真实最新对话
-    const foreverChatId = gw
-      ? foreverChatCache.get(botActivityKey(p.name, gw))
-      : foreverChatCache.get(p.name);
+    // 2. 探查专职 Bot 终身主工位（Forever Chat）缓存中的真实最新对话（过滤系统通知等非 user 类型）
+    const foreverChatId = lookupScopedForeverChat(foreverChatCache, p, gw);
+    let cachedMaxRawTs = 0;
     if (foreverChatId) {
       const cachedMsgs =
         (gw ? sessionMessagesCache.get(`${gw}::${foreverChatId}`) : undefined) ??
         sessionMessagesCache.get(foreverChatId);
       if (cachedMsgs && cachedMsgs.length > 0) {
-        const lastMsg = cachedMsgs[cachedMsgs.length - 1];
-        const previewText = extractMessagePreview(lastMsg);
-        const rawTs = lastMsg.rawTimestamp ?? lastMsg.timestamp ?? lastMsg.created_at;
-        // 消息时间同样要过界：缓存里的超前时间不得把行钉死
-        const numTs = positiveTimestamp(normalizeTimestamp(rawTs, 0)) ?? 0;
-        const resolvedTs = numTs > 0 ? numTs : (carriedTs ?? 0);
-        if (carriedTs === undefined || numTs >= carriedTs) {
-          return {
-            ...p,
-            lastMessage: previewText || p.lastMessage,
-            timestamp: resolvedTs,
-            lastTime: resolvedTs > 0 ? formatTime(resolvedTs) : (p.lastTime || ''),
-          };
+        for (const m of cachedMsgs) {
+          const ts = positiveTimestamp(normalizeTimestamp(m.rawTimestamp ?? m.timestamp ?? m.created_at, 0)) ?? 0;
+          if (ts > cachedMaxRawTs) cachedMaxRawTs = ts;
+        }
+        const visibleMsgs = cachedMsgs.filter((m) => (m.displayKind || 'user') === 'user');
+        if (visibleMsgs.length > 0) {
+          const lastMsg = visibleMsgs[visibleMsgs.length - 1];
+          const previewText = extractMessagePreview(lastMsg);
+          const rawTs = lastMsg.rawTimestamp ?? lastMsg.timestamp ?? lastMsg.created_at;
+          // 消息时间同样要过界：缓存里的超前时间不得把行钉死
+          const numTs = positiveTimestamp(normalizeTimestamp(rawTs, 0)) ?? 0;
+          const resolvedTs = numTs > 0 ? numTs : (carriedTs ?? 0);
+          const freshness = Math.max(numTs, cachedMaxRawTs);
+          if (carriedTs === undefined || freshness >= carriedTs) {
+            return {
+              ...p,
+              lastMessage: previewText || p.lastMessage,
+              timestamp: resolvedTs,
+              lastTime: resolvedTs > 0 ? formatTime(resolvedTs) : (p.lastTime || ''),
+            };
+          }
         }
       }
     }
 
     // 3. 冷启动兜底：从网关原始返回的 canonical_session（主工位）提取，绝不读取 last_session
     const canonical = extractCanonicalSessionActivity(p);
-    if (canonical.message || canonical.lastActive !== undefined || canonical.startedAt !== undefined) {
+    const canonicalTs = canonical.lastActive ?? 0;
+    const canonicalSuppressed = Boolean(
+      canonicalTs > 0
+      && ((localWatermark !== undefined && canonicalTs <= localWatermark) || cachedMaxRawTs >= canonicalTs),
+    );
+    if (!canonicalSuppressed && (canonical.message || canonical.lastActive !== undefined || canonical.startedAt !== undefined)) {
       const preview = canonical.message;
       // 新鲜度只认 last_active；started_at 是创建时间，仅在完全没有时间时用于展示。
       // 两者都必须过界，否则原始 canonical_session 里的超前值会在这里被写回行并每轮复活。
@@ -437,11 +549,30 @@ export function syncActiveSessionToBot(params: {
   activityMap: Map<string, BotActivityRecord>;
   formatTime: (ts: number) => string;
   gatewayId?: string;
+  observedMaxTimestamp?: number;
 }): { matchedBotName: string | null; updatedText: string; updatedTimestamp: number; profiles: AgentProfile[] } | null {
-  const { sessionId, messages, foreverChatCache, activeFocusBotName, profiles, activityMap, formatTime, gatewayId } = params;
+  const {
+    sessionId,
+    messages,
+    foreverChatCache,
+    activeFocusBotName,
+    profiles,
+    activityMap,
+    formatTime,
+    gatewayId,
+    observedMaxTimestamp,
+  } = params;
   if (!sessionId || messages.length === 0) return null;
 
-  const lastMsg = messages[messages.length - 1];
+  let maxRawTs = positiveTimestamp(normalizeTimestamp(observedMaxTimestamp, 0)) ?? 0;
+  for (const m of messages) {
+    const ts = positiveTimestamp(normalizeTimestamp(m.rawTimestamp ?? m.timestamp ?? m.created_at, 0)) ?? 0;
+    if (ts > maxRawTs) maxRawTs = ts;
+  }
+  const visibleMessages = messages.filter((m) => (m.displayKind || 'user') === 'user');
+  if (visibleMessages.length === 0) return null;
+
+  const lastMsg = visibleMessages[visibleMessages.length - 1];
   const lastText = extractMessagePreview(lastMsg);
   const rawTs = lastMsg.rawTimestamp ?? lastMsg.timestamp ?? lastMsg.created_at;
   const numTs = positiveTimestamp(normalizeTimestamp(rawTs, 0)) ?? 0;
@@ -464,14 +595,15 @@ export function syncActiveSessionToBot(params: {
   }
 
   if (matchedBotName) {
-    const actKey = botActivityKey(matchedBotName, gatewayId);
-    const existingAct = activityMap.get(actKey);
     const matchedProfile = profiles.find(
       (p) =>
         (!gatewayId || !p.gatewayId || p.gatewayId === gatewayId) &&
         (p.name.toLowerCase() === matchedBotName.toLowerCase() ||
           Boolean(p.displayName && p.displayName.toLowerCase() === matchedBotName.toLowerCase())),
     );
+    const existingAct = matchedProfile
+      ? lookupScopedActivity(activityMap, matchedProfile, gatewayId)
+      : activityMap.get(botActivityKey(matchedBotName, gatewayId));
     const prevTs = positiveTimestamp(normalizeTimestamp(existingAct?.timestamp, 0))
       ?? positiveTimestamp(normalizeTimestamp(matchedProfile?.timestamp, 0))
       ?? 0;
@@ -487,6 +619,7 @@ export function syncActiveSessionToBot(params: {
       timestamp: effectiveTs,
       formatTime,
       gatewayId,
+      verifiedCanonicalTs: maxRawTs > effectiveTs ? maxRawTs : undefined,
     });
     return {
       matchedBotName,
