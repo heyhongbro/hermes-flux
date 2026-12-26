@@ -278,3 +278,102 @@ test('history reads session end reasons and output ledger labels without inventi
   assert.equal(result[3].sessionId, undefined);
   assert.equal(result[11].delivery, 'delivery_failed');
 });
+
+function restFixture(response) {
+  const requests = [];
+  const client = createAutomationRestClient({
+    baseUrl: 'https://gw',
+    proxy: async (req) => {
+      requests.push(req);
+      return response(req);
+    },
+  });
+  return { client, requests };
+}
+
+test('history keeps explicit stop reasons, milliseconds and session IDs for legacy responses', async () => {
+  const statuses = ['ok', 'success', 'completed', 'cancelled', 'canceled', 'error', 'failed', 'missed', 'blocked_config'];
+  const { client } = restFixture(() => statuses.map((status, i) => ({
+    session_id: 's' + i, stop_reason: status.toUpperCase(), started_at: 1700000000000, ended_at: 1700000001200,
+  })));
+  const history = await client.readOptions('runs', 'bot', 'brief');
+  assert.deepEqual(history.map((item) => item.status), statuses);
+  assert.equal(history[0].sessionId, 's0');
+  assert.equal(history[0].duration, 1200);
+});
+
+test('catalog normalizes mixed options, sends profile without run limits and rejects malformed data', async () => {
+  const { client, requests } = restFixture(() => ({ skills: ['plain', null, { label: 'old' }, { slug: 'a', name: 'A' }] }));
+  const skills = await client.readOptions('skills', 'bot');
+  assert.deepEqual(skills.map(({ id, name }) => [id, name]), [['plain', 'plain'], ['2', 'old'], ['A', 'A']]);
+  assert.equal(skills[1].status, undefined);
+  assert.deepEqual(requests[0].params, { profile: 'bot' });
+  await assert.rejects(client.readOptions('tools', 'bot'), /toolsets/);
+  await assert.rejects(restFixture(() => null).client.readOptions('model', 'bot'), /models/);
+});
+
+test('plain create, paused staging and pinning only resume fully configured jobs', async () => {
+  const { client, requests } = restFixture((req) => req.method === 'PUT' ? { model: 'saved' } : { job: row });
+  assert.equal(await client.save({ ...draft, options: undefined, repeat: '2', paused: true }), row.id);
+  assert.equal(requests[0].body.repeat, 2);
+  assert.equal(requests[0].body.paused, true);
+  assert.equal(await client.save({ ...draft, options: cronOptions({ pinned: true }) }), row.id);
+  assert.deepEqual(requests.map((r) => r.method), ['POST', 'POST', 'PUT', 'POST']);
+  assert.equal(requests[1].body.paused, true);
+  assert.deepEqual(requests[2].body.updates, { pinned: true });
+  assert.equal(requests[3].path, '/api/cron/jobs/x%2Fy/resume');
+  await assert.rejects(restFixture(() => ({})).client.save(draft), /Missing job id/);
+});
+
+test('edit pauses before changes, omits unchanged restrictions, resumes after changes and reports refusal', async () => {
+  const { client, requests } = restFixture(() => row);
+  const options = cronOptions({ enabled_toolsets: [] });
+  const original = { ...row, jobId: row.id, options, promptFull: row.prompt, continuity: false };
+  await client.save({ ...draft, options, name: 'changed', paused: true }, original);
+  assert.match(requests[0].path, /pause$/);
+  assert.equal(requests[1].body.updates.name, 'changed');
+  assert.ok(!('enabled_toolsets' in requests[1].body.updates));
+  await client.save({ ...draft, options, name: 'another' }, { ...original, enabled: false });
+  assert.match(requests.at(-1).path, /resume$/);
+  await assert.rejects(client.save({ ...draft, options: cronOptions({ pinned: true, model: 'm' }) }, original), /pinned/);
+});
+
+test('blueprint defaults skip overrides and a failed destination override identifies the existing job', async () => {
+  const blueprint = { blueprint: 'daily', values: {} };
+  const { client, requests } = restFixture((req) => {
+    if (req.method === 'PUT') throw new Error('destination rejected');
+    return row;
+  });
+  assert.equal(await client.save({ ...draft, blueprint, deliver: 'local' }), row.id);
+  assert.equal(requests.length, 1);
+  await assert.rejects(client.save({ ...draft, blueprint, deliver: 'bot-chat' }), { jobId: row.id });
+  assert.deepEqual(requests.at(-1).body.updates, { deliver: 'bot-chat' });
+});
+
+test('scoped services save through REST and do not send advanced settings via legacy RPC', async () => {
+  const rest = setup(async (req) => req.method === 'GET' ? [row] : row);
+  await rest.service.loadJobs();
+  assert.equal((await rest.service.createJob(draft)).jobId, row.id);
+  assert.equal((await rest.service.updateJob(rest.state.automationJobsState.data[1], { ...draft, name: 'updated' })).jobId, row.id);
+  assert.deepEqual(rest.state.automationPendingJobIds, []);
+  rest.service.dispose();
+  const legacy = setup(async () => ({ jobs: [row] }));
+  await legacy.service.loadJobs();
+  assert.equal((await legacy.service.createJob({ ...draft, paused: true })).ok, false);
+  assert.equal((await legacy.service.createJob({ ...draft, options: cronOptions({ skills: ['ops'] }) })).ok, false);
+  assert.equal((await legacy.service.createJob(draft)).ok, true);
+  assert.equal(legacy.calls.filter(([, , req]) => req.action === 'add').length, 1);
+  legacy.service.dispose();
+});
+
+test('catalog combines identical profile schemas while isolating failing gateways', async () => {
+  const { service, state } = setup(async (req) => {
+    if (req.baseUrl === 'https://a') throw new Error('offline');
+    return { blueprints: [{ key: 'demo:report', source: 'plugin', fields: [] }] };
+  });
+  state.profiles.push({ name: 'ops' });
+  await service.loadBlueprints();
+  assert.deepEqual(state.automationBlueprintsState.data.map((b) => b.availableProfiles), [['bot', 'ops']]);
+  assert.match(state.automationBlueprintsState.warning, /offline/);
+  service.dispose();
+});

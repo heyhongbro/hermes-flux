@@ -354,3 +354,262 @@ test('history uses separate execution and delivery labels, and only known failur
   assert.equal(all((n) => n.props?.children === '未投递').length, 0);
   view.unmount();
 });
+
+import { cronOptions } from '@hermes-flux/core';
+import {
+  buildDraft, compileBlueprint, gatewayLabel, makeDraft, owners, visibleJobs,
+} from '../dist/components-react/automation/workspaceModel.js';
+
+test('draft defaults handle unknown owners, offline snapshots and plugin profile restrictions', () => {
+  const offline = { ...snapshot, gateways: undefined, profiles: [], jobsState: { status: 'loading' } };
+  assert.equal(gatewayLabel(offline), '');
+  assert.deepEqual(owners(offline, jobs[0]), ['0', 'bot']);
+  assert.deepEqual(visibleJobs(offline), []);
+  const empty = makeDraft(offline);
+  assert.equal(empty.gatewayId, '');
+  assert.equal(empty.profile, 'default');
+  assert.equal(buildDraft(empty).name, '');
+  const plugin = { slug: 'plugin', title: 'Report', availableProfiles: ['ops'], defaultDeliver: 'origin' };
+  const draft = makeDraft({ ...snapshot, selectedGatewayId: '1' }, undefined, plugin);
+  assert.equal(draft.gatewayId, '1');
+  assert.equal(draft.profile, 'ops');
+  assert.equal(draft.deliver, 'origin');
+  assert.equal(makeDraft(snapshot, undefined, { ...plugin, availableProfiles: [] }).profile, 'default');
+  const job = { ...jobs[0], options: undefined, repeat: '2/5', script: 'go.py', skills: ['daily'] };
+  const edit = makeDraft(snapshot, job);
+  assert.equal(edit.mode, 'script_agent');
+  assert.equal(buildDraft(edit).repeat, '5');
+  assert.deepEqual(edit.options.skills, ['daily']);
+  assert.equal(buildDraft(makeDraft(snapshot, { ...job, repeat: '1' })).repeat, '1');
+  assert.equal(buildDraft({ ...edit, prompt: '', name: '' }).name, 'daily');
+});
+
+test('blueprint placeholders encode weekly and weekend schedules without leaking missing values', () => {
+  const item = { slug: 'demo', defaultSchedule: '{minute} {hour} * * {dow}', promptTemplate: 'Hi {missing}' };
+  for (const [values, dow] of [[{ day: 'saturday' }, '6'], [{ recurrence: 'weekdays' }, '1-5'], [{ recurrence: 'weekends' }, '0,6']]) {
+    assert.deepEqual(compileBlueprint(item, values), { schedule: '0 8 * * ' + dow, prompt: 'Hi ' });
+  }
+});
+
+const ready = (...data) => ({ status: 'ready', data });
+const testId = (id) => (n) => n.props?.['data-testid'] === id;
+
+test('list facets separate paused, stale, blocked and delivery failures, and reset when changing tabs', async () => {
+  const rows = [
+    { enabled: true, overdue: true }, { enabled: false }, { enabled: true, heartbeatAge: 300 },
+    { status: 'error', lastStatus: 'blocked_config', lastError: 'setup' },
+    { status: 'error', lastStatus: 'delivery_failed', lastDeliveryError: 'offline' },
+    { status: 'error', lastFireError: 'schedule' },
+  ].map((props, i) => ({ ...jobs[0], jobId: String(i), ...props }));
+  const selected = [];
+  const { all, change, byType, view } = workspace(null, {
+    onSelectTab: (v) => selected.push(v), onSelectProfileFilter: (v) => selected.push(v),
+  }, false, { jobsState: ready(...rows, { ...jobs[1], profile: 'other' }), profileFilter: 'bot' });
+  const cards = () => all((n) => n.props?.className === 'job-row').map((n) => n.props['data-status']);
+  assert.deepEqual(cards(), ['active', 'paused', 'active', 'error', 'error', 'error']);
+  for (const [facet, count] of [['active', 2], ['paused', 1], ['error', 3]]) {
+    await change(testId('automation-status-filter'), facet);
+    assert.equal(cards().length, count);
+  }
+  await change(byType(FilterTabs), 'blueprints');
+  assert.deepEqual(selected, ['all', 'blueprints']);
+  view.unmount();
+});
+
+test('desktop plugin facet excludes built-ins and searches plugin tags', async () => {
+  const plugin = { slug: 'reports', title: 'Report', defaultSchedule: '0 9 * * *', promptTemplate: 'Brief', origin: 'gateway', tags: ['finances'], slots: [] };
+  const { change, byType, all, view } = workspace(null, {}, false, { blueprintsState: ready(plugin) });
+  await change(byType(FilterTabs), 'blueprints');
+  await change(testId('automation-category-filter'), 'plugin');
+  await change('automation-search-input', 'finances');
+  assert.equal(all(testId('blueprint-launch-btn-reports')).length, 1);
+  await change('automation-search-input', 'missing');
+  assert.equal(all(testId('blueprint-launch-btn-reports')).length, 0);
+  view.unmount();
+});
+
+test('live detail keeps cancel available while pending and resolves upstream links within the owner only', async () => {
+  setLocale('zh-CN');
+  const parent = { ...jobs[0], jobId: 'up', name: 'Upstream' };
+  const job = {
+    ...jobs[0], icon: 'mail', repeat: '4', nextRunAt: '2035-01-10T00:00:00Z',
+    options: cronOptions({ skills: ['brief'], context_from: ['up', 'deleted'], provider: 'custom', pinned: true, model: 'mx' }),
+  };
+  const key = automationJobKey(job);
+  const { next, get, all, click, current, events, view } = workspace({ kind: 'detail', jobKey: key }, {
+    readOptions: async () => [{ id: 'r', status: 'blocked_config', delivery: 'unsent', name: 'blocked' }],
+    onCopyText: async () => false,
+    onDeleteJob: async () => ({ ok: false }),
+  }, true, {
+    jobsState: ready(job, { ...parent, gatewayId: '1', name: 'Other' }, parent),
+    pendingJobIds: [key], runStatesByJobId: { [key]: { phase: 'running', updatedAtMs: 10 } },
+  });
+  await next();
+  assert.equal(get('cron-detail-cancel-run-btn').disabled, false);
+  await click('cron-detail-cancel-run-btn');
+  assert.ok(events.some(([kind, j]) => kind === 'cancel' && j === job));
+  await click('cron-detail-copy-btn');
+  assert.equal(events.at(-1)[0], 'notice');
+  assert.equal(all((n) => n.props?.className === 'task-skill').length, 1);
+  assert.equal(all((n) => n.type === 'code' && n.props.children === 'deleted').length, 1);
+  await click((n) => n.type === 'button' && n.props.children?.[0] === 'Upstream');
+  assert.equal(current().jobKey, automationJobKey(parent));
+  view.unmount();
+});
+
+test('legacy, script and paused tasks keep their detail actions if deletion fails', async () => {
+  for (const extra of [
+    { noAgent: true, script: 'run.sh', enabled: false },
+    { icon: 'sun', options: undefined, gatewayId: undefined, repeat: '1', completedRuns: 1 },
+  ]) {
+    const job = { ...jobs[0], ...extra };
+    const key = automationJobKey(job);
+    const { next, click, current, view } = workspace({ kind: 'detail', jobKey: key }, {
+      onDeleteJob: async () => ({ ok: false }),
+    }, true, { aggregate: true, jobsState: ready(job) });
+    await next();
+    await click('cron-detail-delete-btn');
+    await click('cron-confirm-delete-btn');
+    assert.equal(current().jobKey, key);
+    view.unmount();
+  }
+});
+
+test('edit decodes calendar plans, preserves zone and invalidates cleared time', async () => {
+  for (const [schedule, mode] of [
+    ['0 9 * * 2,4', 'weekly'], ['0 9 * * *', 'daily'], ['30 12 5 * *', 'monthly'],
+    ['2035-12-12T09:00', 'once'], ['15 8 5 * 2', 'custom'], ['*/5 * * * *', 'custom'],
+  ]) {
+    const job = { ...jobs[0], schedule, options: cronOptions({ timezone: 'UTC' }) };
+    const { click, get, change, byType, view } = workspace({ kind: 'edit', jobKey: automationJobKey(job) }, {}, true, {
+      jobsState: ready(job),
+    });
+    await click('automation-choose-schedule');
+    assert.equal(get(byType(SegmentedControl)).value, mode);
+    if (mode === 'weekly') {
+      await change('automation-schedule-time', '');
+      assert.equal(get('automation-apply').disabled, true);
+    }
+    view.unmount();
+  }
+});
+
+test('editor validates limits, reports refusals and routes partial saves to the job already created', async () => {
+  const results = [new Error('lost'), { ok: false }, { ok: false, message: 'refused' }, { ok: false, jobId: 'same' }];
+  const { click, change, events, current, all, view } = workspace({ kind: 'create' }, {
+    onCreateJob: async () => {
+      const value = results.shift();
+      if (value instanceof Error) throw value;
+      return value;
+    },
+  });
+  await change('cron-create-prompt', 'brief');
+  await click('automation-advanced');
+  await change(testId('cron-select-repeatLimit'), 'count');
+  for (const invalid of ['0', '1.5']) {
+    await change('cron-create-repeat', invalid);
+    await click('cron-create-submit-btn');
+    assert.equal(results.length, 4);
+  }
+  await change('cron-create-repeat', '3');
+  await change('cron-grace_minutes', '-1');
+  await click('cron-create-submit-btn');
+  assert.equal(results.length, 4);
+  await change('cron-grace_minutes', '');
+  for (let i = 0; i < 3; i++) {
+    await click('cron-create-submit-btn');
+    assert.equal(all((n) => n.props?.role === 'alert').length, 1);
+    assert.equal(current().kind, 'create');
+  }
+  await click('cron-create-submit-btn');
+  assert.ok(events.some(([kind]) => kind === 'notice'));
+  assert.equal(current().jobKey, automationJobKey(jobs[0]));
+  view.unmount();
+});
+
+test('manual delivery checks composition, duplicates and invalid addresses before applying', async () => {
+  const { get, click, next, all, change, events, view } = workspace({ kind: 'create' });
+  await change('cron-create-prompt', 'report');
+  await click('automation-choose-delivery');
+  const field = (n) => n.props?.placeholder === 'platform:chat_id';
+  const enter = async (value, isComposing = false) => {
+    get(field).onChange({ target: { value } });
+    await next();
+    get(field).onKeyDown({ key: 'Enter', nativeEvent: { isComposing }, preventDefault() {} });
+    await next();
+  };
+  const alerts = () => all((n) => n.props?.role === 'alert').length;
+  await enter('incomplete', true);
+  assert.equal(alerts(), 0);
+  await enter('incomplete');
+  assert.equal(alerts(), 1);
+  await enter('chat:42');
+  assert.equal(alerts(), 0);
+  await enter('chat:42');
+  assert.equal(alerts(), 1);
+  await click('automation-option-local');
+  await click('automation-apply');
+  await click('cron-create-submit-btn');
+  assert.equal(events.find(([k]) => k === 'create')[1].deliver, 'chat:42');
+  view.unmount();
+});
+
+test('upstream and tool selection only stores applied values and clears model defaults', async () => {
+  const { change, click, events, view, byType, all } = workspace({ kind: 'create' });
+  await change('cron-create-prompt', 'Daily');
+  await click('automation-advanced');
+  await click('automation-choose-upstream');
+  assert.equal(all(testId('automation-option-same')).length, 1);
+  await click('automation-option-same');
+  await click('automation-apply');
+  await click('automation-choose-tools');
+  await change(byType(SegmentedControl), 'noTools');
+  await change(byType(SegmentedControl), 'chooseTools');
+  await change(byType(SegmentedControl), 'allTools');
+  await click('automation-apply');
+  await click('automation-choose-model');
+  const provider = (n) => n.type === Select && n.props.groups?.[0]?.options.some((item) => item.value === 'test');
+  await change(provider, 'test');
+  assert.equal(all(testId('automation-option-')).length, 0);
+  await change(provider, '');
+  await click('automation-option-mx');
+  await click('automation-option-');
+  await click('automation-apply');
+  await click('automation-choose-failure');
+  await click('automation-option-');
+  await click('automation-apply');
+  await click('cron-create-submit-btn');
+  const { options } = events.find(([k]) => k === 'create')[1];
+  assert.deepEqual(options.context_from, ['same']);
+  assert.equal(options.enabled_toolsets, null);
+  assert.equal(options.failure_deliver, null);
+  assert.equal(options.model, null);
+  assert.equal(options.provider, null);
+  view.unmount();
+});
+
+test('gateway failures keep recovery available and a missing schedule prevents an edit', async () => {
+  const job = { ...jobs[0], schedule: '' };
+  const form = workspace({ kind: 'edit', jobKey: automationJobKey(job) }, {}, true, { jobsState: ready(job) });
+  await form.click('cron-create-submit-btn');
+  assert.equal(form.all((n) => n.props?.role === 'alert').length, 1);
+  assert.equal(form.events.length, 0);
+  form.view.unmount();
+  const list = workspace(null, {}, false, {
+    aggregate: true, jobsState: { status: 'error', message: 'offline' }, blueprintsState: { status: 'loading' },
+  });
+  assert.equal(list.get((n) => n.props?.role === 'alert').children[0], 'offline');
+  list.view.unmount();
+});
+
+test('save without returned ID closes create and a non-running pending job disables execution', async () => {
+  const form = workspace({ kind: 'create' }, { onCreateJob: async () => ({ ok: true }) });
+  await form.change('cron-create-prompt', 'check');
+  await form.click('cron-create-submit-btn');
+  assert.equal(form.current(), null);
+  form.view.unmount();
+  const key = automationJobKey(jobs[0]);
+  const detail = workspace({ kind: 'detail', jobKey: key }, {}, true, { pendingJobIds: [key] });
+  assert.equal(detail.get('cron-detail-run-btn').disabled, true);
+  detail.view.unmount();
+});

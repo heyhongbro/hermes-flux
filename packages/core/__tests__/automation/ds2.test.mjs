@@ -56,3 +56,19 @@ test('official catalog exposes typed plugin fields', () => {
   assert.equal(item.slots[2].type, 'time');
   assert.equal(item.slots[3].type, 'text');
 });
+
+test('explicit false and zero survive schedule normalization', () => {
+  const { options } = core.normalizeCronJobRow({ id: 'x', catch_up: false, wrap_response: false, grace_minutes: 0 });
+  assert.equal(options.catch_up, false);
+  assert.equal(options.wrap_response, false);
+  assert.equal(options.grace_minutes, 0);
+});
+
+test('previews respect explicit offsets and discard expired or invalid calendar slots', () => {
+  const from = Date.parse('2031-01-01T00:00:00Z');
+  assert.deepEqual(core.previewCronTimes('2031-01-01T03:00:00+02:00', from, 'UTC'), [from + 3600000]);
+  assert.deepEqual(core.previewCronTimes('2031-01-01T00:00:00Z', from), []);
+  assert.deepEqual(core.previewCronTimes('every 5m', from, 'Asia/Tokyo', 1), [from + 300000]);
+  assert.deepEqual(core.previewCronTimes('2031-13-35T99:00', from, 'UTC'), []);
+  assert.deepEqual(core.previewCronTimes('0 5 * * *', from, 'Unknown/Zone'), []);
+});
