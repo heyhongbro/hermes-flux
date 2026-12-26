@@ -17,6 +17,7 @@ import type {
   SubagentStatus,
   SubagentTaskState,
 } from '../rpc/types.js';
+import { coreT } from '../i18n/coreMessages.js';
 import { normalizeEpochMs } from '../session/eventReducer.js';
 
 export interface DelegationScanMessageInput {
@@ -234,7 +235,7 @@ export function extractDelegationsFromMessages(
           const goal =
             (typeof row.goal === 'string' && row.goal) ||
             (typeof argTasks?.[idx]?.goal === 'string' ? (argTasks[idx].goal as string) : '') ||
-            '委派子任务';
+            coreT('subagent.delegatedTask');
           const mappedRowStatus =
             typeof row.status === 'string'
               ? (mapDelegationStatusToken(row.status) ?? row.status)
@@ -279,7 +280,7 @@ export function extractDelegationsFromMessages(
           const goal =
             (typeof taskItem.goal === 'string' && taskItem.goal) ||
             (typeof taskItem.task === 'string' && taskItem.task) ||
-            '委派子任务';
+            coreT('subagent.delegatedTask');
           const id = `deleg:${delegationId}:${idx}`;
           extracted.push({
             subagentId: id,
@@ -310,7 +311,7 @@ export function extractDelegationsFromMessages(
         (typeof argsObj?.goal === 'string' && argsObj.goal) ||
         (typeof argsObj?.task === 'string' && argsObj.task) ||
         (typeof outputObj?.goal === 'string' && outputObj.goal) ||
-        '委派子任务';
+        coreT('subagent.delegatedTask');
       const explicitSubId =
         tc.subagentId ||
         (typeof outputObj?.subagent_id === 'string' && outputObj.subagent_id ? outputObj.subagent_id : '');
@@ -443,7 +444,7 @@ function parseAsyncDelegationCompletionMessage(content: string): ParsedAsyncComp
     results.push({
       delegationId,
       taskIndex: cur.taskIndex,
-      goal: cur.goal || '委派子任务',
+      goal: cur.goal || coreT('subagent.delegatedTask'),
       status,
       ...(typeof durationSeconds === 'number' && Number.isFinite(durationSeconds) ? { durationSeconds } : {}),
       ...(typeof apiCalls === 'number' && Number.isFinite(apiCalls) ? { apiCalls } : {}),

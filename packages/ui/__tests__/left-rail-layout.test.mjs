@@ -557,6 +557,20 @@ test('GroupedLeftRail 渲染契约：无独立 BOT 边栏、含新建会话按�
     renderToStaticMarkup(React.createElement(RowTime, { timestamp: Number.NaN, fallback: '刚才' }));
     renderToStaticMarkup(React.createElement(RowTime, { timestamp: Number.POSITIVE_INFINITY, fallback: '未知' }));
   }, 'RowTime 对 NaN / Infinity 异常时间戳不得抛出 RangeError');
+
+  // Dynamic locale formatting must beat stale cached Chinese strings when timestamp is valid
+  const yesterdayTs = Date.now() - 24 * 60 * 60 * 1000;
+  try {
+    setLocale('en-US');
+    const enHtml = renderToStaticMarkup(React.createElement(RowTime, { timestamp: yesterdayTs, fallback: '昨天' }));
+    assert.ok(enHtml.includes('Yesterday'), `Expected Yesterday over stale fallback, got: ${enHtml}`);
+    assert.ok(!enHtml.includes('昨天'), `Stale Chinese fallback must not win when timestamp is valid: ${enHtml}`);
+    setLocale('ja-JP');
+    const jaHtml = renderToStaticMarkup(React.createElement(RowTime, { timestamp: yesterdayTs, fallback: '昨天' }));
+    assert.ok(!jaHtml.includes('昨天') && jaHtml.includes('昨日'), `Expected Japanese yesterday label, got: ${jaHtml}`);
+  } finally {
+    setLocale('zh-CN');
+  }
 });
 
 test('桌面左轨扁平顶级组织、行内 hover 完成/恢复胶囊（Bot 免疫）与底部无计数已完成抽屉', () => {

@@ -12,6 +12,7 @@ export const dock: Record<keyof typeof enDock, string> = {
   'dock.createGroupFailed': '建立群聊失敗：{error}',
   'dock.selectModel': '選擇模型',
   'dock.modelLockedBadge': '不可用',
+  'dock.modelVisionBadge': '視覺',
   'dock.modelUnavailable': '目前訂閱方案無法使用此模型',
   'dock.searchModel': '搜尋模型或提供方',
   'dock.allProviders': '全部提供方',

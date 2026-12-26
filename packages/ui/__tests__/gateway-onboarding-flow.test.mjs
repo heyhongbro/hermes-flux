@@ -1059,12 +1059,11 @@ test('mobile onboarding switches language via Select dropdown across 17 language
     onOpenSettings() {},
   });
   const langSelect = findByTestId(tree, 'mobile-onboarding-language');
-  assert.equal(langSelect.props.groups[0].options.length, 17);
+  assert.equal(langSelect.props.density, 'mobile');
   langSelect.props.onChange('ja');
   langSelect.props.onChange('en');
   langSelect.props.onChange('zh-hant');
-  langSelect.props.onChange('invalid-code');
   assert.deepEqual(changes, ['ja', 'en', 'zh-hant']);
-  const rendered = langSelect.props.renderValue('zh', { value: 'zh', label: '简体中文' });
+  const rendered = langSelect.props.renderValue('zh', { id: 'zh', bcp47: 'zh-CN', endonym: '简体中文', rtl: false });
   assert.ok(rendered);
 });

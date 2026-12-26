@@ -5,13 +5,13 @@
 
 | Method | Params (Contract) | Result (Contract) | Call Sites | Live Probe |
 | --- | --- | --- | --- | --- |
-| `groups.create` | `profile` `room_id` `name` `members` `authority_gateway_id` | `room` | `packages/core/src/group/groupService.ts:199` | ✅ 0.22.5 |
-| `groups.disband` | `profile` `room_id` `cancel_id` | `tombstone` | `packages/core/src/group/groupService.ts:396` | ✅ 0.22.5 |
-| `groups.list` | `profile` `include_disbanded` `limit` `offset` | `rooms` `next_offset` | `packages/core/src/group/groupService.ts:105` | ✅ 0.22.5 |
-| `groups.log` | `profile` `room_id` `since_seq` `limit` `include_disbanded` | `events` `cursor` `latest_seq` `has_more` `authority` | `packages/core/src/group/groupService.ts:331` | ✅ 0.22.5 |
-| `groups.rename` | `profile` `room_id` `event_id` `name` | `room` | `packages/core/src/group/groupService.ts:420` | ✅ 0.22.5 |
-| `groups.send` | `profile` `room_id` `event_id` `payload` | `event` `client_event_id` `accepted` `driver_started` | `packages/core/src/group/groupService.ts:258` | ✅ 0.22.5 |
-| `groups.state` | `profile` `room_id` `include_disbanded` | `room` `driver_status` `context` `change_events` | `packages/core/src/group/groupService.ts:156`<br>`packages/desktop/src/renderer/services/sessionStatusService.ts:383` | ✅ 0.22.5 |
+| `groups.create` | `profile` `room_id` `name` `members` `authority_gateway_id` | `room` | `packages/core/src/group/groupService.ts:200` | ✅ 0.22.5 |
+| `groups.disband` | `profile` `room_id` `cancel_id` | `tombstone` | `packages/core/src/group/groupService.ts:397` | ✅ 0.22.5 |
+| `groups.list` | `profile` `include_disbanded` `limit` `offset` | `rooms` `next_offset` | `packages/core/src/group/groupService.ts:106` | ✅ 0.22.5 |
+| `groups.log` | `profile` `room_id` `since_seq` `limit` `include_disbanded` | `events` `cursor` `latest_seq` `has_more` `authority` | `packages/core/src/group/groupService.ts:332` | ✅ 0.22.5 |
+| `groups.rename` | `profile` `room_id` `event_id` `name` | `room` | `packages/core/src/group/groupService.ts:421` | ✅ 0.22.5 |
+| `groups.send` | `profile` `room_id` `event_id` `payload` | `event` `client_event_id` `accepted` `driver_started` | `packages/core/src/group/groupService.ts:259` | ✅ 0.22.5 |
+| `groups.state` | `profile` `room_id` `include_disbanded` | `room` `driver_status` `context` `change_events` | `packages/core/src/group/groupService.ts:157`<br>`packages/desktop/src/renderer/services/sessionStatusService.ts:383` | ✅ 0.22.5 |
 
 ## Details
 
@@ -21,7 +21,7 @@
 - Result type: `GroupsCreateResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/group/groupService.ts:199`
+  - `packages/core/src/group/groupService.ts:200`
 
 ### `groups.disband`
 
@@ -29,7 +29,7 @@
 - Result type: `GroupsDisbandResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/group/groupService.ts:396`
+  - `packages/core/src/group/groupService.ts:397`
 
 ### `groups.list`
 
@@ -37,7 +37,7 @@
 - Result type: `GroupsListResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/group/groupService.ts:105`
+  - `packages/core/src/group/groupService.ts:106`
 
 ### `groups.log`
 
@@ -45,7 +45,7 @@
 - Result type: `GroupsLogResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/group/groupService.ts:331`
+  - `packages/core/src/group/groupService.ts:332`
 
 ### `groups.rename`
 
@@ -53,7 +53,7 @@
 - Result type: `GroupsRenameResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/group/groupService.ts:420`
+  - `packages/core/src/group/groupService.ts:421`
 
 ### `groups.send`
 
@@ -61,7 +61,7 @@
 - Result type: `GroupsSendResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/group/groupService.ts:258`
+  - `packages/core/src/group/groupService.ts:259`
 
 ### `groups.state`
 
@@ -69,6 +69,6 @@
 - Result type: `GroupsStateResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/group/groupService.ts:156`
+  - `packages/core/src/group/groupService.ts:157`
   - `packages/desktop/src/renderer/services/sessionStatusService.ts:383`
 

@@ -22,7 +22,7 @@
 
 import * as React from 'react';
 import { Bot, MessagesSquare, Users, ChevronRight, Search, X } from 'lucide-react';
-import { t } from '../i18n/index.js';
+import { getLocale, t } from '../i18n/index.js';
 import { useMotionPresence } from '../motion/index.js';
 import type { ActivityIndicatorVariant } from '../tokens/activityIndicator.js';
 import type { WaitingPromptReason } from '../components/LeftRail/types.js';
@@ -130,6 +130,7 @@ function GroupedSection({
 
 const GroupedBotRow = React.memo(function GroupedBotRow({
   row,
+  locale: _locale,
   isMultiGateway = false,
   showRowSubtitle,
   activityVariant,
@@ -137,6 +138,7 @@ const GroupedBotRow = React.memo(function GroupedBotRow({
   onMenu,
 }: {
   row: MobileBotRowVM;
+  locale: string;
   isMultiGateway?: boolean;
   showRowSubtitle?: boolean;
   activityVariant?: ActivityIndicatorVariant;
@@ -176,12 +178,14 @@ const GroupedBotRow = React.memo(function GroupedBotRow({
   );
 }, (prev, next) =>
   prev.row === next.row &&
+  prev.locale === next.locale &&
   prev.isMultiGateway === next.isMultiGateway &&
   prev.showRowSubtitle === next.showRowSubtitle &&
   prev.activityVariant === next.activityVariant);
 
 const GroupedGroupRow = React.memo(function GroupedGroupRow({
   row,
+  locale: _locale,
   profiles,
   editing,
   isMultiGateway = false,
@@ -195,6 +199,7 @@ const GroupedGroupRow = React.memo(function GroupedGroupRow({
   onCancelRename,
 }: {
   row: MobileGroupRowVM;
+  locale: string;
   profiles: LeftRailProfile[];
   editing: boolean;
   isMultiGateway?: boolean;
@@ -255,6 +260,7 @@ const GroupedGroupRow = React.memo(function GroupedGroupRow({
   );
 }, (prev, next) =>
   prev.row === next.row &&
+  prev.locale === next.locale &&
   prev.profiles === next.profiles &&
   prev.editing === next.editing &&
   prev.isMultiGateway === next.isMultiGateway &&
@@ -265,6 +271,7 @@ const GroupedGroupRow = React.memo(function GroupedGroupRow({
 
 const GroupedSessionRow = React.memo(function GroupedSessionRow({
   row,
+  locale: _locale,
   compact = false,
   isMultiGateway = false,
   showRowSubtitle,
@@ -275,6 +282,7 @@ const GroupedSessionRow = React.memo(function GroupedSessionRow({
   onMenu,
 }: {
   row: MobileSessionRowVM;
+  locale: string;
   compact?: boolean;
   isMultiGateway?: boolean;
   showRowSubtitle?: boolean;
@@ -331,6 +339,7 @@ const GroupedSessionRow = React.memo(function GroupedSessionRow({
 // Why: renderMixedEntry 已把 isDoneRow 编码进 React key 前缀（done-session- / session-），compact 不会在已挂载实例上原地翻转。
 }, (prev, next) =>
   prev.row === next.row &&
+  prev.locale === next.locale &&
   prev.isMultiGateway === next.isMultiGateway &&
   prev.showRowSubtitle === next.showRowSubtitle &&
   prev.activityVariant === next.activityVariant &&
@@ -357,6 +366,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
   const skeletonAvatarClass = showRowSubtitle ? 'size-9' : 'size-7';
   const drawerPresence = useMotionPresence(!props.collapsed);
   const railWidth = props.collapsed ? '0px' : 'var(--rail-w-left, 264px)';
+  const currentLocale = getLocale();
 
   const renderMixedEntry = (
     item: MobileGroupRowVM | MobileSessionRowVM,
@@ -368,6 +378,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
         <GroupedGroupRow
           key={`${isDoneRow ? 'done-' : ''}group-${item.gatewayId || 'default'}-${item.id}`}
           row={item}
+          locale={currentLocale}
           profiles={props.groupAvatars || []}
           editing={
             props.editingGroupRoomId === item.id &&
@@ -398,6 +409,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
       <GroupedSessionRow
         key={`${isDoneRow ? 'done-' : ''}session-${item.gatewayId || 'default'}-${item.ownerBotName || 'default'}-${item.id}`}
         row={item}
+        locale={currentLocale}
         compact={isDoneRow}
         isMultiGateway={groupedModel.isMultiGateway && groupedModel.showGatewayBadge}
         showRowSubtitle={showRowSubtitle}
@@ -532,6 +544,7 @@ export function GroupedLeftRail(props: GroupedLeftRailProps): React.ReactElement
                   <GroupedBotRow
                     key={`bot-${row.gatewayId || 'default'}-${row.id}`}
                     row={row}
+                    locale={currentLocale}
                     isMultiGateway={groupedModel.isMultiGateway && groupedModel.showGatewayBadge}
                     showRowSubtitle={showRowSubtitle}
                     activityVariant={props.activityVariant}

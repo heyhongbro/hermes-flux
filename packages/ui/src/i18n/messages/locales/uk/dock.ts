@@ -11,6 +11,7 @@ export const dock: Record<keyof typeof enDock, string> = {
   'dock.createGroupFailed': 'Не вдалося створити групу: {error}',
   'dock.selectModel': 'Вибрати модель',
   'dock.modelLockedBadge': 'Недоступна',
+  'dock.modelVisionBadge': 'ЗІР',
   'dock.modelUnavailable': 'Ця модель недоступна у вашому поточному тарифі',
   'dock.searchModel': 'Пошук моделей або провайдерів',
   'dock.allProviders': 'Усі провайдери',

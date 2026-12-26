@@ -11,6 +11,7 @@ export const dock: Record<keyof typeof enDock, string> = {
   'dock.createGroupFailed': 'تعذّر إنشاء المجموعة: {error}',
   'dock.selectModel': 'اختر النموذج',
   'dock.modelLockedBadge': 'غير متاح',
+  'dock.modelVisionBadge': 'رؤية',
   'dock.modelUnavailable': 'هذا النموذج غير متاح في باقتك الحالية',
   'dock.searchModel': 'ابحث عن نموذج أو مزود',
   'dock.allProviders': 'جميع المزودين',

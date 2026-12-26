@@ -39,6 +39,7 @@ import type {
   SessionItemPayload,
   IRpcCaller,
 } from '../rpc/types.js';
+import { coreT } from '../i18n/coreMessages.js';
 import { readSessionHandles, defaultSessionHandleRegistry, type SessionHandleRegistry } from '../session/sessionRegistry.js';
 import { normalizeAgentProfile } from '../rpc/profileNormalize.js';
 import { extractInstallId } from '../rpc/gatewayProtocol.js';
@@ -97,7 +98,7 @@ export class ProfileService {
 
     const res = await bridge.request<ProfilesListResult>('profiles.list');
     if (!res || !Array.isArray(res.profiles)) {
-      throw new Error('网关返回了非法的 profiles.list 响应数据结构');
+      throw new Error(coreT('org.invalidProfilesResp'));
     }
 
     const installId = extractInstallId(res);
@@ -161,7 +162,7 @@ export class ProfileService {
         : null;
 
     if (!profileDetail) {
-      throw new Error(`未找到 Bot 配置档: ${name}`);
+      throw new Error(coreT('profile.notFound', { name }));
     }
     return profileDetail;
   }
@@ -198,7 +199,7 @@ export class ProfileService {
           Array.isArray(res.mcp_servers)),
     );
     if (!hasPayload) {
-      throw new Error(`未找到 Bot 配置档: ${name}`);
+      throw new Error(coreT('profile.notFound', { name }));
     }
     return parseBotDetail(res, { ...hint, id: name });
   }
@@ -420,7 +421,7 @@ export class ProfileService {
     const handles = readSessionHandles(createRes);
     const sessionId = handles?.storedId || (typeof createRes?.stored_session_id === 'string' ? createRes.stored_session_id : '') || (typeof createRes?.session_id === 'string' ? createRes.session_id : '');
     if (!sessionId) {
-      throw new Error(`为 Bot [${botProfile}] 创建终生主工位失败: 缺少 session_id`);
+      throw new Error(coreT('profile.stationCreateFailed', { profile: botProfile }));
     }
     if (handles) {
       this.handleRegistry.register(handles);

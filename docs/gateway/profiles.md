@@ -5,12 +5,12 @@
 
 | Method | Params (Contract) | Result (Contract) | Call Sites | Live Probe |
 | --- | --- | --- | --- | --- |
-| `profiles.configure` | `profile` `name` `ui_meta` `ui_meta_expected_revisions` `soul` `description` `model` `provider` `confirm_expensive_model` `disabled_skills` `enabled_toolsets` `enabled_mcp_servers` | `ok` `applied` `confirm_required` `confirm_message` | `packages/core/src/organization/profileMetaAdapter.ts:130`<br>`packages/core/src/organization/profileMetaAdapter.ts:184`<br>`packages/core/src/profile/profileService.ts:276` | ✅ 0.22.5 |
-| `profiles.create` | `profile` `name` `description` `clone_from` `clone_all` `clone_channels` `no_skills` `no_alias` `soul` `model` `provider` `share_auth` `mirror_credentials` `clone_config` `sync_imports` `report` | `ok` `name` `path` `soul_written` `model_set` `mirrored` `warnings` `receipt` | `packages/core/src/profile/profileService.ts:217` | ✅ 0.22.5 |
-| `profiles.describe` | `profile` `name` | `name` `description` `soul` `model` `skills` `toolsets` `toolsets_pinned` `mcp_servers` | `packages/core/src/profile/profileService.ts:130`<br>`packages/core/src/profile/profileService.ts:186`<br>`packages/desktop/src/renderer/services/learningService.ts:139` | ✅ 0.22.5 |
-| `profiles.get_asset` | `profile` `name` `asset` | `found` `mime` `size` `data` | `packages/core/src/profile/profileService.ts:301` | ✅ 0.22.5 |
-| `profiles.list` | `profile` `include_sessions` | `profiles` `bot_mode_protocol` `install_id` | `packages/core/src/organization/profileMetaAdapter.ts:111`<br>`packages/core/src/profile/profileService.ts:98`<br>`packages/core/src/rpc/clientChannelHelpers.ts:322`<br>`packages/desktop/src/renderer/settingsController.ts:174` | ✅ 0.22.5 |
-| `profiles.set_asset` | `profile` `name` `asset` `data` `clear` | `ok` `asset` `size` `removed` | `packages/core/src/profile/profileService.ts:326` | ✅ 0.22.5 |
+| `profiles.configure` | `profile` `name` `ui_meta` `ui_meta_expected_revisions` `soul` `description` `model` `provider` `confirm_expensive_model` `disabled_skills` `enabled_toolsets` `enabled_mcp_servers` | `ok` `applied` `confirm_required` `confirm_message` | `packages/core/src/organization/profileMetaAdapter.ts:131`<br>`packages/core/src/organization/profileMetaAdapter.ts:185`<br>`packages/core/src/profile/profileService.ts:277` | ✅ 0.22.5 |
+| `profiles.create` | `profile` `name` `description` `clone_from` `clone_all` `clone_channels` `no_skills` `no_alias` `soul` `model` `provider` `share_auth` `mirror_credentials` `clone_config` `sync_imports` `report` | `ok` `name` `path` `soul_written` `model_set` `mirrored` `warnings` `receipt` | `packages/core/src/profile/profileService.ts:218` | ✅ 0.22.5 |
+| `profiles.describe` | `profile` `name` | `name` `description` `soul` `model` `skills` `toolsets` `toolsets_pinned` `mcp_servers` | `packages/core/src/profile/profileService.ts:131`<br>`packages/core/src/profile/profileService.ts:187`<br>`packages/desktop/src/renderer/services/learningService.ts:139` | ✅ 0.22.5 |
+| `profiles.get_asset` | `profile` `name` `asset` | `found` `mime` `size` `data` | `packages/core/src/profile/profileService.ts:302` | ✅ 0.22.5 |
+| `profiles.list` | `profile` `include_sessions` | `profiles` `bot_mode_protocol` `install_id` | `packages/core/src/organization/profileMetaAdapter.ts:112`<br>`packages/core/src/profile/profileService.ts:99`<br>`packages/core/src/rpc/clientChannelHelpers.ts:323`<br>`packages/desktop/src/renderer/settingsController.ts:174` | ✅ 0.22.5 |
+| `profiles.set_asset` | `profile` `name` `asset` `data` `clear` | `ok` `asset` `size` `removed` | `packages/core/src/profile/profileService.ts:327` | ✅ 0.22.5 |
 
 ## Details
 
@@ -20,9 +20,9 @@
 - Result type: `ProfilesConfigureResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/organization/profileMetaAdapter.ts:130`
-  - `packages/core/src/organization/profileMetaAdapter.ts:184`
-  - `packages/core/src/profile/profileService.ts:276`
+  - `packages/core/src/organization/profileMetaAdapter.ts:131`
+  - `packages/core/src/organization/profileMetaAdapter.ts:185`
+  - `packages/core/src/profile/profileService.ts:277`
 
 ### `profiles.create`
 
@@ -31,7 +31,7 @@
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Expected guard branch exercised: error code `4062` (expected behavior, not a failure)
 - Call sites:
-  - `packages/core/src/profile/profileService.ts:217`
+  - `packages/core/src/profile/profileService.ts:218`
 
 ### `profiles.describe`
 
@@ -39,8 +39,8 @@
 - Result type: `ProfilesDescribeResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/profile/profileService.ts:130`
-  - `packages/core/src/profile/profileService.ts:186`
+  - `packages/core/src/profile/profileService.ts:131`
+  - `packages/core/src/profile/profileService.ts:187`
   - `packages/desktop/src/renderer/services/learningService.ts:139`
 
 ### `profiles.get_asset`
@@ -49,7 +49,7 @@
 - Result type: `ProfilesGetAssetResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/profile/profileService.ts:301`
+  - `packages/core/src/profile/profileService.ts:302`
 
 ### `profiles.list`
 
@@ -57,9 +57,9 @@
 - Result type: `ProfilesListResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/organization/profileMetaAdapter.ts:111`
-  - `packages/core/src/profile/profileService.ts:98`
-  - `packages/core/src/rpc/clientChannelHelpers.ts:322`
+  - `packages/core/src/organization/profileMetaAdapter.ts:112`
+  - `packages/core/src/profile/profileService.ts:99`
+  - `packages/core/src/rpc/clientChannelHelpers.ts:323`
   - `packages/desktop/src/renderer/settingsController.ts:174`
 
 ### `profiles.set_asset`
@@ -68,5 +68,5 @@
 - Result type: `ProfilesSetAssetResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/profile/profileService.ts:326`
+  - `packages/core/src/profile/profileService.ts:327`
 

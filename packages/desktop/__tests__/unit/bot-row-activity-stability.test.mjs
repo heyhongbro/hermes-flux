@@ -563,7 +563,7 @@ test('首次接入即带历史：网关 canonical_session 必须投影成 BOT �
   assert.equal(row?.lastTime, formatLeftRailTime(lastActive));
   assert.deepEqual(
     groupedRows(state).map((r) => `${r.subtitle}|${r.timeText}`),
-    [`上周敲定的接口约定|${formatLeftRailTime(lastActive)}`],
+    [`上周敲定的接口约定|${formatLeftRailTime(lastActive, new Date(NOW))}`],
   );
 });
 
@@ -592,7 +592,7 @@ test('网关带来新活动：槽位刷新必须把最新摘要与时间推进�
   assert.equal(row?.lastTime, formatLeftRailTime(newer));
   assert.deepEqual(
     groupedRows(state).map((r) => `${r.subtitle}|${r.timeText}`),
-    [`网关侧刚完成的新回合|${formatLeftRailTime(newer)}`],
+    [`网关侧刚完成的新回合|${formatLeftRailTime(newer, new Date(NOW))}`],
   );
 });
 
@@ -613,7 +613,7 @@ test('网关摘要缺时间、或上一轮只有时间时，摘要仍必须补�
   assert.equal(row?.timestamp, older);
   assert.deepEqual(
     groupedRows(state).map((r) => `${r.subtitle}|${r.timeText}`),
-    [`网关无时间的新摘要|${formatLeftRailTime(older)}`],
+    [`网关无时间的新摘要|${formatLeftRailTime(older, new Date(NOW))}`],
   );
 
   // last_active 缺失但 started_at 存在：started_at 是创建时间，同样不能挡住新摘要
@@ -647,7 +647,7 @@ test('网关摘要缺时间、或上一轮只有时间时，摘要仍必须补�
   assert.equal(row?.timestamp, NOW);
   assert.deepEqual(
     groupedRows(cachedShape).map((r) => `${r.subtitle}|${r.timeText}`),
-    [`同刻补上的摘要|${formatLeftRailTime(NOW)}`],
+    [`同刻补上的摘要|${formatLeftRailTime(NOW, new Date(NOW))}`],
   );
 });
 
@@ -687,7 +687,7 @@ test('60s 刷新链路：投影后重派生不得回退或清空 BOT 行', () =>
   assert.equal(row?.timestamp, NOW);
   assert.deepEqual(
     groupedRows(state).map((r) => `${r.subtitle}|${r.timeText}`),
-    [`本地最新回合|${formatLeftRailTime(NOW)}`],
+    [`本地最新回合|${formatLeftRailTime(NOW, new Date(NOW))}`],
   );
 });
 
@@ -736,7 +736,7 @@ test('空闲刷新不回退：原始载荷没有新活动时沿用上一轮投�
   assert.equal(row?.lastTime, formatLeftRailTime(NOW - 3_600_000));
   assert.deepEqual(
     groupedRows(state).map((r) => `${r.subtitle}|${r.timeText}`),
-    [`主工位最近一次对话|${formatLeftRailTime(NOW - 3_600_000)}`],
+    [`主工位最近一次对话|${formatLeftRailTime(NOW - 3_600_000, new Date(NOW))}`],
   );
 });
 
@@ -880,8 +880,8 @@ test('分组列表：两个网关的同名 Bot 各自展示自己的最近对话
   assert.deepEqual(
     rows.map((row) => `${row.gatewayId}|${row.subtitle}|${row.timeText}`),
     [
-      'gw-a|Office 网最近一次对话|10:05',
-      'gw-b|Home 网最近一次对话|09:15',
+      `gw-a|Office 网最近一次对话|${formatLeftRailTime(NOW, new Date(NOW))}`,
+      `gw-b|Home 网最近一次对话|${formatLeftRailTime(NOW - 3_600_000, new Date(NOW))}`,
     ],
   );
 });
@@ -938,8 +938,8 @@ test('真实槽位链路：B 首次接入带 canonical_session 时 BOT 行显示
   assert.deepEqual(
     groupedRows(state).map((r) => `${r.gatewayId}|${r.subtitle}|${r.timeText}`),
     [
-      `gw-a|${A_PREVIEW}|${formatLeftRailTime(A_TS)}`,
-      `gw-b|${B_PREVIEW}|${formatLeftRailTime(B_TS)}`,
+      `gw-a|${A_PREVIEW}|${formatLeftRailTime(A_TS, new Date(NOW))}`,
+      `gw-b|${B_PREVIEW}|${formatLeftRailTime(B_TS, new Date(NOW))}`,
     ],
   );
 
@@ -956,8 +956,8 @@ test('真实槽位链路：B 首次接入带 canonical_session 时 BOT 行显示
   assert.deepEqual(
     groupedRows(state).map((r) => `${r.gatewayId}|${r.subtitle}|${r.timeText}`),
     [
-      `gw-a|${A_PREVIEW}|${formatLeftRailTime(A_TS)}`,
-      `gw-b|${B_PREVIEW}|${formatLeftRailTime(B_TS)}`,
+      `gw-a|${A_PREVIEW}|${formatLeftRailTime(A_TS, new Date(NOW))}`,
+      `gw-b|${B_PREVIEW}|${formatLeftRailTime(B_TS, new Date(NOW))}`,
     ],
   );
 });
@@ -1022,7 +1022,7 @@ test('核心回归：profiles.list 同时带更新的普通会话 last_session �
   const defRow = rows.find((r) => r.id === 'default');
   const emptyRow = rows.find((r) => r.id === 'empty-bot');
   assert.equal(defRow?.subtitle, 'OK');
-  assert.equal(defRow?.timeText, formatLeftRailTime(canonicalTs));
+  assert.equal(defRow?.timeText, formatLeftRailTime(canonicalTs, new Date(NOW)));
   assert.equal(emptyRow?.subtitle, '专属助手描述');
   assert.equal(emptyRow?.timeText, '');
 

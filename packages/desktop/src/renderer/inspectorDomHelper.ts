@@ -17,6 +17,7 @@
 import { extractPathBasename, type DeliverableItem } from '@hermes-flux/core';
 import {
   buildDeliverableListItems,
+  getLocale,
   mountInspectorFilesPane,
   t,
   type InspectionPodProps,
@@ -125,6 +126,7 @@ function buildFilesPaneFingerprint(props: InspectionPodProps): string {
     .join('|');
   const treeKey = `${refId(props.fileTreeState)}:${props.fileTreeState?.status ?? 'idle'}`;
   return [
+    getLocale(),
     props.gatewayConnected ? 1 : 0,
     props.activeTab || 'preview',
     props.podMode || 'files',
@@ -258,6 +260,18 @@ export function syncInspectorRailChrome(
     inspectEl.setAttribute?.('data-has-open-files', hasOpenFiles ? 'true' : 'false');
     inspectEl.setAttribute?.('data-artifacts-empty', isArtifactsEmpty ? 'true' : 'false');
   }
+  const railEl = root.querySelector('#flux-inspector-rail');
+  if (railEl) {
+    railEl.setAttribute?.('aria-label', t('inspector.filesRailTitle'));
+  }
+  const rightHandle = root.querySelector('.rail-resize-handle[data-rail-handle="right"]');
+  if (rightHandle) {
+    rightHandle.setAttribute?.('title', t('inspector.resizeHandleTitle'));
+  }
+  const treeHandle = root.querySelector('.inspector-tree-resize-handle');
+  if (treeHandle) {
+    treeHandle.setAttribute?.('title', t('inspector.treeResizeHandleTitle'));
+  }
   const isPodFilesOpen = !state.inspectorCollapsed && targetMode === 'files';
   root.querySelectorAll('#flux-inspector-rail .vertical-tab-item').forEach((btn) => {
     const btnEl = btn as Partial<HTMLElement>;
@@ -272,9 +286,13 @@ export function syncInspectorRailChrome(
     setInspectorClassFlag(btn, 'active-tab', active);
     btn.setAttribute?.('aria-pressed', active ? 'true' : 'false');
     if (btnTab === 'artifacts') {
+      btn.setAttribute?.('title', t('inspector.artifactsRailTitle'));
       syncVerticalTabBadge(btn, 'desktop-artifacts-badge', deliverablesCount);
     } else if (btnTab === 'automation') {
+      btn.setAttribute?.('title', t('automation.railTitle'));
       syncVerticalTabBadge(btn, 'desktop-automation-badge', automationActiveCount);
+    } else {
+      btn.setAttribute?.('title', t('inspector.filesRailTitle'));
     }
   });
 }

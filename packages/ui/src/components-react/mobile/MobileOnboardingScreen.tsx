@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Globe, Settings } from 'lucide-react';
-import { getLanguageEndonym, LANGUAGE_SELECT_GROUPS, resolveSupportedLang, t } from '../../i18n/index.js';
-import { Select } from '../primitives/Select.js';
+import { getLanguageEndonym, t } from '../../i18n/index.js';
+import { LanguagePicker } from '../patterns/LanguagePicker.js';
 import { BrandSwiftMark } from '../../icons/BrandMark.js';
 import type { SettingsActions, SettingsSnapshot } from '../settings/settingsModel.js';
 import { GatewayOnboardingFlow } from '../onboarding/GatewayOnboardingFlow.js';
@@ -33,7 +33,7 @@ export function MobileOnboardingScreen({
           <BrandSwiftMark variant="mark" motion="static" size={28} />
           <span className="m-onboarding-page__brand-name">{t('settings.onboardBrandName')}</span>
         </div>
-        <Select
+        <LanguagePicker
           variant="ghost"
           density="mobile"
           size="sm"
@@ -42,17 +42,13 @@ export function MobileOnboardingScreen({
           data-testid="mobile-onboarding-language"
           ariaLabel={t('mobile.settings.language')}
           value={settingsSnapshot.locale}
-          groups={LANGUAGE_SELECT_GROUPS}
           renderValue={(_val, current) => (
             <>
               <Globe size={16} aria-hidden="true" className="shrink-0" />
-              <span className="truncate">{current?.label ?? getLanguageEndonym(settingsSnapshot.locale)}</span>
+              <span className="truncate">{current?.endonym ?? getLanguageEndonym(settingsSnapshot.locale)}</span>
             </>
           )}
-          onChange={(next) => {
-            const resolved = resolveSupportedLang(next);
-            if (resolved) settingsActions.onLocaleChange(resolved);
-          }}
+          onChange={(next) => settingsActions.onLocaleChange(next)}
         />
         <button
           type="button"

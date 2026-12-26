@@ -8,6 +8,7 @@
  */
 
 import {
+  getLocale,
   mountAutomationDashboard,
   type AutomationDashboardActions,
   type AutomationDashboardSnapshot,
@@ -93,6 +94,7 @@ function buildSnapshotFingerprint(snapshot: AutomationDashboardSnapshot): string
     .map((g) => `${g.id}:${g.status}:${g.enabled}`)
     .join(',');
   return [
+    getLocale(),
     snapshot.isOpen ? '1' : '0',
     snapshot.isFullscreen ? '1' : '0',
     snapshot.activeTab,

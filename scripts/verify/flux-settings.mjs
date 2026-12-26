@@ -825,12 +825,12 @@ async function checkPage(page, dir, scenario) {
         const langTrigger = id('settings-language-select');
         await langTrigger.waitFor();
         await langTrigger.click();
-        const menu = page.getByRole('menu');
-        await menu.waitFor();
-        const items = menu.getByRole('menuitemradio');
-        assert.equal(await items.count(), 17, 'language dropdown must list all 17 endonyms');
+        const langDialog = page.getByTestId('language-picker-dialog');
+        await langDialog.waitFor();
+        const items = langDialog.locator('[data-card-option="true"]');
+        assert.equal(await items.count(), 17, 'language picker dialog must list all 17 endonyms');
         await page.keyboard.press('Escape');
-        await menu.waitFor({ state: 'hidden' });
+        await langDialog.waitFor({ state: 'hidden' });
       }
       await capture(screen);
     }

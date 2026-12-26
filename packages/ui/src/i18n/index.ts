@@ -19,6 +19,7 @@ import {
   resolveSupportedLang,
   matchSystemLocale,
   resolveInitialLang,
+  setCoreLocale,
   toBcp47Locale,
   localeToAppLang,
   getLanguageEndonym,
@@ -148,6 +149,7 @@ export const LANGUAGE_SELECT_GROUPS = [
 let currentLocale: Locale = 'zh-CN';
 export function setLocale(locale: Locale | AppLang): void {
   currentLocale = toBcp47Locale(locale);
+  setCoreLocale(localeToAppLang(currentLocale));
   if (typeof document !== 'undefined') {
     document.documentElement.lang = currentLocale;
     document.documentElement.dir = isRtlLocale(currentLocale) ? 'rtl' : 'ltr';

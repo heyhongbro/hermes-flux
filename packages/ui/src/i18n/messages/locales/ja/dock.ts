@@ -11,6 +11,7 @@ export const dock: Record<keyof typeof enDock, string> = {
   'dock.createGroupFailed': 'グループの作成に失敗しました: {error}',
   'dock.selectModel': 'モデルを選択',
   'dock.modelLockedBadge': '利用不可',
+  'dock.modelVisionBadge': '視覚',
   'dock.modelUnavailable': '現在のプランではこのモデルを利用できません',
   'dock.searchModel': 'モデルまたはプロバイダーを検索',
   'dock.allProviders': 'すべてのプロバイダー',

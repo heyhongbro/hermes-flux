@@ -218,7 +218,7 @@ test('Main IPC gateway:authenticate and gateway:http-proxy route through fetchIm
     assert.equal(probeFailFast.hasReusableSession, false);
     assert.equal(probeFailFast.installId, 'inst_p1');
     assert.equal(probeFailFast.version, '0.25.0');
-    assert.equal(probeFailFast.message, '该网关开启了安全拦截，必须输入用户名与密码');
+    assert.match(probeFailFast.message || '', /该网关开启了安全拦截，必须输入用户名与密码|requires a username and password/i);
     assert.equal(loginCalledAfterProbe, false);
 
     // HTTP 401 on /api/status marks authError: true

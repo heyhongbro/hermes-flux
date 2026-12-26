@@ -9,7 +9,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { appendExternalLogRecord, getLogDir } from './logFile';
 import { resolveTitlebarMaximized, resolveWindowToggle } from './windowControl';
-import { getDesktopNativeStrings, resolveDesktopSystemLocales, setDesktopActiveLang } from './systemLocale';
+import { getDesktopActiveLang, getDesktopNativeStrings, resolveDesktopSystemLocales, setDesktopActiveLang } from './systemLocale';
 import { extractCookieHeader } from './cookieHeader';
 import {
   assertNoProxyRedirect,
@@ -26,6 +26,7 @@ import {
   type ElectronAutoUpdaterLike,
 } from './appUpdater';
 import {
+  coreT,
   DEFAULT_UPDATE_ORIGIN,
   isTrustedDownloadUrl,
   parseRelaySyntheticOrigin,
@@ -637,7 +638,7 @@ export function registerIpcHandlers(
     async (_event, options: { url: string; username?: string; password?: string; probeOnly?: boolean; timeoutMs?: number; failFastOnMissingCredentials?: boolean }) => {
       const baseUrl = normalizeGatewayBaseUrl(options.url);
       if (!baseUrl) {
-        return { ok: false, authError: true, message: '请先填写网关地址', latency: 0 };
+        return { ok: false, authError: true, message: coreT('gateway.urlRequired', undefined, getDesktopActiveLang()), latency: 0 };
       }
 
       const effectiveTimeoutMs = options.timeoutMs ?? (options.probeOnly ? 1_200 : 10_000);
@@ -655,7 +656,7 @@ export function registerIpcHandlers(
             }),
           ]);
           if (!relayRes.ok) {
-            const errMsg = relayRes.error || 'Relay 隧道连接失败';
+            const errMsg = relayRes.error || coreT('gateway.relayTunnelFailed', undefined, getDesktopActiveLang());
             return {
               ok: false,
               ...(classifyConnectionError(errMsg) === 'auth' ? { authError: true } : {}),
@@ -688,7 +689,7 @@ export function registerIpcHandlers(
             return {
               ok: false,
               ...(isAuthStatus ? { authError: true } : {}),
-              message: `服务返回异常 HTTP ${statusRes.status}`,
+              message: coreT('gateway.httpError', { status: statusRes.status }, getDesktopActiveLang()),
               latency,
             };
           }
@@ -711,7 +712,7 @@ export function registerIpcHandlers(
               authError: true,
               authRequired: true,
               hasReusableSession: false,
-              message: '该网关开启了安全拦截，必须输入用户名与密码',
+              message: coreT('gateway.authRequired', undefined, getDesktopActiveLang()),
               latency,
               version: gatewayVersion,
               installId,
@@ -732,7 +733,7 @@ export function registerIpcHandlers(
           cookiePool.clear(baseUrl);
           return {
             ok: true,
-            message: `网关直连就绪 (无需认证) · 延迟 ${latency}ms`,
+            message: coreT('gateway.directReady', { latency }, getDesktopActiveLang()),
             latency,
             version: gatewayVersion,
             installId,
@@ -743,7 +744,7 @@ export function registerIpcHandlers(
           return {
             ok: false,
             authError: true,
-            message: '该网关开启了安全拦截，必须输入用户名与密码',
+            message: coreT('gateway.authRequired', undefined, getDesktopActiveLang()),
             latency,
           };
         }
@@ -771,12 +772,12 @@ export function registerIpcHandlers(
         if (loginRes.status === 401 || loginRes.status === 403) {
           await cancelResponseBody(loginRes);
           cookiePool.clear(baseUrl);
-          return { ok: false, authError: true, message: `认证失败: 用户名或密码错误 (HTTP ${loginRes.status})`, latency };
+          return { ok: false, authError: true, message: coreT('gateway.authFailed', { status: loginRes.status }, getDesktopActiveLang()), latency };
         }
         if (!loginRes.ok) {
           await cancelResponseBody(loginRes);
           cookiePool.clear(baseUrl);
-          return { ok: false, message: `登录接口异常 HTTP ${loginRes.status}`, latency };
+          return { ok: false, message: coreT('gateway.loginError', { status: loginRes.status }, getDesktopActiveLang()), latency };
         }
 
         // 仅保留 name=value 段，避免把 Path/HttpOnly/SameSite 属性带入后续 Cookie 请求头
@@ -804,7 +805,7 @@ export function registerIpcHandlers(
           return {
             ok: false,
             ...(ticketRes.status === 401 || ticketRes.status === 403 ? { authError: true } : {}),
-            message: `获取 WebSocket 凭证失败 HTTP ${ticketRes.status}`,
+            message: coreT('gateway.ticketFailed', { status: ticketRes.status }, getDesktopActiveLang()),
             latency,
           };
         }
@@ -815,7 +816,7 @@ export function registerIpcHandlers(
         return {
           ok: true,
           ticket,
-          message: `认证成功 · 延迟 ${latency}ms · Gateway v${gatewayVersion || '0.22.5'}`,
+          message: coreT('gateway.authSuccess', { latency, version: gatewayVersion || '0.22.5' }, getDesktopActiveLang()),
           latency,
           version: gatewayVersion,
           installId,
@@ -824,7 +825,7 @@ export function registerIpcHandlers(
         const errMessage = err instanceof Error ? err.message : String(err);
         return {
           ok: false,
-          message: `网络连接失败: ${errMessage || '无法访问目标网关'}`,
+          message: coreT('gateway.networkFailed', { error: errMessage || coreT('gateway.unreachable', undefined, getDesktopActiveLang()) }, getDesktopActiveLang()),
           latency: Date.now() - start,
         };
       }
@@ -1236,7 +1237,7 @@ export function registerIpcHandlers(
         return { success: true, filePath: targetFilePath };
       }
       if (!remoteTarget && !options.content) {
-        return { success: false, error: '无法读取本地源文件' };
+        return { success: false, error: coreT('file.cannotReadSource', undefined, getDesktopActiveLang()) };
       }
     }
 
@@ -1246,10 +1247,10 @@ export function registerIpcHandlers(
         parsedRemote = new URL(remoteTarget);
       // gate-degrade: 非法远程 URL 直接返回错误
       } catch {
-        return { success: false, error: '非法远程下载地址' };
+        return { success: false, error: coreT('file.invalidRemoteUrl', undefined, getDesktopActiveLang()) };
       }
       if (parsedRemote.protocol !== 'http:' && parsedRemote.protocol !== 'https:') {
-        return { success: false, error: '非法远程下载地址' };
+        return { success: false, error: coreT('file.invalidRemoteUrl', undefined, getDesktopActiveLang()) };
       }
       const fetchHeaders: Record<string, string> = {
         Origin: parsedRemote.origin,
@@ -1296,7 +1297,7 @@ export function registerIpcHandlers(
       }
       if (!dlRes.ok) {
         await cancelResponseBody(dlRes);
-        return { success: false, error: `下载远程文件失败 HTTP ${dlRes.status}` };
+        return { success: false, error: coreT('file.downloadFailed', { status: dlRes.status }, getDesktopActiveLang()) };
       }
       const arrayBuffer = await dlRes.arrayBuffer();
       fs.writeFileSync(targetFilePath, Buffer.from(arrayBuffer));
@@ -1368,7 +1369,7 @@ export function registerIpcHandlers(
         return await writeSaveItemToPath(options, result.filePath);
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
-        return { success: false, error: message || '保存失败' };
+        return { success: false, error: message || coreT('file.saveFailed', undefined, getDesktopActiveLang()) };
       }
     }
   );
@@ -1382,7 +1383,7 @@ export function registerIpcHandlers(
       try {
         const items = Array.isArray(options?.items) ? options.items : [];
         if (items.length === 0) {
-          return { success: false, savedCount: 0, failedCount: 0, error: '没有可下载的文件' };
+          return { success: false, savedCount: 0, failedCount: 0, error: coreT('file.noFilesToDownload', undefined, getDesktopActiveLang()) };
         }
         const dirRes = await dialog.showOpenDialog(mainWindow, {
           title: options.title || getDesktopNativeStrings().selectSaveDirTitle,
@@ -1404,11 +1405,11 @@ export function registerIpcHandlers(
             if (res.success && res.filePath) {
               filePaths.push(res.filePath);
             } else {
-              errors.push(`${path.basename(targetPath)}: ${res.error || '保存失败'}`);
+              errors.push(`${path.basename(targetPath)}: ${res.error || coreT('file.saveFailed', undefined, getDesktopActiveLang())}`);
             }
           } catch (itemErr: unknown) {
             const msg = itemErr instanceof Error ? itemErr.message : String(itemErr);
-            errors.push(`${path.basename(targetPath)}: ${msg || '保存失败'}`);
+            errors.push(`${path.basename(targetPath)}: ${msg || coreT('file.saveFailed', undefined, getDesktopActiveLang())}`);
           }
         }
 
@@ -1422,7 +1423,7 @@ export function registerIpcHandlers(
         };
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
-        return { success: false, savedCount: 0, failedCount: options?.items?.length || 0, error: message || '批量保存失败' };
+        return { success: false, savedCount: 0, failedCount: options?.items?.length || 0, error: message || coreT('file.batchSaveFailed', undefined, getDesktopActiveLang()) };
       }
     },
   );

@@ -13,6 +13,7 @@
  *    解析失败返回 null 或带有错误指示的降级文本，严禁空泡静默吞没。
  */
 
+import { coreT } from '../i18n/coreMessages.js';
 import type { IPlatformBridge } from '../pal/IPlatformBridge.js';
 import { isRelaySyntheticUrl } from '../relay/origin.js';
 import type { HermesGatewayClient } from '../rpc/client.js';
@@ -1135,7 +1136,7 @@ export async function resolveFileContent(
   }
 
   // 5. 兜底回退文本
-  const fallback = options.fallbackNotice || `// ${cleanTarget}\n\n（该文件位于远程网关工作区，网关未开放直接文件读取通道）`;
+  const fallback = options.fallbackNotice || `// ${cleanTarget}\n\n${coreT('file.remoteFallbackNotice')}`;
   return {
     content: fallback,
     isImage,

@@ -11,6 +11,7 @@ export const dock: Record<keyof typeof enDock, string> = {
   'dock.createGroupFailed': 'Kon nie groep skep nie: {error}',
   'dock.selectModel': 'Kies model',
   'dock.modelLockedBadge': 'Gesluit',
+  'dock.modelVisionBadge': 'SIG',
   'dock.modelUnavailable': 'Hierdie model is nie op jou huidige plan beskikbaar nie',
   'dock.searchModel': 'Soek modelle of verskaffers',
   'dock.allProviders': 'Alle verskaffers',

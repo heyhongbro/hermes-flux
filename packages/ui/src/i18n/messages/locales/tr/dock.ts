@@ -11,6 +11,7 @@ export const dock: Record<keyof typeof enDock, string> = {
   'dock.createGroupFailed': 'Grup oluşturulamadı: {error}',
   'dock.selectModel': 'Model Seç',
   'dock.modelLockedBadge': 'Kilitli',
+  'dock.modelVisionBadge': 'GÖRSEL',
   'dock.modelUnavailable': 'Bu model geçerli planınızda kullanılamıyor',
   'dock.searchModel': 'Model veya sağlayıcı ara',
   'dock.allProviders': 'Tüm sağlayıcılar',

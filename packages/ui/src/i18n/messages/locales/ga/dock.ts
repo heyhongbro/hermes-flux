@@ -11,6 +11,7 @@ export const dock: Record<keyof typeof enDock, string> = {
   'dock.createGroupFailed': 'Theip ar chruthú grúpa: {error}',
   'dock.selectModel': 'Roghnaigh múnla',
   'dock.modelLockedBadge': 'Faoi ghlas',
+  'dock.modelVisionBadge': 'AMHARC',
   'dock.modelUnavailable': 'Níl an múnla seo ar fáil ar do phlean reatha',
   'dock.searchModel': 'Cuardaigh múnlaí nó soláthraithe',
   'dock.allProviders': 'Gach soláthraí',
