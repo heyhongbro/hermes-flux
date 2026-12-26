@@ -169,8 +169,10 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await page.getByTestId('cron-create-prompt').fill('Updated real gateway cron prompt');
       await page.getByTestId('cron-create-submit-btn').click();
 
-      await expect(page.getByRole('dialog')).toContainText('Updated real gateway cron prompt', { timeout: 15_000 });
+      const savedDetail = page.locator('[data-testid^="cron-detail-panel-"]');
+      await expect(savedDetail).toContainText('Updated real gateway cron prompt', { timeout: 15_000 });
       await page.keyboard.press('Escape');
+      await expect(savedDetail).toHaveCount(0);
       const editedCard = dashboard.locator('[data-testid^="cron-job-card-"]', { hasText: cronName }).first();
       await expect(editedCard).toBeVisible({ timeout: 15_000 });
       await editedCard.click();
@@ -179,6 +181,7 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
         { timeout: 15_000 },
       );
 
+      await page.getByTestId('automation-more').click();
       await page.getByTestId('cron-detail-delete-btn').click();
       await page.getByTestId('cron-confirm-delete-btn').click();
       await expect(dashboard.locator('[data-testid^="cron-job-card-"]', { hasText: cronName })).toHaveCount(0, {

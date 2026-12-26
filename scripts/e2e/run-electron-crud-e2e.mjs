@@ -228,8 +228,10 @@ async function main() {
       await page.getByTestId('cron-create-prompt').fill('Updated electron cron prompt');
       await page.getByTestId('cron-create-submit-btn').click();
 
-      await expect(page.getByRole('dialog')).toContainText('Updated electron cron prompt');
+      const savedDetail = page.locator('[data-testid^="cron-detail-panel-"]');
+      await expect(savedDetail).toContainText('Updated electron cron prompt', { timeout: 15_000 });
       await page.keyboard.press('Escape');
+      await expect(savedDetail).toHaveCount(0);
       await cronCard.click();
       await expect(page.locator('[data-testid^="cron-detail-panel-"]')).toContainText(
         'Updated electron cron prompt',
