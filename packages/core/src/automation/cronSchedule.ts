@@ -10,11 +10,7 @@
  *   - 推算未来触发时间设有确定性步进上限，防止非法组合（如 2 月 31 日）死循环。
  */
 
-import type {
-  CronScheduleDescriptor,
-  RelativeFireDelta,
-  SchedulePreset,
-} from './types.js';
+import type { CronScheduleDescriptor, RelativeFireDelta, SchedulePreset } from './types.js';
 
 export const CRON_SCHEDULE_PRESETS: readonly SchedulePreset[] = Object.freeze([
   { id: 'hourly', cron: '0 * * * *', labelKey: 'automation.presetHourly' },
@@ -129,7 +125,9 @@ interface ParsedSchedule {
 
 function parseScheduleInternal(
   expr: string,
-): { readonly ok: true; readonly parsed: ParsedSchedule } | { readonly ok: false; readonly reason: 'empty' | 'invalid_syntax' | 'out_of_range' } {
+):
+  | { readonly ok: true; readonly parsed: ParsedSchedule }
+  | { readonly ok: false; readonly reason: 'empty' | 'invalid_syntax' | 'out_of_range' } {
   const trimmed = expr.trim();
   if (!trimmed) return { ok: false, reason: 'empty' };
 
@@ -140,11 +138,7 @@ function parseScheduleInternal(
       return { ok: false, reason: 'out_of_range' };
     }
     const unit = everyMatch[2].toLowerCase();
-    const mult = unit.startsWith('m')
-      ? 60_000
-      : unit.startsWith('h')
-        ? 3_600_000
-        : 86_400_000;
+    const mult = unit.startsWith('m') ? 60_000 : unit.startsWith('h') ? 3_600_000 : 86_400_000;
     return {
       ok: true,
       parsed: {
@@ -184,9 +178,10 @@ function parseScheduleInternal(
   };
 }
 
-export function validateCronSchedule(
-  expr: string,
-): { readonly valid: boolean; readonly reason?: 'empty' | 'invalid_syntax' | 'out_of_range' } {
+export function validateCronSchedule(expr: string): {
+  readonly valid: boolean;
+  readonly reason?: 'empty' | 'invalid_syntax' | 'out_of_range';
+} {
   const res = parseScheduleInternal(expr);
   return res.ok ? { valid: true } : { valid: false, reason: res.reason };
 }
@@ -267,11 +262,7 @@ export function describeCronSchedule(expr: string): CronScheduleDescriptor {
   return { kind: 'custom', raw };
 }
 
-function matchesCronMoment(
-  parsed: ParsedSchedule,
-  date: Date,
-  utc: boolean,
-): boolean {
+function matchesCronMoment(parsed: ParsedSchedule, date: Date, utc: boolean): boolean {
   const minute = utc ? date.getUTCMinutes() : date.getMinutes();
   const hour = utc ? date.getUTCHours() : date.getHours();
   const dom = utc ? date.getUTCDate() : date.getDate();
@@ -340,10 +331,7 @@ export function computeNextCronRuns(
   return results;
 }
 
-export function computeRelativeFireDelta(
-  targetMs: number,
-  nowMs: number,
-): RelativeFireDelta {
+export function computeRelativeFireDelta(targetMs: number, nowMs: number): RelativeFireDelta {
   const diffMs = targetMs - nowMs;
   const absMin = Math.round(Math.abs(diffMs) / 60_000);
   if (absMin < 1) {
@@ -359,4 +347,53 @@ export function computeRelativeFireDelta(
   }
   const absDays = Math.round(absHours / 24);
   return { direction, unit: 'day', value: absDays };
+}
+
+/** Wall clock encoded as UTC fields, so calendar arithmetic is independent of the host. */
+const clocks = new Map<string, Intl.DateTimeFormat>();
+export function cronWallClock(ms: number, zone: string): number {
+  let clock = clocks.get(zone);
+  if (!clock) {
+    clock = new Intl.DateTimeFormat('en-CA', {
+      timeZone: zone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    clocks.set(zone, clock);
+  }
+  const part = Object.fromEntries(clock.formatToParts(ms).map((p) => [p.type, Number(p.value)]));
+  return Date.UTC(part.year, part.month - 1, part.day, part.hour, part.minute);
+}
+
+export function previewCronTimes(expr: string, from: number, zone?: string | null, count = 3): number[] {
+  const once = /^\d{4}-\d\d-\d\dT/.test(expr);
+  if (!zone || (once && /(?:Z|[+-]\d\d:\d\d)$/.test(expr))) {
+    if (once) return Date.parse(expr) > from ? [Date.parse(expr)] : [];
+    return computeNextCronRuns(expr, from, count);
+  }
+  if (/^every /i.test(expr)) return computeNextCronRuns(expr, from, count);
+  try {
+    const wall = cronWallClock(from, zone);
+    const candidates = once ? [Date.parse(expr + 'Z')] : computeNextCronRuns(expr, wall, count + 1, { utc: true });
+    const results: number[] = [];
+    for (const local of candidates) {
+      if (!Number.isFinite(local)) continue;
+      let instant = local;
+      for (let pass = 0; pass < 3; pass++) {
+        const delta = local - cronWallClock(instant, zone);
+        if (!delta) break;
+        instant += delta;
+      }
+      if (instant > from && cronWallClock(instant, zone) === local) results.push(instant);
+    }
+    return results.slice(0, count);
+  } catch (error) {
+    // gate-degrade: An unknown zone from an older gateway has no reliable preview.
+    if (error instanceof RangeError) return [];
+    throw error;
+  }
 }

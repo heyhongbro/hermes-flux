@@ -37,6 +37,11 @@ const CONSUMPTION = {
   Button: {
     state: 'consumed',
     consumers: [
+      'components-react/automation/AutomationWorkspace.tsx',
+      'components-react/automation/ScheduleBuilder.tsx',
+      'components-react/automation/TaskDetail.tsx',
+      'components-react/automation/TaskEditor.tsx',
+      'components-react/automation/TaskPicker.tsx',
       'components-react/ConfirmModal.tsx',
       'components-react/RailEntityRow.tsx',
       'components-react/RailOrgContainers.tsx',
@@ -139,6 +144,10 @@ const CONSUMPTION = {
   Input: {
     state: 'consumed',
     consumers: [
+      'components-react/automation/AutomationWorkspace.tsx',
+      'components-react/automation/ScheduleBuilder.tsx',
+      'components-react/automation/TaskEditor.tsx',
+      'components-react/automation/TaskPicker.tsx',
       'components-react/inspector/InspectionPod.tsx',
       'components-react/ConfirmModal.tsx',
       'components-react/RailEntityRow.tsx',
@@ -189,6 +198,10 @@ const CONSUMPTION = {
   Select: {
     state: 'consumed',
     consumers: [
+      'components-react/automation/AutomationWorkspace.tsx',
+      'components-react/automation/ScheduleBuilder.tsx',
+      'components-react/automation/TaskEditor.tsx',
+      'components-react/automation/TaskPicker.tsx',
       'components-react/interactive/ApprovalCard.tsx',
       'components-react/patterns/ModelSelector.tsx',
       'components-react/NewChatDialog.tsx',
@@ -206,10 +219,12 @@ const CONSUMPTION = {
     state: 'consumed',
     consumers: ['components-react/patterns/FilterTabs.tsx', 'components-react/settings/BotManagerView.tsx'],
   },
-  Textarea: { state: 'consumed', consumers: ['components-react/settings/BotWizardForm.tsx', 'components-react/learning/ConstellationNodeDetailDialog.tsx', 'components-react/settings/BotBasicInfoForm.tsx', 'components-react/settings/BotSoulEditorForm.tsx', 'components-react/settings/McpAddDialog.tsx', 'components-react/interactive/ClarifyCard.tsx', 'components-react/automation/BlueprintLaunchDialog.tsx', 'components-react/automation/CronJobCreateDialog.tsx'] },
+  Textarea: { state: 'consumed', consumers: ['components-react/automation/TaskEditor.tsx', 'components-react/settings/BotWizardForm.tsx', 'components-react/learning/ConstellationNodeDetailDialog.tsx', 'components-react/settings/BotBasicInfoForm.tsx', 'components-react/settings/BotSoulEditorForm.tsx', 'components-react/settings/McpAddDialog.tsx', 'components-react/interactive/ClarifyCard.tsx', 'components-react/automation/BlueprintLaunchDialog.tsx', 'components-react/automation/CronJobCreateDialog.tsx'] },
   Badge: {
     state: 'consumed',
     consumers: [
+      'components-react/automation/AutomationWorkspace.tsx',
+      'components-react/automation/TaskEditor.tsx',
       'components-react/learning/ConstellationNodeDetailDialog.tsx',
       'components-react/settings/SettingsModal.tsx',
       'components-react/settings/GatewaySettingsPanel.tsx',
@@ -245,6 +260,9 @@ const CONSUMPTION = {
   Dialog: {
     state: 'consumed',
     consumers: [
+      'components-react/automation/AutomationWorkspace.tsx',
+      'components-react/automation/TaskDetail.tsx',
+      'components-react/automation/TaskPicker.tsx',
       'components-react/NewChatDialog.tsx',
       'components-react/learning/ConstellationNodeDetailDialog.tsx',
       'components-react/patterns/ModalShell.tsx',
@@ -264,6 +282,8 @@ const CONSUMPTION = {
   Switch: {
     state: 'consumed',
     consumers: [
+      'components-react/automation/TaskDetail.tsx',
+      'components-react/automation/TaskEditor.tsx',
       'components-react/gallery/Gallery.tsx',
       'components-react/settings/SettingsModal.tsx',
       'components-react/settings/GeneralSettingsPanel.tsx',

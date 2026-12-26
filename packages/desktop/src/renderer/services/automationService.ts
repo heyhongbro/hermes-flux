@@ -3,8 +3,8 @@
  *
  * 【设计意图 (Why)】
  *   作为看板唯一的数据与状态机编排层：
- *   - 主通道调用网关 WS RPC (`cron.manage` / `cron.submit` / `cron.status` / `cron.cancel`)；
- *   - 旧版网关返回 `-32601` 时自动平滑降级到 `/api/cron/*` REST；
+ *   - 汇总模式从各在线网关读取完整 REST 记录，在原归属下按差异更新；
+ *   - 老版列表和单网关宿主沿用 cron.manage、cron.submit、cron.status、cron.cancel。
  *   - 蓝图目录合并网关 `GET /api/cron/blueprints` 与内置 `BUILTIN_BLUEPRINTS`；
  *   - 严格通过代数 generation fence 拦截切网关 / 重复刷新产生的过期异步响应。
  *
@@ -15,8 +15,13 @@
 
 import {
   BUILTIN_BLUEPRINTS,
+  automationJobKey,
+  type AutomationResource,
+  type AutomationOption,
+  type BlueprintItem,
   mergeBlueprintCatalog,
   mergeMultiProfileCronJobs,
+  normalizeModelCatalog,
   normalizeCronListResult,
   normalizeGatewayBlueprints,
   type CronCancelResult,
@@ -33,6 +38,7 @@ import {
 import type { AutomationMutationResult, AutomationViewTab, t as uiT } from '@hermes-flux/ui';
 import {
   createAutomationRestClient,
+  PartialCronSave,
   describeAutomationRestError,
   isAutomationRestEndpointMissing,
   type AutomationHttpProxyFn,
@@ -51,6 +57,7 @@ export interface AutomationServiceDeps {
   t: (key: Parameters<typeof uiT>[0], params?: Record<string, string | number>) => string;
   showToast: (message: string) => void;
   describeRpcError: (err: unknown) => string;
+  getConnectedGatewayIds?: () => readonly string[];
   getGatewayClient: () => HermesGatewayClient | null;
   getClientForGateway?: (gatewayId?: string) => HermesGatewayClient | null;
   resolveFocusedGatewayId?: (state: AppState) => string | undefined;
@@ -66,11 +73,8 @@ export interface AutomationServiceDeps {
 }
 
 export interface AutomationService {
-  openDashboard(options?: {
-    tab?: AutomationViewTab;
-    profileFilter?: string;
-    gatewayId?: string;
-  }): void;
+  readonly aggregate: boolean;
+  openDashboard(options?: { tab?: AutomationViewTab; profileFilter?: string; gatewayId?: string }): void;
   closeDashboard(): void;
   selectTab(tab: AutomationViewTab): void;
   selectProfileFilter(profile: string): void;
@@ -78,6 +82,12 @@ export interface AutomationService {
   ensureLoaded(options?: { force?: boolean }): Promise<void>;
   loadJobs(options?: { force?: boolean; silent?: boolean }): Promise<void>;
   loadBlueprints(options?: { force?: boolean }): Promise<void>;
+  readOptions(
+    resource: AutomationResource,
+    gatewayId: string,
+    profile: string,
+    jobId?: string,
+  ): Promise<AutomationOption[]>;
   createJob(draft: CronJobCreateDraft): Promise<AutomationMutationResult>;
   updateJob(originalJob: CronJobItem, draft: CronJobCreateDraft): Promise<AutomationMutationResult>;
   togglePauseJob(job: CronJobItem): Promise<AutomationMutationResult>;
@@ -278,7 +288,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
         ...(sessionId ? { session_id: sessionId } : {}),
         ...(admissionId ? { admission_id: admissionId } : {}),
       });
-      if (disposed) return;
+      if (disposed || deps.getState().automationRunStates[jobId] !== current) return;
       pollErrorCounts.delete(jobId);
       const nextPhase = mapSubmitOrStatusPhase(res.status);
       const msg = typeof res.message === 'string' && res.message.trim() ? res.message.trim() : undefined;
@@ -328,8 +338,132 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
     return [fallback];
   };
 
+  const restScopes = new Set<string>();
+  const scopeKey = (id: string, profile: string) => JSON.stringify([id, profile]);
+  const online = (id: string) => !deps.getConnectedGatewayIds || deps.getConnectedGatewayIds().includes(id);
+
+  async function loadAll(ids: readonly string[], options?: { force?: boolean; silent?: boolean }) {
+    const state = deps.getState();
+    const scopes = ids.flatMap((id) => resolveTargetProfiles(state, id).map((profile) => ({ id, profile })));
+    const key = JSON.stringify(scopes);
+    if (!options?.force && key === lastLoadedProfilesKey && state.automationJobsState.status === 'ready') return;
+    const generation = ++jobsGeneration;
+    const report = (update: AppState['automationJobsState'], running?: boolean) => {
+      state.automationJobsState = update;
+      state.automationGatewayRunning = running;
+      deps.render();
+    };
+    if (!scopes.length) {
+      lastLoadedProfilesKey = '';
+      report({ status: 'idle' });
+      return;
+    }
+    if (!options?.silent && state.automationJobsState.status !== 'ready') report({ status: 'loading' });
+    const settled = await Promise.allSettled(
+      scopes.map(async ({ id, profile }) => {
+        const rest = resolveRestClient(id);
+        const client = resolveRpcClient(id);
+        if (rest) {
+          try {
+            const result = await rest.fetchJobs(profile);
+            // The legacy envelope has no advanced edit support. Fetch full details from its RPC peer.
+            if (Array.isArray(result.raw) || !client)
+              return {
+                rest: true,
+                ...normalizeCronListResult({ jobs: result.jobs, gateway_running: result.running }, profile),
+              };
+          } catch (error) {
+            if (!client || !isAutomationRestEndpointMissing(error)) throw error;
+          }
+        }
+        if (!client) throw new Error(deps.t('automation.gatewayOfflineBanner'));
+        const result = await client.call<CronManageResult>('cron.manage', {
+          action: 'list',
+          include_disabled: true,
+          profile,
+        });
+        assertCronManageSuccess(result);
+        return { rest: false, ...normalizeCronListResult(result, profile) };
+      }),
+    );
+    if (disposed || generation !== jobsGeneration) return;
+    const jobs = new Map<string, CronJobItem>();
+    const warnings: string[] = [];
+    const health: boolean[] = [];
+    restScopes.clear();
+    settled.forEach((result, i) => {
+      const { id, profile } = scopes[i];
+      if (!online(id)) return;
+      if (result.status === 'rejected') {
+        warnings.push(`${id} · ${profile} · ${deps.describeRpcError(result.reason)}`);
+        return;
+      }
+      if (result.value.rest) restScopes.add(scopeKey(id, profile));
+      for (const row of result.value.jobs) {
+        if (row.profile !== profile) continue;
+        const job = { ...row, gatewayId: id };
+        jobs.set(automationJobKey(job), job);
+      }
+      if (result.value.gatewayRunning != null) health.push(result.value.gatewayRunning);
+    });
+    lastLoadedProfilesKey = warnings.length ? '' : key;
+    const warning = warnings.join(' · ');
+    report(
+      warnings.length === scopes.length
+        ? { status: 'error', message: warning }
+        : { status: 'ready', data: [...jobs.values()], warning },
+      health.length ? health.every(Boolean) : undefined,
+    );
+  }
+
+  async function readOptions(
+    resource: AutomationResource,
+    gatewayId: string,
+    profile: string,
+    jobId?: string,
+  ): Promise<AutomationOption[]> {
+    if (!online(gatewayId)) throw new Error(deps.t('automation.gatewayOfflineBanner'));
+    const client = resolveRpcClient(gatewayId);
+    if (resource === 'model' && client) {
+      const result = await client.call<unknown>('model.options', { profile });
+      return normalizeModelCatalog(result).map(({ id, displayName, providerSlug }) => ({
+        id,
+        name: displayName,
+        provider: providerSlug,
+      }));
+    }
+    const rest = resolveRestClient(gatewayId);
+    if (!rest) throw new Error(deps.t('automation.gatewayOfflineBanner'));
+    return rest.readOptions(resource, profile, jobId);
+  }
+
+  async function saveScoped(draft: CronJobCreateDraft, original?: CronJobItem): Promise<AutomationMutationResult> {
+    const id = original?.gatewayId ?? draft.gatewayId;
+    const rest = id && resolveRestClient(id);
+    if (!id || !online(id) || !rest || (original && original.profile !== draft.profile)) {
+      return { ok: false, message: deps.t('automation.gatewayOfflineBanner') };
+    }
+    const key = original && automationJobKey(original);
+    if (key) addPendingJobId(key);
+    try {
+      const jobId = await rest.save(draft, original);
+      deps.showToast(
+        deps.t(original ? 'automation.jobUpdatedNotice' : 'automation.jobCreatedNotice', { name: draft.name }),
+      );
+      return { ok: true, jobId };
+    } catch (err) {
+      if (err instanceof PartialCronSave)
+        return { ok: false, jobId: err.jobId, message: deps.t('automation.ds.partial') + ' · ' + err.message };
+      return { ok: false, message: describeAutomationRestError(err, deps.t) };
+    } finally {
+      if (key) removePendingJobId(key);
+      await loadJobs({ force: true, silent: true });
+    }
+  }
+
   async function loadJobs(options?: { force?: boolean; silent?: boolean }): Promise<void> {
     if (disposed) return;
+    if (deps.getConnectedGatewayIds) return loadAll(deps.getConnectedGatewayIds(), options);
     const state = deps.getState();
     const targetGw = resolveTargetGatewayId();
     const client = resolveRpcClient(targetGw);
@@ -395,8 +529,12 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
             }),
           );
           const fulfilled = settled.filter(
-            (r): r is PromiseFulfilledResult<{ profile: string; result: ReturnType<typeof normalizeCronListResult> }> =>
-              r.status === 'fulfilled',
+            (
+              r,
+            ): r is PromiseFulfilledResult<{
+              profile: string;
+              result: ReturnType<typeof normalizeCronListResult>;
+            }> => r.status === 'fulfilled',
           );
           if (fulfilled.length === 0) {
             const rejectedReasons = settled
@@ -459,6 +597,45 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
   async function loadBlueprints(options?: { force?: boolean }): Promise<void> {
     if (disposed) return;
     const state = deps.getState();
+    if (deps.getConnectedGatewayIds) {
+      const scopes = deps
+        .getConnectedGatewayIds()
+        .flatMap((gatewayId) =>
+          resolveTargetProfiles(state, gatewayId).map((profile) => ({ gatewayId, profile })),
+        );
+      const gen = ++blueprintsGeneration;
+      const batches = await Promise.allSettled(
+        scopes.map(async ({ gatewayId, profile }) => {
+          const rest = resolveRestClient(gatewayId);
+          if (!rest) return [];
+          const response = await rest.fetchBlueprints(profile);
+          return normalizeGatewayBlueprints(response.blueprints);
+        }),
+      );
+      if (disposed || gen !== blueprintsGeneration) return;
+      const catalog = new Map<string, BlueprintItem>();
+      batches.forEach((batch, i) => {
+        const { gatewayId, profile } = scopes[i];
+        if (batch.status !== 'fulfilled' || !online(gatewayId)) return;
+        for (const item of batch.value) {
+          // Same plugin keys may expose different fields under different profiles.
+          const key = JSON.stringify([gatewayId, item]);
+          const previous = catalog.get(key)?.availableProfiles ?? [];
+          catalog.set(key, { ...item, gatewayId, availableProfiles: [...previous, profile] });
+        }
+      });
+      const data = [...catalog.values()];
+      const warning = batches
+        .flatMap((result) =>
+          result.status === 'rejected' && !isAutomationRestEndpointMissing(result.reason)
+            ? [deps.describeRpcError(result.reason)]
+            : [],
+        )
+        .join(' · ');
+      state.automationBlueprintsState = { status: 'ready', data, warning };
+      deps.render();
+      return;
+    }
     if (!options?.force && state.automationBlueprintsState.status === 'ready') {
       return;
     }
@@ -512,8 +689,27 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
     await Promise.all([loadJobs(options), loadBlueprints(options)]);
   }
 
+  function hasAdvancedOptions(draft: CronJobCreateDraft) {
+    const o = draft.options;
+    return (
+      draft.blueprint ||
+      (o &&
+        (Object.values(o).some((v) => (Array.isArray(v) ? v.length > 0 : Boolean(v))) ||
+          o.enabled_toolsets != null ||
+          o.catch_up != null ||
+          o.wrap_response != null ||
+          o.grace_minutes != null))
+    );
+  }
+
   async function createJob(draft: CronJobCreateDraft): Promise<AutomationMutationResult> {
-    const targetGw = resolveTargetGatewayId();
+    const targetGw = draft.gatewayId ?? resolveTargetGatewayId();
+    if (draft.gatewayId) {
+      if (!online(draft.gatewayId)) return { ok: false, message: deps.t('automation.gatewayOfflineBanner') };
+      if (restScopes.has(scopeKey(draft.gatewayId, draft.profile))) return saveScoped(draft);
+      if (draft.paused || hasAdvancedOptions(draft))
+        return { ok: false, message: deps.t('automation.advancedUnavailable') };
+    }
     const client = resolveRpcClient(targetGw);
     if (!client) {
       const msg = deps.t('automation.gatewayOfflineBanner');
@@ -537,7 +733,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       const okMsg = deps.t('automation.jobCreatedNotice', { name: trimmedName });
       deps.showToast(okMsg);
       await loadJobs({ force: true, silent: true });
-      return { ok: true, message: okMsg };
+      return { ok: true, message: okMsg, ...(draft.gatewayId ? { jobId: res.job_id || res.job?.job_id } : {}) };
     } catch (err) {
       const msg = deps.describeRpcError(err);
       deps.showToast(msg);
@@ -549,12 +745,24 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
     originalJob: CronJobItem,
     draft: CronJobCreateDraft,
   ): Promise<AutomationMutationResult> {
+    if (originalJob.gatewayId) {
+      if (restScopes.has(scopeKey(originalJob.gatewayId, originalJob.profile)))
+        return saveScoped(draft, originalJob);
+      if (
+        !online(originalJob.gatewayId) ||
+        originalJob.previewOnly ||
+        hasAdvancedOptions(draft) ||
+        draft.paused === originalJob.enabled
+      ) {
+        return { ok: false, message: deps.t('automation.advancedUnavailable') };
+      }
+    }
     if (originalJob.noAgent || originalJob.script || originalJob.monitorScript) {
       const msg = deps.t('automation.editScriptUnsupported');
       deps.showToast(msg);
       return { ok: false, message: msg };
     }
-    const targetGw = resolveTargetGatewayId();
+    const targetGw = originalJob.gatewayId ?? resolveTargetGatewayId();
     const client = resolveRpcClient(targetGw);
     if (!client) {
       const msg = deps.t('automation.gatewayOfflineBanner');
@@ -573,7 +781,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       ...(draft.repeat?.trim() ? { repeat: draft.repeat.trim() } : {}),
       ...(draft.continuity ? { continuity: true } : {}),
     };
-    addPendingJobId(originalJob.jobId);
+    addPendingJobId(automationJobKey(originalJob));
     try {
       const addRes = await client.call<CronManageResult>('cron.manage', addParams);
       assertCronManageSuccess(addRes);
@@ -602,38 +810,48 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       });
       assertCronManageSuccess(rmRes);
 
-      clearPollTimer(originalJob.jobId);
+      clearPollTimer(automationJobKey(originalJob));
       const okMsg = deps.t('automation.jobUpdatedNotice', { name: trimmedName });
       deps.showToast(okMsg);
       await loadJobs({ force: true, silent: true });
-      return { ok: true, message: okMsg };
+      return {
+        ok: true,
+        message: okMsg,
+        ...(originalJob.gatewayId ? { jobId: addRes.job_id || addRes.job?.job_id } : {}),
+      };
     } catch (err) {
       const msg = deps.describeRpcError(err);
       deps.showToast(msg);
       return { ok: false, message: msg };
     } finally {
-      removePendingJobId(originalJob.jobId);
+      removePendingJobId(automationJobKey(originalJob));
     }
   }
 
   async function togglePauseJob(job: CronJobItem): Promise<AutomationMutationResult> {
-    const targetGw = resolveTargetGatewayId();
+    const targetGw = job.gatewayId ?? resolveTargetGatewayId();
+    if (targetGw && !online(targetGw)) return { ok: false, message: deps.t('automation.gatewayOfflineBanner') };
+    const key = automationJobKey(job);
+    const scoped =
+      job.gatewayId && restScopes.has(scopeKey(job.gatewayId, job.profile)) && resolveRestClient(targetGw);
     const client = resolveRpcClient(targetGw);
-    if (!client) {
+    if (!client && !scoped) {
       const msg = deps.t('automation.gatewayOfflineBanner');
       deps.showToast(msg);
       return { ok: false, message: msg };
     }
     const nextAction = job.enabled ? 'pause' : 'resume';
-    addPendingJobId(job.jobId);
+    addPendingJobId(key);
     try {
       // 契约规定 pause/resume/remove 均通过 name 字段传递任务标识
-      const res = await client.call<CronManageResult>('cron.manage', {
-        action: nextAction,
-        name: job.jobId,
-        ...(job.profile ? { profile: job.profile } : {}),
-      });
-      assertCronManageSuccess(res);
+      const res = scoped
+        ? await scoped.control(job, nextAction)
+        : await client!.call<CronManageResult>('cron.manage', {
+            action: nextAction,
+            name: job.jobId,
+            ...(job.profile ? { profile: job.profile } : {}),
+          });
+      if (!scoped) assertCronManageSuccess(res as CronManageResult);
       const okMsg = deps.t(job.enabled ? 'automation.jobPausedNotice' : 'automation.jobResumedNotice', {
         name: job.name,
       });
@@ -645,27 +863,33 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       deps.showToast(msg);
       return { ok: false, message: msg };
     } finally {
-      removePendingJobId(job.jobId);
+      removePendingJobId(key);
     }
   }
 
   async function deleteJob(job: CronJobItem): Promise<AutomationMutationResult> {
-    const targetGw = resolveTargetGatewayId();
+    const targetGw = job.gatewayId ?? resolveTargetGatewayId();
+    if (targetGw && !online(targetGw)) return { ok: false, message: deps.t('automation.gatewayOfflineBanner') };
+    const key = automationJobKey(job);
+    const scoped =
+      job.gatewayId && restScopes.has(scopeKey(job.gatewayId, job.profile)) && resolveRestClient(targetGw);
     const client = resolveRpcClient(targetGw);
-    if (!client) {
+    if (!client && !scoped) {
       const msg = deps.t('automation.gatewayOfflineBanner');
       deps.showToast(msg);
       return { ok: false, message: msg };
     }
-    addPendingJobId(job.jobId);
+    addPendingJobId(key);
     try {
-      const res = await client.call<CronManageResult>('cron.manage', {
-        action: 'remove',
-        name: job.jobId,
-        ...(job.profile ? { profile: job.profile } : {}),
-      });
-      assertCronManageSuccess(res);
-      clearPollTimer(job.jobId);
+      const res = scoped
+        ? await scoped.control(job, 'remove')
+        : await client!.call<CronManageResult>('cron.manage', {
+            action: 'remove',
+            name: job.jobId,
+            ...(job.profile ? { profile: job.profile } : {}),
+          });
+      if (!scoped) assertCronManageSuccess(res as CronManageResult);
+      clearPollTimer(key);
       const okMsg = deps.t('automation.jobDeletedNotice', { name: job.name });
       deps.showToast(okMsg);
       await loadJobs({ force: true, silent: true });
@@ -675,12 +899,16 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       deps.showToast(msg);
       return { ok: false, message: msg };
     } finally {
-      removePendingJobId(job.jobId);
+      removePendingJobId(key);
     }
   }
 
   async function runJobNow(job: CronJobItem): Promise<AutomationMutationResult> {
-    const targetGw = resolveTargetGatewayId();
+    const targetGw = job.gatewayId ?? resolveTargetGatewayId();
+    if (targetGw && !online(targetGw)) return { ok: false, message: deps.t('automation.gatewayOfflineBanner') };
+    const key = automationJobKey(job);
+    const scoped =
+      job.gatewayId && restScopes.has(scopeKey(job.gatewayId, job.profile)) && resolveRestClient(targetGw);
     const client = resolveRpcClient(targetGw);
     const restClient = resolveRestClient(targetGw);
     if (!client && !restClient) {
@@ -691,18 +919,34 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
 
     const requestId = nextRequestId();
     const startedAtMs = now();
-    clearPollTimer(job.jobId);
-    pollErrorCounts.delete(job.jobId);
-    setRunState(job.jobId, {
+    clearPollTimer(key);
+    pollErrorCounts.delete(key);
+    setRunState(key, {
       jobId: job.jobId,
       phase: 'submitting',
       requestId,
       startedAtMs,
       updatedAtMs: startedAtMs,
     });
-    addPendingJobId(job.jobId);
+    addPendingJobId(key);
 
     try {
+      if (scoped) {
+        const running: CronRunState = {
+          jobId: job.jobId,
+          phase: 'running',
+          requestId,
+          startedAtMs,
+          updatedAtMs: now(),
+        };
+        setRunState(key, running);
+        await scoped.control(job, 'trigger');
+        if (!disposed && deps.getState().automationRunStates[key] === running) {
+          setRunState(key, { ...running, phase: 'completed', updatedAtMs: now() });
+          await loadJobs({ force: true, silent: true });
+        }
+        return { ok: true };
+      }
       if (client) {
         try {
           const res = await client.call<CronSubmitResult & { status?: string; message?: string }>('cron.submit', {
@@ -712,7 +956,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
           const rawStatus = typeof res.status === 'string' ? res.status : undefined;
           const phase = mapSubmitOrStatusPhase(rawStatus);
           const msg = typeof res.message === 'string' && res.message.trim() ? res.message.trim() : undefined;
-          setRunState(job.jobId, {
+          setRunState(key, {
             jobId: job.jobId,
             phase,
             requestId,
@@ -727,7 +971,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
           if (isTerminalRunPhase(phase)) {
             void loadJobs({ force: true, silent: true });
           } else if (res.session_id || res.admission_id) {
-            scheduleRunStatusPoll(job.jobId, targetGw, res.session_id, res.admission_id, 0);
+            scheduleRunStatusPoll(key, targetGw, res.session_id, res.admission_id, 0);
           }
           return { ok: true, message: okMsg };
         } catch (rpcErr) {
@@ -741,7 +985,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
         throw new Error(deps.t('automation.jobRunUnsupported'));
       }
       await restClient.runJob(job.jobId, job.profile);
-      setRunState(job.jobId, {
+      setRunState(key, {
         jobId: job.jobId,
         phase: 'queued',
         requestId,
@@ -753,10 +997,12 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       void loadJobs({ force: true, silent: true });
       return { ok: true, message: okMsg };
     } catch (err) {
-      const msg = isAutomationRestEndpointMissing(err) || isRpcMethodNotFound(err)
-        ? deps.t('automation.jobRunUnsupported')
-        : deps.describeRpcError(err);
-      setRunState(job.jobId, {
+      if (disposed || deps.getState().automationRunStates[key]?.phase === 'cancelled') return { ok: false };
+      const msg =
+        isAutomationRestEndpointMissing(err) || isRpcMethodNotFound(err)
+          ? deps.t('automation.jobRunUnsupported')
+          : deps.describeRpcError(err);
+      setRunState(key, {
         jobId: job.jobId,
         phase: 'failed',
         requestId,
@@ -767,19 +1013,38 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       deps.showToast(msg);
       return { ok: false, message: msg };
     } finally {
-      removePendingJobId(job.jobId);
+      removePendingJobId(key);
     }
   }
 
   async function cancelJobRun(job: CronJobItem): Promise<AutomationMutationResult> {
-    const targetGw = resolveTargetGatewayId();
+    const targetGw = job.gatewayId ?? resolveTargetGatewayId();
+    if (targetGw && !online(targetGw)) return { ok: false, message: deps.t('automation.gatewayOfflineBanner') };
+    const key = automationJobKey(job);
+    const scoped =
+      job.gatewayId && restScopes.has(scopeKey(job.gatewayId, job.profile)) && resolveRestClient(targetGw);
     const client = resolveRpcClient(targetGw);
-    const runState = deps.getState().automationRunStates[job.jobId];
+    const runState = deps.getState().automationRunStates[key];
+    if (scoped) {
+      addPendingJobId(key);
+      try {
+        await scoped.control(job, 'cancel');
+        if (runState) setRunState(key, { ...runState, phase: 'cancelled', updatedAtMs: now() });
+        await loadJobs({ force: true, silent: true });
+        return { ok: true };
+      } catch (err) {
+        const message = deps.describeRpcError(err);
+        deps.showToast(message);
+        return { ok: false, message };
+      } finally {
+        removePendingJobId(key);
+      }
+    }
     if (!client || !runState || (!runState.sessionId && !runState.admissionId)) {
       return { ok: false };
     }
-    clearPollTimer(job.jobId);
-    addPendingJobId(job.jobId);
+    clearPollTimer(key);
+    addPendingJobId(key);
     try {
       const res = await client.call<CronCancelResult>('cron.cancel', {
         ...(runState.sessionId ? { session_id: runState.sessionId } : {}),
@@ -788,7 +1053,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       if (!res.ok) {
         return { ok: false };
       }
-      setRunState(job.jobId, {
+      setRunState(key, {
         ...runState,
         phase: 'cancelled',
         updatedAtMs: now(),
@@ -800,14 +1065,14 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
       deps.showToast(msg);
       return { ok: false, message: msg };
     } finally {
-      removePendingJobId(job.jobId);
+      removePendingJobId(key);
     }
   }
 
   function handleCronChanged(gatewayId?: string): void {
     if (disposed) return;
     const activeGw = resolveTargetGatewayId();
-    if (gatewayId && activeGw && gatewayId !== activeGw) {
+    if (gatewayId && (deps.getConnectedGatewayIds ? !online(gatewayId) : activeGw && gatewayId !== activeGw)) {
       return;
     }
     if (cronChangedTimer !== null) {
@@ -820,11 +1085,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
     }, debounceMs);
   }
 
-  function openDashboard(options?: {
-    tab?: AutomationViewTab;
-    profileFilter?: string;
-    gatewayId?: string;
-  }): void {
+  function openDashboard(options?: { tab?: AutomationViewTab; profileFilter?: string; gatewayId?: string }): void {
     const state = deps.getState();
     state.isAutomationOpen = true;
     if (options?.tab) {
@@ -905,6 +1166,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
   }
 
   return {
+    aggregate: Boolean(deps.getConnectedGatewayIds),
     openDashboard,
     closeDashboard,
     selectTab,
@@ -913,6 +1175,7 @@ export function createAutomationService(deps: AutomationServiceDeps): Automation
     ensureLoaded,
     loadJobs,
     loadBlueprints,
+    readOptions,
     createJob,
     updateJob,
     togglePauseJob,

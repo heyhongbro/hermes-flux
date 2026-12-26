@@ -1,6 +1,7 @@
-import type { enAutomation } from '../../automation.js';
+import { enAutomationWorkspace, type enAutomation } from '../../automation.js';
 
 export const automation: Record<keyof typeof enAutomation, string> = {
+  ...enAutomationWorkspace,
   'automation.navLabel': 'Planifications et modèles',
   'automation.navAria': 'Ouvrir le tableau des tâches planifiées et des modèles',
   'automation.railTitle': 'Tâches planifiées et modèles',

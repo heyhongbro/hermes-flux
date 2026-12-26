@@ -1,6 +1,7 @@
-import type { enAutomation } from '../../automation.js';
+import { enAutomationWorkspace, type enAutomation } from '../../automation.js';
 
 export const automation: Record<keyof typeof enAutomation, string> = {
+  ...enAutomationWorkspace,
   'automation.navLabel': 'Ütemezések és tervrajzok',
   'automation.navAria': 'Ütemezett feladatok és tervrajzok irányítópultjának megnyitása',
   'automation.railTitle': 'Ütemezett feladatok és tervrajzok',

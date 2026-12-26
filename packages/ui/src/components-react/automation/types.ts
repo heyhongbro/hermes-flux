@@ -4,6 +4,8 @@
 
 import type {
   AutomationLoadState,
+  AutomationResource,
+  AutomationOption,
   BlueprintCategory,
   BlueprintItem,
   CronJobCreateDraft,
@@ -19,12 +21,14 @@ export type BlueprintCategoryFilter = 'all' | BlueprintCategory;
 
 export interface AutomationProfileOption {
   readonly id: string;
+  readonly gatewayId?: string;
   readonly displayName: string;
   readonly avatar?: string;
   readonly isDefault?: boolean;
 }
 
 export interface AutomationDashboardSnapshot {
+  readonly aggregate?: boolean;
   readonly isOpen: boolean;
   readonly isFullscreen?: boolean;
   readonly activeTab: AutomationViewTab;
@@ -41,11 +45,14 @@ export interface AutomationDashboardSnapshot {
 }
 
 export interface AutomationMutationResult {
+  readonly jobId?: string;
   readonly ok: boolean;
   readonly message?: string;
 }
 
 export interface AutomationDashboardActions {
+  readonly readOptions?: (resource: AutomationResource, gatewayId: string, profile: string, jobId?: string) => Promise<AutomationOption[]>;
+  readonly openRun?: (job: CronJobItem, sessionId: string) => void;
   readonly onClose: () => void;
   readonly onToggleFullscreen?: () => void;
   readonly onSelectTab?: (tab: AutomationViewTab) => void;
@@ -61,7 +68,7 @@ export interface AutomationDashboardActions {
   readonly onDeleteJob: (job: CronJobItem) => Promise<AutomationMutationResult>;
   readonly onRunJobNow: (job: CronJobItem) => Promise<AutomationMutationResult>;
   readonly onCancelJobRun?: (job: CronJobItem) => Promise<AutomationMutationResult>;
-  readonly onPrefillChatCommand: (command: string, targetProfile?: string) => void;
+  readonly onPrefillChatCommand: (command: string, targetProfile?: string, gatewayId?: string) => void;
   readonly onCopyText: (text: string) => Promise<boolean>;
   readonly onNotify: (message: string) => void;
 }

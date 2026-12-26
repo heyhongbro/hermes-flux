@@ -1,6 +1,7 @@
-import type { enAutomation } from '../../automation.js';
+import { enAutomationWorkspace, type enAutomation } from '../../automation.js';
 
 export const automation: Record<keyof typeof enAutomation, string> = {
+  ...enAutomationWorkspace,
   'automation.navLabel': 'Zamanlamalar ve Şablonlar',
   'automation.navAria': 'Zamanlanmış görevler ve şablonlar panosunu aç',
   'automation.railTitle': 'Zamanlanmış Görevler ve Şablonlar',

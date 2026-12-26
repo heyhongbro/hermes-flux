@@ -1,3 +1,6 @@
+import { AutomationDashboard } from '../../packages/ui/src/components-react/automation/AutomationDashboard.js';
+import { automationJobKey, normalizeCronJobRow } from '../../packages/core/src/automation/cronNormalizer.js';
+import { scheduleTemplates } from '../../packages/ui/src/components-react/automation/templates.js';
 // Offline rendering fixture for the production settings components. No gateway or account required.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -396,18 +399,23 @@ if (['new-chat', 'new-chat-offline', 'new-chat-ten', 'new-chat-long', 'new-chat-
     </div>
   </div>);
 } else if (screen?.startsWith('automation-')) {
-  const job = {
-    jobId: 'sample', profile: 'default', name: 'AQI · 07:30 / 15:30', schedule: '30 7,15 * * *',
-    enabled: true, status: 'active', noAgent: true, deliver: 'origin', repeat: null, continuity: false,
-  };
-  const snapshot = {
-    activeTab: 'jobs', profiles: [{ id: 'default', name: 'default', displayName: 'Studio' }],
+  const en = locale === 'en-US';
+  const job = { ...normalizeCronJobRow({
+    id:'sample', icon:'sun', profile:'default', name:en?'Daily morning briefing':'每日晨报汇总', schedule:'0 8 * * 1-5',
+    prompt:en?'Summarize open pull requests, meetings and urgent mail.':'梳理今日日程、GitHub 待审 PR 与紧急邮件，生成不超过 8 点的晨报摘要。如存在会议冲突或截止提醒请置顶标出。',
+    enabled:true, timezone:'Asia/Shanghai', deliver:'local,telegram,discord:#daily-brief', skills:['email-inbox-triage'],
+    next_run_at:'2026-12-28T08:00:00', failure_deliver:'email',
+    enabled_toolsets:['web','gmail','calendar'], model:'gpt-5', provider:'openai', pinned:true,
+    reasoning_effort:'medium', catch_up:true, grace_minutes:15, wrap_response:false, continuity:true, workdir:'~/reports',
+  }), gatewayId:gateway.id };
+  const snapshot = { isOpen:true,
+    activeTab: 'jobs', profiles: [{ id: 'default', name: 'default', displayName: 'Default Bot' }],
     jobsState: { status: 'ready', data: [job] }, runStatesByJobId: {}, pendingJobIds: [],
     blueprintsState: { status: 'ready', data: BUILTIN_BLUEPRINTS },
-    gatewayConnected: true, gateways: [gateway], profileFilter: 'all',
+    gatewayConnected: true, gateways: [{...gateway,name:'Studio Local'}], profileFilter: 'all',
   };
-  const overlay = screen === 'automation-launch' ? { kind: 'launch', blueprint: BUILTIN_BLUEPRINTS[0] }
-    : screen === 'automation-create' ? { kind: 'create' } : { kind: 'detail', jobKey: 'default::sample' };
+  const overlay = screen === 'automation-launch' ? { kind: 'launch', blueprint: scheduleTemplates()[0] }
+    : screen === 'automation-create' ? { kind: 'create' } : screen === 'automation-list' ? null : { kind: 'detail', jobKey: automationJobKey(job) };
   // The overlay resolves its portal host during render, before React mounts children.
   slot.className = 'm-shell';
   slot.dataset.fluxIsland = '';
@@ -416,10 +424,17 @@ if (['new-chat', 'new-chat-offline', 'new-chat-ten', 'new-chat-long', 'new-chat-
   for (const [name, value] of Object.entries(fluxSurface(theme, density, sizeScale))) {
     slot.style.setProperty(name, value);
   }
-  createRoot(slot).render(
-    <MobileAutomationScreen snapshot={snapshot} actions={{}} overlay={overlay}
-      onChangeOverlay={noop} onOpenSettingsGateway={noop} />
-  );
+  const actions = {onRefresh:noop, onNotify:noop, onClose:noop, onSelectProfileFilter:noop,
+    readOptions:async kind=>kind==='runs' ? [1,2].map(id=>({id:String(id),status:'ok',time:new Date(2026,11,26-id,8).getTime(),duration:id===1?14200:12800,name:'Brief',delivery:'delivered'})) :
+      [{id:'email-inbox-triage',name:'email-inbox-triage'},{id:'arxiv',name:'arxiv'}],
+  };
+  function AutomationPreview(){
+    const [page,change]=React.useState(overlay);
+    return mobile?<MobileAutomationScreen snapshot={snapshot} actions={actions} overlay={page}
+      onChangeOverlay={change} onOpenSettingsGateway={noop} />:<AutomationDashboard snapshot={snapshot} actions={actions}/>;
+  }
+  if(!mobile){ slot.className=''; slot.style.height='100vh'; }
+  createRoot(slot).render(<AutomationPreview/>);
 } else if (screen === 'code-block') {
   const logs = [
     '15:22:49  WARN gateway token mint failed: control plane request timed out while waiting for the upstream response after 30000 ms',

@@ -20,9 +20,7 @@ import type {
 } from './types.js';
 
 function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
 function readOptionalString(value: unknown): string | null {
@@ -69,14 +67,7 @@ function deriveJobStatus(
   return 'active';
 }
 
-const NON_NUMERIC_UNLIMITED_REPEATS = new Set([
-  'forever',
-  'unlimited',
-  'none',
-  'infinite',
-  'null',
-  '0',
-]);
+const NON_NUMERIC_UNLIMITED_REPEATS = new Set(['forever', 'unlimited', 'none', 'infinite', 'null', '0']);
 
 /**
  * 规范化网关返回的重复次数上限字段：
@@ -114,17 +105,43 @@ function normalizeCronRepeat(raw: unknown): number | string | null {
   return null;
 }
 
-export function normalizeCronJobRow(
-  raw: unknown,
-  fallbackProfile = 'default',
-): CronJobItem | null {
+export function automationJobKey(job: Pick<CronJobItem, 'gatewayId' | 'profile' | 'jobId'>): string {
+  return job.gatewayId ? JSON.stringify([job.gatewayId, job.profile, job.jobId]) : job.jobId;
+}
+
+export function cronOptions(row: Record<string, unknown> = {}) {
+  const skills = readStringArray(row.skills);
+  const single = readOptionalString(row.skill);
+  return {
+    timezone: readOptionalString(row.timezone),
+    skills: skills.length || !single ? skills : [single],
+    failure_deliver: readOptionalString(row.failure_deliver),
+    enabled_toolsets: Array.isArray(row.enabled_toolsets) ? readStringArray(row.enabled_toolsets) : null,
+    context_from: readStringArray(row.context_from),
+    no_agent: Boolean(row.no_agent),
+    script: readOptionalString(row.script),
+    interpreter: readOptionalString(row.interpreter),
+    monitor_script: readOptionalString(row.monitor_script),
+    monitor_url: readOptionalString(row.monitor_url),
+    model: readOptionalString(row.model),
+    provider: readOptionalString(row.provider),
+    pinned: Boolean(row.pinned ?? row.model),
+    base_url: readOptionalString(row.base_url),
+    reasoning_effort: readOptionalString(row.reasoning_effort),
+    workdir: readOptionalString(row.workdir),
+    attach_to_session: Boolean(row.attach_to_session),
+    catch_up: typeof row.catch_up === 'boolean' ? row.catch_up : null,
+    wrap_response: typeof row.wrap_response === 'boolean' ? row.wrap_response : null,
+    grace_minutes: typeof row.grace_minutes === 'number' ? row.grace_minutes : null,
+    paused_reason: readOptionalString(row.paused_reason),
+  };
+}
+
+export function normalizeCronJobRow(raw: unknown, fallbackProfile = 'default'): CronJobItem | null {
   const row = asRecord(raw);
   if (!row) return null;
 
-  const jobId =
-    readOptionalString(row.job_id) ??
-    readOptionalString(row.id) ??
-    readOptionalString(row.name);
+  const jobId = readOptionalString(row.job_id) ?? readOptionalString(row.id) ?? readOptionalString(row.name);
   if (!jobId) return null;
 
   const name = readOptionalString(row.name) ?? jobId;
@@ -132,11 +149,13 @@ export function normalizeCronJobRow(
     readOptionalString(row.profile) ??
     readOptionalString(row.profile_name) ??
     (fallbackProfile.trim() || 'default');
-  const schedule = readOptionalString(row.schedule) ?? '';
-  const promptFull =
-    readOptionalString(row.prompt) ??
-    readOptionalString(row.prompt_preview) ??
-    '';
+  const spec = asRecord(row.schedule);
+  const schedule =
+    readOptionalString(row.schedule) ??
+    readOptionalString(spec?.expr) ??
+    readOptionalString(spec?.run_at) ??
+    (spec?.minutes ? `every ${spec.minutes}m` : (readOptionalString(spec?.display) ?? ''));
+  const promptFull = readOptionalString(row.prompt) ?? readOptionalString(row.prompt_preview) ?? '';
   const promptPreview =
     readOptionalString(row.prompt_preview) ??
     (promptFull.length > 140 ? `${promptFull.slice(0, 140)}...` : promptFull);
@@ -167,6 +186,15 @@ export function normalizeCronJobRow(
 
   return {
     jobId,
+    ...(readOptionalString(row.icon) ? { icon: String(row.icon).trim() } : {}),
+    options: cronOptions(row),
+    previewOnly: typeof row.prompt !== 'string' && Boolean(promptPreview),
+    live: readOptionalString(asRecord(row.live_execution)?.status) ?? undefined,
+    externalScheduler: Boolean(row.external_scheduler),
+    overdue: Boolean(row.overdue),
+    heartbeatAge: Number(row.scheduler_heartbeat_age_s ?? 0),
+    failureStreak: Number(row.failure_streak ?? 0),
+    completedRuns: Number(asRecord(row.repeat)?.completed ?? 0),
     name,
     profile,
     schedule,
@@ -209,11 +237,7 @@ export function normalizeCronListResult(
   if (!root) {
     return { jobs: [] };
   }
-  const rawJobs = Array.isArray(root.jobs)
-    ? root.jobs
-    : Array.isArray(root.items)
-      ? root.items
-      : [];
+  const rawJobs = Array.isArray(root.jobs) ? root.jobs : Array.isArray(root.items) ? root.items : [];
   const jobs: CronJobItem[] = [];
   const seen = new Set<string>();
   for (const entry of rawJobs) {
@@ -226,8 +250,7 @@ export function normalizeCronListResult(
   }
   return {
     jobs,
-    gatewayRunning:
-      typeof root.gateway_running === 'boolean' ? root.gateway_running : undefined,
+    gatewayRunning: typeof root.gateway_running === 'boolean' ? root.gateway_running : undefined,
     warning: readOptionalString(root.warning) ?? undefined,
   };
 }
@@ -260,10 +283,7 @@ export function parseTimestampMs(isoOrNum: string | number | null | undefined): 
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-export function computeAutomationMetrics(
-  jobs: readonly CronJobItem[],
-  nowMs?: number,
-): AutomationSummaryMetrics {
+export function computeAutomationMetrics(jobs: readonly CronJobItem[], nowMs?: number): AutomationSummaryMetrics {
   let active = 0;
   let paused = 0;
   let error = 0;
@@ -380,7 +400,7 @@ export function validateCronJobDraft(draft: CronJobCreateDraft): {
   if (!scheduleCheck.valid) {
     errors.schedule = scheduleCheck.reason ?? 'invalid_syntax';
   }
-  if (!draft.prompt.trim()) {
+  if (!draft.prompt.trim() && !draft.options?.script && !draft.options?.skills.length) {
     errors.prompt = 'required';
   }
   if (draft.repeat !== undefined && draft.repeat.trim() !== '') {

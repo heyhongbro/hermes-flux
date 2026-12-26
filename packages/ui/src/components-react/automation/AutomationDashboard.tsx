@@ -1,3 +1,4 @@
+import { AutomationWorkspace } from './AutomationWorkspace.js';
 import * as React from 'react';
 import {
   AlertTriangle,
@@ -71,7 +72,13 @@ const BLUEPRINT_CATEGORY_OPTIONS: ReadonlyArray<{ id: BlueprintCategoryFilter; l
 /**
  * 定时任务与蓝图自动化看板（桌面端右侧侧栏 + 全屏双形态，复用统一 RightInspectorShell）。
  */
-export function AutomationDashboard({
+export function AutomationDashboard(props:AutomationDashboardProps):React.ReactElement|null {
+  // A legacy embedder can still supply one unscoped list. Never infer ownership for its rows.
+  if (props.snapshot.aggregate || (props.snapshot.jobsState.status==='ready' && props.snapshot.jobsState.data.some(job=>job.gatewayId))) return props.snapshot.isOpen ? <AutomationWorkspace {...props}/> : null;
+  return <SingleGatewayDashboard {...props}/>;
+}
+
+function SingleGatewayDashboard({
   snapshot,
   actions,
 }: AutomationDashboardProps): React.ReactElement | null {

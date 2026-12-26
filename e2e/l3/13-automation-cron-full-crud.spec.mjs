@@ -15,6 +15,12 @@ test.describe('L3 13 · Automation & Scheduled Tasks (Cron) Full CRUD + Blueprin
       tag: 'CRON-CRUD',
       extraProfiles: [{ name: 'ops', display_name: 'Ops Bot' }],
       cronRunMode: 'async',
+      cronRuns: {
+        'job-paused': [
+          { id: 'cron_a', source: 'cron', started_at: 1700000000, ended_at: 1700000004, end_reason: 'cron_complete' },
+          { id: 'cron_output:b', source: 'cron_output', title: 'FAILED · timeout', started_at: 1699900000 },
+        ],
+      },
       cronJobs: [
         {
           job_id: 'job-paused',
@@ -54,7 +60,7 @@ test.describe('L3 13 · Automation & Scheduled Tasks (Cron) Full CRUD + Blueprin
       await expect(dashboard).toBeVisible({ timeout: 15_000 });
       await expect(dashboard.getByTestId('cron-job-card-job-paused')).toBeVisible();
       await expect(dashboard.getByTestId('cron-job-card-job-script')).toBeVisible();
-      await expect(dashboard.getByTestId('cron-mode-script-only')).toBeVisible();
+      await expect(dashboard.getByTestId('automation-owner')).toHaveCount(2);
 
       // 2. Refresh, Close & Reopen
       gw.resetRequestCounts();
@@ -63,7 +69,7 @@ test.describe('L3 13 · Automation & Scheduled Tasks (Cron) Full CRUD + Blueprin
         .poll(() => gw.getRequestCounts().rpcCalls.filter((m) => m === 'cron.manage').length)
         .toBeGreaterThan(0);
 
-      await dashboard.getByTestId('automation-close-btn').click();
+      await page.getByTestId('desktop-automation-rail-btn').click();
       await expect(dashboard).toHaveCount(0);
       await page.getByTestId('desktop-automation-rail-btn').click();
       await expect(dashboard).toBeVisible();
@@ -94,17 +100,32 @@ test.describe('L3 13 · Automation & Scheduled Tasks (Cron) Full CRUD + Blueprin
       await page.getByRole('menuitemradio', { name: /All|全部/i }).first().click();
 
       // 5. Create Job: validation + presets + submit
-      await dashboard.getByTestId('automation-new-job-btn').click();
+      await dashboard.getByTestId('automation-create-trigger').click();
       await page.getByTestId('cron-create-submit-btn').click();
-      await expect(page.getByRole('dialog').last()).toContainText(/required|必填/i);
-
-      await page.locator('[data-testid^="cron-preset-"]').first().click();
+      await expect(page.getByTestId('automation-form-scroll').getByRole('alert')).toBeVisible();
+      await page.getByTestId('automation-choose-schedule').click();
+      await page.getByTestId('schedule-custom').click();
+      await page.locator('.plan-presets button').first().click();
+      await expect(page.getByTestId('automation-schedule-custom')).toHaveValue('0 * * * *');
+      await page.getByTestId('automation-apply').click();
       await page.getByTestId('cron-create-name').fill('Daily Health Audit');
       await page.getByTestId('cron-create-prompt').fill('Check gateway latency and error rates');
-      await page.getByTestId('cron-create-deliver').fill('origin');
+      await page.getByTestId('automation-choose-delivery').click();
+      await page.getByTestId('automation-option-local').click();
+      await page.getByTestId('automation-option-origin').click();
+      await page.getByTestId('automation-apply').click();
+      await page.getByTestId('automation-advanced').click();
+      await page.getByTestId('cron-select-repeatLimit').click();
+      await page.getByRole('menuitemradio', { name: /Custom limit|指定次数/i }).click();
       await page.getByTestId('cron-create-repeat').fill('5');
       await page.getByTestId('cron-create-submit-btn').click();
 
+      const closeDetail = async () => {
+        await expect(page.locator('[data-testid^="cron-detail-panel-"]')).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(page.locator('[data-testid^="cron-detail-panel-"]')).toHaveCount(0);
+      };
+      await closeDetail();
       const createdCard = dashboard.locator('[data-testid^="cron-job-card-"]', { hasText: 'Daily Health Audit' });
       await expect(createdCard).toBeVisible({ timeout: 10_000 });
       const createdTestId = await createdCard.getAttribute('data-testid');
@@ -120,16 +141,16 @@ test.describe('L3 13 · Automation & Scheduled Tasks (Cron) Full CRUD + Blueprin
         timeout: 10_000,
       });
 
-      // 7. Docked Detail Back button
+      // 7. Docked detail dialog
       await createdCard.click();
-      await expect(dashboard.getByTestId(`cron-detail-panel-${createdJobId}`)).toBeVisible();
-      await dashboard.getByTestId('automation-docked-back-btn').click();
-      await expect(dashboard.getByTestId(`cron-detail-panel-${createdJobId}`)).toHaveCount(0);
+      await expect(page.getByTestId(`cron-detail-panel-${createdJobId}`)).toBeVisible();
+      await closeDetail();
+      await expect(page.getByTestId(`cron-detail-panel-${createdJobId}`)).toHaveCount(0);
 
-      // 8. Fullscreen Split Detail: Async Run -> Cancel Run, Copy /cron, Detail Toggle, Edit Active
+      // 8. Fullscreen detail dialog: Async Run -> Cancel Run, Copy /cron, Detail Toggle, Edit Active
       await dashboard.getByTestId('automation-fullscreen-btn').click();
       await createdCard.click();
-      const detail = dashboard.getByTestId(`cron-detail-panel-${createdJobId}`);
+      const detail = page.getByTestId(`cron-detail-panel-${createdJobId}`);
       await expect(detail).toBeVisible();
 
       await detail.getByTestId('cron-detail-run-btn').click();
@@ -145,31 +166,44 @@ test.describe('L3 13 · Automation & Scheduled Tasks (Cron) Full CRUD + Blueprin
       await detail.getByTestId('cron-detail-edit-btn').click();
       await page.getByTestId('cron-create-prompt').fill('Updated latency and memory audit');
       await page.getByTestId('cron-create-submit-btn').click();
-      await expect(createdCard).toBeVisible({ timeout: 10_000 });
-      await createdCard.click();
-      await expect(dashboard.locator('[data-testid^="cron-detail-panel-"]')).toContainText('Updated latency and memory audit');
+      await expect(page.locator('[data-testid^="cron-detail-panel-"]')).toContainText('Updated latency and memory audit');
+      await closeDetail();
+      await expect(createdCard.locator('[data-testid^="cron-toggle-"]')).toHaveAttribute('aria-checked', 'true');
 
       // 9. Edit paused job preserves paused state
       await dashboard.getByTestId('cron-job-card-job-paused').click();
-      await expect(dashboard.getByTestId('cron-detail-panel-job-paused')).toBeVisible();
-      await dashboard.getByTestId('cron-detail-edit-btn').click();
+      await expect(page.getByTestId('cron-detail-panel-job-paused')).toBeVisible();
+      const history = page.getByTestId('cron-detail-panel-job-paused').locator('.run-row');
+      await expect(history).toHaveCount(2);
+      await expect(history.first().locator('summary')).toContainText(/运行成功|Succeeded/);
+      await expect(history.last().locator('summary')).toContainText(/运行失败|Failed/);
+      await history.last().locator('summary').click();
+      await expect(history.last()).toContainText('timeout');
+      await expect(history.last().getByRole('button')).toHaveCount(0);
+      await page.getByTestId('cron-detail-edit-btn').click();
       await page.getByTestId('cron-create-prompt').fill('Updated paused cleanup');
       await page.getByTestId('cron-create-submit-btn').click();
+      await closeDetail();
       const updatedPausedCard = dashboard.locator('[data-testid^="cron-job-card-"]', { hasText: 'Paused Maintenance' });
       await expect(updatedPausedCard).toBeVisible({ timeout: 10_000 });
       await expect(updatedPausedCard.locator('[data-testid^="cron-toggle-"]')).toHaveAttribute('aria-checked', 'false', {
         timeout: 10_000,
       });
 
-      // 10. Script-only job cannot be edited via modal
+      // 10. Script-only editor preserves the script and hides the agent prompt
       await dashboard.getByTestId('cron-job-card-job-script').click();
-      await expect(dashboard.getByTestId('cron-detail-panel-job-script')).toBeVisible();
-      await dashboard.getByTestId('cron-detail-edit-btn').click();
+      await expect(page.getByTestId('cron-detail-panel-job-script')).toBeVisible();
+      await page.getByTestId('cron-detail-edit-btn').click();
       await expect(page.getByTestId('cron-create-prompt')).toHaveCount(0);
+
+      await expect(page.getByTestId('cron-script')).toHaveValue('scripts/probe.sh');
+      await page.getByTestId('cron-create-cancel-btn').click();
+      await closeDetail();
 
       // 11. Delete created job with confirmation dialog
       await dashboard.locator('[data-testid^="cron-job-card-"]', { hasText: 'Daily Health Audit' }).click();
-      await dashboard.getByTestId('cron-detail-delete-btn').click();
+      await page.getByTestId('automation-more').click();
+      await page.getByTestId('cron-detail-delete-btn').click();
       await page.getByTestId('cron-confirm-delete-btn').click();
       await expect(dashboard.locator('[data-testid^="cron-job-card-"]', { hasText: 'Daily Health Audit' })).toHaveCount(0, {
         timeout: 10_000,
@@ -204,28 +238,26 @@ test.describe('L3 13 · Automation & Scheduled Tasks (Cron) Full CRUD + Blueprin
       // Search & Category filter
       await dashboard.getByTestId('automation-search-input').fill('morning');
       await expect(dashboard.getByTestId('blueprint-card-morning-brief')).toBeVisible();
-      await expect(dashboard.getByTestId('blueprint-card-pr-triage')).toHaveCount(0);
+      await expect(dashboard.getByTestId('blueprint-card-weekly-review')).toHaveCount(0);
       await dashboard.getByTestId('automation-search-input').fill('');
 
       await dashboard.getByTestId('automation-category-filter').click();
-      await page.getByRole('menuitemradio', { name: /Engineering|研发|工程/i }).click();
-      await expect(dashboard.getByTestId('blueprint-card-pr-triage')).toBeVisible();
+      await page.getByRole('menuitemradio', { name: /Weekly|每周/i }).click();
+      await expect(dashboard.getByTestId('blueprint-card-weekly-review')).toBeVisible();
       await dashboard.getByTestId('automation-category-filter').click();
       await page.getByRole('menuitemradio', { name: /All|全部/i }).first().click();
 
-      // Open Launch Dialog on morning-brief
-      await dashboard.getByTestId('blueprint-launch-btn-morning-brief').click();
-      await expect(page.getByTestId('bp-slot-focus')).toBeVisible();
+      // Open Launch Dialog on custom-reminder
+      await dashboard.getByTestId('blueprint-launch-btn-custom-reminder').click();
+      await expect(page.getByTestId('bp-slot-what')).toBeVisible();
 
       // Required slot validation when empty (clear default value first)
-      await page.getByTestId('bp-slot-focus').fill('');
+      await page.getByTestId('bp-slot-what').fill('');
       await page.getByTestId('bp-launch-submit-btn').click();
       await expect(page.getByRole('dialog').last().getByRole('alert')).toBeVisible();
 
-      // Fill slot & toggle Prompt Preview
-      await page.getByTestId('bp-slot-focus').fill('Service reliability');
-      const previewBtn = page.getByRole('button', { name: /Prompt Preview|提示词预览/i });
-      await previewBtn.click();
+      // Fill slot & verify live prompt Preview
+      await page.getByTestId('bp-slot-what').fill('Service reliability');
       await expect(page.getByTestId('bp-launch-prompt-preview')).toContainText('Service reliability');
 
       // Send to Chat prefill closes the dashboard and focuses chat composer
@@ -236,13 +268,15 @@ test.describe('L3 13 · Automation & Scheduled Tasks (Cron) Full CRUD + Blueprin
       await page.getByTestId('desktop-automation-rail-btn').click();
       await expect(dashboard).toBeVisible({ timeout: 10_000 });
       await dashboard.getByRole('tab').nth(1).click();
-      await dashboard.getByTestId('blueprint-launch-btn-morning-brief').click();
-      await page.getByTestId('bp-launch-name').fill('Morning Brief E2E');
-      await page.getByTestId('bp-slot-focus').fill('Release readiness');
+      await dashboard.getByTestId('blueprint-launch-btn-custom-reminder').click();
+      await page.getByTestId('cron-create-name').fill('Reminder E2E');
+      await page.getByTestId('bp-slot-what').fill('Release readiness');
       await page.getByTestId('bp-launch-submit-btn').click();
 
+      await expect(page.locator('[data-testid^="cron-detail-panel-"]')).toContainText('Release readiness');
+      await page.keyboard.press('Escape');
       await dashboard.getByRole('tab').nth(0).click();
-      await expect(dashboard).toContainText('Morning Brief E2E', { timeout: 10_000 });
+      await expect(dashboard).toContainText('Reminder E2E', { timeout: 10_000 });
 
       guard.assertClean();
     } finally {

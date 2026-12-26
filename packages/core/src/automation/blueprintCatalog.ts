@@ -287,9 +287,7 @@ export const BUILTIN_BLUEPRINTS: readonly BlueprintItem[] = Object.freeze([
 ]);
 
 function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
 function readStr(value: unknown): string {
@@ -382,15 +380,13 @@ export function normalizeGatewayBlueprints(raw: unknown): BlueprintItem[] {
   for (const entry of rawList) {
     const rec = asRecord(entry);
     if (!rec) continue;
-    const slug = readStr(rec.slug) || readStr(rec.name) || readStr(rec.id);
+    const slug = readStr(rec.key) || readStr(rec.slug) || readStr(rec.name) || readStr(rec.id);
     if (!slug) continue;
     const lowerSlug = slug.toLowerCase();
     if (seen.has(lowerSlug)) continue;
     seen.add(lowerSlug);
 
-    const tags = Array.isArray(rec.tags)
-      ? rec.tags.map((t) => readStr(t)).filter(Boolean)
-      : undefined;
+    const tags = Array.isArray(rec.tags) ? rec.tags.map((t) => readStr(t)).filter(Boolean) : undefined;
 
     out.push({
       slug,
@@ -402,7 +398,30 @@ export function normalizeGatewayBlueprints(raw: unknown): BlueprintItem[] {
       defaultDeliver: readStr(rec.default_deliver) || readStr(rec.deliver) || undefined,
       defaultContinuity: Boolean(rec.continuity ?? rec.default_continuity),
       promptTemplate: readStr(rec.prompt_template) || readStr(rec.prompt) || '',
-      slots: normalizeSlots(rec.slots),
+      ...(rec.key
+        ? {
+            nativeKey: slug,
+            plugin: readStr(rec.plugin),
+            group: readStr(rec.category),
+            skills: Array.isArray(rec.skills) ? rec.skills.map(readStr) : [],
+          }
+        : {}),
+      slots: normalizeSlots(
+        rec.slots ??
+          (Array.isArray(rec.fields)
+            ? rec.fields.map((raw) => {
+                const f = asRecord(raw);
+                return (
+                  f && {
+                    ...f,
+                    description: f.help,
+                    required: !f.optional,
+                    type: Array.isArray(f.options) && f.options.length ? 'select' : f.type,
+                  }
+                );
+              })
+            : []),
+      ),
       tags,
     });
   }
@@ -431,9 +450,7 @@ export function mergeBlueprintCatalog(
   return merged;
 }
 
-export function createInitialSlotValues(
-  slots: readonly BlueprintSlotDef[],
-): Record<string, string> {
+export function createInitialSlotValues(slots: readonly BlueprintSlotDef[]): Record<string, string> {
   const values: Record<string, string> = {};
   for (const slot of slots) {
     values[slot.key] = slot.defaultValue ?? '';

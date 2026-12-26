@@ -283,11 +283,11 @@ export function MobileHomeScreen({
       : [];
   const activeBotCronCount = React.useMemo(() => {
     const viewBotId = settingsSnapshot?.botManagement?.activeBotId || activeBotName;
-    if (!viewBotId || (fallbackAutomationSnapshot.selectedGatewayId && settingsSnapshot?.selectedGatewayId &&
+    if (!viewBotId || (!fallbackAutomationSnapshot.aggregate && fallbackAutomationSnapshot.selectedGatewayId && settingsSnapshot?.selectedGatewayId &&
         settingsSnapshot?.selectedGatewayId !== fallbackAutomationSnapshot.selectedGatewayId)) return 0;
     const lower = viewBotId.toLowerCase();
-    return automationJobs.filter((j) => j.enabled && j.profile.toLowerCase() === lower).length;
-  }, [automationJobs, fallbackAutomationSnapshot.selectedGatewayId, settingsSnapshot?.selectedGatewayId, settingsSnapshot?.botManagement?.activeBotId, activeBotName]);
+    return automationJobs.filter((j) => j.enabled && j.profile.toLowerCase() === lower && (!j.gatewayId || j.gatewayId === (settingsSnapshot?.selectedGatewayId || fallbackAutomationSnapshot.selectedGatewayId))).length;
+  }, [automationJobs, fallbackAutomationSnapshot.aggregate, fallbackAutomationSnapshot.selectedGatewayId, settingsSnapshot?.selectedGatewayId, settingsSnapshot?.botManagement?.activeBotId, activeBotName]);
 
   const activeAutomationCount = React.useMemo(
     () => automationJobs.filter((j) => j.enabled).length,
@@ -394,7 +394,7 @@ export function MobileHomeScreen({
 
   return (
     <section className="m-pane m-home" aria-label={t('mobile.section.sessions')}>
-      {homeTab === 'bots' ? null : homeTab === 'automation' ? (
+      {homeTab === 'bots' ? null : homeTab === 'automation' ? fallbackAutomationSnapshot.aggregate ? null : (
         <MobileFloatingBackBar
           title={t('automation.title')}
           backAriaLabel={t('automation.backToChatsAria')}
@@ -602,7 +602,7 @@ export function MobileHomeScreen({
         <MobileAutomationScreen
           key="automation"
           snapshot={fallbackAutomationSnapshot}
-          actions={fallbackAutomationActions}
+          actions={fallbackAutomationSnapshot.aggregate ? {...fallbackAutomationActions,onClose:()=>onSelectHomeTab('chats')} : fallbackAutomationActions}
           overlay={effectiveOverlay}
           onChangeOverlay={setEffectiveOverlay}
           onOpenSettingsGateway={onOpenSettingsGateway}
