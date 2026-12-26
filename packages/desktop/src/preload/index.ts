@@ -106,6 +106,10 @@ export interface HermesDesktopBridge extends IPlatformBridge {
   onPowerEvent?: (callback: (kind: 'suspend' | 'resume' | 'unlock') => void) => () => void;
   /** 移动端查询当前原生网络接口连通状态 */
   getNetworkStatus?: () => Promise<{ connected: boolean; connectionType: string }>;
+  /** 桌面主进程原生系统首选语言列表（Windows / macOS / Linux POSIX） */
+  getSystemLocaleInfo?: () => { explicitArg: boolean; locales: readonly string[] };
+  /** 同步渲染层当前语言至桌面主进程（托盘、右键菜单与原生对话框） */
+  setSystemLocale?: (lang: string) => void;
   /** 安全密钥库：按网关 origin 键加密写入口令 */
   setGatewaySecret: (key: string, value: string) => Promise<boolean>;
   /** 安全密钥库：按网关 origin 键解密读取口令 */
@@ -131,7 +135,7 @@ export interface HermesDesktopBridge extends IPlatformBridge {
   }) => Promise<boolean>;
   /** 桌面端应用更新状态与控制 */
   getUpdateState?: () => Promise<unknown>;
-  checkForUpdates?: (opts?: { locale?: 'zh' | 'en' }) => Promise<unknown>;
+  checkForUpdates?: (opts?: { locale?: 'zh' | 'en' | string }) => Promise<unknown>;
   downloadUpdate?: () => Promise<unknown>;
   installUpdate?: () => Promise<boolean>;
   openUpdateUrl?: (url: string) => Promise<void | boolean>;
@@ -291,6 +295,24 @@ const bridge: HermesDesktopBridge = {
     }
   },
   getLogDir: () => ipcRenderer.invoke('log:get-dir'),
+  getSystemLocaleInfo: () => {
+    try {
+      const info = ipcRenderer.sendSync('system:get-locales-sync') as { explicitArg?: boolean; locales?: string[] } | undefined;
+      return {
+        explicitArg: Boolean(info?.explicitArg),
+        locales: Array.isArray(info?.locales) ? info.locales : [],
+      };
+    // gate-degrade: IPC unavailable during isolated preload tests; fall back to navigator.languages
+    } catch {
+      return { explicitArg: false, locales: [] };
+    }
+  },
+  setSystemLocale: (lang: string) => {
+    try {
+      ipcRenderer.send('system:set-locale', lang);
+    // gate-degrade: IPC unavailable during isolated preload tests; renderer locale still updates
+    } catch {}
+  },
   setGatewaySecret: (key: string, value: string) => ipcRenderer.invoke('secret:set', key, value),
   getGatewaySecret: (key: string) => ipcRenderer.invoke('secret:get', key),
   getGatewaySecretStatus: (key: string) => ipcRenderer.invoke('secret:get-status', key),

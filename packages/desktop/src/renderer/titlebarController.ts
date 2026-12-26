@@ -24,6 +24,7 @@ import {
   resolveTitlebarTitle,
   resolveTitlebarAvatar,
   resolveTitlebarConnectionStatus,
+  toUpdateLocale,
   type GatewayPluginUpdateSummary,
 } from '@hermes-flux/core';
 import {
@@ -204,7 +205,7 @@ export function createTitlebarController(deps: TitlebarControllerDeps): Titlebar
           render();
         }
       });
-      void desktopApi.checkForUpdates?.({ locale: state.lang === 'en' ? 'en' : 'zh' });
+      void desktopApi.checkForUpdates?.({ locale: toUpdateLocale(state.lang) });
     } catch (e) {
       console.warn('[Desktop PAL] Sync note:', e);
     }

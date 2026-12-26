@@ -5,15 +5,15 @@
 
 | Method | Params (Contract) | Result (Contract) | Call Sites | Live Probe |
 | --- | --- | --- | --- | --- |
-| `projects.add_folder` | `profile` `id` `path` `label` `is_primary` | `project` | `packages/core/src/project/projectService.ts:272` | ✅ 0.22.5 |
-| `projects.create` | `profile` `name` `folders` `slug` `primary_path` `description` `icon` `color` `board_slug` `use` | `project` | `packages/core/src/project/projectService.ts:181` | ✅ 0.22.5 |
-| `projects.delete` | `profile` `id` | `projects` `active_id` | `packages/core/src/project/projectService.ts:228` | ✅ 0.22.5 |
-| `projects.get` | `profile` `id` | `project` | `packages/core/src/project/projectService.ts:122` | ✅ 0.22.5 |
-| `projects.list` | `profile` | `projects` `active_id` | `packages/core/src/project/projectService.ts:71`<br>`packages/desktop/src/renderer/services/projectOperationService.ts:122` | ✅ 0.22.5 |
-| `projects.remove_folder` | `profile` `id` `path` | `project` | `packages/core/src/project/projectService.ts:294` | ✅ 0.22.5 |
-| `projects.set_active` | `profile` `id` | `active_id` | `packages/core/src/project/projectService.ts:248` | ✅ 0.22.5 |
-| `projects.tree` | `profile` `preview_limit` `session_limit` `per_project_limit` `pinned_ids` | `projects` `active_id` `scoped_session_ids` | `packages/core/src/project/projectService.ts:311` | ✅ 0.22.5 |
-| `projects.update` | `profile` `id` `name` `description` `icon` `color` `board_slug` | `project` | `packages/core/src/project/projectService.ts:207` | ✅ 0.22.5 |
+| `projects.add_folder` | `profile` `id` `path` `label` `is_primary` | `project` | `packages/core/src/project/projectService.ts:273` | ✅ 0.22.5 |
+| `projects.create` | `profile` `name` `folders` `slug` `primary_path` `description` `icon` `color` `board_slug` `use` | `project` | `packages/core/src/project/projectService.ts:182` | ✅ 0.22.5 |
+| `projects.delete` | `profile` `id` | `projects` `active_id` | `packages/core/src/project/projectService.ts:229` | ✅ 0.22.5 |
+| `projects.get` | `profile` `id` | `project` | `packages/core/src/project/projectService.ts:123` | ✅ 0.22.5 |
+| `projects.list` | `profile` | `projects` `active_id` | `packages/core/src/project/projectService.ts:72`<br>`packages/desktop/src/renderer/services/projectOperationService.ts:122` | ✅ 0.22.5 |
+| `projects.remove_folder` | `profile` `id` `path` | `project` | `packages/core/src/project/projectService.ts:295` | ✅ 0.22.5 |
+| `projects.set_active` | `profile` `id` | `active_id` | `packages/core/src/project/projectService.ts:249` | ✅ 0.22.5 |
+| `projects.tree` | `profile` `preview_limit` `session_limit` `per_project_limit` `pinned_ids` | `projects` `active_id` `scoped_session_ids` | `packages/core/src/project/projectService.ts:312` | ✅ 0.22.5 |
+| `projects.update` | `profile` `id` `name` `description` `icon` `color` `board_slug` | `project` | `packages/core/src/project/projectService.ts:208` | ✅ 0.22.5 |
 
 ## Details
 
@@ -23,7 +23,7 @@
 - Result type: `ProjectResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/project/projectService.ts:272`
+  - `packages/core/src/project/projectService.ts:273`
 
 ### `projects.create`
 
@@ -31,7 +31,7 @@
 - Result type: `OptionalProjectResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/project/projectService.ts:181`
+  - `packages/core/src/project/projectService.ts:182`
 
 ### `projects.delete`
 
@@ -39,7 +39,7 @@
 - Result type: `ProjectsPayload`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/project/projectService.ts:228`
+  - `packages/core/src/project/projectService.ts:229`
 
 ### `projects.get`
 
@@ -47,7 +47,7 @@
 - Result type: `ProjectResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/project/projectService.ts:122`
+  - `packages/core/src/project/projectService.ts:123`
 
 ### `projects.list`
 
@@ -55,7 +55,7 @@
 - Result type: `ProjectsPayload`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/project/projectService.ts:71`
+  - `packages/core/src/project/projectService.ts:72`
   - `packages/desktop/src/renderer/services/projectOperationService.ts:122`
 
 ### `projects.remove_folder`
@@ -64,7 +64,7 @@
 - Result type: `ProjectResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/project/projectService.ts:294`
+  - `packages/core/src/project/projectService.ts:295`
 
 ### `projects.set_active`
 
@@ -72,7 +72,7 @@
 - Result type: `ActiveIdResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/project/projectService.ts:248`
+  - `packages/core/src/project/projectService.ts:249`
 
 ### `projects.tree`
 
@@ -80,7 +80,7 @@
 - Result type: `ProjectsTreeResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/project/projectService.ts:311`
+  - `packages/core/src/project/projectService.ts:312`
 
 ### `projects.update`
 
@@ -88,5 +88,5 @@
 - Result type: `ProjectResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/project/projectService.ts:207`
+  - `packages/core/src/project/projectService.ts:208`
 

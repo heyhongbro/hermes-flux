@@ -225,28 +225,56 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
     `jade-white 下左栏必须与右内容区同底色，实际=${lightMetrics.asideBg}`,
   );
 
-  // 语言：切到通用页点 English 后导航文案必须真的变成英文
+  // 语言：切到通用页通过下拉菜单切换语言后，导航与左栏文案必须实时同步
   await evaluate('document.querySelector("[data-settings-section=general]").click()');
-  await waitFor('document.querySelector("[data-settings-anchor=language]") !== null', '通用页加载');
-  // 独立浏览器配置跟随系统语言。先验证真实初值，再从确定的中文状态往返切换。
+  await waitFor('document.querySelector("[data-settings-anchor=language] #settings-language-select") !== null', '通用页语言下拉加载');
   const primary = await evaluate('navigator.languages[0] || navigator.language');
-  const initial = /^zh(?:$|[-_])/i.test(primary) ? 'zh' : 'en';
-  const languageControl = (lang) => `[data-settings-anchor=language] [data-segmented-value=${lang}]`;
+  const initial = /^zh-(?:hant|tw|hk|mo)/i.test(primary) ? 'zh-hant' : /^zh(?:$|[-_])/i.test(primary) ? 'zh' : /^ja(?:$|[-_])/i.test(primary) ? 'ja' : 'en';
+  const langSelect = '#settings-language-select';
   await evaluate('window.__testRailInput = document.querySelector("#session-search-input"); true');
   const checkLocale = async (lang) => {
-    const [tag, nav, search] = lang === 'zh' ? ['zh-CN', '外观', '搜索'] : ['en-US', 'Appearance', 'Search'];
+    const map = {
+      zh: ['zh-CN', '简体中文', '外观', '搜索'],
+      en: ['en-US', 'English', 'Appearance', 'Search'],
+    };
+    const [tag, endonym, nav, search] = map[lang];
     await waitFor(`
       document.documentElement.lang === "${tag}" &&
-      document.querySelector("${languageControl(lang)}")?.getAttribute("aria-pressed") === "true" &&
+      document.querySelector("${langSelect}")?.textContent?.includes("${endonym}") &&
       document.querySelector("[data-settings-section=appearance]")?.textContent.trim() === "${nav}" &&
       document.querySelector("#session-search-input")?.placeholder === "${search}"
-    `, `文档、选中项、导航和已挂载左栏同步到 ${tag}`);
+    `, `文档、下拉选中项、导航和已挂载左栏同步到 ${tag}`);
     assert.equal(await evaluate('window.__testRailInput === document.querySelector("#session-search-input")'), true);
   };
-  await checkLocale(initial);
-  for (const lang of ['zh', 'en', 'zh']) {
-    await evaluate(`document.querySelector("${languageControl(lang)}").click()`);
-    await checkLocale(lang);
+  if (initial === 'zh' || initial === 'en') {
+    await checkLocale(initial);
+  }
+  const pickLanguage = async (endonym) => {
+    await evaluate(`(() => {
+      const sel = document.querySelector("${langSelect}");
+      sel?.focus();
+      sel?.click();
+    })()`);
+    await waitFor(`[...document.querySelectorAll('[data-testid="language-picker-dialog"] [data-card-option="true"]')].length === 17`, '语言选择弹窗显示全部 17 种语言');
+    await evaluate(`(() => {
+      const item = [...document.querySelectorAll('[data-testid="language-picker-dialog"] [data-card-option="true"]')].find(el => el.textContent?.includes("${endonym}"));
+      item?.click();
+    })()`);
+  };
+  const sequence = initial === 'zh'
+    ? [['en', 'English'], ['ja', '日本語'], ['zh', '简体中文']]
+    : [['zh', '简体中文'], ['ja', '日本語'], ['en', 'English'], ['zh', '简体中文']];
+  for (const [lang, endonym] of sequence) {
+    await pickLanguage(endonym);
+    if (lang === 'zh' || lang === 'en') {
+      await checkLocale(lang);
+    } else {
+      await waitFor(`
+        document.documentElement.lang === "ja-JP" &&
+        document.querySelector("${langSelect}")?.textContent?.includes("${endonym}")
+      `, `文档与下拉选中项同步到 ja-JP`);
+      assert.equal(await evaluate('window.__testRailInput === document.querySelector("#session-search-input")'), true);
+    }
     assert.equal(await evaluate('localStorage.getItem("hermes_flux_lang")'), lang);
   }
   await evaluate('delete window.__testRailInput');

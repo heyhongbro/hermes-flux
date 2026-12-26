@@ -20,6 +20,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMultiGatewayCoordinator } from '../../dist/renderer/gateway/multiGatewayCoordinator.mjs';
+import { persistAgentsToCache } from '../../dist/renderer/cache/desktopCacheBridge.mjs';
 import { aggregateMultiGatewaySnapshots, applyBotActivity, projectProfileActivity, syncActiveSessionToBot, syncBotProfiles } from '@hermes-flux/core';
 import { profilesDiffer } from '../../dist/renderer/profileRefresh.mjs';
 import { createInitialState } from '../../dist/renderer/state/appState.mjs';
@@ -562,7 +563,7 @@ test('首次接入即带历史：网关 canonical_session 必须投影成 BOT �
   assert.equal(row?.lastTime, formatLeftRailTime(lastActive));
   assert.deepEqual(
     groupedRows(state).map((r) => `${r.subtitle}|${r.timeText}`),
-    [`上周敲定的接口约定|${formatLeftRailTime(lastActive)}`],
+    [`上周敲定的接口约定|${formatLeftRailTime(lastActive, new Date(NOW))}`],
   );
 });
 
@@ -591,7 +592,7 @@ test('网关带来新活动：槽位刷新必须把最新摘要与时间推进�
   assert.equal(row?.lastTime, formatLeftRailTime(newer));
   assert.deepEqual(
     groupedRows(state).map((r) => `${r.subtitle}|${r.timeText}`),
-    [`网关侧刚完成的新回合|${formatLeftRailTime(newer)}`],
+    [`网关侧刚完成的新回合|${formatLeftRailTime(newer, new Date(NOW))}`],
   );
 });
 
@@ -612,7 +613,7 @@ test('网关摘要缺时间、或上一轮只有时间时，摘要仍必须补�
   assert.equal(row?.timestamp, older);
   assert.deepEqual(
     groupedRows(state).map((r) => `${r.subtitle}|${r.timeText}`),
-    [`网关无时间的新摘要|${formatLeftRailTime(older)}`],
+    [`网关无时间的新摘要|${formatLeftRailTime(older, new Date(NOW))}`],
   );
 
   // last_active 缺失但 started_at 存在：started_at 是创建时间，同样不能挡住新摘要
@@ -646,7 +647,7 @@ test('网关摘要缺时间、或上一轮只有时间时，摘要仍必须补�
   assert.equal(row?.timestamp, NOW);
   assert.deepEqual(
     groupedRows(cachedShape).map((r) => `${r.subtitle}|${r.timeText}`),
-    [`同刻补上的摘要|${formatLeftRailTime(NOW)}`],
+    [`同刻补上的摘要|${formatLeftRailTime(NOW, new Date(NOW))}`],
   );
 });
 
@@ -686,7 +687,7 @@ test('60s 刷新链路：投影后重派生不得回退或清空 BOT 行', () =>
   assert.equal(row?.timestamp, NOW);
   assert.deepEqual(
     groupedRows(state).map((r) => `${r.subtitle}|${r.timeText}`),
-    [`本地最新回合|${formatLeftRailTime(NOW)}`],
+    [`本地最新回合|${formatLeftRailTime(NOW, new Date(NOW))}`],
   );
 });
 
@@ -735,7 +736,7 @@ test('空闲刷新不回退：原始载荷没有新活动时沿用上一轮投�
   assert.equal(row?.lastTime, formatLeftRailTime(NOW - 3_600_000));
   assert.deepEqual(
     groupedRows(state).map((r) => `${r.subtitle}|${r.timeText}`),
-    [`主工位最近一次对话|${formatLeftRailTime(NOW - 3_600_000)}`],
+    [`主工位最近一次对话|${formatLeftRailTime(NOW - 3_600_000, new Date(NOW))}`],
   );
 });
 
@@ -879,8 +880,8 @@ test('分组列表：两个网关的同名 Bot 各自展示自己的最近对话
   assert.deepEqual(
     rows.map((row) => `${row.gatewayId}|${row.subtitle}|${row.timeText}`),
     [
-      'gw-a|Office 网最近一次对话|10:05',
-      'gw-b|Home 网最近一次对话|09:15',
+      `gw-a|Office 网最近一次对话|${formatLeftRailTime(NOW, new Date(NOW))}`,
+      `gw-b|Home 网最近一次对话|${formatLeftRailTime(NOW - 3_600_000, new Date(NOW))}`,
     ],
   );
 });
@@ -937,8 +938,8 @@ test('真实槽位链路：B 首次接入带 canonical_session 时 BOT 行显示
   assert.deepEqual(
     groupedRows(state).map((r) => `${r.gatewayId}|${r.subtitle}|${r.timeText}`),
     [
-      `gw-a|${A_PREVIEW}|${formatLeftRailTime(A_TS)}`,
-      `gw-b|${B_PREVIEW}|${formatLeftRailTime(B_TS)}`,
+      `gw-a|${A_PREVIEW}|${formatLeftRailTime(A_TS, new Date(NOW))}`,
+      `gw-b|${B_PREVIEW}|${formatLeftRailTime(B_TS, new Date(NOW))}`,
     ],
   );
 
@@ -955,8 +956,8 @@ test('真实槽位链路：B 首次接入带 canonical_session 时 BOT 行显示
   assert.deepEqual(
     groupedRows(state).map((r) => `${r.gatewayId}|${r.subtitle}|${r.timeText}`),
     [
-      `gw-a|${A_PREVIEW}|${formatLeftRailTime(A_TS)}`,
-      `gw-b|${B_PREVIEW}|${formatLeftRailTime(B_TS)}`,
+      `gw-a|${A_PREVIEW}|${formatLeftRailTime(A_TS, new Date(NOW))}`,
+      `gw-b|${B_PREVIEW}|${formatLeftRailTime(B_TS, new Date(NOW))}`,
     ],
   );
 });
@@ -1021,7 +1022,7 @@ test('核心回归：profiles.list 同时带更新的普通会话 last_session �
   const defRow = rows.find((r) => r.id === 'default');
   const emptyRow = rows.find((r) => r.id === 'empty-bot');
   assert.equal(defRow?.subtitle, 'OK');
-  assert.equal(defRow?.timeText, formatLeftRailTime(canonicalTs));
+  assert.equal(defRow?.timeText, formatLeftRailTime(canonicalTs, new Date(NOW)));
   assert.equal(emptyRow?.subtitle, '专属助手描述');
   assert.equal(emptyRow?.timeText, '');
 
@@ -1040,4 +1041,68 @@ test('核心回归：profiles.list 同时带更新的普通会话 last_session �
   assert.equal(healed?.updatedTimestamp, canonicalTs);
   assert.equal(actMap.get('gw-a:default')?.lastMessage, 'OK');
   assert.equal(actMap.get('gw-a:default')?.timestamp, canonicalTs);
+});
+
+test('multiGatewayCoordinator + syncBotProfiles + persistAgentsToCache: healed 11/28 with verifiedCanonicalTs survives 60s refresh and IndexedDB persistence', () => {
+  const T_REAL_1128 = Date.UTC(2026, 10, 28, 12, 0, 0);
+  const T_CRON_0903 = Date.UTC(2026, 11, 26, 1, 3, 0);
+  const T_NEW_1000 = Date.UTC(2026, 11, 26, 2, 0, 0);
+  const state = createInitialState({ platform: 'windows', gatewayCount: 2 });
+  const actMap = new Map([
+    [
+      'gw-b:default',
+      { lastMessage: '已生成并校验：120×80', timestamp: T_REAL_1128, verifiedCanonicalTs: T_CRON_0903 },
+    ],
+  ]);
+  const incomingView = (lastActive, preview) => ({
+    isMultiGateway: true,
+    effectiveGatewayCount: 2,
+    profiles: [
+      rawProfile('gw-b', {
+        displayName: '纯牛马',
+        canonical_session: {
+          id: 'S_FN2',
+          resolved_id: 'S_FN2',
+          title: 'Bot Chat',
+          preview,
+          last_active: lastActive,
+          message_count: 10,
+        },
+      }),
+    ],
+    sessions: [],
+    groups: [],
+  });
+
+  const coord = createMultiGatewayCoordinator({
+    runtime: createStubRuntime(incomingView(T_CRON_0903, '一、本期新增（与我们直接相关）')),
+    getState: () => state,
+    getBotActivitySnapshot: () => actMap,
+    render: () => {},
+  });
+  coord.syncPoolToState();
+  state.profiles = syncBotProfiles({
+    profiles: state.profiles,
+    activityMap: actMap,
+    foreverChatCache: new Map([['gw-b:default', 'S_FN2']]),
+    sessionMessagesCache: new Map(),
+    formatTime: (ts) => formatLeftRailTime(ts),
+  });
+  assert.equal(state.profiles[0].lastMessage, '已生成并校验：120×80');
+  assert.equal(state.profiles[0].timestamp, T_REAL_1128);
+
+  let persisted = [];
+  persistAgentsToCache(state.profiles, { writeAgents: async (rows) => { persisted = rows; } }, 'gw-b');
+  assert.equal(persisted[0].lastSessionLastActive, T_REAL_1128, 'persistAgentsToCache must keep reconciled timestamp instead of raw cron canonical last_active');
+
+  // Genuinely newer real message (10:00 > 09:03 watermark) advances cleanly
+  const coord2 = createMultiGatewayCoordinator({
+    runtime: createStubRuntime(incomingView(T_NEW_1000, '最新真实消息')),
+    getState: () => state,
+    getBotActivitySnapshot: () => actMap,
+    render: () => {},
+  });
+  coord2.syncPoolToState();
+  assert.equal(state.profiles[0].lastMessage, '最新真实消息');
+  assert.equal(state.profiles[0].timestamp, T_NEW_1000);
 });

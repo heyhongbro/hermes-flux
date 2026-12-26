@@ -368,6 +368,7 @@ export function buildOtpChallengeUrl(
   controlPlaneUrl: string,
   rawChallengeUrl: string,
   mode: 'web' | 'desktop' | 'mobile',
+  locale?: string,
 ): string {
   const baseStr = normalizeControlPlaneUrl(controlPlaneUrl);
   const base = new URL(baseStr);
@@ -380,6 +381,10 @@ export function buildOtpChallengeUrl(
     throw new Error(`Unsafe OTP challenge URL scheme: "${resolved.protocol}"`);
   }
   resolved.searchParams.set('mode', mode);
+  const trimmedLocale = typeof locale === 'string' ? locale.trim() : '';
+  if (trimmedLocale && !resolved.searchParams.has('lang')) {
+    resolved.searchParams.set('lang', trimmedLocale);
+  }
   return resolved.toString();
 }
 

@@ -16,6 +16,7 @@
  *   - 严格遵循裁决矩阵：普通会话走 Subagent 委派，Bot 主会话走 BTW 只读胶囊或无损分叉。
  */
 
+import { coreT } from '../i18n/coreMessages.js';
 import type { SessionMetadataContract } from '../rpc/types.js';
 
 export type SessionKind = 'scratchpad' | 'bot_forever_chat' | 'group_room';
@@ -170,7 +171,7 @@ export function planSendRoute(input: SendRouteInput): SendRoute {
     kind: 'mention-subagent',
     targetProfile,
     cleanText,
-    taskTitle: cleanText.slice(0, 30) || `${targetProfile} 协助处理`,
+    taskTitle: cleanText.slice(0, 30) || coreT('subagent.assistTask', { profile: targetProfile }),
   };
 }
 
@@ -197,7 +198,7 @@ export function resolveMentionRoute(
         kind: 'subagent_delegation',
         targetProfile,
         cleanText,
-        taskTitle: cleanText.slice(0, 30) || `${targetProfile} 协助处理`,
+        taskTitle: cleanText.slice(0, 30) || coreT('subagent.assistTask', { profile: targetProfile }),
       };
 
     case 'bot_forever_chat':

@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Globe, Settings } from 'lucide-react';
-import { t } from '../../i18n/index.js';
-import { Button } from '../primitives/Button.js';
+import { getLanguageEndonym, t } from '../../i18n/index.js';
+import { LanguagePicker } from '../patterns/LanguagePicker.js';
 import { BrandSwiftMark } from '../../icons/BrandMark.js';
 import type { SettingsActions, SettingsSnapshot } from '../settings/settingsModel.js';
 import { GatewayOnboardingFlow } from '../onboarding/GatewayOnboardingFlow.js';
@@ -21,7 +21,6 @@ export function MobileOnboardingScreen({
   settingsActions,
   onOpenSettings,
 }: MobileOnboardingScreenProps): React.ReactElement {
-  const useEnglish = settingsSnapshot.locale !== 'en';
   return (
     <section
       className="m-onboarding-page m-no-swipe"
@@ -34,10 +33,23 @@ export function MobileOnboardingScreen({
           <BrandSwiftMark variant="mark" motion="static" size={28} />
           <span className="m-onboarding-page__brand-name">{t('settings.onboardBrandName')}</span>
         </div>
-        <Button density="mobile" size="sm" variant="ghost" data-testid="mobile-onboarding-language"
-          onClick={() => settingsActions.onLocaleChange(useEnglish ? 'en' : 'zh')}>
-          <Globe size={16} aria-hidden="true" />{t(useEnglish ? 'settings.languageEn' : 'settings.languageZh')}
-        </Button>
+        <LanguagePicker
+          variant="ghost"
+          density="mobile"
+          size="sm"
+          fit="auto"
+          touchHalo
+          data-testid="mobile-onboarding-language"
+          ariaLabel={t('mobile.settings.language')}
+          value={settingsSnapshot.locale}
+          renderValue={(_val, current) => (
+            <>
+              <Globe size={16} aria-hidden="true" className="shrink-0" />
+              <span className="truncate">{current?.endonym ?? getLanguageEndonym(settingsSnapshot.locale)}</span>
+            </>
+          )}
+          onChange={(next) => settingsActions.onLocaleChange(next)}
+        />
         <button
           type="button"
           className="m-icon-btn"

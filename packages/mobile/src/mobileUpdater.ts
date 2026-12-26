@@ -13,6 +13,7 @@ import {
   evaluateUpdateManifest,
   isTrustedDownloadUrl,
   parseUpdateManifest,
+  toUpdateLocale,
   type UpdateLocale,
   type UpdatePlatformKey,
 } from '@hermes-flux/core';
@@ -65,7 +66,7 @@ export interface MobileUpdaterDeps {
 export interface MobileUpdater {
   getUpdateState(): Promise<MobileUpdateState>;
   onUpdateStateChange(listener: (state: MobileUpdateState) => void): () => void;
-  checkForUpdates(options?: { locale?: UpdateLocale }): Promise<MobileUpdateState>;
+  checkForUpdates(options?: { locale?: UpdateLocale | string }): Promise<MobileUpdateState>;
   downloadUpdate(): Promise<MobileUpdateState>;
   installUpdate(): Promise<MobileUpdateState>;
   openUpdateUrl(url: string): Promise<boolean>;
@@ -157,9 +158,9 @@ export function createMobileUpdater(deps: MobileUpdaterDeps): MobileUpdater {
       };
     },
 
-    async checkForUpdates(options?: { locale?: UpdateLocale }): Promise<MobileUpdateState> {
+    async checkForUpdates(options?: { locale?: UpdateLocale | string }): Promise<MobileUpdateState> {
       if (inflightCheck) return inflightCheck;
-      const locale: UpdateLocale = options?.locale === 'en' ? 'en' : 'zh';
+      const locale: UpdateLocale = toUpdateLocale(options?.locale ?? 'zh');
 
       inflightCheck = (async () => {
         const currentVersion =

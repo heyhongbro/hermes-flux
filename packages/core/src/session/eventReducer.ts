@@ -17,6 +17,7 @@
  *   因此这里在解析前做一次字段校验，并把偏差写进日志，而不是让它静默发生。
  */
 
+import { coreT } from '../i18n/coreMessages.js';
 import { CONTRACT_EVENTS } from '../rpc/contracts/contractTable.generated.js';
 import type {
   ConnectionRequestPayload,
@@ -472,7 +473,7 @@ export function reduceGatewayEvent(params: unknown, ctx: TurnEventContext): Turn
   }
 
   if (type === 'error') {
-    const message = asText(payload.message) || '网关返回了未标注内容的系统错误';
+    const message = asText(payload.message) || coreT('subagent.systemErrorUnknown');
     const action: TurnAction = { type: 'turn-failed', message };
     if (frameSessionId) action.sessionId = frameSessionId;
     return [action];
@@ -602,7 +603,7 @@ export function reduceGatewayEvent(params: unknown, ctx: TurnEventContext): Turn
         if (update) actions.push(update);
       } else if (subagentId) {
         const profile = asText(payload.profile) || asText(payload.target_profile) || 'default';
-        const title = asText(payload.title) || asText(payload.task_title) || '子代理任务';
+        const title = asText(payload.title) || asText(payload.task_title) || coreT('subagent.defaultTask');
         actions.push({
           type: 'subagent-spawn',
           subagentId,
@@ -662,7 +663,7 @@ export function reduceGatewayEvent(params: unknown, ctx: TurnEventContext): Turn
         actionText,
       });
     } else if (type === 'subagent.tool') {
-      const name = asText(payload.tool_name) || asText(payload.name) || asText(payload.tool) || '工具执行';
+      const name = asText(payload.tool_name) || asText(payload.name) || asText(payload.tool) || coreT('subagent.toolExec');
       const preview = asText(payload.tool_preview) || asText(payload.text);
       const args = preview || (
         typeof payload.args === 'string'
@@ -680,7 +681,7 @@ export function reduceGatewayEvent(params: unknown, ctx: TurnEventContext): Turn
           seq: ts,
           timestamp: ts,
           kind: 'tool_call',
-          text: preview ? `[执行工具]: ${name} — ${preview}` : `[执行工具]: ${name}(${args})`,
+          text: preview ? coreT('subagent.toolExecLine', { name, preview }) : coreT('subagent.toolExecArgs', { name, args }),
         },
       });
     } else if (type === 'subagent.complete') {
@@ -703,11 +704,11 @@ export function reduceGatewayEvent(params: unknown, ctx: TurnEventContext): Turn
           seq: ts,
           timestamp: ts,
           kind: 'status_change',
-          text: `[子代理完成]: ${summary ? summary.slice(0, 300) : '已完成'}`,
+          text: coreT('subagent.completedLine', { summary: summary ? summary.slice(0, 300) : coreT('subagent.completedDefault') }),
         },
       });
     } else if (type === 'subagent.failed') {
-      const error = asText(payload.error) || asText(payload.message) || '子代理执行异常';
+      const error = asText(payload.error) || asText(payload.message) || coreT('subagent.execError');
       actions.push({
         type: 'subagent-failed',
         subagentId: effectiveId,
@@ -819,7 +820,7 @@ export function reduceGatewayEvent(params: unknown, ctx: TurnEventContext): Turn
       // 时间戳兜底导致 complete 永不匹配 start、胶囊状态错乱的根因之一。
       const toolId =
         asText(payload.tool_id) || asText(payload.id) || asText(payload.tool_call_id) || `tool-${Date.now()}`;
-      const name = asText(payload.name) || asText(payload.tool) || '工具执行';
+      const name = asText(payload.name) || asText(payload.tool) || coreT('subagent.toolExec');
       const args = typeof payload.args === 'string'
         ? payload.args
         : typeof payload.arguments === 'string'

@@ -41,6 +41,50 @@ test('first paint restores the canonical desktop theme before CSS and respects t
   }
 });
 
+test('first paint syncs html lang and RTL dir before CSS load', () => {
+  const req = createRequire(import.meta.url);
+  const file = req.resolve('../../dist/renderer/initialTheme.js');
+  const saved = ['localStorage', 'document', 'window', 'navigator'].map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]);
+  try {
+    for (const [savedLang, nativeInfo, iosLocales, userAgent, navLangs, expectedLang, expectedDir] of [
+      ['ar', null, null, '', ['en-US'], 'ar-SA', 'rtl'],
+      [null, { explicitArg: false, locales: ['ja_JP.UTF-8'] }, null, '', ['en-US'], 'ja-JP', 'ltr'],
+      [null, { explicitArg: false, locales: ['th-TH'] }, null, '', ['zh-CN'], 'en-US', 'ltr'],
+      [null, null, ['ar-SA'], '', ['en-US'], 'ar-SA', 'rtl'],
+      [null, null, null, 'Mozilla/5.0 HermesLocales/th-TH%2Cko-KR', ['en-US'], 'ko-KR', 'ltr'],
+      ['zh-hant', null, null, '', ['en-US'], 'zh-TW', 'ltr'],
+    ]) {
+      const root = { dataset: {}, lang: '', dir: '' };
+      globalThis.document = { documentElement: root };
+      Object.defineProperty(globalThis, 'localStorage', {
+        configurable: true,
+        value: { getItem: (k) => (k === 'hermes_flux_lang' ? savedLang : null) },
+      });
+      const winObj = {};
+      if (nativeInfo) winObj.hermesDesktop = { getSystemLocaleInfo: () => nativeInfo };
+      if (iosLocales) winObj.__hermesNativeSystemLocales = iosLocales;
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: winObj,
+      });
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { languages: navLangs, language: navLangs[0] || '', userAgent },
+      });
+      delete req.cache[file];
+      req(file);
+      assert.equal(root.lang, expectedLang);
+      assert.equal(root.dir, expectedDir);
+    }
+  } finally {
+    delete req.cache[file];
+    for (const [key, value] of saved) {
+      if (value) Object.defineProperty(globalThis, key, value);
+      else delete globalThis[key];
+    }
+  }
+});
+
 test('browser preview loads first-paint preferences before styles without overwriting migrated values', () => {
   const server = fs.readFileSync(new URL('../../../../scripts/start-browser-live.mjs', import.meta.url), 'utf8');
   const preflight = server.indexOf('/renderer/initialTheme.js?v=');

@@ -5,6 +5,7 @@ import {
   deriveGatewayShortLabel,
   isRelaySyntheticUrl,
   normalizeGatewayOriginUrl,
+  toBcp47Locale,
   type GatewayEndpointConfig,
   type GatewayInstanceConfig,
   type GatewayRoutePolicy,
@@ -773,7 +774,7 @@ export function createSettingsRelayController(
         }
         snapshot = { ...snapshot, busy: true, error: undefined };
         deps.render();
-        const locale = deps.getState().lang === 'zh' ? 'zh-CN' : 'en-US';
+        const locale = toBcp47Locale(deps.getState().lang);
         const res = await requestOtp({
           controlPlaneUrl: input.controlPlaneUrl,
           email: input.email,

@@ -4,8 +4,31 @@
 <dict>
   <key>CAPACITOR_DEBUG</key>
 	<string>$(CAPACITOR_DEBUG)</string>
+	<key>CFBundleAllowMixedLocalizations</key>
+	<true/>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>zh-Hans</string>
+		<string>zh-Hant</string>
+		<string>ja</string>
+		<string>ko</string>
+		<string>es</string>
+		<string>fr</string>
+		<string>de</string>
+		<string>pt-BR</string>
+		<string>pt-PT</string>
+		<string>ru</string>
+		<string>it</string>
+		<string>tr</string>
+		<string>uk</string>
+		<string>ar</string>
+		<string>hu</string>
+		<string>af</string>
+		<string>ga</string>
+	</array>
 	<key>CFBundleDisplayName</key>
         <string>Hermes Flux</string>
 	<key>CFBundleExecutable</key>

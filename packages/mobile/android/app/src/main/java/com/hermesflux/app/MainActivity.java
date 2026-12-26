@@ -24,13 +24,14 @@ public class MainActivity extends BridgeActivity {
             Log.e(TAG, "Failed to start local WebSocket Origin proxy", err);
         }
 
-        // Inject HermesWsProxy/<port>/<nonce> and HermesDevice/<name>/<os> into WebView UA
+        // Inject HermesWsProxy/<port>/<nonce>, HermesDevice/<name>/<os>, and HermesLocales/<tags> into WebView UA
         final WebView preWebView = findViewById(com.getcapacitor.android.R.id.webview);
         if (preWebView != null) {
             if (wsProxyPort > 0 && wsProxyServer != null) {
                 appendProxyUserAgent(preWebView, wsProxyPort, wsProxyServer.getAuthNonce());
             }
             appendDeviceMetaUserAgent(preWebView);
+            appendSystemLocalesUserAgent(preWebView);
         }
 
         super.load();
@@ -41,6 +42,15 @@ public class MainActivity extends BridgeActivity {
                 appendProxyUserAgent(webView, wsProxyPort, wsProxyServer.getAuthNonce());
             }
             appendDeviceMetaUserAgent(webView);
+            appendSystemLocalesUserAgent(webView);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            appendSystemLocalesUserAgent(getBridge().getWebView());
         }
     }
 
@@ -80,6 +90,22 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception err) {
             return raw.replaceAll("[^A-Za-z0-9._-]", "_");
         }
+    }
+
+    private void appendSystemLocalesUserAgent(WebView webView) {
+        final String tags;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            tags = getResources().getConfiguration().getLocales().toLanguageTags();
+        } else {
+            tags = java.util.Locale.getDefault().toLanguageTag();
+        }
+        final String trimmed = tags == null ? "" : tags.trim();
+        if (trimmed.isEmpty()) return;
+        final WebSettings settings = webView.getSettings();
+        final String current = settings.getUserAgentString();
+        if (current == null) return;
+        final String stripped = current.replaceAll("\\s*HermesLocales/[^\\s]+", "");
+        settings.setUserAgentString(stripped + " HermesLocales/" + encodeUaToken(trimmed));
     }
 
     private void appendDeviceMetaUserAgent(WebView webView) {

@@ -29,6 +29,7 @@ import type { HermesDesktopBridge } from '../../preload/index.js';
 import {
   DEFAULT_CACHE_GATEWAY_ID, ProfileService, projectBotRoster,
   normalizeEndpointId, planBindingToggle, planProviderRemoval, draftForBindingAttach, classifyAttachWrite,
+  resolveSupportedLang, toBcp47Locale, toUpdateLocale,
   type BotDraftState, type CompleteSlashResult, type GatewayInstanceConfig,
   type GatewayPoolHealthSummary, type GatewayRuntimeSlot, type HermesGatewayClient, type ProfilesConfigureParams,
 } from '@hermes-flux/core';
@@ -336,8 +337,9 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     return botRoster()[0]?.profile || deps.getState().profileName || 'default';
   }
   function syncLocale(): void {
-    const state = deps.getState();
-    setLocale(state.lang === 'en' ? 'en-US' : 'zh-CN');
+    const lang = deps.getState().lang;
+    setLocale(toBcp47Locale(lang));
+    deps.getDesktopApi?.()?.setSystemLocale?.(lang);
   }
   function getProviderAdminController(): ReturnType<typeof createProviderAdminController> {
     const gateway = resolveSelectedGatewayId();
@@ -868,7 +870,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       ...(gateways.length > 0 ? { gateways } : {}),
       ...(selectedGatewayId ? { selectedGatewayId } : {}),
       theme: state.theme,
-      locale: state.lang === 'en' ? 'en' : 'zh',
+      locale: state.lang,
       fontPrefs: deps.getFontPreferences(),
       activityVariant: deps.getActivityIndicatorVariant(),
       conversationWidth: state.conversationWidth,
@@ -982,8 +984,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         deps.render();
       },
       onLocaleChange: (locale) => {
-        state.lang = locale === 'en' ? 'en' : 'zh';
-        // 语言已在内存生效：写盘失败只影响下次启动的记忆，必须继续 syncLocale + render（P-032）。
+        state.lang = resolveSupportedLang(locale) ?? 'en';
         reportStorageFailure(deps, 'locale', safeSetItem('hermes_flux_lang', state.lang));
         syncLocale();
         deps.render();
@@ -1339,7 +1340,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
           state.appUpdate = { ...state.appUpdate, status: 'checking', errorMessage: undefined };
           renderSettingsSurface();
         }
-        void api?.checkForUpdates?.({ locale: state.lang === 'en' ? 'en' : 'zh' });
+        void api?.checkForUpdates?.({ locale: toUpdateLocale(state.lang) });
       },
       onDownloadUpdate: () => {
         const api = deps.getDesktopApi?.();

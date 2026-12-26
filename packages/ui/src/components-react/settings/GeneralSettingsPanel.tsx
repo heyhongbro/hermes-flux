@@ -3,6 +3,7 @@ import { t, type I18nKey } from '../../i18n/index.js';
 import { DEFAULT_CONVERSATION_ORG_PREFS, type ConversationOrgPrefs } from '../../tokens/conversationOrgPrefs.js';
 import type { FluxDensity } from '../../tokens/flux.js';
 import { DEFAULT_FOLLOW_UP_MODE } from '../../tokens/followUpMode.js';
+import { LanguagePicker } from '../patterns/LanguagePicker.js';
 import { Switch } from '../primitives/Switch.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { SettingGroup, SettingRow, SettingSection, settingsStack } from './SettingRow.js';
@@ -57,20 +58,24 @@ export function GeneralSettingsPanel({
     density,
     onChange: onPreferencesChange,
   };
+  const languageLabel = t(mobile ? 'mobile.settings.language' : 'settings.languageTitle');
   const language = (
-    <SegmentedControl density={density} fullWidth={mobile}
-      ariaLabel={t(mobile ? 'mobile.settings.language' : 'settings.languageTitle')}
-      value={snapshot.locale} onChange={actions.onLocaleChange}
-      options={[
-        { value: 'zh', label: t('settings.languageZh') },
-        { value: 'en', label: t('settings.languageEn') },
-      ]}
+    <LanguagePicker
+      id="settings-language-select"
+      data-testid="settings-language-select"
+      density={density}
+      size={mobile ? undefined : 'sm'}
+      className={mobile ? 'w-full' : 'w-52'}
+      dialogPortal={mobile}
+      ariaLabel={languageLabel}
+      value={snapshot.locale}
+      onChange={(next) => actions.onLocaleChange(next)}
     />
   );
   return (
     <div data-general-settings={density} className={settingsStack(density)}>
       <SettingSection anchorId="language" className="gap-3">
-        <SettingsSectionHeading density={density} title={t(mobile ? 'mobile.settings.language' : 'settings.languageTitle')}
+        <SettingsSectionHeading density={density} title={languageLabel}
           action={mobile ? undefined : language} />
         {mobile && language}
       </SettingSection>

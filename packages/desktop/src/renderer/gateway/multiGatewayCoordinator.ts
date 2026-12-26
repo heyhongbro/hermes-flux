@@ -29,6 +29,7 @@ import {
   runGuarded,
   type AggregatedMultiGatewayView,
   type AgentProfile,
+  type BotActivityRecord,
   type ClientCapabilitiesParams,
   type FluxLogger,
   type GatewayConnectionPhase,
@@ -115,10 +116,15 @@ const mgwLog = createLogger('gateway');
  * 网关 `profiles.list` 只返回 `last_session`（普通会话）与 `canonical_session`（主工位）。这里统一交给 core 的投影：
  * 网关侧新活动按时间戳接管，空闲刷新沿用上一轮，任何情况下都不读普通会话池。
  */
-function projectProfileRows(state: MultiGatewayCoordState, incoming: readonly AgentProfile[]): AgentProfile[] {
+function projectProfileRows(
+  state: MultiGatewayCoordState,
+  incoming: readonly AgentProfile[],
+  activityMap?: ReadonlyMap<string, BotActivityRecord>,
+): AgentProfile[] {
   const projected = projectProfileActivity({
     incoming,
     previous: state.profiles,
+    ...(activityMap ? { activityMap } : {}),
     formatTime: (timestamp) => formatLeftRailTime(timestamp),
   });
   if (projected.every((profile) => profile.avatar !== undefined)) return projected;
@@ -161,6 +167,7 @@ export interface MultiGatewayCoordinatorDeps {
    *   归属客户端解析；这里只通知「哪台网关的快照刚更新」，由服务按 gatewayId 隔离补拉。
    */
   readonly onSlotSlicesRefreshed?: (gatewayId: string) => void;
+  readonly getBotActivitySnapshot?: () => ReadonlyMap<string, BotActivityRecord>;
 }
 
 export type CachedSliceSeedSnapshot = {
@@ -487,7 +494,7 @@ export function createMultiGatewayCoordinator(
       for (const old of state.groupRooms) {
         prevGroupMap.set(`${old.gatewayId ?? ''}::${old.roomId}`, old);
       }
-      state.profiles = projectProfileRows(state, view.profiles);
+      state.profiles = projectProfileRows(state, view.profiles, deps.getBotActivitySnapshot?.());
       state.sessions = view.sessions;
       state.groupRooms = (view.groups ?? []).map((g) => {
         const prev = prevGroupMap.get(`${g.gatewayId ?? ''}::${g.roomId}`);
@@ -1017,6 +1024,7 @@ export function createDesktopMultiGatewayWiring(deps: {
   readonly onSecondarySlotConnected?: (gatewayId: string) => void;
   readonly onMultiGatewayDisconnected?: (gatewayId: string) => void;
   readonly onSlotSlicesRefreshed?: (gatewayId: string) => void;
+  readonly getBotActivitySnapshot?: () => ReadonlyMap<string, BotActivityRecord>;
   readonly onHealthSummary?: (summary: GatewayPoolHealthSummary) => void;
 }): {
   readonly runtime: MultiGatewayRuntime;
@@ -1181,6 +1189,7 @@ export function createDesktopMultiGatewayWiring(deps: {
     onManageGateways: openConnectionSettings,
     onActiveFocusGatewayHealed: deps.onActiveFocusGatewayHealed,
     onSlotSlicesRefreshed: deps.onSlotSlicesRefreshed,
+    getBotActivitySnapshot: deps.getBotActivitySnapshot,
   });
   coordinatorRef = coordinator;
 

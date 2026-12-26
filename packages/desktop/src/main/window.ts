@@ -7,6 +7,7 @@ import { BrowserWindow, Menu, MenuItem, app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveTitlebarMaximized, resolveWindowIconPath } from './windowControl';
+import { getDesktopNativeStrings } from './systemLocale';
 
 export interface CreateMainWindowOptions {
   onRendererGone?: (reason: string) => void;
@@ -138,19 +139,20 @@ export function createMainWindow(options?: CreateMainWindowOptions): BrowserWind
   });
 
   win.webContents.on('context-menu', (_event, params) => {
+    const labels = getDesktopNativeStrings();
     const menu = new Menu();
 
     if (params.selectionText && params.selectionText.trim().length > 0) {
-      menu.append(new MenuItem({ label: '复制 (Copy)', role: 'copy' }));
+      menu.append(new MenuItem({ label: labels.copy, role: 'copy' }));
       menu.append(new MenuItem({ type: 'separator' }));
-      menu.append(new MenuItem({ label: '全选 (Select All)', role: 'selectAll' }));
+      menu.append(new MenuItem({ label: labels.selectAll, role: 'selectAll' }));
       menu.popup({ window: win });
     } else if (params.isEditable) {
-      menu.append(new MenuItem({ label: '剪切 (Cut)', role: 'cut' }));
-      menu.append(new MenuItem({ label: '复制 (Copy)', role: 'copy' }));
-      menu.append(new MenuItem({ label: '粘贴 (Paste)', role: 'paste' }));
+      menu.append(new MenuItem({ label: labels.cut, role: 'cut' }));
+      menu.append(new MenuItem({ label: labels.copy, role: 'copy' }));
+      menu.append(new MenuItem({ label: labels.paste, role: 'paste' }));
       menu.append(new MenuItem({ type: 'separator' }));
-      menu.append(new MenuItem({ label: '全选 (Select All)', role: 'selectAll' }));
+      menu.append(new MenuItem({ label: labels.selectAll, role: 'selectAll' }));
       menu.popup({ window: win });
     }
   });

@@ -4,7 +4,7 @@
  * Zero private WS glue code: Dual-channel fallback, TokenCoalescer 120 FPS stream, robust model & session lifecycle.
  */
 
-import { type GroupRoomSummary, type IRpcCaller, runStorageMigrations } from '@hermes-flux/core';
+import { type GroupRoomSummary, type IRpcCaller, runStorageMigrations, toBcp47Locale } from '@hermes-flux/core';
 import { areAllConfiguredGatewaysDisabled, loadGatewayConfigs, saveGatewayConfigs, upsertGatewayConfig } from './gateway/gatewayRegistryStore.js';
 import {
   applyRestoredCacheSnapshotToState,
@@ -294,7 +294,7 @@ let activityIndicatorVariant: ActivityIndicatorVariant = loadActivityIndicatorVa
 const state: AppState = {
   ...createInitialState({ platform: titlebarController.detectInitialPlatform() }),
 };
-if (typeof window !== 'undefined') window.__fluxState = state;
+setLocale(toBcp47Locale(state.lang)); if (typeof window !== 'undefined') window.__fluxState = state;
 
 const logApp = createLogger('app'), logRender = createLogger('render'), logSession = createLogger('session'), logStream = createLogger('stream'), logScroll = createLogger('scroll');
 
@@ -481,7 +481,7 @@ const multiGateway = createDesktopMultiGatewayWiring({
   onMultiGatewayDisconnected: (gwId) => { statusIntegration.onDisconnected(gwId); queueLifecycle.pruneRemoteOnDisconnect(gwId); if (!gwId || gwId === resolveFocusedGatewayId(state)) deliverableCoordinator.clear(); if (multiGateway.runtime.getHealthSummary().onlineCount === 0) stopProfileAutoRefresh(); },
   // 设置里新增/启用网关后，槽位快照先落进 state.profiles；这里再按该网关补拉头像。
   // 只复核头像，复用 refreshAvatars 的网关隔离与并发合并，绝不为此触发全量同步。
-  onSlotSlicesRefreshed: (gwId) => { void profileManagementService.refreshAvatars(gwId); }, onHealthSummary: (summary) => { relaySessionLimit?.handleHealthChange(summary, resolveFocusedGatewayId(state)); },
+  onSlotSlicesRefreshed: (gwId) => { void profileManagementService.refreshAvatars(gwId); void profileManagementService.warmGatewayForeverChats(gwId); }, getBotActivitySnapshot: () => botActivityStore.snapshot(), onHealthSummary: (summary) => { relaySessionLimit?.handleHealthChange(summary, resolveFocusedGatewayId(state)); },
   onForwardSlotEvent: (params, gwId) => gatewayEventDispatcher.handleGatewayEvent(params, gwId),
   onSlotInteractiveRequest: (gwId, frame, client) => interactiveSubsystem.handleSlotServerRequest(gwId, frame, client),
   onSlotSocketClosed: (gwId, closedGen) => interactiveSubsystem.handleSlotSocketClosed(gwId, closedGen),
@@ -1278,7 +1278,7 @@ const createSettingsActions = (): SettingsActions => settingsDataService.createS
 const syncReactSettings = () => settingsDataService.syncReactSettings();
 const automationService = createAutomationService({ getState: () => state, render: () => render(), t, showToast, describeRpcError, getGatewayClient: resolveActiveClient, getClientForGateway: multiGateway.coordinator.resolveClient, resolveFocusedGatewayId, onOpenDesktopRightPod: () => { if (renderCoordinator.isMobileShellActive()) return; if (state.inspectorCollapsed || state.activeInspectorTab !== 'automation' || state.rightPodMode?.kind !== 'files') { fileViewerService.toggleInspectorRailTab('automation'); } }, onCloseDesktopRightPod: () => { if (state.activeInspectorTab === 'automation' && !state.inspectorCollapsed) { fileViewerService.closeInspector(); } }, onToggleDesktopFullscreen: () => fileViewerService.toggleInspectorFullscreen(), getHttpProxy: () => (desktopApi?.httpProxy ? (opts) => desktopApi.httpProxy(opts) : null), getRestTarget: (gw) => { const baseUrl = getEffectiveUrl((gw ? multiGateway.coordinator.getGatewayUrl(gw) : undefined) ?? multiGateway.coordinator.getActiveGatewayUrl(state.gatewayUrl)); const ticket = resolveTicket(gw) ?? undefined; return baseUrl ? { baseUrl, ...(ticket ? { ticket } : {}) } : null; } });
 const automationMount = createAutomationMountController({ getState: () => state, service: automationService, t, showToast, render: () => render(), resolveAgentAvatar, getGatewayItems: () => getSettingsSnapshot().gateways ?? [], onConnectGateway: (gid) => createSettingsActions().onConnectGatewayInstance?.(gid), onToggleGatewayEnabled: (gid, en) => createSettingsActions().onToggleGatewayEnabled?.(gid, en), onOpenGatewaySettings: () => { automationService.closeDashboard(); state.settingsSection = 'gateway'; state.isSettingsOpen = true; ensureSettingsSectionData('gateway'); render(); }, isMobileViewport: () => renderCoordinator.isMobileShellActive(), onPrefillDesktopChat: (command, targetProfile) => prefillDesktopAutomationCommand({ command, targetProfile, getState: () => state, closeDashboard: () => automationService.closeDashboard(), openBotChat, showToast, prefillMessage: t('automation.prefillSentNotice') }), onPrefillMobileChat: (command, targetProfile) => { automationService.closeDashboard(); if (targetProfile) { void openBotChat(targetProfile); } mobileShellCoordinator.refillStageComposer(command); showToast(t('automation.prefillSentNotice')); } });
-const syncLocale = () => { setLocale(state.lang === 'en' ? 'en-US' : 'zh-CN'); scrollEndController.syncHost(); };
+const syncLocale = () => { setLocale(toBcp47Locale(state.lang)); scrollEndController.syncHost(); };
 const mountReactShellComponents = () => renderCoordinator.mountReactShellComponents();
 const render = () => renderCoordinator.render();
 const fileViewerService = createFileViewerService({

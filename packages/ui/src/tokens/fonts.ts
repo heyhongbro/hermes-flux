@@ -59,11 +59,11 @@ export interface FontOption<T extends string> {
   source?: FontSource;
 }
 
-const SYSTEM_SANS_FALLBACK = '"Segoe UI", -apple-system, BlinkMacSystemFont, "Microsoft YaHei UI", "PingFang SC", sans-serif';
+const SYSTEM_SANS_FALLBACK = '"Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "PingFang TC", "Hiragino Sans", "Apple SD Gothic Neo", "Microsoft YaHei UI", "Microsoft JhengHei UI", "Yu Gothic UI", "Malgun Gothic", "Noto Sans CJK SC", "Noto Sans CJK TC", "Noto Sans CJK JP", "Noto Sans CJK KR", "Noto Sans Arabic", sans-serif';
 const SYSTEM_MONO_FALLBACK = 'Consolas, "Cascadia Mono", "SF Mono", monospace';
 
 export const UI_FONT_OPTIONS: readonly FontOption<UiFontId>[] = [
-  { id: 'system', label: '系统', stack: `system-ui, ${SYSTEM_SANS_FALLBACK}` },
+  { id: 'system', label: 'System', stack: `system-ui, ${SYSTEM_SANS_FALLBACK}` },
   {
     id: 'ibm-plex-sans',
     label: 'IBM Plex Sans',
@@ -123,7 +123,7 @@ export const UI_FONT_OPTIONS: readonly FontOption<UiFontId>[] = [
 
 
 export const MONO_FONT_OPTIONS: readonly FontOption<MonoFontId>[] = [
-  { id: 'system-mono', label: '系统等宽', stack: `ui-monospace, ${SYSTEM_MONO_FALLBACK}` },
+  { id: 'system-mono', label: 'System Mono', stack: `ui-monospace, ${SYSTEM_MONO_FALLBACK}` },
   {
     id: 'ibm-plex-mono',
     label: 'IBM Plex Mono',

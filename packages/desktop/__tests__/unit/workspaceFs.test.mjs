@@ -557,7 +557,7 @@ test('Main IPC fs:list-directory 与 Preload listDirectory 真实链路覆盖', 
         remoteUrl: 'http://[::1',
       });
       assert.equal(malformedRemote.success, false);
-      assert.match(malformedRemote.error || '', /非法远程下载地址/);
+      assert.match(malformedRemote.error || '', /非法远程下载地址|Invalid remote download URL/i);
 
       // 无 Origin 的非法 scheme 同样返回非法远程下载地址
       const badRemote = await exposedBridge.saveFile({
@@ -624,7 +624,7 @@ test('Main IPC fs:list-directory 与 Preload listDirectory 真实链路覆盖', 
         sourcePath: 'C:\\Windows\\win.ini',
       });
       assert.equal(forbiddenZero.success, false);
-      assert.match(forbiddenZero.error || '', /无法读取本地源文件/);
+      assert.match(forbiddenZero.error || '', /无法读取本地源文件|Unable to read local source file/i);
       assert.equal(fs.existsSync(forbiddenZeroTarget), false);
 
       // sourcePath 缺失时：有 content 则继续回落写盘，content 为 http:// URL 时回落远程下载

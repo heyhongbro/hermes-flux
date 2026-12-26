@@ -21,6 +21,8 @@
     "!**/*.map",
     "!**/*.mjs",
     "!dist/main/ipc.cjs",
+    "!dist/main/tray.cjs",
+    "!dist/main/window.cjs",
     "package.json"
   ],
   "win": {
@@ -69,7 +71,13 @@
     "hardenedRuntime": true,
     "gatekeeperAssess": false,
     "entitlements": "build/entitlements.mac.plist",
-    "entitlementsInherit": "build/entitlements.mac.plist"
+    "entitlementsInherit": "build/entitlements.mac.plist",
+    "extendInfo": {
+      "CFBundleLocalizations": [
+        "en", "zh_CN", "zh_TW", "ja", "ko", "es", "fr", "de",
+        "pt_BR", "pt_PT", "ru", "it", "tr", "uk", "ar", "hu", "af", "ga"
+      ]
+    }
   },
   "linux": {
     "artifactName": "Hermes-Flux-${version}-linux-${arch}.${ext}",

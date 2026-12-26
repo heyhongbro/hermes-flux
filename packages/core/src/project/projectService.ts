@@ -19,6 +19,7 @@
  *   - 100% 遵守 Monorepo 分层，面向全端同构。
  */
 
+import { coreT } from '../i18n/coreMessages.js';
 import type {
   ProjectSummary,
   ProjectDetail,
@@ -74,7 +75,7 @@ export class ProjectService {
     const rawList = Array.isArray(res?.projects) ? res.projects : null;
 
     if (!rawList) {
-      throw new Error('网关返回了非法的 projects.list 响应数据结构');
+      throw new Error(coreT('project.invalidListResp'));
     }
 
     this.projectCache.clear();
@@ -125,7 +126,7 @@ export class ProjectService {
     const raw = res?.project;
 
     if (!raw) {
-      throw new Error(`未找到指定项目: ${projectId}`);
+      throw new Error(coreT('project.notFound', { id: projectId }));
     }
 
     const boardSlugRaw = raw.boardSlug ?? raw.board_slug;
@@ -288,7 +289,7 @@ export class ProjectService {
       project = await this.getProject(projectId, bridge);
     }
     if (project && project.primaryPath === path) {
-      throw new Error('不能移除项目的主根目录 (Primary Folder)');
+      throw new Error(coreT('project.primaryFolderProtected'));
     }
 
     const res = await bridge.request<ProjectsRemoveFolderResult, ProjectsRemoveFolderParams>(

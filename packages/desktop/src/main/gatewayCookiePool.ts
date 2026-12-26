@@ -17,6 +17,9 @@
  *   - 任意 `3xx` 重定向必须阻断并显式抛错（Failure Is Not Empty）。
  */
 
+import { coreT } from '@hermes-flux/core';
+import { getDesktopActiveLang } from './systemLocale';
+
 export interface GatewayCookieSnapshot {
   readonly origin: string;
   readonly cookies: string;
@@ -128,30 +131,30 @@ export function validateGatewayProxyTarget(options: {
 }): ValidatedProxyTarget {
   const baseUrl = normalizeGatewayBaseUrl(options.baseUrl);
   if (!baseUrl) {
-    throw new Error('未配置网关地址');
+    throw new Error(coreT('gateway.notConfigured', undefined, getDesktopActiveLang()));
   }
   const parsedBase = new URL(baseUrl);
   if (parsedBase.protocol !== 'http:' && parsedBase.protocol !== 'https:') {
-    throw new Error('仅支持 http/https 网关地址');
+    throw new Error(coreT('gateway.httpProtocolOnly', undefined, getDesktopActiveLang()));
   }
 
   const rawPath = options.path;
   if (!rawPath || /[\r\n\0]/.test(rawPath)) {
-    throw new Error('非法代理请求路径');
+    throw new Error(coreT('gateway.invalidProxyPath', undefined, getDesktopActiveLang()));
   }
   if (/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(rawPath) || rawPath.startsWith('//')) {
-    throw new Error('非法代理路径：禁止跳转外部协议或主机');
+    throw new Error(coreT('gateway.proxyExternalBlocked', undefined, getDesktopActiveLang()));
   }
 
   const normalizedRel = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
   const pathWithoutQuery = normalizedRel.split('?')[0];
   if (hasPathTraversalSegment(pathWithoutQuery)) {
-    throw new Error('非法代理路径：禁止路径穿越');
+    throw new Error(coreT('gateway.proxyTraversalBlocked', undefined, getDesktopActiveLang()));
   }
 
   const target = new URL(normalizedRel, parsedBase.origin);
   if (target.origin !== parsedBase.origin) {
-    throw new Error('非法代理路径：目标域与网关域不一致');
+    throw new Error(coreT('gateway.proxyOriginMismatch', undefined, getDesktopActiveLang()));
   }
 
   if (options.params && typeof options.params === 'object') {
@@ -176,6 +179,6 @@ export function assertNoProxyRedirect(
 ): void {
   if (response.status >= 300 && response.status < 400) {
     const loc = response.headers?.get('location') ?? '';
-    throw new Error(`网关代理禁止重定向 HTTP ${response.status}${loc ? ` -> ${loc}` : ''}`);
+    throw new Error(coreT('gateway.proxyRedirectBlocked', { status: response.status, location: loc ? ` -> ${loc}` : '' }, getDesktopActiveLang()));
   }
 }

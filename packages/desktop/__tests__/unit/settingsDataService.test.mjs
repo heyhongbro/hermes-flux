@@ -256,6 +256,12 @@ test('settingsDataService: 隐私模式下主题/语言/网关草稿写盘失败
     assert.doesNotThrow(() => actions.onLocaleChange('en'), '语言写盘失败不得外抛');
     assert.equal(deps.getState().lang, 'en');
     assert.equal(deps.getRenderCount(), 2);
+    assert.doesNotThrow(() => actions.onLocaleChange('ja'), '多语言写盘失败不得外抛');
+    assert.equal(deps.getState().lang, 'ja');
+    assert.equal(deps.getRenderCount(), 3);
+    assert.doesNotThrow(() => actions.onLocaleChange('zh-hant'), '繁中写盘失败不得外抛');
+    assert.equal(deps.getState().lang, 'zh-hant');
+    assert.equal(deps.getRenderCount(), 4);
 
     assert.doesNotThrow(
       () => actions.onConnectGateway({ url: 'http://x:1', username: 'u', password: 'p', profileName: 'd' }),

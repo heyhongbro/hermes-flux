@@ -25,6 +25,7 @@
  *   - 空输入返回空数组，不做任何虚构兜底（Failure Is Not Empty）。
  */
 
+import { coreT } from '../i18n/coreMessages.js';
 import type { ModelCapabilities, ModelPricing } from '../rpc/contracts/gateway-contract.generated.js';
 import { parseModelDisplay } from './modelNaming.js';
 
@@ -393,7 +394,7 @@ export function buildModelCatalogView(
       currentModel: model,
       currentProvider: provider,
       ok: false,
-      error: options.error ?? '网关未返回任何可用模型',
+      error: options.error ?? coreT('model.noneAvailable'),
     };
   }
 

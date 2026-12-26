@@ -17,6 +17,7 @@
  *   - 仅允许使用 4 个合法设计系统语义色 Token。
  */
 
+import { coreT } from '../i18n/coreMessages.js';
 import { matchProjectByCwd, type OrgProjectPathCandidate } from './pathMatch.js';
 import {
   ORG_UNASSIGNED_SENTINEL,
@@ -172,13 +173,13 @@ export function createFolderInMeta(
 ): { meta: FluxFoldersMetaV1; folder: FluxFolderItem } {
   const cleanName = params.name.trim().slice(0, 40);
   if (!cleanName) {
-    throw new Error('文件夹名称不能为空');
+    throw new Error(coreT('org.folderNameRequired'));
   }
   const now = params.now ?? Date.now();
   const existingIds = new Set(meta.folders.map((f) => f.id));
   const id = params.id?.trim() || generateFolderId(existingIds, now);
   if (existingIds.has(id)) {
-    throw new Error(`文件夹 ID 冲突: ${id}`);
+    throw new Error(coreT('org.folderIdConflict', { id }));
   }
   const maxOrder = meta.folders.reduce((max, f) => Math.max(max, f.order), -1);
   const folder: FluxFolderItem = {
@@ -207,11 +208,11 @@ export function renameFolderInMeta(
 ): FluxFoldersMetaV1 {
   const cleanName = name.trim().slice(0, 40);
   if (!cleanName) {
-    throw new Error('文件夹名称不能为空');
+    throw new Error(coreT('org.folderNameRequired'));
   }
   const targetExists = meta.folders.some((f) => f.id === folderId);
   if (!targetExists) {
-    throw new Error(`未找到指定文件夹: ${folderId}`);
+    throw new Error(coreT('org.folderNotFound', { id: folderId }));
   }
   return {
     version: 1,
@@ -257,7 +258,7 @@ export function assignEntityInMeta(
   }
 ): FluxFoldersMetaV1 {
   if (params.isForeverChat) {
-    throw new Error('专职 Bot 终身主工位受物理保护，不可移入文件夹或项目');
+    throw new Error(coreT('org.botStationProtected'));
   }
   const nextAssignments = { ...meta.assignments };
   if (params.containerId === null || params.containerId === '') {
@@ -273,7 +274,7 @@ export function assignEntityInMeta(
       isProjectContainerId(cleanTarget) ||
       meta.folders.some((f) => f.id === cleanTarget);
     if (!valid) {
-      throw new Error(`目标文件夹不存在: ${cleanTarget}`);
+      throw new Error(coreT('org.targetFolderMissing', { id: cleanTarget }));
     }
     nextAssignments[params.entityKey] = cleanTarget;
   }

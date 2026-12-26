@@ -42,7 +42,8 @@ export function createColdStartFocusRunner(deps: {
     if (state.activeFocus.type === 'group') return;
     if (state.profilesPhase !== 'ready') return;
     if (!resolveActiveClient() || !state.gatewayConnected) return;
-    const storedProfileName = readStorage('hermes_flux_profile') || readStorage('hermes_aura_profile') || (state.profileName !== 'default' ? state.profileName : undefined);
+    const gwSkinProfile = resolveActiveClient()?.getGatewayReadyState?.().skinProfile?.trim() || '';
+    const storedProfileName = readStorage('hermes_flux_profile') || readStorage('hermes_aura_profile') || (state.profileName !== 'default' ? state.profileName : undefined) || (gwSkinProfile && gwSkinProfile !== 'default' ? gwSkinProfile : undefined);
     const target = resolveColdStartFocus({
       profiles: state.profiles,
       sessions: state.sessions,

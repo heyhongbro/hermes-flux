@@ -14,6 +14,7 @@
  * functions, instead of being re-derived by ad-hoc `res?.id` reads in the renderer.
  */
 
+import { coreT } from '../i18n/coreMessages.js';
 import type { NormalizedSession } from '../rpc/types.js';
 
 export interface SessionHandles {
@@ -45,7 +46,7 @@ export function readSessionHandles(result: unknown, fallbackStoredId = ''): Sess
 }
 
 /** Builds the rail entry shown for a conversation that was just created. */
-export function toPendingSession(handles: SessionHandles, title = '新任务', now = Date.now()): NormalizedSession {
+export function toPendingSession(handles: SessionHandles, title = coreT('session.newTask'), now = Date.now()): NormalizedSession {
   const nowDate = new Date(now);
   return {
     id: handles.storedId,

@@ -48,6 +48,7 @@ import { Network } from '@capacitor/network';
 import {
   classifyConnectionError,
   classifyRecoverableRelayTransportError,
+  coreT,
   detectMediaMimeFromRequestPath,
   detectPreviewBinaryMimeFromRequestPath,
   type BinaryWsTransportFactory,
@@ -212,7 +213,7 @@ export interface HermesMobileBridge extends Partial<MobileRelayRuntime['bridgeMe
   hasGatewaySecret?(key: string): Promise<boolean>;
   listGatewaySecretKeys?(): Promise<string[]>;
   getUpdateState?(): Promise<MobileUpdateState>;
-  checkForUpdates?(options?: { locale?: 'zh' | 'en' }): Promise<MobileUpdateState>;
+  checkForUpdates?(options?: { locale?: 'zh' | 'en' | string }): Promise<MobileUpdateState>;
   downloadUpdate?(): Promise<MobileUpdateState>;
   installUpdate?(): Promise<MobileUpdateState>;
   openUpdateUrl?(url: string): Promise<boolean>;
@@ -464,7 +465,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     }): Promise<GatewayAuthResult> {
       let baseUrl = (options.url || '').trim();
       if (!baseUrl) {
-        return { ok: false, authError: true, message: '请先填写网关地址', latency: 0 };
+        return { ok: false, authError: true, message: coreT('gateway.urlRequired'), latency: 0 };
       }
       if (baseUrl.startsWith('ws://')) baseUrl = baseUrl.replace('ws://', 'http://');
       if (baseUrl.startsWith('wss://')) baseUrl = baseUrl.replace('wss://', 'https://');
@@ -474,7 +475,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       const effectiveTimeoutMs = options.timeoutMs ?? (options.probeOnly ? 1_200 : authTimeoutMs);
       const relayCheck = await relayRuntime.ensureRelayConnected(baseUrl);
       if (!relayCheck.ok) {
-        const errMsg = relayCheck.error || 'Relay 隧道连接失败';
+        const errMsg = relayCheck.error || coreT('gateway.relayTunnelFailed');
         return {
           ok: false,
           ...(classifyConnectionError(errMsg) === 'auth' ? { authError: true } : {}),
@@ -497,7 +498,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
           return {
             ok: false,
             ...(isAuthStatus ? { authError: true } : {}),
-            message: `服务返回异常 HTTP ${statusRes.status}`,
+            message: coreT('gateway.httpError', { status: statusRes.status }),
             latency,
           };
         }
@@ -514,7 +515,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
               authError: true,
               authRequired: true,
               hasReusableSession: false,
-              message: '该网关开启了安全拦截，必须输入用户名与密码',
+              message: coreT('gateway.authRequired'),
               latency,
               version: statusVersion,
               ...(installId ? { installId } : {}),
@@ -534,7 +535,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         if (!authRequired) {
           return {
             ok: true,
-            message: `网关直连就绪 (无需认证) · 延迟 ${latency}ms`,
+            message: coreT('gateway.directReady', { latency }),
             latency,
             version: statusVersion,
             ...(installId ? { installId } : {}),
@@ -545,7 +546,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
           return {
             ok: false,
             authError: true,
-            message: '该网关开启了安全拦截，必须输入用户名与密码',
+            message: coreT('gateway.authRequired'),
             latency,
           };
         }
@@ -566,10 +567,10 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         });
 
         if (loginRes.status === 401 || loginRes.status === 403) {
-          return { ok: false, authError: true, message: `认证失败: 用户名或密码错误 (HTTP ${loginRes.status})`, latency };
+          return { ok: false, authError: true, message: coreT('gateway.authFailed', { status: loginRes.status }), latency };
         }
         if (!loginRes.ok) {
-          return { ok: false, message: `登录接口异常 HTTP ${loginRes.status}`, latency };
+          return { ok: false, message: coreT('gateway.loginError', { status: loginRes.status }), latency };
         }
 
         // 第三跳：获取 WS Ticket
@@ -585,7 +586,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
           return {
             ok: false,
             ...(ticketRes.status === 401 || ticketRes.status === 403 ? { authError: true } : {}),
-            message: `获取 WebSocket 凭证失败 HTTP ${ticketRes.status}`,
+            message: coreT('gateway.ticketFailed', { status: ticketRes.status }),
             latency,
           };
         }
@@ -601,14 +602,14 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
           return {
             ok: false,
             authError: true,
-            message: '认证接口未下发 WebSocket 凭证 (ticket 为空)',
+            message: coreT('gateway.ticketMissing'),
             latency,
           };
         }
         return {
           ok: true,
           ticket,
-          message: `认证成功 · 延迟 ${latency}ms · Gateway v${statusVersion || '0.22.5'}`,
+          message: coreT('gateway.authSuccess', { latency, version: statusVersion || '0.22.5' }),
           latency,
           version: statusVersion,
           ...(installId ? { installId } : {}),
@@ -616,7 +617,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       } catch (err: unknown) {
         return {
           ok: false,
-          message: `网络连接失败: ${describeError(err, '无法访问目标网关')}`,
+          message: coreT('gateway.networkFailed', { error: describeError(err, coreT('gateway.unreachable')) }),
           latency: Date.now() - start,
         };
       }
@@ -636,7 +637,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       noRetry?: boolean;
     }): Promise<unknown> {
       let base = (options.baseUrl || '').trim();
-      if (!base) throw new Error('未配置网关地址');
+      if (!base) throw new Error(coreT('gateway.notConfigured'));
       if (base.startsWith('ws://')) base = base.replace('ws://', 'http://');
       if (base.startsWith('wss://')) base = base.replace('wss://', 'https://');
       if (!base.startsWith('http://') && !base.startsWith('https://')) base = `https://${base}`;
@@ -895,7 +896,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
 
         return { success: true, filePath: saved.uri };
       } catch (err) {
-        return { success: false, error: describeError(err, '保存失败') };
+        return { success: false, error: describeError(err, coreT('file.saveFailed')) };
       }
     },
 
@@ -927,7 +928,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
           });
           filePaths.push(saved.uri);
         } catch (err) {
-          errors.push(`${targetName}: ${describeError(err, '保存失败')}`);
+          errors.push(`${targetName}: ${describeError(err, coreT('file.saveFailed'))}`);
         }
       }
 
@@ -974,7 +975,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
           });
           uris.push(staged.uri);
         } catch (err) {
-          errors.push(`${targetName}: ${describeError(err, '分享准备失败')}`);
+          errors.push(`${targetName}: ${describeError(err, coreT('file.sharePrepareFailed'))}`);
         }
       }
 
@@ -1197,7 +1198,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       return mobileUpdater.getUpdateState();
     },
 
-    async checkForUpdates(options?: { locale?: 'zh' | 'en' }): Promise<MobileUpdateState> {
+    async checkForUpdates(options?: { locale?: 'zh' | 'en' | string }): Promise<MobileUpdateState> {
       return mobileUpdater.checkForUpdates(options);
     },
 

@@ -52,7 +52,7 @@ test('Agent 切换 - 主工位预取不得被头像提前 return 跳过', () => 
   const fetchProfilesCode = fetchProfilesSource.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '');
   assert.doesNotMatch(fetchProfilesCode, /if \(p\.avatar\) \{/, '头像分支不得提前 return 跳过主工位预取');
   assert.match(rendererSource, /void warmBotForeverChats\(list, (?:activeClient|client)\);/, '必须对所有 profile 启动主工位预取');
-  assert.match(rendererSource, /if \(botForeverChatCache\.has\(cacheKey\)\) continue;/, '已预取的主工位必须跳过重复探测');
+  assert.match(rendererSource, /if \(botForeverChatCache\.has\(cacheKey\) && !staleCachedId && !canonicalAdvanced\) continue;/, '已预取且权威主工位未变化时必须跳过重复探测');
 });
 
 test('Agent 切换 - 消息列表必须按有界窗口挂载，且向下滚动耗尽后才请求服务端', () => {

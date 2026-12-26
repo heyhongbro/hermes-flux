@@ -44,6 +44,7 @@ import {
   countLocalCoveredRows,
   syncActiveSessionToBot,
   reconcileAuthoritativeActivity,
+  normalizeTimestamp,
   normalizeWorkspacePath,
   runGuarded,
   sortByDisplayAsc,
@@ -1355,7 +1356,13 @@ export class MessageLoadingService {
     const targetGw = gatewayId ?? (state.activeFocus?.gatewayId || state.activeGatewayId);
     const cacheKey = this.scopedKey(sessionId, targetGw);
 
-    const visibleMessages = messages.filter((m) => (m.displayKind ?? 'user') === 'user');
+    let observedMaxTimestamp = 0;
+    for (const m of messages) {
+      const mRec = m as { rawTimestamp?: number; timestamp?: string | number; created_at?: string | number };
+      const ts = normalizeTimestamp(mRec.rawTimestamp ?? mRec.timestamp ?? mRec.created_at, 0);
+      if (ts > observedMaxTimestamp) observedMaxTimestamp = ts;
+    }
+    const visibleMessages = messages.filter((m) => (m.displayKind || 'user') === 'user');
     if (visibleMessages.length === 0) return;
 
     const allowCrossGw = !targetGw || (state.gatewayCount ?? 1) < 2;
@@ -1378,6 +1385,7 @@ export class MessageLoadingService {
       activityMap,
       formatTime: this.deps.formatSessionTime,
       gatewayId: targetGw,
+      observedMaxTimestamp: observedMaxTimestamp > 0 ? observedMaxTimestamp : undefined,
     }));
     if (botRes) {
       state.profiles = botRes.profiles;

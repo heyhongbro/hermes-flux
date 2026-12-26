@@ -212,3 +212,45 @@ test('botActivity · 时间戳畸变由 core 纯函数归一化（秒级/字符�
   assert.equal(Number.isFinite(badTs), true, '畸变输入必须收敛为有限数字');
   assert.equal(badTs > 0, true, '畸变输入必须回落到有效时间而非 0');
 });
+
+test('botActivity · verifiedCanonicalTs 往返持久化与 clearActivity 同时清理大小写键', (t) => {
+  const storage = makeStorage();
+  const uninstall = installStorage(storage);
+  t.after(uninstall);
+
+  const T_REAL = Date.UTC(2026, 10, 28, 12, 0, 0);
+  const T_CRON = Date.UTC(2026, 11, 26, 1, 3, 0);
+  const { host } = makeHost([{ name: 'CodeBoy', displayName: 'CodeBoy', gatewayId: 'gw-a', lastMessage: '', timestamp: 0 }]);
+  const store = createBotActivityStore(host);
+  store.restore();
+
+  store.updateLatestActivity('CodeBoy', '真实消息', T_REAL, 'gw-a', { verifiedCanonicalTs: T_CRON });
+  const persisted = JSON.parse(storage.getItem(BOT_ACTIVITY_PERSISTENCE_KEY));
+  assert.equal(persisted['gw-a:CodeBoy'].verifiedCanonicalTs, T_CRON);
+
+  // 模拟冷启动恢复
+  const restored = createBotActivityStore(host);
+  restored.restore();
+  assert.equal(restored.snapshot().get('gw-a:CodeBoy').lastMessage, '真实消息');
+  assert.equal(restored.snapshot().get('gw-a:CodeBoy').timestamp, T_REAL);
+  assert.equal(restored.snapshot().get('gw-a:CodeBoy').verifiedCanonicalTs, T_CRON);
+
+  // clearActivity 应同时删掉精确大小写键和小写键并落盘
+  restored.withActivityMap((map) => {
+    map.set('gw-a:codeboy', { lastMessage: '旧小写键', timestamp: T_REAL - 1000 });
+  });
+  const deleted = restored.clearActivity('CodeBoy', 'gw-a');
+  assert.equal(deleted, true);
+  assert.equal(restored.snapshot().has('gw-a:CodeBoy'), false);
+  assert.equal(restored.snapshot().has('gw-a:codeboy'), false);
+  const afterClear = JSON.parse(storage.getItem(BOT_ACTIVITY_PERSISTENCE_KEY));
+  assert.equal('gw-a:CodeBoy' in afterClear, false);
+  assert.equal('gw-a:codeboy' in afterClear, false);
+
+  // 边界：空名字、不存在的键均返回 false
+  assert.equal(restored.clearActivity('', 'gw-a'), false);
+  assert.equal(restored.clearActivity('missing', 'gw-a'), false);
+  // 已是小写键名时走单一分支
+  restored.updateLatestActivity('solo', 'hi', T_REAL);
+  assert.equal(restored.clearActivity('solo'), true);
+});

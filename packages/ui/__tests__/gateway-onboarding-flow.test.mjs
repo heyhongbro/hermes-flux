@@ -1051,15 +1051,19 @@ test('Cloud onboarding CTA buttons follow native btn-tint-primary without gradie
 
 
 
-test('mobile onboarding switches to the other interface language', () => {
+test('mobile onboarding switches language via Select dropdown across 17 languages', () => {
   const changes = [];
-  for (const locale of ['zh', 'en']) {
-    const tree = MobileOnboardingScreen({
-      settingsSnapshot: { locale },
-      settingsActions: { onLocaleChange: next => changes.push(next) },
-      onOpenSettings() {},
-    });
-    findByTestId(tree, 'mobile-onboarding-language').props.onClick();
-  }
-  assert.deepEqual(changes, ['en', 'zh']);
+  const tree = MobileOnboardingScreen({
+    settingsSnapshot: { locale: 'zh' },
+    settingsActions: { onLocaleChange: next => changes.push(next) },
+    onOpenSettings() {},
+  });
+  const langSelect = findByTestId(tree, 'mobile-onboarding-language');
+  assert.equal(langSelect.props.density, 'mobile');
+  langSelect.props.onChange('ja');
+  langSelect.props.onChange('en');
+  langSelect.props.onChange('zh-hant');
+  assert.deepEqual(changes, ['ja', 'en', 'zh-hant']);
+  const rendered = langSelect.props.renderValue('zh', { id: 'zh', bcp47: 'zh-CN', endonym: '简体中文', rtl: false });
+  assert.ok(rendered);
 });

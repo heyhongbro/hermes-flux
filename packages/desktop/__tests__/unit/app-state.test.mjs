@@ -300,15 +300,21 @@ test('AppState 领域状态模型测试', async (t) => {
     );
   });
 
-  await t.test('7. resolveInitialLang 尊重手动选择并在首次启动按系统语言解析（中文->zh，非中文/缺失->en 兜底）', () => {
+  await t.test('7. resolveInitialLang 尊重手动选择并在首次启动按 17 种系统语言解析（未匹配->en 兜底）', () => {
     assert.equal(resolveInitialLang('zh', ['en-US']), 'zh');
     assert.equal(resolveInitialLang('en', ['zh-CN']), 'en');
+    assert.equal(resolveInitialLang('ja', ['zh-CN']), 'ja');
+    assert.equal(resolveInitialLang('zh-hant', ['en-US']), 'zh-hant');
     assert.equal(resolveInitialLang(null, ['zh-CN', 'en-US']), 'zh');
     assert.equal(resolveInitialLang(undefined, ['zh-Hans-SG']), 'zh');
-    assert.equal(resolveInitialLang(null, 'zh-TW'), 'zh');
+    assert.equal(resolveInitialLang(null, 'zh-TW'), 'zh-hant');
+    assert.equal(resolveInitialLang(null, ['zh-Hant-HK']), 'zh-hant');
     assert.equal(resolveInitialLang(null, ['en-US']), 'en');
-    assert.equal(resolveInitialLang(null, ['ja-JP', 'zh-CN']), 'en');
-    assert.equal(resolveInitialLang(null, ['fr-FR']), 'en');
+    assert.equal(resolveInitialLang(null, ['ja-JP', 'zh-CN']), 'ja');
+    assert.equal(resolveInitialLang(null, ['fr-FR']), 'fr');
+    assert.equal(resolveInitialLang(null, ['ar-EG']), 'ar');
+    assert.equal(resolveInitialLang(null, ['th-TH', 'ko-KR']), 'ko');
+    assert.equal(resolveInitialLang(null, ['th-TH', 'vi-VN']), 'en');
     assert.equal(resolveInitialLang(null, []), 'en');
     assert.equal(resolveInitialLang(null, '   '), 'en');
     assert.equal(resolveInitialLang(null, null), 'en');
@@ -319,7 +325,50 @@ test('AppState 领域状态模型测试', async (t) => {
         configurable: true,
         value: { languages: ['ja-JP'], language: 'ja-JP' },
       });
+      assert.equal(resolveInitialLang(null), 'ja');
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { languages: ['th-TH'], language: 'th-TH' },
+      });
       assert.equal(resolveInitialLang(null), 'en');
+      const prevWin = Object.getOwnPropertyDescriptor(globalThis, 'window');
+      try {
+        Object.defineProperty(globalThis, 'navigator', {
+          configurable: true,
+          value: { languages: ['zh-CN'], language: 'zh-CN' },
+        });
+        Object.defineProperty(globalThis, 'window', {
+          configurable: true,
+          value: { hermesDesktop: { getSystemLocaleInfo: () => ({ explicitArg: false, locales: ['th-TH'] }) } },
+        });
+        assert.equal(resolveInitialLang(null), 'en');
+        Object.defineProperty(globalThis, 'navigator', {
+          configurable: true,
+          value: { languages: ['en-US'], language: 'en-US' },
+        });
+        Object.defineProperty(globalThis, 'window', {
+          configurable: true,
+          value: { hermesDesktop: { getSystemLocaleInfo: () => ({ explicitArg: false, locales: ['ru_RU.UTF-8'] }) } },
+        });
+        assert.equal(resolveInitialLang(null), 'ru');
+        Object.defineProperty(globalThis, 'window', {
+          configurable: true,
+          value: { __hermesNativeSystemLocales: ['ar-SA'] },
+        });
+        assert.equal(resolveInitialLang(null), 'ar');
+        Object.defineProperty(globalThis, 'window', {
+          configurable: true,
+          value: {},
+        });
+        Object.defineProperty(globalThis, 'navigator', {
+          configurable: true,
+          value: { languages: ['en-US'], language: 'en-US', userAgent: 'Mozilla/5.0 HermesLocales/th-TH%2Cko-KR' },
+        });
+        assert.equal(resolveInitialLang(null), 'ko');
+      } finally {
+        if (prevWin) Object.defineProperty(globalThis, 'window', prevWin);
+        else delete globalThis.window;
+      }
       Object.defineProperty(globalThis, 'navigator', {
         configurable: true,
         value: { languages: [], language: 'zh-CN' },
