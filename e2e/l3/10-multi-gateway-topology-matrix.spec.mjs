@@ -306,20 +306,27 @@ async function verifyAllSevenDomains(page, cfg) {
     const dashboard = page.getByTestId('automation-dashboard');
     await expect(dashboard).toBeVisible({ timeout: 15_000 });
 
-    // Scope to GW-A, verify GW-A job & bots only, and create a new job on GW-A
-    await selectScopeGateway(page, dashboard, gwANamePattern);
-    await expect(dashboard).toContainText(fixA.cronJobName, { timeout: 15_000 });
-    await expect(dashboard).not.toContainText(fixB.cronJobName);
-    await expect(dashboard).not.toContainText(fixB.botDisplayName);
+    // Both gateways are visible at once. Each row must keep its own source.
+    await expect(dashboard.getByTestId('settings-gateway-select')).toHaveCount(0);
+    for (const [fixture, gateway] of [[fixA, gwANamePattern], [fixB, gwBNamePattern]]) {
+      const row = dashboard.getByTestId(`cron-job-card-${fixture.cronJobId}`);
+      await expect(row).toContainText(fixture.cronJobName, { timeout: 15_000 });
+      await expect(row.getByTestId('automation-owner')).toContainText(gateway);
+    }
 
     gwA.resetRequestCounts();
     gwB.resetRequestCounts();
-    await page.getByTestId('automation-new-job-btn').click();
+    await page.getByTestId('automation-create-trigger').click();
+    await page.getByRole('dialog').getByRole('button', { name: /^(Gateway|网关)$/ }).click();
+    await page.getByRole('menuitemradio', { name: gwANamePattern }).click();
     const createdCronName = `Alpha E2E Cron ${label}`;
     await page.getByTestId('cron-create-name').fill(createdCronName);
     await page.getByTestId('cron-create-prompt').fill('Automated multi-gateway health check');
     await page.getByTestId('cron-create-submit-btn').click();
-    await expect(dashboard).toContainText(createdCronName, { timeout: 15_000 });
+    await expect(page.getByRole('dialog').locator('.task-title')).toHaveText(createdCronName, { timeout: 15_000 });
+    await page.keyboard.press('Escape');
+    const created = dashboard.locator('[data-testid^="cron-job-card-"]', { hasText: createdCronName });
+    await expect(created.getByTestId('automation-owner')).toContainText(gwANamePattern);
 
     const gwAAddCalls = gwA.getRequestCounts().rpcDetails.filter(
       (c) => c.method === 'cron.manage' && c.params?.action === 'add',
@@ -330,13 +337,8 @@ async function verifyAllSevenDomains(page, cfg) {
     expect(gwAAddCalls.length).toBe(1);
     expect(gwBAddCalls.length).toBe(0);
 
-    // Switch scope to GW-B, verify GW-B job & bots only (and not GW-A's new job), and pause GW-B job
-    await selectScopeGateway(page, dashboard, gwBNamePattern);
-    await expect(dashboard).toContainText(fixB.cronJobName, { timeout: 15_000 });
-    await expect(dashboard).not.toContainText(fixA.cronJobName);
-    await expect(dashboard).not.toContainText(fixA.botDisplayName);
-    await expect(dashboard).not.toContainText(createdCronName);
-
+    // Pause B in the same list. A must receive neither its request nor its UI state.
+    await expect(dashboard.getByTestId(`cron-toggle-${fixA.cronJobId}`)).toHaveAttribute('aria-checked', 'true');
     gwA.resetRequestCounts();
     gwB.resetRequestCounts();
     const betaCronSwitch = page.getByTestId(`cron-toggle-${fixB.cronJobId}`);
@@ -353,7 +355,8 @@ async function verifyAllSevenDomains(page, cfg) {
     expect(gwBPauseCalls.length).toBe(1);
     expect(gwAPauseCalls.length).toBe(0);
 
-    await page.getByTestId('automation-close-btn').click();
+    await expect(dashboard.getByTestId(`cron-toggle-${fixA.cronJobId}`)).toHaveAttribute('aria-checked', 'true');
+    await page.getByTestId('desktop-automation-rail-btn').click();
     await expect(dashboard).toHaveCount(0, { timeout: 10_000 });
   });
 

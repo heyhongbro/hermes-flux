@@ -543,6 +543,18 @@ export async function createEphemeralGateway(opts = {}) {
       return sendJson(res, 200, { blueprints });
     }
 
+    if (req.method === 'GET' && p === '/api/cron/delivery-targets') {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      return sendJson(res, 200, { targets: [{ id: 'local', name: 'Local' }, { id: 'origin', name: 'Origin' }] });
+    }
+
+    if (req.method === 'GET' && /^\/api\/cron\/jobs\/[^/]+\/runs$/.test(p)) {
+      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
+      const id = decodeURIComponent(p.split('/')[4]);
+      if (!cronJobs.some(job => job.job_id === id)) return sendJson(res, 404, { error: 'unknown job' });
+      return sendJson(res, 200, { runs: opts.cronRuns?.[id] ?? [] });
+    }
+
     if (req.method === 'GET' && p === '/api/cron/jobs') {
       if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
       return sendJson(res, 200, { jobs: cronJobs, running: true });

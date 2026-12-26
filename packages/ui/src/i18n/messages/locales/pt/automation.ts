@@ -1,6 +1,7 @@
-import type { enAutomation } from '../../automation.js';
+import { enAutomationWorkspace, type enAutomation } from '../../automation.js';
 
 export const automation: Record<keyof typeof enAutomation, string> = {
+  ...enAutomationWorkspace,
   'automation.navLabel': 'Agendamentos e blueprints',
   'automation.navAria': 'Abrir painel de tarefas agendadas e blueprints',
   'automation.railTitle': 'Tarefas agendadas e blueprints',

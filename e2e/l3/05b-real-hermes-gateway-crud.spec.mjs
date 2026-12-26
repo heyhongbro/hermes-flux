@@ -132,11 +132,13 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       const dashboard = page.getByTestId('automation-dashboard');
       await expect(dashboard).toBeVisible({ timeout: 15_000 });
 
-      await dashboard.getByTestId('automation-new-job-btn').click();
+      await dashboard.getByTestId('automation-create-trigger').click();
       await page.getByTestId('cron-create-name').fill(cronName);
       await page.getByTestId('cron-create-prompt').fill('Check real gateway health status');
       await page.getByTestId('cron-create-submit-btn').click();
 
+      await expect(page.getByRole('dialog').locator('.task-title')).toHaveText(cronName, { timeout: 15_000 });
+      await page.keyboard.press('Escape');
       const cronCard = dashboard.locator('[data-testid^="cron-job-card-"]', { hasText: cronName }).first();
       await expect(cronCard).toBeVisible({ timeout: 15_000 });
 
@@ -162,20 +164,22 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
 
       // Detail -> Edit -> Verify updated prompt -> Delete
       await reloadedCard.click();
-      await expect(dashboard.locator('[data-testid^="cron-detail-panel-"]')).toBeVisible({ timeout: 10_000 });
-      await dashboard.getByTestId('cron-detail-edit-btn').click();
+      await expect(page.locator('[data-testid^="cron-detail-panel-"]')).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('cron-detail-edit-btn').click();
       await page.getByTestId('cron-create-prompt').fill('Updated real gateway cron prompt');
       await page.getByTestId('cron-create-submit-btn').click();
 
+      await expect(page.getByRole('dialog')).toContainText('Updated real gateway cron prompt', { timeout: 15_000 });
+      await page.keyboard.press('Escape');
       const editedCard = dashboard.locator('[data-testid^="cron-job-card-"]', { hasText: cronName }).first();
       await expect(editedCard).toBeVisible({ timeout: 15_000 });
       await editedCard.click();
-      await expect(dashboard.locator('[data-testid^="cron-detail-panel-"]')).toContainText(
+      await expect(page.locator('[data-testid^="cron-detail-panel-"]')).toContainText(
         'Updated real gateway cron prompt',
         { timeout: 15_000 },
       );
 
-      await dashboard.getByTestId('cron-detail-delete-btn').click();
+      await page.getByTestId('cron-detail-delete-btn').click();
       await page.getByTestId('cron-confirm-delete-btn').click();
       await expect(dashboard.locator('[data-testid^="cron-job-card-"]', { hasText: cronName })).toHaveCount(0, {
         timeout: 15_000,
@@ -352,28 +356,33 @@ test.describe('L3 05b · Real Upstream Hermes Gateway Interactive UI CRUD (Zero 
       await page.getByTestId('cron-create-name').fill(mobCronName);
       await page.getByTestId('cron-create-prompt').fill('Mobile real gateway check');
       await page.getByTestId('cron-create-submit-btn').click();
+      await expect(page.getByTestId('mobile-automation-overlay').locator('.task-title')).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId('mobile-automation-overlay').getByRole('button', { name: /^(Back|返回)$/ }).click();
       await expect(page.getByTestId('mobile-automation-overlay')).toHaveCount(0, { timeout: 15_000 });
 
-      const mobCard = autoScreen.locator('[data-testid^="mobile-cron-card-"]', { hasText: mobCronName }).first();
+      const mobCard = autoScreen.locator('[data-testid^="cron-job-card-"]', { hasText: mobCronName }).first();
       await expect(mobCard).toBeVisible({ timeout: 15_000 });
       await mobCard.click();
       await expect(page.getByTestId('mobile-automation-overlay')).toBeVisible();
       await page.getByTestId('cron-detail-edit-btn').click();
       await page.getByTestId('cron-create-prompt').fill('Mobile real gateway updated check');
       await page.getByTestId('cron-create-submit-btn').click();
+      await expect(page.getByTestId('mobile-automation-overlay').locator('.task-title')).toBeVisible({ timeout: 15_000 });
+      await page.getByTestId('mobile-automation-overlay').getByRole('button', { name: /^(Back|返回)$/ }).click();
       await expect(page.getByTestId('mobile-automation-overlay')).toHaveCount(0, { timeout: 15_000 });
 
-      const mobEditedCard = autoScreen.locator('[data-testid^="mobile-cron-card-"]', { hasText: mobCronName }).first();
+      const mobEditedCard = autoScreen.locator('[data-testid^="cron-job-card-"]', { hasText: mobCronName }).first();
       await expect(mobEditedCard).toBeVisible({ timeout: 15_000 });
       await mobEditedCard.click();
       await expect(page.getByTestId('mobile-automation-overlay')).toContainText('Mobile real gateway updated check', {
         timeout: 15_000,
       });
 
+      await page.getByTestId('automation-more').click();
       await page.getByTestId('cron-detail-delete-btn').click();
       await page.getByTestId('cron-confirm-delete-btn').click();
       await expect(page.getByTestId('mobile-automation-overlay')).toHaveCount(0, { timeout: 15_000 });
-      await expect(autoScreen.locator('[data-testid^="mobile-cron-card-"]', { hasText: mobCronName })).toHaveCount(0, {
+      await expect(autoScreen.locator('[data-testid^="cron-job-card-"]', { hasText: mobCronName })).toHaveCount(0, {
         timeout: 15_000,
       });
 

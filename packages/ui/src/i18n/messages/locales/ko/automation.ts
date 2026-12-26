@@ -1,6 +1,7 @@
-import type { enAutomation } from '../../automation.js';
+import { enAutomationWorkspace, type enAutomation } from '../../automation.js';
 
 export const automation: Record<keyof typeof enAutomation, string> = {
+  ...enAutomationWorkspace,
   'automation.navLabel': '예약 작업 및 블루프린트',
   'automation.navAria': '예약 작업 및 블루프린트 대시보드 열기',
   'automation.railTitle': '예약 작업 및 블루프린트',

@@ -503,6 +503,13 @@ async function checkPage(page, dir, scenario) {
     await id('mobile-automation-overlay').waitFor();
     assert.ok(await id('mobile-automation-overlay').evaluate(el =>
       getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)'), 'Automation overlay needs the mobile theme');
+    for (const selector of ['.task-identity .task-symbol', '.task-mark.ok']) {
+      const color = await page.locator(selector).first().evaluate(el => getComputedStyle(el).backgroundColor);
+      assert.notEqual(color, 'rgba(0, 0, 0, 0)', 'Missing automation status surface ' + selector);
+    }
+    const timing = await page.locator('.task-timing').boundingBox();
+    const routing = await page.locator('.task-routing').boundingBox();
+    assert.ok(timing.y + timing.height < routing.y && timing.width === routing.width, 'Execution above delivery');
     for (const tool of ['run', 'edit', 'copy']) {
       const button = id('cron-detail-' + tool + '-btn');
       await checkTool(button);
@@ -522,7 +529,10 @@ async function checkPage(page, dir, scenario) {
       assert.equal(layout.width, iconSize, tool);
       assert.equal(layout.height, iconSize, tool);
       assert.equal(layout.centerOffset, 0, tool);
-      assert.ok(Math.abs(layout.gap - 4) < 1 && Math.abs(layout.sideDifference) < 1, JSON.stringify(layout));
+      if (tool==='copy' && (width===320 || scale==='large')) {
+        assert.equal(await button.locator('span').isVisible(),false);
+        assert.ok(await button.getAttribute('aria-label'));
+      } else assert.ok(Math.abs(layout.gap - 4) < 1 && Math.abs(layout.sideDifference) < 1, JSON.stringify(layout));
     }
     await capture('automation-detail');
     for (const prefix of ['bp-launch', 'cron-create']) {
@@ -533,33 +543,56 @@ async function checkPage(page, dir, scenario) {
       const submit = id(prefix + '-submit-btn');
       const cancel = id(prefix + '-cancel-btn');
       const initial = await checkAction(submit, 'default', width, scale, 'inline');
-      const secondary = await checkAction(cancel, 'ghost', width, scale, 'inline');
+      const secondary = await checkAction(cancel, 'outline', width, scale, 'inline');
       assert.equal(initial.y, secondary.y);
       assert.ok(secondary.right < initial.x);
       assert.ok(initial.y + initial.height <= 900);
       assert.ok(await fields.evaluate((el, top) => el.getBoundingClientRect().bottom <= top, initial.y));
       await capture(screen);
-      const preset = id('cron-preset-weekdays_morning');
-      await preset.evaluate(el => el.scrollIntoView({ block: 'center' }));
-      await checkTool(preset);
-      await preset.tap();
-      assert.equal(await preset.getAttribute('aria-pressed'), 'true');
+      if (!blueprint) {
+        assert.equal(await fields.locator('[data-editor-card]').count(),4);
+        assert.ok(Math.abs(initial.width - secondary.width) < 1, 'Create and cancel share the footer equally');
+        const offsets = await fields.locator('.editor-select button').evaluateAll(buttons => buttons.map(button => {
+          const range = document.createRange();
+          range.selectNodeContents(button.firstElementChild);
+          return button.getBoundingClientRect().right - range.getBoundingClientRect().right;
+        }));
+        assert.equal(offsets.length, 2);
+        assert.ok(Math.abs(offsets[0] - offsets[1]) < 2, 'Gateway and bot values align to the same edge');
+        await id('automation-choose-schedule').tap();
+        assert.ok(await page.locator('.auto-sheet').evaluate(el=>getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)'));
+        await id('schedule-custom').tap();
+        await id('automation-schedule-custom').fill('0 8 * * 1-5');
+        await id('automation-apply').tap();
+        await id('automation-choose-skills').tap();
+        await page.getByRole('button',{name:'arxiv'}).tap();
+        await id('automation-apply').tap();
+        assert.match(await id('automation-choose-skills').innerText(),/arxiv/);
+        await id('automation-advanced').tap();
+        assert.equal(await fields.locator('[data-editor-card]').count(),8);
+      }
       await fields.evaluate(el => { el.scrollTop = el.scrollHeight; });
       if (blueprint) {
         await checkTool(id('bp-launch-prefill-btn'));
-        await checkTool(id('bp-launch-preview-btn'));
-      }
-      assert.equal((await measure(submit)).y, initial.y);
-      await capture(screen + '-end');
-      if (blueprint) {
-        await id('bp-launch-preview-btn').tap();
-        await id('bp-launch-prompt-preview').waitFor();
-        await fields.evaluate(el => { el.scrollTop = el.scrollHeight; });
         const preview = await id('bp-launch-prompt-preview').boundingBox();
         assert.ok(preview.y + preview.height <= initial.y);
-        assert.equal((await measure(submit)).y, initial.y);
       }
+      assert.ok(await fields.evaluate(el=>el.scrollWidth<=el.clientWidth));
+      assert.equal((await measure(submit)).y, initial.y);
+      await capture(screen + '-end');
     }
+  }
+  if (!mobile) {
+    await open('automation-list');
+    await id('cron-job-card-sample').click();
+    await id('cron-detail-edit-btn').click();
+    await id('automation-form-scroll').waitFor();
+    assert.equal(await page.locator('[data-editor-card]').count(),4);
+    assert.ok(await page.locator('.auto-modal').evaluate(el=>getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)'));
+    await capture('automation-edit');
+    await id('automation-choose-delivery').click();
+    await page.keyboard.press('Escape');
+    assert.ok(await id('cron-create-prompt').isVisible());
   }
   await open('code-block');
   const code = page.locator('#demo-code');

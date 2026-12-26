@@ -194,58 +194,69 @@ test.describe('L3 15 · Mobile (390x844) Providers OAuth, Multi-GW Projects, Aut
       await page.getByTestId('mobile-hub-menu-automation').click();
       const autoScreen = page.getByTestId('mobile-automation-screen');
       await expect(autoScreen).toBeVisible({ timeout: 10_000 });
-      await expect(autoScreen.getByTestId('mobile-cron-card-mob-paused-1')).toBeVisible({ timeout: 10_000 });
+      await expect(autoScreen.getByTestId('cron-job-card-mob-paused-1')).toBeVisible({ timeout: 10_000 });
       await assertNoHorizontalOverflow(page);
 
-      // 2. Filter Sheet -> Paused -> Inline Reset
+      // 2. Filter Sheet -> Active -> Inline Reset
       await page.getByTestId('mobile-auto-filter-btn').click();
-      await page.getByTestId('mobile-auto-status-opt-active').click();
-      await page.getByTestId('mobile-auto-filter-done').click();
-      await expect(autoScreen.getByTestId('mobile-cron-card-mob-paused-1')).toHaveCount(0);
-      await page.getByTestId('mobile-auto-inline-reset').click();
-      await expect(autoScreen.getByTestId('mobile-cron-card-mob-paused-1')).toBeVisible();
+      const filters = page.getByRole('dialog', {name: /^(Filters|筛选)$/});
+      await expect(filters).toBeVisible();
+      expect((await filters.boundingBox()).width).toBeLessThanOrEqual(page.viewportSize().width);
+      await page.getByTestId('automation-status-filter').click();
+      await page.getByRole('button', { name: /^(Active|运行中)$/ }).click();
+      await page.getByRole('button', { name: /^(Done|完成)$/ }).click();
+      await expect(autoScreen.getByTestId('cron-job-card-mob-paused-1')).toHaveCount(0);
+      await autoScreen.getByRole('button', { name: /Clear search and filters|清除搜索和筛选/ }).first().click();
+      await expect(autoScreen.getByTestId('cron-job-card-mob-paused-1')).toBeVisible();
 
       // 3. Create Job on mobile (header "+ New Schedule" button)
-      await page.getByRole('button', { name: /New Schedule|新建定时任务/i }).click();
+      await page.getByTestId('mobile-automation-create-trigger').click();
       await expect(page.getByTestId('mobile-automation-overlay')).toBeVisible();
       await page.getByTestId('cron-create-name').fill('Mobile Pulse');
       await page.getByTestId('cron-create-prompt').fill('Initial mobile prompt');
       await page.getByTestId('cron-create-submit-btn').click();
+      await expect(page.getByTestId('mobile-automation-overlay').locator('.task-title')).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('mobile-automation-overlay').getByRole('button', { name: /^(Back|返回)$/ }).click();
       await expect(page.getByTestId('mobile-automation-overlay')).toHaveCount(0, { timeout: 10_000 });
 
-      const pulseCard = autoScreen.locator('[data-testid^="mobile-cron-card-"]', { hasText: 'Mobile Pulse' });
+      const pulseCard = autoScreen.locator('[data-testid^="cron-job-card-"]', { hasText: 'Mobile Pulse' });
       await expect(pulseCard).toBeVisible({ timeout: 10_000 });
 
-      // 4. Open Detail -> Edit -> Save MUST close mobile-automation-overlay (verifying bug fix, NO blank overlay!)
+      // 4. Save returns to the updated detail. Back must dismiss it without a blank overlay.
       await pulseCard.click();
       await expect(page.getByTestId('mobile-automation-overlay')).toBeVisible();
       await page.getByTestId('cron-detail-edit-btn').click();
       await page.getByTestId('cron-create-prompt').fill('Edited mobile prompt');
       await page.getByTestId('cron-create-submit-btn').click();
+      await expect(page.getByTestId('mobile-automation-overlay').locator('.task-title')).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('mobile-automation-overlay').getByRole('button', { name: /^(Back|返回)$/ }).click();
       await expect(page.getByTestId('mobile-automation-overlay')).toHaveCount(0, { timeout: 10_000 });
 
-      const updatedPulse = autoScreen.locator('[data-testid^="mobile-cron-card-"]', { hasText: 'Mobile Pulse' });
+      const updatedPulse = autoScreen.locator('[data-testid^="cron-job-card-"]', { hasText: 'Mobile Pulse' });
       await expect(updatedPulse).toBeVisible({ timeout: 10_000 });
       await updatedPulse.click();
       await expect(page.getByTestId('mobile-automation-overlay')).toContainText('Edited mobile prompt');
 
       // 5. Run Now & Delete from Detail
       await page.getByTestId('cron-detail-run-btn').click();
+      await page.getByTestId('automation-more').click();
       await page.getByTestId('cron-detail-delete-btn').click();
       await page.getByTestId('cron-confirm-delete-btn').click();
       await expect(page.getByTestId('mobile-automation-overlay')).toHaveCount(0, { timeout: 10_000 });
-      await expect(autoScreen.locator('[data-testid^="mobile-cron-card-"]', { hasText: 'Mobile Pulse' })).toHaveCount(0);
+      await expect(autoScreen.locator('[data-testid^="cron-job-card-"]', { hasText: 'Mobile Pulse' })).toHaveCount(0);
 
       // 6. Blueprints Tab -> Launch Morning Brief -> Create Cron
-      await page.getByTestId('mobile-auto-tab-blueprints').click();
-      await expect(page.getByTestId('mobile-bp-launch-morning-brief')).toBeVisible({ timeout: 10_000 });
-      await page.getByTestId('mobile-bp-launch-morning-brief').click();
+      await autoScreen.getByRole('tab').nth(1).click();
+      await expect(page.getByTestId('blueprint-launch-btn-morning-brief')).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('blueprint-launch-btn-morning-brief').click();
       await expect(page.getByTestId('mobile-automation-overlay')).toBeVisible();
-      await page.getByTestId('bp-launch-name').fill('Mobile Brief');
-      await page.getByTestId('bp-slot-focus').fill('Mobile stability');
+      await page.getByTestId('cron-create-name').fill('Mobile Brief');
+      await page.getByTestId('bp-slot-time').fill('08:15');
       await page.getByTestId('bp-launch-submit-btn').click();
+      await expect(page.getByTestId('mobile-automation-overlay').locator('.task-title')).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('mobile-automation-overlay').getByRole('button', { name: /^(Back|返回)$/ }).click();
       await expect(page.getByTestId('mobile-automation-overlay')).toHaveCount(0, { timeout: 10_000 });
-      await page.getByTestId('mobile-auto-tab-jobs').click();
+      await autoScreen.getByRole('tab').first().click();
       await expect(autoScreen).toContainText('Mobile Brief', { timeout: 10_000 });
 
       // 7. Mobile Bot Hub & New Chat Sheet geometry & interactions

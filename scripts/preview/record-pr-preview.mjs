@@ -492,7 +492,7 @@ async function navigateSceneState(page, scene, liveUrl, harness, options = {}) {
     await smoothClick(page, page.getByTestId('mobile-hub-menu-trigger'));
     await smoothClick(page, page.getByTestId('mobile-hub-menu-automation'));
     await page.getByTestId('mobile-automation-screen').waitFor({ state: 'visible', timeout: 15_000 });
-    await page.locator('[data-testid^="mobile-cron-card-"]').first().waitFor({ state: 'visible', timeout: 15_000 });
+    await page.locator('[data-testid^="cron-job-card-"]').first().waitFor({ state: 'visible', timeout: 15_000 });
     // 等待连接同步完成胶囊淡出，避免截图抓拍到瞬态浮层遮挡页签
     await page
       .waitForFunction(() => document.querySelectorAll('.conn-pill').length === 0, null, { timeout: 5_000 })

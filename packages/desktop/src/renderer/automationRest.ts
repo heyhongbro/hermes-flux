@@ -11,6 +11,13 @@
  *   - 404/405/501 等“端点尚未上线”信号必须由上层识别并平滑降级，不得破坏核心看板。
  */
 
+import {
+  cronOptions,
+  type AutomationOption,
+  type AutomationResource,
+  type CronJobCreateDraft,
+  type CronJobItem,
+} from '@hermes-flux/core';
 import type { t as uiT } from '@hermes-flux/ui';
 
 export interface AutomationHttpProxyOptions {
@@ -48,13 +55,7 @@ export class AutomationRestError extends Error {
   readonly detail?: string;
   readonly endpoint: string;
 
-  constructor(options: {
-    message: string;
-    status: number;
-    code?: string;
-    detail?: string;
-    endpoint: string;
-  }) {
+  constructor(options: { message: string; status: number; code?: string; detail?: string; endpoint: string }) {
     super(options.message);
     this.name = 'AutomationRestError';
     this.status = options.status;
@@ -78,13 +79,49 @@ function readStringProp(record: Record<string, unknown> | null, keys: readonly s
   return undefined;
 }
 
+// /runs merges chat sessions and script output. Sessions use end_reason, while
+// the scheduler prefixes output titles with ledger outcomes. A cancellation
+// can override the ordinary cron_complete booking on a stopped chat session.
+function historyStatus(row: Record<string, unknown>): string | undefined {
+  const title = readStringProp(row, ['title']) ?? '';
+  const output = row.source === 'cron_output' || row.output_only === true;
+  const prefix = /^(COMPLETED|FAILED|CANCELLED|MISSED|ERROR|OK|DELIVERY FAILED|BLOCKED CONFIG)(?: · |$)/.exec(
+    title,
+  )?.[1];
+  const explicit = readStringProp(row, ['execution_status', 'status'])?.toLowerCase();
+  if (explicit && explicit !== 'unknown') return explicit;
+  if (prefix === 'CANCELLED') return 'cancelled';
+  if (output && prefix) return prefix.toLowerCase().replaceAll(' ', '_');
+  if (row.scheduler_owned || row.is_active) return 'running';
+  if (readStringProp(row, ['error'])) return 'failed';
+  const reason = readStringProp(row, ['end_reason', 'stop_reason'])?.toLowerCase();
+  switch (reason) {
+    case 'cron_complete':
+      return 'completed';
+    case 'cron_incomplete_no_output':
+      return 'incomplete';
+    case 'ok':
+    case 'success':
+    case 'completed':
+    case 'cancelled':
+    case 'canceled':
+    case 'error':
+    case 'failed':
+    case 'missed':
+    case 'blocked_config':
+      return reason;
+  }
+  // A timestamp alone proves the run ended, not that the task succeeded.
+  return row.ended_at != null || output ? 'ended' : undefined;
+}
+
 function parseJsonBodySuffix(message: string): Record<string, unknown> | null {
   const start = message.indexOf('{');
   const end = message.lastIndexOf('}');
   if (start === -1 || end <= start) return null;
   try {
     return asRecord(JSON.parse(message.slice(start, end + 1)));
-  // gate-degrade: 错误消息尾部非标准 JSON 时忽略并保留原文
+    // gate-degrade: 错误消息尾部非标准 JSON 时忽略并保留原文
   } catch {
     return null;
   }
@@ -110,9 +147,7 @@ export function parseAutomationRestError(err: unknown, endpoint: string): Automa
     readStringProp(parsedBody, ['code', 'error_code']) ??
     readStringProp(record, ['code']) ??
     (status > 0 ? `ERR_HTTP_${status}` : undefined);
-  const detail =
-    readStringProp(parsedBody, ['detail', 'message', 'error']) ??
-    readStringProp(record, ['detail']);
+  const detail = readStringProp(parsedBody, ['detail', 'message', 'error']) ?? readStringProp(record, ['detail']);
   return new AutomationRestError({
     message: detail || rawMessage,
     status,
@@ -175,7 +210,19 @@ function normalizeBlueprintsEnvelope(raw: unknown): unknown[] {
   return [];
 }
 
+export class PartialCronSave extends Error {
+  constructor(
+    readonly jobId: string,
+    cause: unknown,
+  ) {
+    super(describeAutomationRestError(cause));
+  }
+}
+
 export interface AutomationRestClient {
+  readOptions(resource: AutomationResource, profile: string, jobId?: string): Promise<AutomationOption[]>;
+  save(draft: CronJobCreateDraft, original?: CronJobItem): Promise<string>;
+  control(job: CronJobItem, operation: 'pause' | 'resume' | 'trigger' | 'cancel' | 'remove'): Promise<unknown>;
   fetchJobs(profile?: string): Promise<AutomationRestJobsResult>;
   runJob(jobId: string, profile?: string): Promise<unknown>;
   fetchBlueprints(profile?: string): Promise<AutomationRestBlueprintsResult>;
@@ -183,7 +230,7 @@ export interface AutomationRestClient {
 
 export function createAutomationRestClient(deps: AutomationRestDeps): AutomationRestClient {
   const callProxy = async (
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
     options?: { params?: Record<string, string>; body?: unknown },
   ): Promise<unknown> => {
@@ -201,7 +248,176 @@ export function createAutomationRestClient(deps: AutomationRestDeps): Automation
     }
   };
 
+  const jobPath = (id: string) => '/api/cron/jobs/' + encodeURIComponent(id);
   return {
+    async control(job, operation) {
+      const path = jobPath(job.jobId);
+      const result = await callProxy(
+        operation === 'remove' ? 'DELETE' : 'POST',
+        operation === 'remove' ? path : path + '/' + operation,
+        { params: { profile: job.profile } },
+      );
+      if (operation === 'cancel' && asRecord(result)?.cancelled === false)
+        throw new Error(readStringProp(asRecord(result), ['reason', 'message']) || 'cancelled: false');
+      return result;
+    },
+    async readOptions(resource, profile, jobId) {
+      const paths = {
+        runs: jobPath(jobId ?? '') + '/runs',
+        delivery: '/api/cron/delivery-targets',
+        skills: '/api/skills',
+        tools: '/api/tools/toolsets',
+        model: '/api/models',
+      };
+      const raw = await callProxy('GET', paths[resource], {
+        params: resource === 'runs' ? { profile, limit: '20' } : { profile },
+      });
+      const key = { runs: 'runs', delivery: 'targets', tools: 'toolsets', skills: 'skills', model: 'models' }[
+        resource
+      ];
+      const items = Array.isArray(raw) ? raw : asRecord(raw)?.[key];
+      if (!Array.isArray(items)) throw new Error(paths[resource]);
+      return items.flatMap((item, i) => {
+        if (typeof item === 'string') return [{ id: item, name: item }];
+        const row = asRecord(item);
+        if (!row) return [];
+        const id = readStringProp(row, ['id', 'name', 'slug', 'session_id']) ?? String(i);
+        const timestamp = (value: unknown) =>
+          typeof value === 'number' ? value * (value > 1e12 ? 1 : 1000) : Date.parse(String(value));
+        const time = timestamp(row.started_at);
+        const duration = timestamp(row.ended_at) - time;
+        return [
+          {
+            id,
+            name: readStringProp(row, ['name', 'title', 'label']) ?? id,
+            description: readStringProp(row, ['error', 'preview', 'description', 'summary', 'home_env_var']),
+            missingHome: row.home_target_set === false,
+            sessionId:
+              readStringProp(row, ['session_id']) ??
+              (row.id && row.source !== 'cron_output' && !row.output_only ? String(row.id) : undefined),
+            time,
+            duration: Number(row.duration_ms ?? duration),
+            status: resource === 'runs' ? historyStatus(row) : undefined,
+            delivery: readStringProp(row, ['delivery_error'])
+              ? 'delivery_failed'
+              : readStringProp(row, ['delivery_status']),
+          },
+        ];
+      });
+    },
+    async save(draft, original) {
+      const options = draft.options ?? cronOptions();
+      const params = { profile: original?.profile ?? draft.profile };
+      const body = {
+        ...options,
+        name: draft.name,
+        prompt: draft.prompt,
+        deliver: draft.deliver,
+        schedule: draft.schedule,
+        repeat: draft.repeat ? Number(draft.repeat) : null,
+        continuity: Boolean(draft.continuity),
+      };
+      // Older dashboards ignore advanced fields on POST. Stage those jobs paused,
+      // then configure them in place before enabling their first execution.
+      const {
+        failure_deliver,
+        monitor_url,
+        monitor_script,
+        interpreter,
+        reasoning_effort,
+        pinned,
+        attach_to_session,
+        wrap_response,
+        continuity,
+      } = body;
+      const additional = {
+        failure_deliver,
+        monitor_url,
+        monitor_script,
+        interpreter,
+        reasoning_effort,
+        pinned,
+        attach_to_session,
+        wrap_response,
+        continuity,
+      };
+      const extras = Object.fromEntries(
+        Object.entries(additional).filter(([k, v]) => v != null && (v !== false || k === 'wrap_response')),
+      );
+      // Dashboard versions which collapse [] into null would silently grant all tools.
+      // Keep an existing empty restriction by omitting it and reject unsafe transitions.
+      if (options.enabled_toolsets?.length === 0 && original?.options?.enabled_toolsets?.length !== 0) {
+        throw new Error('Unsupported cron option: enabled_toolsets=[]');
+      }
+      const staged = Boolean(Object.keys(extras).length);
+      let id = original?.jobId;
+      if (!original) {
+        const raw = asRecord(
+          draft.blueprint
+            ? await callProxy('POST', '/api/cron/blueprints/instantiate', { params, body: draft.blueprint })
+            : await callProxy('POST', '/api/cron/jobs', {
+                params,
+                body: { ...body, paused: draft.paused || staged },
+              }),
+        );
+        const created = asRecord(raw?.job) ?? raw;
+        id = readStringProp(created, ['id', 'job_id']);
+        // Native instances take only the schema slots. Apply user overrides to that same job.
+        if (id && draft.blueprint) {
+          const updates: Record<string, string> = {};
+          if (draft.name && draft.name !== created?.name) updates.name = draft.name;
+          if (draft.deliver && draft.deliver !== (created?.deliver ?? 'local')) updates.deliver = draft.deliver;
+          if (Object.keys(updates).length) {
+            try {
+              await callProxy('PUT', jobPath(id), { params, body: { updates } });
+            } catch (error) {
+              throw new PartialCronSave(id, error);
+            }
+          }
+        }
+      }
+      if (!id) throw new Error('Missing job id');
+      if (draft.blueprint) return id;
+      const path = jobPath(id);
+      try {
+        const updates: Record<string, unknown> = original ? { ...body } : extras;
+        if (original) {
+          // Sending even an unchanged timezone causes the scheduler to reset its pending slot.
+          const previous: Record<string, unknown> = {
+            ...original.options,
+            name: original.name,
+            prompt: original.promptFull,
+            deliver: original.deliver || 'local',
+            repeat: original.repeat,
+            schedule: original.schedule,
+            continuity: original.continuity,
+          };
+          for (const [key, value] of Object.entries(updates)) {
+            if (JSON.stringify(value) === JSON.stringify(previous[key])) delete updates[key];
+          }
+          if (draft.paused && original.enabled) await callProxy('POST', path + '/pause', { params });
+        }
+        if (updates.pinned && !updates.model) {
+          delete updates.model;
+          delete updates.provider;
+        }
+        if (Object.keys(updates).length) {
+          const row = asRecord(await callProxy('PUT', path, { params, body: { updates } }));
+          for (const [key, value] of Object.entries(updates)) {
+            if (key === 'pinned' && row && Boolean(row.model) === value) continue;
+            if (key in additional && JSON.stringify(row?.[key] ?? null) !== JSON.stringify(value)) {
+              throw new Error('Unsupported cron option: ' + key);
+            }
+          }
+        }
+        if (!draft.paused && (original ? !original.enabled : staged))
+          await callProxy('POST', path + '/resume', { params });
+        return id;
+      } catch (error) {
+        if (original) throw error;
+        throw new PartialCronSave(id, error);
+      }
+    },
     async fetchJobs(profile?: string): Promise<AutomationRestJobsResult> {
       const cleanProfile = profile && profile !== 'all' ? profile.trim() : '';
       const raw = await callProxy('GET', '/api/cron/jobs', {

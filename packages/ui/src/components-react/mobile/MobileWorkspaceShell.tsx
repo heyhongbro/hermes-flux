@@ -263,7 +263,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
           actions.onSelectBotSubpage(null);
           break;
         case 'closeAutomationOverlay':
-          setAutomationOverlay(null);
+          setAutomationOverlay(current=>current?.picker?{...current,picker:undefined}:current?.previous??null);
           break;
         case 'closeInspectorReader':
           actions.onCloseInspectorReader();

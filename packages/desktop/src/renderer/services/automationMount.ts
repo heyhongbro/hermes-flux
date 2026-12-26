@@ -20,6 +20,7 @@ import type { AppState } from '../state/appState.js';
 import type { AutomationService } from './automationService.js';
 
 export interface AutomationMountDeps {
+  openRun?: AutomationDashboardActions['openRun'];
   getState: () => AppState;
   service: AutomationService;
   t: (key: Parameters<typeof uiT>[0], params?: Record<string, string | number>) => string;
@@ -31,8 +32,8 @@ export interface AutomationMountDeps {
   onConnectGateway?: (gatewayId: string) => Promise<void> | void;
   onToggleGatewayEnabled?: (gatewayId: string, enabled: boolean) => Promise<void> | void;
   onOpenGatewaySettings: () => void;
-  onPrefillDesktopChat?: (command: string, targetProfile?: string) => Promise<void> | void;
-  onPrefillMobileChat?: (command: string, targetProfile?: string) => void;
+  onPrefillDesktopChat?: (command: string, targetProfile?: string, gatewayId?: string) => Promise<void> | void;
+  onPrefillMobileChat?: (command: string, targetProfile?: string, gatewayId?: string) => void;
   isMobileViewport?: () => boolean;
   mountDashboard?: typeof mountAutomationDashboard;
 }
@@ -47,6 +48,7 @@ export interface AutomationMountController {
 export async function prefillDesktopAutomationCommand(options: {
   command: string;
   targetProfile?: string;
+  gatewayId?: string;
   getState: () => AppState;
   closeDashboard: () => void;
   openBotChat: (profile: string, gatewayId?: string) => Promise<void> | void;
@@ -55,16 +57,20 @@ export async function prefillDesktopAutomationCommand(options: {
 }): Promise<void> {
   options.closeDashboard();
   const state = options.getState();
-  const targetGw = state.automationGatewayId || state.settingsGatewayId || state.activeGatewayId;
+  const targetGw =
+    options.gatewayId || state.automationGatewayId || state.settingsGatewayId || state.activeGatewayId;
   if (
     options.targetProfile &&
-    (state.activeFocus.type !== 'bot' || state.activeFocus.botName !== options.targetProfile)
+    (state.activeFocus.type !== 'bot' ||
+      state.activeFocus.botName !== options.targetProfile ||
+      (options.gatewayId && state.activeFocus.gatewayId !== options.gatewayId))
   ) {
     await options.openBotChat(options.targetProfile, targetGw);
   }
-  const input = typeof document !== 'undefined'
-    ? (document.getElementById('dock-prompt-input') as HTMLTextAreaElement | null)
-    : null;
+  const input =
+    typeof document !== 'undefined'
+      ? (document.getElementById('dock-prompt-input') as HTMLTextAreaElement | null)
+      : null;
   if (input) {
     input.value = options.command;
     if (typeof Event === 'function') {
@@ -76,23 +82,15 @@ export async function prefillDesktopAutomationCommand(options: {
 }
 
 function buildSnapshotFingerprint(snapshot: AutomationDashboardSnapshot): string {
-  const jobsSig =
-    snapshot.jobsState.status === 'ready'
-      ? `ready:${snapshot.jobsState.data.length}:${snapshot.jobsState.data.map((j) => `${j.jobId}:${j.name}:${j.schedule}:${j.enabled ? '1' : '0'}:${j.status}:${j.lastError ?? ''}:${j.nextRunAt ?? ''}:${j.lastRunAt ?? ''}`).join('|')}`
-      : snapshot.jobsState.status === 'error'
-        ? `err:${snapshot.jobsState.message}`
-        : snapshot.jobsState.status;
-  const bpSig =
-    snapshot.blueprintsState.status === 'ready'
-      ? `ready:${snapshot.blueprintsState.data.length}:${snapshot.blueprintsState.warning ?? ''}`
-      : snapshot.blueprintsState.status;
+  const jobsSig = JSON.stringify(snapshot.jobsState);
+  const bpSig = JSON.stringify(snapshot.blueprintsState);
   const runSig = Object.entries(snapshot.runStatesByJobId)
     .map(([id, run]) => `${id}:${run.phase}:${run.updatedAtMs}:${run.message ?? ''}`)
     .join(',');
-  const profileSig = snapshot.profiles.map((p) => `${p.id}:${p.displayName}:${p.avatar ?? ''}`).join(',');
-  const gwSig = (snapshot.gateways ?? [])
-    .map((g) => `${g.id}:${g.status}:${g.enabled}`)
+  const profileSig = snapshot.profiles
+    .map((p) => `${p.gatewayId}:${p.id}:${p.displayName}:${p.avatar ?? ''}`)
     .join(',');
+  const gwSig = (snapshot.gateways ?? []).map((g) => `${g.id}:${g.name}:${g.status}:${g.enabled}`).join(',');
   return [
     getLocale(),
     snapshot.isOpen ? '1' : '0',
@@ -118,14 +116,15 @@ export function createAutomationMountController(deps: AutomationMountDeps): Auto
 
   const buildProfiles = (state: AppState): AutomationProfileOption[] => {
     const selectedGw = state.automationGatewayId || state.settingsGatewayId || state.activeGatewayId;
-    const scopedProfiles = selectedGw
-      ? state.profiles.filter((p) => !p.gatewayId || p.gatewayId === selectedGw)
-      : state.profiles;
+    const scopedProfiles = deps.service.aggregate
+      ? state.profiles
+      : state.profiles.filter((p) => !selectedGw || !p.gatewayId || p.gatewayId === selectedGw);
     if (scopedProfiles.length > 0) {
       return scopedProfiles.map((p) => ({
         id: p.name,
+        gatewayId: p.gatewayId,
         displayName: p.displayName || p.name,
-        avatar: p.avatar || deps.resolveAgentAvatar(p.name, selectedGw),
+        avatar: p.avatar || deps.resolveAgentAvatar(p.name, p.gatewayId || selectedGw),
         isDefault: p.isDefault,
       }));
     }
@@ -145,7 +144,12 @@ export function createAutomationMountController(deps: AutomationMountDeps): Auto
     const gateways = deps.getGatewayItems?.();
     const selectedGw = state.automationGatewayId || state.settingsGatewayId || state.activeGatewayId || undefined;
     const selectedItem = gateways?.find((g) => g.id === selectedGw);
-    const gatewayConnected = selectedItem ? selectedItem.status === 'connected' : state.gatewayConnected;
+    const gatewayConnected =
+      gateways?.length && deps.service.aggregate
+        ? gateways.some((g) => g.enabled && g.status === 'connected')
+        : selectedItem
+          ? selectedItem.status === 'connected'
+          : state.gatewayConnected;
 
     return {
       isOpen: state.isAutomationOpen,
@@ -153,6 +157,7 @@ export function createAutomationMountController(deps: AutomationMountDeps): Auto
       activeTab: state.automationTab,
       selectedGatewayId: selectedGw,
       ...(gateways ? { gateways } : {}),
+      aggregate: deps.service.aggregate,
       gatewayConnected,
       profileFilter: state.automationProfileFilter || 'all',
       profiles: buildProfiles(state),
@@ -171,13 +176,15 @@ export function createAutomationMountController(deps: AutomationMountDeps): Auto
         return true;
       }
       return false;
-    // gate-degrade: 无剪贴板权限或受限环境下返回 false 由界面提示
+      // gate-degrade: 无剪贴板权限或受限环境下返回 false 由界面提示
     } catch {
       return false;
     }
   };
 
   const actions: AutomationDashboardActions = {
+    readOptions: deps.service.readOptions,
+    openRun: deps.openRun,
     onClose: () => deps.service.closeDashboard(),
     onToggleFullscreen: () => deps.service.toggleFullscreen(),
     onSelectTab: (tab) => deps.service.selectTab(tab),
@@ -198,12 +205,12 @@ export function createAutomationMountController(deps: AutomationMountDeps): Auto
     onDeleteJob: (job) => deps.service.deleteJob(job),
     onRunJobNow: (job) => deps.service.runJobNow(job),
     onCancelJobRun: (job) => deps.service.cancelJobRun(job),
-    onPrefillChatCommand: (command, targetProfile) => {
+    onPrefillChatCommand: (command, targetProfile, gatewayId) => {
       if (deps.isMobileViewport?.()) {
-        deps.onPrefillMobileChat?.(command, targetProfile);
+        deps.onPrefillMobileChat?.(command, targetProfile, gatewayId);
         return;
       }
-      void deps.onPrefillDesktopChat?.(command, targetProfile);
+      void deps.onPrefillDesktopChat?.(command, targetProfile, gatewayId);
     },
     onCopyText: copyText,
     onNotify: (message) => deps.showToast(message),

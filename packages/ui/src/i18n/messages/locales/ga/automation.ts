@@ -1,6 +1,7 @@
-import type { enAutomation } from '../../automation.js';
+import { enAutomationWorkspace, type enAutomation } from '../../automation.js';
 
 export const automation: Record<keyof typeof enAutomation, string> = {
+  ...enAutomationWorkspace,
   'automation.navLabel': 'Sceidil agus Gormchlónna',
   'automation.navAria': 'Oscail painéal na dtascanna sceidealaithe agus na ngormchlónna',
   'automation.railTitle': 'Tascanna Sceidealaithe agus Gormchlónna',

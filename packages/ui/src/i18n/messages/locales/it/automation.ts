@@ -1,6 +1,7 @@
-import type { enAutomation } from '../../automation.js';
+import { enAutomationWorkspace, type enAutomation } from '../../automation.js';
 
 export const automation: Record<keyof typeof enAutomation, string> = {
+  ...enAutomationWorkspace,
   'automation.navLabel': 'Pianificazioni e blueprint',
   'automation.navAria': 'Apri la dashboard delle attività pianificate e dei blueprint',
   'automation.railTitle': 'Attività pianificate e blueprint',

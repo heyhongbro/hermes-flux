@@ -1,6 +1,7 @@
-import type { enAutomation } from '../../automation.js';
+import { enAutomationWorkspace, type enAutomation } from '../../automation.js';
 
 export const automation: Record<keyof typeof enAutomation, string> = {
+  ...enAutomationWorkspace,
   'automation.navLabel': '排程任務與藍圖',
   'automation.navAria': '開啟排程任務與藍圖儀表板',
   'automation.railTitle': '排程任務與藍圖',

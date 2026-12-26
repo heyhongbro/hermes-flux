@@ -1,3 +1,5 @@
+import { AutomationWorkspace } from './AutomationWorkspace.js';
+import type { Choice } from './TaskPicker.js';
 /**
  * 移动端定时任务与蓝图视图 (MobileAutomationScreen)
  *
@@ -43,12 +45,13 @@ import type {
   CronStatusFilter,
 } from './types.js';
 
-export type MobileAutomationOverlayState =
+export type MobileAutomationOverlayState = (
   | null
   | { readonly kind: 'detail'; readonly jobKey: string }
   | { readonly kind: 'edit'; readonly jobKey: string }
+  | { readonly kind: 'filters' }
   | { readonly kind: 'create' }
-  | { readonly kind: 'launch'; readonly blueprint: BlueprintItem };
+  | { readonly kind: 'launch'; readonly blueprint: BlueprintItem }) & {readonly previous?: MobileAutomationOverlayState; readonly picker?:Choice} | null;
 
 export interface MobileAutomationScreenProps {
   readonly snapshot: AutomationDashboardSnapshot;
@@ -74,7 +77,13 @@ const BP_CATEGORIES: ReadonlyArray<{ id: BlueprintCategoryFilter; labelKey: I18n
   { id: 'custom', labelKey: 'automation.catCustom' },
 ];
 
-export function MobileAutomationScreen({
+export function MobileAutomationScreen(props:MobileAutomationScreenProps):React.ReactElement {
+  // A legacy embedder can still supply one unscoped list. Never infer ownership for its rows.
+  if (props.snapshot.aggregate || (props.snapshot.jobsState.status==='ready' && props.snapshot.jobsState.data.some(job=>job.gatewayId))) return <AutomationWorkspace {...props} mobile/>;
+  return <MobileSingleGatewayAutomation {...props}/>;
+}
+
+function MobileSingleGatewayAutomation({
   snapshot,
   actions,
   overlay,

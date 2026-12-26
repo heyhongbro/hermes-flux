@@ -38,7 +38,43 @@ export type {
 
 export type CronJobStatus = 'active' | 'paused' | 'error' | 'completed';
 
+/** Fields shared by the dashboard REST reader and the advanced job editor.
+ * null inherits the gateway setting. An empty toolset explicitly disables tools. */
+export interface CronOptions {
+  timezone: string | null;
+  skills: string[];
+  failure_deliver: string | null;
+  enabled_toolsets: string[] | null;
+  context_from: string[];
+  no_agent: boolean;
+  script: string | null;
+  interpreter: string | null;
+  monitor_script: string | null;
+  monitor_url: string | null;
+  model: string | null;
+  provider: string | null;
+  pinned: boolean;
+  base_url: string | null;
+  reasoning_effort: string | null;
+  workdir: string | null;
+  attach_to_session: boolean;
+  catch_up: boolean | null;
+  wrap_response: boolean | null;
+  grace_minutes: number | null;
+  paused_reason: string | null;
+}
+
 export interface CronJobItem {
+  readonly icon?: string;
+  readonly gatewayId?: string;
+  readonly options?: CronOptions;
+  readonly previewOnly?: boolean;
+  readonly live?: string;
+  readonly externalScheduler?: boolean;
+  readonly overdue?: boolean;
+  readonly heartbeatAge?: number;
+  readonly failureStreak?: number;
+  readonly completedRuns?: number;
   readonly jobId: string;
   readonly name: string;
   readonly profile: string;
@@ -83,6 +119,10 @@ export interface CronRunState {
 }
 
 export interface CronJobCreateDraft {
+  blueprint?: {blueprint:string; values:Record<string,string>};
+  gatewayId?: string;
+  options?: CronOptions;
+  paused?: boolean;
   name: string;
   profile: string;
   schedule: string;
@@ -142,6 +182,12 @@ export interface BlueprintSlotDef {
 export type BlueprintOrigin = 'gateway' | 'builtin';
 
 export interface BlueprintItem {
+  readonly availableProfiles?: readonly string[];
+  readonly gatewayId?: string;
+  readonly plugin?: string;
+  readonly skills?: readonly string[];
+  readonly nativeKey?: string;
+  readonly group?: string;
   readonly slug: string;
   readonly category: BlueprintCategory;
   readonly origin: BlueprintOrigin;
@@ -189,4 +235,18 @@ export interface RelativeFireDelta {
   readonly direction: 'past' | 'future' | 'now';
   readonly unit: 'minute' | 'hour' | 'day';
   readonly value: number;
+}
+
+export type AutomationResource = 'runs' | 'skills' | 'delivery' | 'tools' | 'model';
+export interface AutomationOption {
+  id: string;
+  name: string;
+  description?: string;
+  provider?: string;
+  missingHome?: boolean;
+  sessionId?: string;
+  time?: number;
+  duration?: number;
+  status?: string;
+  delivery?: string;
 }

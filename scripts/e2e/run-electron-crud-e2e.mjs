@@ -202,11 +202,13 @@ async function main() {
       await page.getByTestId('desktop-automation-rail-btn').click();
       const dashboard = page.getByTestId('automation-dashboard');
       await expect(dashboard).toBeVisible({ timeout: 15_000 });
-      await dashboard.getByTestId('automation-new-job-btn').click();
+      await dashboard.getByTestId('automation-create-trigger').click();
       await page.getByTestId('cron-create-name').fill('Electron Cron Job');
       await page.getByTestId('cron-create-prompt').fill('Verify electron cron CRUD');
       await page.getByTestId('cron-create-submit-btn').click();
 
+      await expect(page.getByRole('dialog').locator('.task-title')).toHaveText('Electron Cron Job');
+      await page.keyboard.press('Escape');
       const cronCard = dashboard.locator('[data-testid^="cron-job-card-"]', { hasText: 'Electron Cron Job' }).first();
       await expect(cronCard).toBeVisible({ timeout: 15_000 });
       const cronId = String(await cronCard.getAttribute('data-testid')).replace('cron-job-card-', '');
@@ -221,17 +223,20 @@ async function main() {
       });
 
       await cronCard.click();
-      await expect(dashboard.locator('[data-testid^="cron-detail-panel-"]')).toBeVisible({ timeout: 10_000 });
-      await dashboard.getByTestId('cron-detail-edit-btn').click();
+      await expect(page.locator('[data-testid^="cron-detail-panel-"]')).toBeVisible({ timeout: 10_000 });
+      await page.getByTestId('cron-detail-edit-btn').click();
       await page.getByTestId('cron-create-prompt').fill('Updated electron cron prompt');
       await page.getByTestId('cron-create-submit-btn').click();
 
+      await expect(page.getByRole('dialog')).toContainText('Updated electron cron prompt');
+      await page.keyboard.press('Escape');
       await cronCard.click();
-      await expect(dashboard.locator('[data-testid^="cron-detail-panel-"]')).toContainText(
+      await expect(page.locator('[data-testid^="cron-detail-panel-"]')).toContainText(
         'Updated electron cron prompt',
         { timeout: 15_000 },
       );
-      await dashboard.getByTestId('cron-detail-delete-btn').click();
+      await page.getByTestId('automation-more').click();
+      await page.getByTestId('cron-detail-delete-btn').click();
       await page.getByTestId('cron-confirm-delete-btn').click();
       await expect(dashboard.locator('[data-testid^="cron-job-card-"]', { hasText: 'Electron Cron Job' })).toHaveCount(0, {
         timeout: 15_000,
