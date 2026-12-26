@@ -1,0 +1,319 @@
+name: AI Issue Command Router
+
+# Design intent:
+#   Maintainer-only slash-command state router (/ready, /approve, /revise, /hold)
+#   for Issues and linked PRs. Never checks out untrusted code; only mutates
+#   mutually exclusive `ai:*` labels and the sticky machine state comment.
+#   External issues are accepted only when a maintainer explicitly approves them
+#   with /ready, which freezes the canonical SHA-256 hash of the issue body.
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  route-command:
+    name: Route Maintainer AI Command
+    if: github.event.sender.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Process /ready, /approve, /revise, /hold command
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const crypto = require('node:crypto');
+
+            const ALLOWED_MAINTAINERS = new Set(['heyhongbro']);
+            const STATE_LABELS = ['ai:ready', 'ai:running', 'ai:needs-human', 'ai:in-review'];
+            const STATE_MARKER_BEGIN = '<!-- hermes-ai-state:begin -->';
+            const STATE_MARKER_END = '<!-- hermes-ai-state:end -->';
+
+            const actor = context.payload.sender?.login || '';
+            const comment = context.payload.comment;
+            const issuePayload = context.payload.issue;
+            if (!comment?.body || !issuePayload?.number) {
+              return;
+            }
+
+            const firstNonEmpty = comment.body
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .find((line) => line.length > 0) || '';
+            const cmdMatch = firstNonEmpty.match(/^\/(ready|approve|revise|hold)(?:\s+(.*))?$/i);
+            if (!cmdMatch) {
+              return;
+            }
+
+            const command = cmdMatch[1].toLowerCase();
+            const args = (cmdMatch[2] || '').trim();
+
+            if (!ALLOWED_MAINTAINERS.has(actor)) {
+              core.info(`Ignoring /${command} from non-maintainer actor=${actor}`);
+              return;
+            }
+
+            const { owner, repo } = context.repo;
+            const react = async (content) => {
+              await github.rest.reactions.createForIssueComment({
+                owner,
+                repo,
+                comment_id: comment.id,
+                content,
+              });
+            };
+
+            const hashBody = (body) => {
+              const normalized = String(body || '').replace(/\r\n/g, '\n').trim();
+              return crypto.createHash('sha256').update(normalized, 'utf8').digest('hex');
+            };
+
+            const extractLinkedIssue = (prBody) => {
+              const text = String(prBody || '');
+              const marker = text.match(/<!--\s*hermes-ai-issue:\s*(\d+)\s*-->/i);
+              if (marker) return Number(marker[1]);
+              const closing = text.match(/(?:Closes|Fixes|Resolves)\s+#(\d+)/i);
+              if (closing) return Number(closing[1]);
+              return null;
+            };
+
+            const parseStateComment = (body) => {
+              const match = String(body || '').match(/<!--\s*hermes-ai-state-json:\s*(\{[\s\S]*?\})\s*-->/);
+              if (!match) return null;
+              try {
+                const parsed = JSON.parse(match[1]);
+                return parsed && typeof parsed === 'object' ? parsed : null;
+              } catch {
+                return null;
+              }
+            };
+
+            const formatStateComment = (state, summaryNote) => {
+              const lines = [
+                STATE_MARKER_BEGIN,
+                `<!-- hermes-ai-state-json: ${JSON.stringify(state)} -->`,
+                '### AI Automation State',
+                '',
+                '| Field | Value |',
+                '| :--- | :--- |',
+                `| Phase | \`${state.phase}\` |`,
+                `| Attempt | \`${state.attempt}\` |`,
+                `| Linked PR | ${state.prNumber ? `#${state.prNumber}` : '-'} |`,
+                `| Artifact / Approved Rev | \`${state.artifactRev || '-'}\` / \`${state.approvedRev || '-'}\` |`,
+                `| Approved By | \`${state.approvedBy || '-'}\` |`,
+                `| External Issue Frozen Hash | \`${state.approvedBodyHash ? state.approvedBodyHash.slice(0, 12) : '-'}\` |`,
+                `| Last Command | \`${state.lastCommand || '-'}\` |`,
+                `| Updated | \`${state.updatedAt}\` |`,
+                '',
+                summaryNote || '',
+                STATE_MARKER_END,
+              ];
+              return lines.filter((line, idx, arr) => !(line === '' && arr[idx - 1] === '')).join('\n');
+            };
+
+            const isPr = Boolean(issuePayload.pull_request);
+            let targetIssueNumber = issuePayload.number;
+            let prNumber = isPr ? issuePayload.number : null;
+
+            if (isPr) {
+              if (command === 'ready' || command === 'approve') {
+                await react('confused');
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issuePayload.number,
+                  body: `\`/${command}\` must be posted on the linked **Issue**, not on the Pull Request. Use \`/revise <feedback>\` or \`/hold\` on PRs.`,
+                });
+                return;
+              }
+              const { data: pr } = await github.rest.pulls.get({
+                owner,
+                repo,
+                pull_number: issuePayload.number,
+              });
+              const linked = extractLinkedIssue(pr.body);
+              if (!linked) {
+                await react('confused');
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issuePayload.number,
+                  body: `Could not find a linked issue (\`<!-- hermes-ai-issue: N -->\` or \`Closes #N\`) in this PR body.`,
+                });
+                return;
+              }
+              targetIssueNumber = linked;
+            }
+
+            const { data: targetIssue } = await github.rest.issues.get({
+              owner,
+              repo,
+              issue_number: targetIssueNumber,
+            });
+            const labelNames = new Set(
+              (targetIssue.labels || []).map((l) => (typeof l === 'string' ? l : l.name)).filter(Boolean)
+            );
+
+            if ((command === 'ready' || command === 'approve') && labelNames.has('human-only')) {
+              await react('confused');
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: targetIssueNumber,
+                body: `Issue #${targetIssueNumber} carries the \`human-only\` safety label. Remove \`human-only\` before running \`/${command}\`.`,
+              });
+              return;
+            }
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: targetIssueNumber,
+              per_page: 100,
+            });
+            const stickyComment = comments.find(
+              (c) => typeof c?.body === 'string' && c.body.includes(STATE_MARKER_BEGIN)
+            );
+            const prevState = (stickyComment && parseStateComment(stickyComment.body)) || {};
+            const state = {
+              version: 1,
+              phase: prevState.phase || 'backlog',
+              attempt: Number.isFinite(prevState.attempt) ? prevState.attempt : 0,
+              prNumber: prevState.prNumber || prNumber || null,
+              artifactRev: prevState.artifactRev || null,
+              approvedRev: prevState.approvedRev || null,
+              approvedBy: prevState.approvedBy || null,
+              approvedBodyHash: prevState.approvedBodyHash || null,
+              externalIssue: Boolean(prevState.externalIssue),
+              leaseOwner: prevState.leaseOwner || null,
+              leaseExpiresAt: prevState.leaseExpiresAt || null,
+              lastCommand: prevState.lastCommand || null,
+              updatedAt: new Date().toISOString(),
+            };
+
+            const bodyHash = hashBody(targetIssue.body);
+            const isExternal = !ALLOWED_MAINTAINERS.has(targetIssue.user?.login || '');
+            let nextLabel = null;
+            let summaryNote = '';
+
+            if (command === 'ready') {
+              state.approvedBy = actor;
+              state.approvedBodyHash = bodyHash;
+              state.externalIssue = isExternal;
+              state.attempt = 0;
+              state.leaseOwner = null;
+              state.leaseExpiresAt = null;
+              if (!state.phase || ['backlog', 'blocked', 'held'].includes(state.phase)) {
+                state.phase = labelNames.has('ui') ? 'ui_design_pending' : 'implementing';
+              }
+              state.lastCommand = `/ready by @${actor}${isPr ? ` (PR #${prNumber})` : ''}`;
+              nextLabel = 'ai:ready';
+              summaryNote = isExternal
+                ? `Queued external issue #${targetIssueNumber} with frozen body hash \`${bodyHash.slice(0, 12)}\`.`
+                : `Queued maintainer issue #${targetIssueNumber} for phase \`${state.phase}\`.`;
+            } else if (command === 'approve') {
+              if (!labelNames.has('ai:needs-human')) {
+                await react('confused');
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: targetIssueNumber,
+                  body: `\`/approve\` is only valid while issue #${targetIssueNumber} has the \`ai:needs-human\` label.`,
+                });
+                return;
+              }
+              const requestedRev = args.split(/\s+/)[0] || '';
+              if (requestedRev && state.artifactRev && requestedRev !== state.artifactRev) {
+                await react('confused');
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: targetIssueNumber,
+                  body: `Revision mismatch: you passed \`${requestedRev}\`, but the current artifact revision is \`${state.artifactRev}\`. Please review the latest preview before approving.`,
+                });
+                return;
+              }
+              state.approvedRev = state.artifactRev || state.approvedRev || null;
+              state.approvedBy = actor;
+              state.approvedBodyHash = bodyHash;
+              state.externalIssue = isExternal;
+              state.attempt = 0;
+              state.leaseOwner = null;
+              state.leaseExpiresAt = null;
+              if (state.phase === 'ui_design_pending') {
+                state.phase = 'ui_design_approved';
+              } else if (['blocked', 'held', 'needs_human_gate'].includes(state.phase)) {
+                state.phase = state.prNumber ? 'pr_revision' : 'implementing';
+              }
+              state.lastCommand = `/approve${state.approvedRev ? ` ${state.approvedRev}` : ''} by @${actor}`;
+              nextLabel = 'ai:ready';
+              summaryNote = `Approved by @${actor}; transitioned to \`${state.phase}\`.`;
+            } else if (command === 'revise') {
+              if (isPr) {
+                state.phase = 'pr_revision';
+                state.prNumber = prNumber;
+              } else if (state.phase !== 'ui_design_pending') {
+                state.phase = state.prNumber ? 'pr_revision' : 'implementing';
+              }
+              state.approvedBy = actor;
+              state.approvedBodyHash = bodyHash;
+              state.externalIssue = isExternal;
+              state.attempt = 0;
+              state.leaseOwner = null;
+              state.leaseExpiresAt = null;
+              state.lastCommand = `/revise by @${actor}${isPr ? ` (PR #${prNumber})` : ''}`;
+              nextLabel = 'ai:ready';
+              summaryNote = `Revision requested by @${actor}; re-queued in phase \`${state.phase}\`.`;
+            } else if (command === 'hold') {
+              state.phase = 'held';
+              state.leaseOwner = null;
+              state.leaseExpiresAt = null;
+              state.lastCommand = `/hold by @${actor}${isPr ? ` (PR #${prNumber})` : ''}`;
+              nextLabel = 'ai:needs-human';
+              summaryNote = `Paused on hold by @${actor}.`;
+            }
+
+            // Mutually exclusive state label transition
+            for (const lbl of STATE_LABELS) {
+              if (lbl !== nextLabel && labelNames.has(lbl)) {
+                await github.rest.issues.removeLabel({
+                  owner,
+                  repo,
+                  issue_number: targetIssueNumber,
+                  name: lbl,
+                });
+              }
+            }
+            if (nextLabel && !labelNames.has(nextLabel)) {
+              await github.rest.issues.addLabels({
+                owner,
+                repo,
+                issue_number: targetIssueNumber,
+                labels: [nextLabel],
+              });
+            }
+
+            const stickyBody = formatStateComment(state, summaryNote);
+            if (stickyComment) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: stickyComment.id,
+                body: stickyBody,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: targetIssueNumber,
+                body: stickyBody,
+              });
+            }
+
+            await react('+1');
+            core.info(`Processed /${command} on issue #${targetIssueNumber} -> ${nextLabel} (${state.phase})`);

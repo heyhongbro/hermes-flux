@@ -13,7 +13,10 @@ import {
 import {
   STICKY_MARKER_BEGIN,
   STICKY_MARKER_END,
+  buildPlayerHtml,
   buildStickyCommentMarkdown,
+  pruneClosedPreviewDirs,
+  resolvePreviewBackend,
   signR2PutRequest,
   upsertStickyComment,
 } from '../preview/publish-pr-preview.mjs';
@@ -290,4 +293,95 @@ test('CURSOR_OVERLAY_SCRIPT is syntactically valid and pr-ui-preview.yml passes 
   const audit = auditWorkflow(workflowSrc);
   assert.deepEqual(audit.failures, []);
   assert.ok(audit.steps >= 10);
+});
+
+test('resolvePreviewBackend prefers R2, falls back to gh-pages ui-previews branch, and skips without credentials', () => {
+  const r2Backend = resolvePreviewBackend({
+    CLOUDFLARE_R2_ENDPOINT: 'https://acct.r2.cloudflarestorage.com',
+    CLOUDFLARE_R2_BUCKET: 'bucket',
+    CLOUDFLARE_R2_ACCESS_KEY_ID: 'key',
+    CLOUDFLARE_R2_SECRET_ACCESS_KEY: 'secret',
+    CLOUDFLARE_R2_PUBLIC_BASE_URL: 'https://preview.example.com',
+    GITHUB_TOKEN: 'gh-tok',
+    GITHUB_REPOSITORY: 'heyhongbro/hermes-flux',
+  });
+  assert.equal(r2Backend.mode, 'r2');
+
+  const pagesBackend = resolvePreviewBackend({
+    GITHUB_TOKEN: 'gh-tok',
+    GITHUB_REPOSITORY: 'heyhongbro/hermes-flux',
+  });
+  assert.equal(pagesBackend.mode, 'gh-pages');
+  assert.equal(pagesBackend.branch, 'ui-previews');
+  assert.equal(pagesBackend.pagesBaseUrl, 'https://heyhongbro.github.io/hermes-flux');
+
+  const skipped = resolvePreviewBackend({
+    GITHUB_TOKEN: 'gh-tok',
+    GITHUB_REPOSITORY: 'heyhongbro/hermes-flux',
+    UI_PREVIEWS_DISABLE_BRANCH: '1',
+  });
+  assert.equal(skipped.mode, 'skip');
+  assert.equal(resolvePreviewBackend({}).mode, 'skip');
+});
+
+test('pruneClosedPreviewDirs removes closed PR/Issue dirs and current dir while keeping open ones and root files', () => {
+  const entries = ['.nojekyll', 'index.html', 'pr-10', 'pr-11', 'issue-20', 'issue-21', 'notes'];
+  const pruned = pruneClosedPreviewDirs(entries, {
+    openPrNumbers: new Set([10, 11]),
+    openIssueNumbers: new Set([20]),
+    currentDirName: 'pr-10',
+  });
+  assert.deepEqual(pruned, ['pr-10', 'issue-21']);
+});
+
+test('buildPlayerHtml escapes untrusted text and buildStickyCommentMarkdown links MP4 player when playerUrl is set', () => {
+  const html = buildPlayerHtml({
+    targetType: 'pr',
+    targetNumber: 88,
+    sha: 'abcdef1234567890',
+    repoFull: 'heyhongbro/hermes-flux',
+    summary: '<script>alert(1)</script>',
+    scenes: [
+      {
+        id: 'chat',
+        title: 'Chat <Main>',
+        viewport: { width: 1280, height: 800 },
+        screenshots: { 'zh-CN': 'chat-zh-CN.png' },
+        video: 'chat.mp4',
+      },
+    ],
+  });
+  assert.equal(html.includes('<script>alert(1)</script>'), false);
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(html.includes('<video src="chat.mp4" controls autoplay muted playsinline poster="chat-zh-CN.png"></video>'));
+  assert.ok(html.includes('https://github.com/heyhongbro/hermes-flux/pull/88'));
+
+  const md = buildStickyCommentMarkdown({
+    sha: 'abcdef1234567890',
+    runUrl: 'https://github.com/heyhongbro/hermes-flux/actions/runs/99',
+    assetsBaseUrl: 'https://heyhongbro.github.io/hermes-flux/pr-88/abcdef1',
+    playerUrl: 'https://heyhongbro.github.io/hermes-flux/pr-88/abcdef1/index.html',
+    scenes: [
+      {
+        id: 'chat',
+        title: 'Chat Main',
+        viewport: { width: 1280, height: 800 },
+        screenshots: { 'zh-CN': 'chat-zh-CN.png' },
+        video: 'chat.mp4',
+      },
+    ],
+  });
+  assert.ok(md.includes('[Watch full MP4 in Player](https://heyhongbro.github.io/hermes-flux/pr-88/abcdef1/index.html)'));
+  assert.ok(md.includes('[![Chat Main preview](https://heyhongbro.github.io/hermes-flux/pr-88/abcdef1/chat-zh-CN.png)](https://heyhongbro.github.io/hermes-flux/pr-88/abcdef1/index.html)'));
+  assert.equal(/<video\b/i.test(md), false);
+});
+
+test('issue-command-router.yml enforces maintainer allowlist and passes CI workflow audit', () => {
+  const routerPath = path.join(REPO_ROOT, '.github/workflows/issue-command-router.yml');
+  const routerSrc = fs.readFileSync(routerPath, 'utf8');
+  assert.ok(routerSrc.includes("new Set(['heyhongbro'])"));
+  assert.equal(/\bactions\/checkout\b/.test(routerSrc), false);
+  assert.ok(routerSrc.includes('issue_comment:'));
+  assert.ok(routerSrc.includes('timeout-minutes: 5'));
+  assert.deepEqual(auditWorkflow(routerSrc).failures, []);
 });
