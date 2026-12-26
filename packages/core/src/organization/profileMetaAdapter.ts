@@ -17,6 +17,7 @@
  *   - 锚定在恒定存在的 'default' Profile 上，确保跨 Bot 与跨设备一致。
  */
 
+import { coreT } from '../i18n/coreMessages.js';
 import { normalizeAgentProfile } from '../rpc/profileNormalize.js';
 import type {
   AgentProfile,
@@ -110,7 +111,7 @@ export class UiMetaConversationOrgAdapter implements ConversationOrgPort {
     const bridge = this.requireBridge();
     const res = await bridge.request<ProfilesListResult>('profiles.list');
     if (!res || !Array.isArray(res.profiles)) {
-      throw new Error('网关返回了非法的 profiles.list 响应数据结构');
+      throw new Error(coreT('org.invalidProfilesResp'));
     }
     const normalized = res.profiles.map((p) => normalizeAgentProfile(p));
     this.cachedState = extractFromProfiles(normalized);
@@ -157,7 +158,7 @@ export class UiMetaConversationOrgAdapter implements ConversationOrgPort {
       }
 
       if (attempt >= MAX_CAS_RETRIES) {
-        throw new Error('文件夹配置在多次并发冲突重试后仍未能落盘，请稍后重试');
+        throw new Error(coreT('org.folderRetryFailed'));
       }
 
       // 冲突时拉取最新远端状态并执行三路合并
@@ -168,7 +169,7 @@ export class UiMetaConversationOrgAdapter implements ConversationOrgPort {
       baseMeta = remoteMeta;
     }
 
-    throw new Error('文件夹配置写入失败');
+    throw new Error(coreT('org.folderSaveFailed'));
   }
 
   public async saveDoneRoomsMeta(
@@ -211,7 +212,7 @@ export class UiMetaConversationOrgAdapter implements ConversationOrgPort {
       }
 
       if (attempt >= MAX_CAS_RETRIES) {
-        throw new Error('群聊完成状态在多次并发冲突重试后仍未能落盘，请稍后重试');
+        throw new Error(coreT('org.doneRetryFailed'));
       }
 
       await this.loadSnapshot(true);
@@ -221,13 +222,13 @@ export class UiMetaConversationOrgAdapter implements ConversationOrgPort {
       baseMeta = remoteMeta;
     }
 
-    throw new Error('群聊完成状态写入失败');
+    throw new Error(coreT('org.doneSaveFailed'));
   }
 
   private requireBridge(): IRpcCaller {
     const bridge = this.getBridge();
     if (!bridge) {
-      throw new Error('网关未连接，无法同步文件夹或完成状态');
+      throw new Error(coreT('org.gatewayDisconnected'));
     }
     return bridge;
   }
@@ -287,7 +288,7 @@ export class ConversationOrgService {
     hasCwdProjectMatch?: boolean;
   }): Promise<ConversationOrgSnapshot> {
     if (params.isForeverChat) {
-      throw new Error('专职 Bot 终身主工位受物理保护，不可移入文件夹或项目');
+      throw new Error(coreT('org.botStationProtected'));
     }
     return this.enqueue(async () => {
       await this.port.saveFoldersMeta((cur) => assignEntityInMeta(cur, params));

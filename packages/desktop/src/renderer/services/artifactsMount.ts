@@ -1,5 +1,6 @@
 import type { DeliverableItem, DeliverableKind } from '@hermes-flux/core';
 import {
+  getLocale,
   mountArtifactsPane,
   type ArtifactsPaneActions,
   type ArtifactsPaneSnapshot,
@@ -25,6 +26,7 @@ export interface ArtifactsMountController {
 
 function buildArtifactsFingerprint(snapshot: ArtifactsPaneSnapshot): string {
   return JSON.stringify({
+    locale: getLocale(),
     isOpen: snapshot.isOpen,
     isFullscreen: Boolean(snapshot.isFullscreen),
     activeFilePath: snapshot.activeFilePath ?? '',

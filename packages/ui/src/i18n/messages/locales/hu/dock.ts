@@ -11,6 +11,7 @@ export const dock: Record<keyof typeof enDock, string> = {
   'dock.createGroupFailed': 'Nem sikerült létrehozni a csoportot: {error}',
   'dock.selectModel': 'Modell kiválasztása',
   'dock.modelLockedBadge': 'Zárolva',
+  'dock.modelVisionBadge': 'LÁTÁS',
   'dock.modelUnavailable': 'Ez a modell nem érhető el a jelenlegi csomagodban',
   'dock.searchModel': 'Modellek vagy szolgáltatók keresése',
   'dock.allProviders': 'Minden szolgáltató',

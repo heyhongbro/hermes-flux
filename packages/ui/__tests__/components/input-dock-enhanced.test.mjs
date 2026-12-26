@@ -114,7 +114,7 @@ test('InputDock Enhanced - 队列托盘、附件托盘、手风琴模型器与Po
     assert.ok(html.includes('model-provider-group'), '包含厂商分组');
     assert.ok(html.includes('Anthropic'), '包含 Anthropic 厂商标题');
     assert.ok(html.includes('OpenAI'), '包含 OpenAI 厂商标题');
-    assert.ok(html.includes('VISION'), '包含 Vision 多模态微标');
+    assert.ok(html.includes('视觉') || /VISION/i.test(html), '包含 Vision 多模态微标');
     assert.ok(html.includes('200K'), '上下文长度必须按 K/M 量级呈现，不混中文单位');
 
     // 验证手风琴折叠状态

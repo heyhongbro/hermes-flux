@@ -20,6 +20,7 @@
  *   - 显式失败（Failure Is Not Empty）：网络异常必须显式抛出。
  */
 
+import { coreT } from '../i18n/coreMessages.js';
 import type {
   PromptBtwParams,
   PromptBtwResult,
@@ -63,7 +64,7 @@ export class HandoffService {
 
     // 网关只返回 task_id，答案经事件流异步到达；没有 task_id 即为畸形响应
     if (!res || typeof res.task_id !== 'string' || res.task_id.length === 0) {
-      throw new Error('网关返回了非法的 prompt.btw 响应数据');
+      throw new Error(coreT('handoff.invalidBtwResp'));
     }
 
     return res;
@@ -92,19 +93,19 @@ export class HandoffService {
       'session.branch_whole',
       {
         session_id: sessionId,
-        name: title || `接力移交至 @${targetProfile}`,
+        name: title || coreT('handoff.defaultTitle', { profile: targetProfile }),
       }
     );
 
     const newSessionId = res.session_id;
     if (!newSessionId) {
-      throw new Error('session.branch_whole 未返回合法的 new session_id');
+      throw new Error(coreT('handoff.missingNewSessionId'));
     }
 
     // 建立父子血缘元数据
     const metadata = createChildSessionMetadata(sessionId, targetProfile, 'user');
 
-    const handoffNotice = `已将当前会话全权接力移交至专职专家 [@${targetProfile}]。新派生工位 ID: ${newSessionId}`;
+    const handoffNotice = coreT('handoff.notice', { profile: targetProfile, sessionId: newSessionId });
 
     return {
       newSessionId,

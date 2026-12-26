@@ -253,11 +253,11 @@ test('settings-center: 真实产物下的导航、换肤、语言与失败态（
     await evaluate(`(() => {
       const sel = document.querySelector("${langSelect}");
       sel?.focus();
-      sel?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      sel?.click();
     })()`);
-    await waitFor(`[...document.querySelectorAll('[role="menuitemradio"]')].some(el => el.textContent?.includes("${endonym}"))`, `语言下拉选项 ${endonym}`);
+    await waitFor(`[...document.querySelectorAll('[data-testid="language-picker-dialog"] [data-card-option="true"]')].length === 17`, '语言选择弹窗显示全部 17 种语言');
     await evaluate(`(() => {
-      const item = [...document.querySelectorAll('[role="menuitemradio"]')].find(el => el.textContent?.includes("${endonym}"));
+      const item = [...document.querySelectorAll('[data-testid="language-picker-dialog"] [data-card-option="true"]')].find(el => el.textContent?.includes("${endonym}"));
       item?.click();
     })()`);
   };

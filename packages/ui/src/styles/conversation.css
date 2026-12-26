@@ -10374,6 +10374,13 @@ html[data-platform="macos"] .flux-lightbox__topbar {
   flex-shrink: 0;
 }
 
+.flux-language-sheet-list {
+  max-height: 62dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
 .m-settings-page .hf-dialog-sheet,
 .m-bot-subpage .hf-dialog-sheet,
 .hf-dialog-sheet[data-mobile-sheet='true'] {

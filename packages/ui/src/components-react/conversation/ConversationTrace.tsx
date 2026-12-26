@@ -62,7 +62,7 @@ function CallDetail({ item }: { item: ReturnType<typeof prepare> }) {
       <StreamRow presentation="trace" kind={kind} expandable label={label} status={status}
         target={hidden ? t('flux.risk') : extractToolTarget(tool.args) || tool.name}
         meta={elapsed(tool.durationMs)}
-        trailing={<>{tool.riskInfo && <span className="flux-trace-risk">{tool.riskInfo.risk} · </span>}{nonzero && <span>exit {view.exitCode} · </span>}{t(state)}</>}>
+        trailing={<>{tool.riskInfo && <span className="flux-trace-risk">{tool.riskInfo.risk} · </span>}{nonzero && <span>{t('flux.exitCode', { code: String(view.exitCode) })} · </span>}{t(state)}</>}>
         <div className="flux-trace-body">
           {hidden ? t('flux.risk') : <>
             {tool.args && <><strong>{t('flux.inputs')}</strong><pre>{tool.args}</pre></>}

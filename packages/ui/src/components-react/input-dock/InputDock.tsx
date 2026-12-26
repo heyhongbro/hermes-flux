@@ -534,7 +534,7 @@ function ModelItemRow({
           <span className="model-option__badge model-option__badge--meta">{t('dock.modelLockedBadge')}</span>
         ) : null}
         {item.supportsVision ? (
-          <span className="model-option__badge model-option__badge--meta">VISION</span>
+          <span className="model-option__badge model-option__badge--meta">{t('dock.modelVisionBadge')}</span>
         ) : null}
         {contextBadge ? <span className="model-option__context">{contextBadge}</span> : null}
         <span className={`btn-toggle-favorite model-option__fav${isFav ? ' is-on' : ''}`} data-model={item.id}>

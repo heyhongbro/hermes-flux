@@ -22,6 +22,7 @@ import type {
   ModelDetail,
   NormalizedSession,
 } from './types.js';
+import { coreT } from '../i18n/coreMessages.js';
 import type { FsmState } from './fsm.js';
 import { extractAvailableModels, extractModelDetails, normalizeSessionsResult } from '../models/types.js';
 import { buildModelCatalogView, type ModelCatalogEntry } from '../models/modelCatalog.js';
@@ -95,10 +96,10 @@ export function describeRpcClientError(error: unknown): string {
       return candidate.message;
     }
     if (typeof candidate.code !== 'undefined') {
-      return `RPC 错误 ${String(candidate.code)}`;
+      return coreT('rpc.errorCode', { code: String(candidate.code) });
     }
   }
-  return typeof error === 'string' ? error : '未知错误';
+  return typeof error === 'string' ? error : coreT('rpc.unknownError');
 }
 
 function legacyModelDetails(payload: unknown): ModelDetail[] {
@@ -144,7 +145,7 @@ export async function listSessionsWithFallback(
       console.warn('[HermesGatewayClient] WS session.list also failed:', lastError);
     }
   } else if (!lastError) {
-    lastError = `WebSocket 未连接 (当前状态: ${transport.getFsmState()})`;
+    lastError = coreT('rpc.wsNotConnected', { state: transport.getFsmState() });
   }
 
   return { sessions: [], ok: false, error: lastError };
@@ -161,7 +162,7 @@ export async function listArchivedSessionsWithFallback(
     return {
       sessions: [],
       ok: false,
-      error: 'WS-only 模式暂不支持拉取历史归档会话',
+      error: coreT('rpc.wsOnlyNoArchive'),
     };
   }
   const safeLimit = Math.max(1, Math.min(100, Math.floor(limit) || 50));
@@ -171,7 +172,7 @@ export async function listArchivedSessionsWithFallback(
       params: { profile, limit: safeLimit, archived: 'only' },
     });
     if (typeof restResult === 'string') {
-      return { sessions: [], ok: false, error: '网关返回非 JSON 已归档会话响应' };
+      return { sessions: [], ok: false, error: coreT('rpc.nonJsonArchive') };
     }
     if (restResult && typeof restResult === 'object' && !Array.isArray(restResult)) {
       const record = restResult as Record<string, unknown>;
@@ -179,14 +180,14 @@ export async function listArchivedSessionsWithFallback(
         const msg =
           (typeof record.detail === 'string' && record.detail.trim()) ||
           (typeof record.error === 'string' && record.error.trim()) ||
-          '网关拒绝返回已归档会话列表';
+          coreT('rpc.archiveRejected');
         return { sessions: [], ok: false, error: msg };
       }
       if (!Array.isArray(record.sessions) && !Array.isArray(record.data)) {
-        return { sessions: [], ok: false, error: '网关未返回合法的已归档会话列表' };
+        return { sessions: [], ok: false, error: coreT('rpc.invalidArchiveList') };
       }
     } else if (!Array.isArray(restResult)) {
-      return { sessions: [], ok: false, error: '网关未返回合法的已归档会话列表' };
+      return { sessions: [], ok: false, error: coreT('rpc.invalidArchiveList') };
     }
     const sessions = normalizeSessionsResult(restResult).map((s) => ({ ...s, isArchived: true }));
     return { sessions, ok: true };
@@ -274,7 +275,7 @@ export async function getModelCatalogWithFallback(
       console.warn('[HermesGatewayClient] WS model.options failed, trying REST fallback:', lastError);
     }
   } else {
-    lastError = `WebSocket 未连接 (当前状态: ${transport.getFsmState()})`;
+    lastError = coreT('rpc.wsNotConnected', { state: transport.getFsmState() });
   }
 
   if (restFallbackHandler) {
@@ -295,7 +296,7 @@ export async function getModelCatalogWithFallback(
         };
       }
       explicitlyEmpty = isExplicitlyEmptyCatalog(restResult);
-      lastError = view.error ?? 'REST 模型接口返回为空';
+      lastError = view.error ?? coreT('model.restEmpty');
     } catch (restErr) {
       lastError = describeRpcClientError(restErr);
       console.warn('[HermesGatewayClient] REST model fallback also failed:', lastError);
@@ -310,7 +311,7 @@ export async function getModelCatalogWithFallback(
     currentProvider: '',
     ok: false,
     explicitlyEmpty,
-    error: lastError ?? '网关未返回模型列表',
+    error: lastError ?? coreT('model.listMissing'),
   };
 }
 
@@ -334,7 +335,7 @@ export async function listProfilesWithFallback(
     console.warn('[HermesGatewayClient] profiles.list failed, returning default profile:', e);
     return {
       profiles: [
-        { name: 'default', displayName: '通用助手 (Default)', description: '默认通用智能体', isDefault: true },
+        { name: 'default', displayName: coreT('bot.defaultName'), description: coreT('bot.defaultDesc'), isDefault: true },
       ],
     };
   }
@@ -382,5 +383,5 @@ export async function fetchGatewayConfigWithFallback(
   if (lastError) {
     throw lastError instanceof Error ? lastError : new Error(describeRpcClientError(lastError));
   }
-  throw new Error('网关未连接且无法读取配置');
+  throw new Error(coreT('rpc.notConnectedConfig'));
 }

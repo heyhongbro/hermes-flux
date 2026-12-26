@@ -300,7 +300,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       }
       return;
     }
-    const nextKey = `${phase}|${state.connectionReconnectAttempt}|${state.connectionAuthError ? 1 : 0}|${state.connectionReason || ''}`;
+    const nextKey = `${state.lang}|${phase}|${state.connectionReconnectAttempt}|${state.connectionAuthError ? 1 : 0}|${state.connectionReason || ''}`;
     if (!connectionPillHandle || connectionPillHost !== host) {
       if (connectionPillHandle) connectionPillHandle.unmount();
       connectionPillHost = host;

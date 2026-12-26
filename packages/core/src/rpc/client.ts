@@ -1,6 +1,4 @@
-/**
- * Hermes Gateway JSON-RPC 2.0 WebSocket Client
- */
+/** Hermes Gateway JSON-RPC 2.0 WebSocket Client */ import { coreT } from '../i18n/coreMessages.js';
 
 import {
   JsonRpcRequest,
@@ -128,10 +126,7 @@ export class ContractViolationError extends Error {
   public readonly allowedFields: string[];
 
   constructor(method: string, unknownFields: string[], allowedFields: string[]) {
-    super(
-      `RPC "${method}" 传入了网关契约未声明的字段 [${unknownFields.join(', ')}]，` +
-        `允许字段为 [${allowedFields.join(', ') || '无'}]。请对照网关契约修正调用参数。`
-    );
+    super(coreT('rpc.unknownFields', { method, unknown: unknownFields.join(', '), allowed: allowedFields.join(', ') || coreT('rpc.none') }));
     this.name = 'ContractViolationError';
     this.method = method;
     this.unknownFields = unknownFields;
@@ -1285,7 +1280,7 @@ export class HermesGatewayClient {
     } = {},
   ): Promise<SessionMessagesOutcome> {
     if (!this.restFallbackHandler) {
-      return { status: 'error', error: '未注入 REST 通信代理处理器' };
+      return { status: 'error', error: coreT('rpc.missingRestHandler') };
     }
     try {
       const res = await this.restFallbackHandler(
@@ -1302,9 +1297,9 @@ export class HermesGatewayClient {
         },
       );
       const resObj = res && typeof res === 'object' ? (res as { messages?: unknown; pagination?: unknown }) : null;
-      if (!resObj || !Array.isArray(resObj.messages)) return { status: 'error', error: '消息响应格式无效' };
+      if (!resObj || !Array.isArray(resObj.messages)) return { status: 'error', error: coreT('rpc.invalidMessagesResp') };
       const messages = resObj.messages.filter((message): message is SessionMessageRecord => Boolean(message && typeof message === 'object'));
-      if (messages.length !== resObj.messages.length) return { status: 'error', error: '消息记录格式无效' };
+      if (messages.length !== resObj.messages.length) return { status: 'error', error: coreT('rpc.invalidMessageRecord') };
       const pag = resObj.pagination && typeof resObj.pagination === 'object'
         ? (resObj.pagination as { returned?: unknown; total?: unknown })
         : null;

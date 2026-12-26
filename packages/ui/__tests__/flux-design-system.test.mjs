@@ -118,7 +118,7 @@ test('C2 single vs grouped tools, failure precedence, risk, no hidden raw payloa
   assert.match(out,/2 次失败/);
   assert.match(out,/1 个运行中/);
   assert.match(out,/bad command/);
-  assert.match(out,/exit 2/);
+  assert.match(out,/exit 2|退出码 2/);
   assert.match(out,/high/);
   assert.match(out,/failed call/);
   assert.doesNotMatch(out,/sentinel|exit_code/);

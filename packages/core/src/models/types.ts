@@ -1,3 +1,4 @@
+import { coreT } from '../i18n/coreMessages.js';
 import type { ModelDetail } from '../rpc/types.js';
 
 /**
@@ -106,7 +107,7 @@ export function normalizeSessionsResult(payload: unknown): Array<{
     .map((s) => {
       const id = String(s.id || s.session_id || '');
       const rawTitle = typeof s.title === 'string' ? s.title.trim() : '';
-      const title = rawTitle || (id ? `会话 ${id.slice(0, 8)}` : '新对话');
+      const title = rawTitle || (id ? coreT('session.defaultTitleWithId', { id: id.slice(0, 8) }) : coreT('session.newChat'));
       const model = String(s.model || '');
       // 时间来源固定优先级：last_active 是"最后一条消息时间"，started_at/created_at 只是创建时间
       const timeSource = typeof s.last_active === 'number' ? 'last_active'
@@ -119,7 +120,7 @@ export function normalizeSessionsResult(payload: unknown): Array<{
       const d = numTs > 0 ? new Date(numTs) : null;
       const timeStr = d
         ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-        : '近期';
+        : coreT('session.recent');
 
       return {
         id,

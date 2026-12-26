@@ -5,9 +5,9 @@
 
 | Method | Params (Contract) | Result (Contract) | Call Sites | Live Probe |
 | --- | --- | --- | --- | --- |
-| `rollback.diff` | `session_id` `hash` `profile` | `stat` `diff` `rendered` | `packages/core/src/project/projectService.ts:360` | ✅ 0.22.5 |
-| `rollback.list` | `session_id` `profile` `undo_since` `undo_message_id` | `enabled` `checkpoints` `undo_hint` | `packages/core/src/project/projectService.ts:333` | ✅ 0.22.5 |
-| `rollback.restore` | `session_id` `hash` `file_path` `profile` `all` | `success` `restored_to` `reason` `directory` `file` `restored_files` `skipped_user_edits` `skipped_oversize` `failed_deletes` `history_removed` `error` `debug` | `packages/core/src/project/projectService.ts:378` | ✅ 0.22.5 |
+| `rollback.diff` | `session_id` `hash` `profile` | `stat` `diff` `rendered` | `packages/core/src/project/projectService.ts:361` | ✅ 0.22.5 |
+| `rollback.list` | `session_id` `profile` `undo_since` `undo_message_id` | `enabled` `checkpoints` `undo_hint` | `packages/core/src/project/projectService.ts:334` | ✅ 0.22.5 |
+| `rollback.restore` | `session_id` `hash` `file_path` `profile` `all` | `success` `restored_to` `reason` `directory` `file` `restored_files` `skipped_user_edits` `skipped_oversize` `failed_deletes` `history_removed` `error` `debug` | `packages/core/src/project/projectService.ts:379` | ✅ 0.22.5 |
 
 ## Details
 
@@ -18,7 +18,7 @@
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Expected guard branch exercised: error code `4001` (expected behavior, not a failure)
 - Call sites:
-  - `packages/core/src/project/projectService.ts:360`
+  - `packages/core/src/project/projectService.ts:361`
 
 ### `rollback.list`
 
@@ -27,7 +27,7 @@
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Expected guard branch exercised: error code `4001` (expected behavior, not a failure)
 - Call sites:
-  - `packages/core/src/project/projectService.ts:333`
+  - `packages/core/src/project/projectService.ts:334`
 
 ### `rollback.restore`
 
@@ -36,5 +36,5 @@
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Expected guard branch exercised: error code `4001` (expected behavior, not a failure)
 - Call sites:
-  - `packages/core/src/project/projectService.ts:378`
+  - `packages/core/src/project/projectService.ts:379`
 

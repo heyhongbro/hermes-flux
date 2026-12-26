@@ -51,6 +51,7 @@ export {
   normalizeGoalKey,
   type DelegationScanMessageInput,
 } from './subagentDelegationScan.js';
+import { coreT } from '../i18n/coreMessages.js';
 import { mergeSubagentRecord, reconcileSubagentRecords } from './subagentReconcile.js';
 export { mergeSubagentRecord, reconcileSubagentRecords } from './subagentReconcile.js';
 import { executeSubagentTranscriptLoad } from './subagentTranscriptLog.js';
@@ -506,7 +507,7 @@ export class SubagentStore {
       taskPatch.lifecycleStatus ?? taskPatch.status ?? existing?.lifecycleStatus ?? existing?.status ?? 'running',
     );
     const goal =
-      taskPatch.goal ?? taskPatch.taskTitle ?? existing?.goal ?? existing?.taskTitle ?? '子任务执行';
+      taskPatch.goal ?? taskPatch.taskTitle ?? existing?.goal ?? existing?.taskTitle ?? coreT('subagent.runningTask');
     const lastTool = taskPatch.lastTool ?? (taskPatch.phaseHint === 'tool' ? taskPatch.currentActionText : existing?.lastTool);
     const summary = taskPatch.summary ?? taskPatch.resultSummary ?? existing?.summary ?? existing?.resultSummary;
     const parentSessionId = taskPatch.parentSessionId || existing?.parentSessionId || '';
@@ -655,7 +656,7 @@ export class SubagentStore {
       const id = typeof raw.subagent_id === 'string' && raw.subagent_id ? raw.subagent_id : '';
       const delegId = typeof raw.delegation_id === 'string' && raw.delegation_id ? raw.delegation_id : undefined;
       const taskIdx = typeof raw.task_index === 'number' ? raw.task_index : undefined;
-      const goal = typeof raw.goal === 'string' ? raw.goal : typeof raw.title === 'string' ? raw.title : '子任务';
+      const goal = typeof raw.goal === 'string' ? raw.goal : typeof raw.title === 'string' ? raw.title : coreT('subagent.genericTask');
       const subagentId = id || (delegId ? `deleg:${delegId}:${taskIdx ?? normalizeGoalKey(goal)}` : '');
       if (!subagentId) continue;
 
@@ -732,8 +733,7 @@ export class SubagentStore {
     });
     throw new UnsupportedCapabilityError(
       'subagent.spawn',
-      '网关不提供 subagent.spawn RPC：子代理由 Agent 在回合内通过 delegate_task 工具派生，' +
-        '客户端只能 subagent.list / steer / interrupt / tail。',
+      coreT('subagent.spawnUnsupported'),
     );
   }
 
@@ -772,7 +772,7 @@ export class SubagentStore {
         seq: Date.now(),
         timestamp: Date.now(),
         kind: 'status_change',
-        text: `[用户实时干预指令]: ${instruction}`,
+        text: coreT('subagent.userSteerLine', { instruction }),
       },
       gwScope,
     );
@@ -801,7 +801,7 @@ export class SubagentStore {
         this.upsertTask({
           subagentId: canonical,
           ...(task.gatewayId || options?.gatewayId ? { gatewayId: task.gatewayId ?? options?.gatewayId } : {}),
-          currentActionText: `已下发干预指令: ${echoedText.slice(0, 30)}...`,
+          currentActionText: coreT('subagent.steerSent', { text: echoedText.slice(0, 30) }),
         });
       }
 
@@ -817,7 +817,7 @@ export class SubagentStore {
           seq: Date.now(),
           timestamp: Date.now(),
           kind: 'stderr',
-          text: `纠偏指令发送失败: ${errorMsg}`,
+          text: coreT('subagent.steerFailed', { error: errorMsg }),
         },
         gwScope,
       );
@@ -878,7 +878,7 @@ export class SubagentStore {
           phaseHint: 'idle',
           interruptPending: false,
           completedAt: now,
-          currentActionText: '用户已终止任务',
+          currentActionText: coreT('subagent.userInterrupted'),
           updatedAt: now,
         });
         return { ok: true };
@@ -913,7 +913,7 @@ export class SubagentStore {
           seq: Date.now(),
           timestamp: Date.now(),
           kind: 'stderr',
-          text: `终止指令发送失败: ${errMsg}`,
+          text: coreT('subagent.interruptFailed', { error: errMsg }),
         },
         gwScope,
       );
@@ -973,7 +973,7 @@ export class SubagentStore {
             updated_at?: number;
           };
           const norm = normalizeStatusToLifecycleAndHint(snap.status ?? 'running');
-          const goal = snap.goal || snap.title || '子任务';
+          const goal = snap.goal || snap.title || coreT('subagent.genericTask');
           const startedAt = normalizeEpochMs(snap.started_at) ?? now;
           const updatedAt = normalizeEpochMs(snap.updated_at) ?? now;
           const parentSessionId =
@@ -1019,7 +1019,7 @@ export class SubagentStore {
             subagentId: synthId,
             parentSessionId: storedSessionId,
             ...(options?.gatewayId ? { gatewayId: options.gatewayId } : {}),
-            goal: failed.goal || '子任务失败',
+            goal: failed.goal || coreT('subagent.taskFailed'),
             lifecycleStatus: norm.lifecycle === 'running' || norm.lifecycle === 'queued' ? 'failed' : norm.lifecycle,
             phaseHint: 'idle',
             source: 'subagent_list',
@@ -1031,7 +1031,7 @@ export class SubagentStore {
             updatedAt: completedAt,
             completedAt,
             targetProfile: 'subagent',
-            taskTitle: failed.goal || '子任务失败',
+            taskTitle: failed.goal || coreT('subagent.taskFailed'),
             status: 'failed',
             progressPercent: 100,
             currentActionText: failed.error || '',

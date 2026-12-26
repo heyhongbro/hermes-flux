@@ -139,13 +139,13 @@ test.describe('L3 01 · Onboarding & Headless UI Geometry (Desktop + Mobile)', (
       expect(overlayCheck.cornerInOverlay).toBe(true);
       expect(overlayCheck.cornerInOnboarding).toBe(false);
 
-      // Switch language via dropdown EN -> verify onboarding heading live-translates -> switch back ZH
+      // Switch language via LanguagePicker dialog EN -> verify onboarding heading live-translates -> switch back ZH
       const langSelect = settingsDlg.getByTestId('settings-language-select');
       await langSelect.click();
-      await page.getByRole('menuitemradio', { name: 'English' }).click();
+      await page.getByTestId('language-picker-dialog').getByRole('button', { name: /English/ }).click();
       await expect(page.getByTestId('desktop-onboarding-page')).toContainText('Direct connection');
       await langSelect.click();
-      await page.getByRole('menuitemradio', { name: '简体中文' }).click();
+      await page.getByTestId('language-picker-dialog').getByRole('button', { name: /简体中文/ }).click();
       await expect(page.getByTestId('desktop-onboarding-page')).toContainText('直连网关');
 
       // Switch theme to light skin -> verify light appearance & background on onboarding -> switch back dark

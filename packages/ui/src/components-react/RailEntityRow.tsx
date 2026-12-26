@@ -96,8 +96,8 @@ export function RowTime({
   timestamp?: number;
   fallback?: string;
 }): React.ReactElement | null {
-  const provided = (fallback || '').trim();
-  const value = provided || formatLeftRailTime(timestamp);
+  const formatted = formatLeftRailTime(timestamp);
+  const value = formatted || (fallback || '').trim();
   if (!value) return null;
   let iso: string | undefined;
   if (typeof timestamp === 'number' && Number.isFinite(timestamp) && timestamp !== 0) {

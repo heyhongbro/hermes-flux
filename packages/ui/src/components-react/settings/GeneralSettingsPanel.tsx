@@ -1,9 +1,9 @@
 import * as React from 'react';
-import { LANGUAGE_SELECT_GROUPS, resolveSupportedLang, t, type I18nKey } from '../../i18n/index.js';
+import { t, type I18nKey } from '../../i18n/index.js';
 import { DEFAULT_CONVERSATION_ORG_PREFS, type ConversationOrgPrefs } from '../../tokens/conversationOrgPrefs.js';
 import type { FluxDensity } from '../../tokens/flux.js';
 import { DEFAULT_FOLLOW_UP_MODE } from '../../tokens/followUpMode.js';
-import { Select } from '../primitives/Select.js';
+import { LanguagePicker } from '../patterns/LanguagePicker.js';
 import { Switch } from '../primitives/Switch.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { SettingGroup, SettingRow, SettingSection, settingsStack } from './SettingRow.js';
@@ -60,21 +60,16 @@ export function GeneralSettingsPanel({
   };
   const languageLabel = t(mobile ? 'mobile.settings.language' : 'settings.languageTitle');
   const language = (
-    <Select
+    <LanguagePicker
       id="settings-language-select"
       data-testid="settings-language-select"
       density={density}
       size={mobile ? undefined : 'sm'}
       className={mobile ? 'w-full' : 'w-52'}
-      menuTheme={snapshot.theme}
-      align={mobile ? 'start' : 'end'}
+      dialogPortal={mobile}
       ariaLabel={languageLabel}
       value={snapshot.locale}
-      groups={LANGUAGE_SELECT_GROUPS}
-      onChange={(next) => {
-        const resolved = resolveSupportedLang(next);
-        if (resolved) actions.onLocaleChange(resolved);
-      }}
+      onChange={(next) => actions.onLocaleChange(next)}
     />
   );
   return (

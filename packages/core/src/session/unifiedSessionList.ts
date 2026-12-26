@@ -18,6 +18,7 @@
  *   - 严格遵循定理 12~16 形式化不变量（互斥性、全序单调降序、墓碑不可侵犯、强幂等、失败不可致空）。
  */
 
+import { coreT } from '../i18n/coreMessages.js';
 import type { AgentProfile, NormalizedSession } from '../rpc/types.js';
 import { dedupeSessionsWithReport, isVisibleSession, type DroppedSession } from './sessionMerge.js';
 
@@ -140,7 +141,7 @@ export function orchestrateUnifiedLeftRail(input: UnifiedLeftRailInput): Unified
     .map((g) => ({
       ...g,
       id: g.id.trim(),
-      name: g.name?.trim() || '未命名群聊',
+      name: g.name?.trim() || coreT('group.unnamed'),
       lastActiveTimestamp: toIdempotentTimestamp(g.lastActiveTimestamp, 0),
     }));
 

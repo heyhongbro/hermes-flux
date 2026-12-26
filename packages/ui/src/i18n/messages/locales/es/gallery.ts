@@ -10,6 +10,7 @@ export const gallery: Record<keyof typeof enGallery, string> = {
   'flux.running': '{count} en ejecución',
   'flux.failed': '{count} fallidos',
   'flux.done': 'Completado',
+  'flux.exitCode': 'salida {code}',
   'flux.calls': '{count} llamadas a herramientas',
   'flux.inputs': 'Argumentos',
   'flux.result': 'Salida',

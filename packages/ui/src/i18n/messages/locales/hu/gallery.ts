@@ -10,6 +10,7 @@ export const gallery: Record<keyof typeof enGallery, string> = {
   'flux.running': '{count} fut',
   'flux.failed': '{count} sikertelen',
   'flux.done': 'Befejezve',
+  'flux.exitCode': 'kilépés {code}',
   'flux.calls': '{count} eszközhívás',
   'flux.inputs': 'Argumentumok',
   'flux.result': 'Kimenet',

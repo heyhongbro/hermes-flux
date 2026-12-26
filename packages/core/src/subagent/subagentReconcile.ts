@@ -7,6 +7,7 @@
  *   合成记录 (`deleg:...`) 双向 1:1 并入逻辑从 `subagentStore.ts` 拆分独立，保持模块职责单一且符合行数门禁。
  */
 
+import { coreT } from '../i18n/coreMessages.js';
 import type {
   SubagentLifecycleStatus,
   SubagentPhaseHint,
@@ -210,7 +211,7 @@ export function mergeSubagentRecord(
     updatedAt,
     ...(completedAt !== undefined ? { completedAt } : {}),
     targetProfile,
-    taskTitle: goal || '子任务执行',
+    taskTitle: goal || coreT('subagent.runningTask'),
     status,
     progressPercent,
     currentActionText,

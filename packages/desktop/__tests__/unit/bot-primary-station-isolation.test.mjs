@@ -9,7 +9,7 @@ import {
   normalizeTimestamp,
   extractMessagePreview,
 } from '../../../../packages/core/dist/index.js';
-import { renderLeftRailHtml } from '../../../../packages/ui/dist/index.js';
+import { formatLeftRailTime, renderLeftRailHtml } from '../../../../packages/ui/dist/index.js';
 
 /** 左轨静态渲染入口（React 实现），语义与旧 renderLeftRail(props) 一一对应。 */
 function renderLeftRail(props = {}) {
@@ -419,7 +419,8 @@ test('Bot Primary Station & Session Isolation Invariants', async (t) => {
     const cardHtml = html.slice(cardStartIndex, cardEndIndex);
 
     assert.ok(cardHtml.includes('已收到 Flux E2E 第 2 轮自动化验证消息。'), 'BOT 副标题必须匹配生产同步产物');
-    assert.ok(cardHtml.includes(EXPECTED_LOCAL_TIME), `BOT 时间必须匹配生产同步产物「${EXPECTED_LOCAL_TIME}」`);
+    const expectedLiveTime = formatLeftRailTime(1730472540000);
+    assert.ok(cardHtml.includes(expectedLiveTime), `BOT 时间必须匹配当前语言实时格式化结果「${expectedLiveTime}」`);
     const cardTime = /<time[^>]*>([^<]*)<\/time>/.exec(cardHtml);
     assert.ok(cardTime, 'BOT 行必须渲染时间元素');
     assert.equal(cardTime[1].includes('23:54'), false, 'BOT 行时间绝对未被普通会话池覆盖');

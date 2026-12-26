@@ -22,6 +22,7 @@
  *   - 显式失败（Failure Is Not Empty）：网络或参数异常必须显式抛出。
  */
 
+import { coreT } from '../i18n/coreMessages.js';
 import type {
   GroupRoomSummary,
   GroupMessageEntry,
@@ -126,7 +127,7 @@ export class GroupRoomStore {
       : null;
 
     if (!rawList) {
-      throw new Error('网关返回了非法的 groups.list 响应数据结构');
+      throw new Error(coreT('group.invalidListResp'));
     }
 
     // 没有 room_id 的行无法寻址；已解散（isDisbanded=true）的房间严禁混入可用列表（防止死灰复燃）
@@ -502,13 +503,13 @@ export class GroupRoomStore {
     params: PromoteSessionToGroupParams,
     bridge: IRpcCaller
   ): Promise<PromoteSessionToGroupResult> {
-    const { parentSessionId, originalTitle = '探索会话', groupName, selectedMembers, sourceMessages = [] } = params;
+    const { parentSessionId, originalTitle = coreT('group.exploreSession'), groupName, selectedMembers, sourceMessages = [] } = params;
 
     if (!parentSessionId) {
       throw new Error('Parent session ID is required for promotion');
     }
     if (!selectedMembers || selectedMembers.length < 2) {
-      throw new Error('多智能体群聊升级至少需要选择 2 位专家成员');
+      throw new Error(coreT('group.minMembersRequired'));
     }
 
     // 阶段二：背景简报提取与压缩 (Context Briefing Memo)
@@ -518,16 +519,16 @@ export class GroupRoomStore {
       const slice = sourceMessages.slice(-8);
       contextSummary = slice.map((m) => `${m.role}: ${m.content.slice(0, 150)}`).join('\n');
     } else {
-      contextSummary = `基于前序会话 [${originalTitle}] 发起协同研讨。`;
+      contextSummary = coreT('group.contextSummary', { title: originalTitle });
     }
 
     const briefingMemo = [
-      `### 📋 会议前序背景摘要 (From Session: ${originalTitle})`,
-      `• **议题起源**: ${originalTitle}`,
-      `• **参会专家**: ${selectedMembers.map((m) => `@${m}`).join(', ')}`,
-      `• **前序关键上下文**:`,
+      coreT('group.memoHeader', { title: originalTitle }),
+      coreT('group.memoOrigin', { title: originalTitle }),
+      coreT('group.memoMembers', { members: selectedMembers.map((m) => `@${m}`).join(', ') }),
+      coreT('group.memoContext'),
       contextSummary,
-      `• **本次群聊聚焦解决**: 针对上述技术方案开展多智能体协同推演与争议裁判。`,
+      coreT('group.memoFocus'),
     ].join('\n');
 
     // 阶段三：创建群房间与种子注入 (Group Creation & Seed Injection)
@@ -535,14 +536,14 @@ export class GroupRoomStore {
     // 契约：groups.create -> { room }；兼容早期扁平字段
     const roomId = createRes.room?.room_id || createRes.room_id;
     if (!roomId) {
-      throw new Error('创建群聊成功但网关未返回 room_id，无法继续注入种子备忘录');
+      throw new Error(coreT('group.missingRoomId'));
     }
 
     // 将 Briefing Memo 作为 Room 0 种子备忘录注入
     await this.sendMessage(roomId, briefingMemo, 'system', bridge, { isSeed: true });
 
     // 阶段四：构造原单聊末尾的不可变跳转锚点卡片
-    const anchorCardText = `📌 本会话已升级为多Agent研讨群聊: [进入会议室 ➔] (room: ${roomId})`;
+    const anchorCardText = coreT('group.upgradedAnchor', { roomId });
 
     return {
       roomId,

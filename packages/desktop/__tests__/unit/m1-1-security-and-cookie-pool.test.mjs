@@ -993,7 +993,7 @@ test('M1.1: ipc.cjs / main/index.js / preload/index.js 多源代理、安全密�
     );
     await assert.rejects(
       proxy({}, { baseUrl: 'http://127.0.0.1:9120', path: '/../etc/passwd' }),
-      /路径/,
+      /路径|path/i,
     );
 
     const save302 = await saveFile(

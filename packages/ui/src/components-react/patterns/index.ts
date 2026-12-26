@@ -16,3 +16,4 @@ export * from './BotRosterList.js';
 export * from './RelayClientLimitModal.js';
 export * from './RelaySessionStatusBar.js';
 export * from './mountRelaySessionOverlay.js';
+export * from './LanguagePicker.js';

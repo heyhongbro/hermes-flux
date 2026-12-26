@@ -249,7 +249,9 @@ async function runMatrix({ sharedUserData, controlPlaneUrl, applyLocale, expectE
       const langSelect = dialog.getByTestId('settings-language-select');
       await expect(langSelect).toBeVisible({ timeout: 5_000 });
       await langSelect.click();
-      const zhOption = page.getByRole('menuitemradio', { name: '简体中文' });
+      const langDialog = page.getByTestId('language-picker-dialog');
+      await expect(langDialog).toBeVisible({ timeout: 5_000 });
+      const zhOption = langDialog.getByRole('button', { name: /简体中文/ });
       await expect(zhOption).toBeVisible({ timeout: 5_000 });
       await zhOption.click();
       await expect(dialog).toContainText(/界面语言/);

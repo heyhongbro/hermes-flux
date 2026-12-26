@@ -178,7 +178,7 @@ export function ToolCapsule({ tool, now, actionEnabled = true, onOpenSubagent }:
   const meta = duration || failedExit || tool.riskInfo ? (
     <>
       {duration ? <span>{duration}</span> : null}
-      {failedExit ? <span className="conv-row__exit">exit {view.exitCode}</span> : null}
+      {failedExit ? <span className="conv-row__exit">{t('flux.exitCode', { code: String(view.exitCode) })}</span> : null}
       {tool.riskInfo ? (
         <span className="conv-row__risk" data-risk-level={tool.riskInfo.risk}>
           {t('interactive.toolRisk.badge', { risk: tool.riskInfo.risk })}
