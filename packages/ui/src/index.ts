@@ -263,6 +263,7 @@ export {
 } from './components-react/onboarding/mount.js';
 export * from './components-react/learning/index.js';
 export * from './components-react/automation/index.js';
+export * from './components-react/kanban/index.js';
 export { ConfirmModal, type ConfirmModalProps } from './components-react/ConfirmModal.js';
 export { getStatusBarSnapshot, getTitlebarSnapshot, mountConfirmModal, mountContextMenu, mountInspectorFilesPane, mountConversationCanvas } from './components-react/mount-shell-components.js';
 export * from './components-react/mobile/index.js';

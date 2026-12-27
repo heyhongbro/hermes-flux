@@ -634,6 +634,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       params?: unknown;
       headers?: Readonly<Record<string, string>>;
       maxInlineBytes?: number;
+      timeoutMs?: number;
       noRetry?: boolean;
     }): Promise<unknown> {
       let base = (options.baseUrl || '').trim();
@@ -690,8 +691,10 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
 
       const requestedMediaMime =
         detectMediaMimeFromRequestPath(fullUrl) ?? detectMediaMimeFromRequestPath(options.path);
+      const clampedTimeoutMs = typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs) ? Math.min(120_000, Math.max(5_000, Math.floor(options.timeoutMs))) : undefined;
       const effectiveTimeoutMs =
         overrides?.httpProxyTimeoutMs ??
+        clampedTimeoutMs ??
         (requestedMediaMime?.startsWith('video/') ? 120_000 : httpProxyTimeoutMs);
       let res: Response;
       try {

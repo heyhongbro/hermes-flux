@@ -93,6 +93,8 @@ export interface FileViewerServiceDeps {
   getSessionDeliverables?: () => readonly DeliverableItem[];
   onAutomationTabOpened?: () => void;
   onAutomationTabClosed?: () => void;
+  onKanbanTabOpened?: () => void;
+  onKanbanTabClosed?: () => void;
 }
 
 export interface FileViewerService {
@@ -462,55 +464,26 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
     const current = readPodMode(state);
     const isSameTab = state.activeInspectorTab === tab;
     if (current.kind !== 'files') {
-      state.rightPodMode = reduceRightPodMode(current, {
-        type: 'open-files',
-        fromStatusBar: current.kind === 'status',
-      });
-      state.inspectorCollapsed = false;
-      state.activeInspectorTab = tab;
-      state.fileTreeCollapsed = false;
-      if (tab === 'automation') {
-        state.isAutomationOpen = true;
-        deps.onInspectorStateChange?.();
-        deps.onAutomationTabOpened?.();
-        render();
-        return;
-      }
-      if (state.isAutomationOpen) {
-        state.isAutomationOpen = false;
-        deps.onAutomationTabClosed?.();
-      }
-      deps.onInspectorStateChange?.();
-      render();
-      if (tab === 'preview') {
-        void loadFileTree();
-      }
+      state.rightPodMode = reduceRightPodMode(current, { type: 'open-files', fromStatusBar: current.kind === 'status' });
+      state.inspectorCollapsed = false; state.activeInspectorTab = tab; state.fileTreeCollapsed = false;
+      if (tab === 'automation') { state.isAutomationOpen = true; state.isKanbanOpen = false; deps.onKanbanTabClosed?.(); deps.onInspectorStateChange?.(); deps.onAutomationTabOpened?.(); render(); return; }
+      if (tab === 'kanban') { state.isKanbanOpen = true; state.isAutomationOpen = false; deps.onAutomationTabClosed?.(); deps.onInspectorStateChange?.(); deps.onKanbanTabOpened?.(); render(); return; }
+      if (state.isAutomationOpen) { state.isAutomationOpen = false; deps.onAutomationTabClosed?.(); }
+      if (state.isKanbanOpen) { state.isKanbanOpen = false; deps.onKanbanTabClosed?.(); }
+      deps.onInspectorStateChange?.(); render();
+      if (tab === 'preview') void loadFileTree();
       return;
     }
-    if (isSameTab && !state.inspectorCollapsed) {
-      closeInspector();
-      return;
-    }
+    if (isSameTab && !state.inspectorCollapsed) { closeInspector(); return; }
     const wasAutomation = state.isAutomationOpen || state.activeInspectorTab === 'automation';
-    state.inspectorCollapsed = false;
-    state.activeInspectorTab = tab;
-    state.fileTreeCollapsed = false;
-    if (tab === 'automation') {
-      state.isAutomationOpen = true;
-      deps.onInspectorStateChange?.();
-      deps.onAutomationTabOpened?.();
-      render();
-      return;
-    }
-    if (wasAutomation) {
-      state.isAutomationOpen = false;
-      deps.onAutomationTabClosed?.();
-    }
-    deps.onInspectorStateChange?.();
-    render();
-    if (tab === 'preview') {
-      void loadFileTree();
-    }
+    const wasKanban = state.isKanbanOpen || state.activeInspectorTab === 'kanban';
+    state.inspectorCollapsed = false; state.activeInspectorTab = tab; state.fileTreeCollapsed = false;
+    if (tab === 'automation') { state.isAutomationOpen = true; if (wasKanban) { state.isKanbanOpen = false; deps.onKanbanTabClosed?.(); } deps.onInspectorStateChange?.(); deps.onAutomationTabOpened?.(); render(); return; }
+    if (tab === 'kanban') { state.isKanbanOpen = true; if (wasAutomation) { state.isAutomationOpen = false; deps.onAutomationTabClosed?.(); } deps.onInspectorStateChange?.(); deps.onKanbanTabOpened?.(); render(); return; }
+    if (wasAutomation) { state.isAutomationOpen = false; deps.onAutomationTabClosed?.(); }
+    if (wasKanban) { state.isKanbanOpen = false; deps.onKanbanTabClosed?.(); }
+    deps.onInspectorStateChange?.(); render();
+    if (tab === 'preview') void loadFileTree();
   }
 
   function revealDirectoryFromPreview(dirPath: string): void {
@@ -1235,13 +1208,11 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
   function closeInspector(): void {
     const state = getState();
     const wasAutomation = state.isAutomationOpen;
+    const wasKanban = state.isKanbanOpen;
     state.rightPodMode = reduceRightPodMode(readPodMode(state), { type: 'close' });
-    state.inspectorCollapsed = true;
-    state.inspectorFullscreen = false;
-    if (wasAutomation) {
-      state.isAutomationOpen = false;
-      deps.onAutomationTabClosed?.();
-    }
+    state.inspectorCollapsed = true; state.inspectorFullscreen = false;
+    if (wasAutomation) { state.isAutomationOpen = false; deps.onAutomationTabClosed?.(); }
+    if (wasKanban) { state.isKanbanOpen = false; deps.onKanbanTabClosed?.(); }
     deps.onInspectorStateChange?.();
     render();
   }

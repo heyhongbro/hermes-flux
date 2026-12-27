@@ -51,7 +51,7 @@ import {
   loadFollowUpMode,
   type FollowUpMode,
 } from '@hermes-flux/ui';
-import type { AutomationViewTab, ConversationWidthMode, OpenFilePreviewProjection } from '@hermes-flux/ui';
+import type { AutomationViewTab, ConversationWidthMode, KanbanViewMode, OpenFilePreviewProjection } from '@hermes-flux/ui';
 
 import {
   normalizeWorkspacePath,
@@ -64,6 +64,16 @@ import {
   type CronJobItem,
   type CronRunState,
   type FileTreeLoadState,
+  type KanbanBoardMeta,
+  type KanbanBucketId,
+  type KanbanGatewayCapabilities,
+  type KanbanLoadState,
+  type KanbanOrchestrationSettings,
+  type KanbanPendingCreateDraft,
+  type KanbanProfileRosterItem,
+  type KanbanTaskDetail,
+  type KanbanTaskItem,
+  type KanbanWorkerLog,
   type LearningDetailState,
   type LearningLoadState,
   type NormalizedSession,
@@ -305,6 +315,23 @@ export interface AppState {
   automationRunStates: Record<string, CronRunState>;
   automationPendingJobIds: string[];
   automationGatewayRunning: boolean | undefined;
+  isKanbanOpen: boolean;
+  kanbanViewMode: KanbanViewMode;
+  kanbanBucket: KanbanBucketId;
+  kanbanGatewayFilter: string;
+  kanbanSelectedBoardKey: string;
+  kanbanSelectedTaskKey: string | null;
+  kanbanBoards: KanbanBoardMeta[];
+  kanbanTasksState: KanbanLoadState<readonly KanbanTaskItem[]>;
+  kanbanDetailState: KanbanLoadState<KanbanTaskDetail | null>;
+  kanbanLogState: KanbanLoadState<KanbanWorkerLog | null>;
+  kanbanPendingTaskKeys: string[];
+  kanbanDecomposingTaskKeys: string[];
+  kanbanPluginUnavailableGatewayIds: string[];
+  kanbanOrchestrationByGateway: Record<string, KanbanLoadState<KanbanOrchestrationSettings>>;
+  kanbanRosterByGateway: Record<string, KanbanLoadState<readonly KanbanProfileRosterItem[]>>;
+  kanbanCapabilitiesByGateway: Record<string, KanbanGatewayCapabilities>;
+  kanbanPendingCreateDraft: KanbanPendingCreateDraft | null;
 }
 
 export const PRESENCE_LAYOUT_STORAGE_KEY = 'hermes_flux_presence_layout';
@@ -592,6 +619,23 @@ export function createInitialState(params: InitialStateParams): AppState {
     automationRunStates: {},
     automationPendingJobIds: [],
     automationGatewayRunning: undefined,
+    isKanbanOpen: false,
+    kanbanViewMode: 'tasks',
+    kanbanBucket: 'active',
+    kanbanGatewayFilter: 'all',
+    kanbanSelectedBoardKey: '',
+    kanbanSelectedTaskKey: null,
+    kanbanBoards: [],
+    kanbanTasksState: { status: 'idle' },
+    kanbanDetailState: { status: 'idle' },
+    kanbanLogState: { status: 'idle' },
+    kanbanPendingTaskKeys: [],
+    kanbanDecomposingTaskKeys: [],
+    kanbanPluginUnavailableGatewayIds: [],
+    kanbanOrchestrationByGateway: {},
+    kanbanRosterByGateway: {},
+    kanbanCapabilitiesByGateway: {},
+    kanbanPendingCreateDraft: null,
   };
 }
 

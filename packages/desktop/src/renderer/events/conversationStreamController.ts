@@ -62,6 +62,7 @@ export interface ConversationStreamControllerDeps {
   getSessionMessagesCache: () => Map<string, MessageViewModel[]>;
   handleOpenFilePreview: (filePath: string, previewUrl?: string) => Promise<void>;
   onOpenSubagent?: (subagentId: string) => void;
+  onSendToKanban?: (content: string) => void;
   onRefillMobileComposer?: (text: string) => boolean;
   syncPromptNavigatorFromScroll: () => void;
   loadOlderMessages: (options?: { preserveViewportWindow?: boolean }) => Promise<void>;
@@ -763,6 +764,13 @@ export function createConversationStreamController(
             e.stopPropagation();
             e.preventDefault();
             void handleForkMessage(actionBtn);
+            return;
+          }
+          if (action === 'send-to-kanban') {
+            e.stopPropagation();
+            e.preventDefault();
+            const content = resolveCopyContent(actionBtn, deps.getState().messages);
+            if (content.trim()) deps.onSendToKanban?.(content);
             return;
           }
         }

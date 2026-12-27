@@ -60,7 +60,7 @@ import {
   type SettingsSectionId,
   type SettingsSnapshot,
 } from '@hermes-flux/ui';
-import type { AutomationDashboardActions, AutomationDashboardSnapshot } from '@hermes-flux/ui';
+import type { AutomationDashboardActions, AutomationDashboardSnapshot, KanbanWorkspaceActions, KanbanWorkspaceSnapshot } from '@hermes-flux/ui';
 import {
   extractPathBasename,
   extractSessionDeliverables,
@@ -198,7 +198,7 @@ export interface MobileShellCoordinatorDeps {
     actions: MobileWorkspaceActions,
   ) => MobileWorkspaceMount;
   now?: () => number;
-  automationBridge?: { getSnapshot: () => AutomationDashboardSnapshot; getActions: () => AutomationDashboardActions; ensureLoaded: () => void; setProfileFilter: (profile: string) => void };
+  automationBridge?: { getSnapshot: () => AutomationDashboardSnapshot; getActions: () => AutomationDashboardActions; ensureLoaded: () => void; setProfileFilter: (profile: string) => void }; kanbanBridge?: { getSnapshot: () => KanbanWorkspaceSnapshot; getActions: () => KanbanWorkspaceActions; ensureLoaded: () => void };
   getRelaySessionOverlay?: () => Pick<MobileWorkspaceSnapshot, 'relaySessionBar' | 'relayLimitModal'>;
 }
 
@@ -650,7 +650,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
         answer: c.answer,
         status: c.status,
       })),
-      ...(deps.automationBridge ? { automationSnapshot: deps.automationBridge.getSnapshot() } : {}),
+      ...(deps.automationBridge ? { automationSnapshot: deps.automationBridge.getSnapshot() } : {}), ...(deps.kanbanBridge ? { kanbanSnapshot: deps.kanbanBridge.getSnapshot() } : {}),
     };
   }
   const ensureBotHubData = (): void => {
@@ -696,7 +696,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       homeTab = tab;
       botSubpage = null;
       if (tab === 'bots') { searchOpen = false; ensureBotHubData(); }
-      else if (tab === 'automation') { searchOpen = false; deps.automationBridge?.ensureLoaded(); }
+      else if (tab === 'automation') { searchOpen = false; deps.automationBridge?.ensureLoaded(); } else if (tab === 'kanban') { searchOpen = false; deps.kanbanBridge?.ensureLoaded(); }
       deps.render();
     },
     ...(deps.automationBridge ? {
@@ -704,7 +704,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       onOpenBotAutomation: (botName: string, gatewayId?: string) => {
         if (gatewayId) deps.automationBridge?.getActions().onSelectGateway?.(gatewayId);
         deps.automationBridge?.setProfileFilter(botName); homeTab = 'automation'; botSubpage = null; searchOpen = false; deps.automationBridge?.ensureLoaded(); deps.render(); },
-    } : {}),
+    } : {}), ...(deps.kanbanBridge ? { kanbanActions: deps.kanbanBridge.getActions() } : {}),
     onSelectBotSubpage: (subpage) => {
       botSubpage = subpage;
       if (subpage !== null) {

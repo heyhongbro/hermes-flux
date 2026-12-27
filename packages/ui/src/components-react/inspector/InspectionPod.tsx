@@ -2,6 +2,7 @@ import * as React from 'react';
 import {
   ArrowLeft,
   CalendarClock,
+  SquareCheckBig,
   Copy,
   Download,
   ExternalLink,
@@ -60,6 +61,8 @@ export interface InspectionPodProps {
   workspaceRootName?: string;
   deliverables?: readonly DeliverableListRowVM[];
   automationActiveCount?: number;
+  kanbanAttentionCount?: number;
+  kanbanHasBlocked?: boolean;
   artifactsFilterQuery?: string;
   artifactsCategoryFilter?: ArtifactsCategoryFilter;
   artifactsViewMode?: ArtifactsViewMode;
@@ -114,6 +117,8 @@ export interface InspectorVerticalRailProps {
   podMode?: RightPodMode['kind'];
   deliverablesCount?: number;
   automationActiveCount?: number;
+  kanbanAttentionCount?: number;
+  kanbanHasBlocked?: boolean;
 }
 
 /**
@@ -125,12 +130,15 @@ export function InspectorVerticalRail({
   podMode,
   deliverablesCount = 0,
   automationActiveCount = 0,
+  kanbanAttentionCount = 0,
+  kanbanHasBlocked = false,
 }: InspectorVerticalRailProps): React.ReactElement {
   const effectiveMode = podMode ?? (collapsed ? 'closed' : 'files');
   const isPodFilesOpen = !collapsed && effectiveMode === 'files';
   const isArtifactsActive = isPodFilesOpen && activeTab === 'artifacts';
   const isAutomationActive = isPodFilesOpen && activeTab === 'automation';
-  const isFilesActive = isPodFilesOpen && !isArtifactsActive && !isAutomationActive;
+  const isKanbanActive = isPodFilesOpen && activeTab === 'kanban';
+  const isFilesActive = isPodFilesOpen && !isArtifactsActive && !isAutomationActive && !isKanbanActive;
 
   return (
     <nav id="flux-inspector-rail" className="inspector-vertical-rail" aria-label={t('inspector.filesRailTitle')}>
@@ -172,6 +180,24 @@ export function InspectorVerticalRail({
           </span>
         ) : null}
       </button>
+      <button
+        type="button"
+        className={`vertical-tab-item ${isKanbanActive ? 'active-tab' : ''}`}
+        data-tab="kanban"
+        data-testid="desktop-kanban-rail-btn"
+        title={t('kanban.railTitle')}
+        aria-pressed={isKanbanActive ? 'true' : 'false'}
+      >
+        <SquareCheckBig size={16} strokeWidth={1.8} aria-hidden="true" />
+        {kanbanAttentionCount > 0 ? (
+          <span
+            className={`vertical-tab-badge ${kanbanHasBlocked ? 'is-danger' : 'is-warning'}`}
+            data-testid="desktop-kanban-badge"
+          >
+            {kanbanAttentionCount > 99 ? '99+' : kanbanAttentionCount}
+          </span>
+        ) : null}
+      </button>
     </nav>
   );
 }
@@ -197,7 +223,7 @@ export function InspectorFilesPane(props: InspectionPodProps): React.ReactElemen
     }
   }, [searchQuery, props.searchOpen]);
 
-  if (props.collapsed || activeTab === 'automation') {
+  if (props.collapsed || activeTab === 'automation' || activeTab === 'kanban') {
     return null;
   }
 

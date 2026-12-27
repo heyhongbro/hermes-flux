@@ -45,7 +45,7 @@ import {
 
 export type WorkspaceShellMode = 'mobile' | 'desktop';
 export type MobilePaneId = 'home' | 'stage' | 'inspector';
-export type MobileHomeTab = 'chats' | 'bots' | 'automation';
+export type MobileHomeTab = 'chats' | 'bots' | 'automation' | 'kanban';
 export type MobileInspectorTab = 'artifacts' | 'diffs' | 'files' | 'memory';
 export type MobileAppearancePreference = 'dark' | 'light' | 'system';
 export type MobileSkinId = 'obsidian-gold' | 'jade-white';
@@ -595,6 +595,7 @@ export interface MobileBackNavState {
   botSubpage?: MobileBotSubpage;
   botNestedBack?: boolean;
   automationOverlayOpen?: boolean;
+  kanbanOverlayOpen?: boolean;
   inspectorReaderOpen: boolean;
 }
 
@@ -619,6 +620,7 @@ export type MobileBackAction =
   | { handled: true; effect: 'botNestedBack' }
   | { handled: true; effect: 'botBackToRoot' }
   | { handled: true; effect: 'closeAutomationOverlay' }
+  | { handled: true; effect: 'closeKanbanOverlay' }
   | { handled: true; effect: 'closeInspectorReader' }
   | { handled: true; effect: 'navigatePane'; nextPane: 'stage' | 'home' }
   | { handled: true; effect: 'switchHomeTab'; nextTab: 'chats' }
@@ -688,6 +690,12 @@ export function reduceMobileBackAction(state: MobileBackNavState): MobileBackAct
   if (state.homeTab === 'automation') {
     if (state.automationOverlayOpen) {
       return { handled: true, effect: 'closeAutomationOverlay' };
+    }
+    return { handled: true, effect: 'switchHomeTab', nextTab: 'chats' };
+  }
+  if (state.homeTab === 'kanban') {
+    if (state.kanbanOverlayOpen) {
+      return { handled: true, effect: 'closeKanbanOverlay' };
     }
     return { handled: true, effect: 'switchHomeTab', nextTab: 'chats' };
   }

@@ -86,6 +86,14 @@ const ROLLBACK_ICON_13 = createFooterIcon(13, 'lucide lucide-rotate-ccw', ROLLBA
 const ROLLBACK_ICON_15 = createFooterIcon(15, 'lucide lucide-rotate-ccw', ROLLBACK_PATHS);
 const FORK_ICON_13 = createFooterIcon(13, 'lucide lucide-git-fork', FORK_PATHS);
 const FORK_ICON_15 = createFooterIcon(15, 'lucide lucide-git-fork', FORK_PATHS);
+const KANBAN_PATHS = (
+  <>
+    <path d="M21 10.656V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12.344" />
+    <path d="m9 11 3 3L22 4" />
+  </>
+);
+const KANBAN_ICON_13 = createFooterIcon(13, 'lucide lucide-square-check-big', KANBAN_PATHS);
+const KANBAN_ICON_15 = createFooterIcon(15, 'lucide lucide-square-check-big', KANBAN_PATHS);
 
 /** 时间前的时钟图标：14px，与 OpenChamber message-footer 同尺寸 */
 const CLOCK_ICON_14 = (
@@ -114,7 +122,7 @@ function ActionButton({
   onClick,
   children,
 }: {
-  action: 'copy-msg' | 'rollback-msg' | 'fork-msg';
+  action: 'copy-msg' | 'rollback-msg' | 'fork-msg' | 'send-to-kanban';
   compact?: boolean;
   message: ConversationMessageVM;
   label: string;
@@ -179,8 +187,12 @@ function handleDirectCopyClick(
 
 function CompactMoreActionsMenu({
   message,
+  showMutatingActions,
+  showKanbanAction,
 }: {
   message: ConversationMessageVM;
+  showMutatingActions: boolean;
+  showKanbanAction: boolean;
 }): React.ReactElement {
   const [menuOpen, setMenuOpen] = React.useState(false);
   const menuWrapRef = React.useRef<HTMLSpanElement | null>(null);
@@ -231,38 +243,60 @@ function CompactMoreActionsMenu({
           role="menu"
           data-testid="msg-more-actions-menu"
         >
-          <button
-            type="button"
-            role="menuitem"
-            className="msg-action-btn conv-footer__menu-item"
-            data-action="rollback-msg"
-            data-msg-id={message.id}
-            data-row-id={message.rowId ?? ''}
-            data-content={message.content}
-            aria-label={t('chat.rollback')}
-            onClick={() => {
-              queueMicrotask(() => setMenuOpen(false));
-            }}
-          >
-            {ROLLBACK_ICON_15}
-            <span>{t('chat.rollback')}</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="msg-action-btn conv-footer__menu-item"
-            data-action="fork-msg"
-            data-msg-id={message.id}
-            data-row-id={message.rowId ?? ''}
-            data-content={message.content}
-            aria-label={t('chat.fork')}
-            onClick={() => {
-              queueMicrotask(() => setMenuOpen(false));
-            }}
-          >
-            {FORK_ICON_15}
-            <span>{t('chat.fork')}</span>
-          </button>
+          {showKanbanAction ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="msg-action-btn conv-footer__menu-item"
+              data-action="send-to-kanban"
+              data-msg-id={message.id}
+              data-row-id={message.rowId ?? ''}
+              data-content={message.content}
+              aria-label={t('kanban.sendToKanban')}
+              onClick={() => {
+                queueMicrotask(() => setMenuOpen(false));
+              }}
+            >
+              {KANBAN_ICON_15}
+              <span>{t('kanban.sendToKanban')}</span>
+            </button>
+          ) : null}
+          {showMutatingActions ? (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="msg-action-btn conv-footer__menu-item"
+                data-action="rollback-msg"
+                data-msg-id={message.id}
+                data-row-id={message.rowId ?? ''}
+                data-content={message.content}
+                aria-label={t('chat.rollback')}
+                onClick={() => {
+                  queueMicrotask(() => setMenuOpen(false));
+                }}
+              >
+                {ROLLBACK_ICON_15}
+                <span>{t('chat.rollback')}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="msg-action-btn conv-footer__menu-item"
+                data-action="fork-msg"
+                data-msg-id={message.id}
+                data-row-id={message.rowId ?? ''}
+                data-content={message.content}
+                aria-label={t('chat.fork')}
+                onClick={() => {
+                  queueMicrotask(() => setMenuOpen(false));
+                }}
+              >
+                {FORK_ICON_15}
+                <span>{t('chat.fork')}</span>
+              </button>
+            </>
+          ) : null}
         </div>
       ) : null}
     </span>
@@ -283,6 +317,7 @@ export function ConversationMessageFooter({
 
   const isUser = role === 'user';
   const showMutatingActions = mode === 'scratchpad' && !readOnly;
+  const showKanbanAction = !readOnly && message.content.trim().length > 0;
 
   const actions = compactActions ? (
     <span className="conv-message__actions conv-footer__actions">
@@ -295,7 +330,13 @@ export function ConversationMessageFooter({
       >
         {COPY_ICON_13}
       </ActionButton>
-      {showMutatingActions ? <CompactMoreActionsMenu message={message} /> : null}
+      {showMutatingActions || showKanbanAction ? (
+        <CompactMoreActionsMenu
+          message={message}
+          showMutatingActions={showMutatingActions}
+          showKanbanAction={showKanbanAction}
+        />
+      ) : null}
     </span>
   ) : (
     <span className="conv-message__actions conv-footer__actions">
@@ -307,6 +348,11 @@ export function ConversationMessageFooter({
       >
         {COPY_ICON_13}
       </ActionButton>
+      {showKanbanAction ? (
+        <ActionButton action="send-to-kanban" message={message} label={t('kanban.sendToKanban')}>
+          {KANBAN_ICON_13}
+        </ActionButton>
+      ) : null}
       {showMutatingActions ? (
         <ActionButton action="rollback-msg" message={message} label={t('chat.rollback')}>
           {ROLLBACK_ICON_13}

@@ -14,6 +14,7 @@ import { statusPod } from './statusPod.js';
 import { mobile } from './mobile.js';
 import { interactive } from './interactive.js';
 import { automation } from './automation.js';
+import { enKanban } from '../../kanban.js';
 
 export const dict: Record<I18nKey, string> = {
   ...chrome,
@@ -31,4 +32,5 @@ export const dict: Record<I18nKey, string> = {
   ...mobile,
   ...interactive,
   ...automation,
+  ...enKanban,
 };

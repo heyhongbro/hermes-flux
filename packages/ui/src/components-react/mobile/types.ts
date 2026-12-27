@@ -43,6 +43,7 @@ import type {
   MobileSettingsSubpage,
 } from './mobileShellModel.js';
 import type { AutomationDashboardActions, AutomationDashboardSnapshot } from '../automation/types.js';
+import type { KanbanWorkspaceActions, KanbanWorkspaceSnapshot } from '../kanban/types.js';
 
 export interface MobileModelOption {
   id: string;
@@ -225,6 +226,7 @@ export interface MobileWorkspaceSnapshot {
     status: string;
   }>;
   automationSnapshot?: AutomationDashboardSnapshot;
+  kanbanSnapshot?: KanbanWorkspaceSnapshot;
 }
 
 export interface MobileWorkspaceActions {
@@ -328,6 +330,7 @@ export interface MobileWorkspaceActions {
   onRetryConnect?: () => void;
   onOpenBotAutomation?: (botName: string, gatewayId?: string) => void;
   automationActions?: AutomationDashboardActions;
+  kanbanActions?: KanbanWorkspaceActions;
   settingsActions: SettingsActions;
 }
 

@@ -37,6 +37,7 @@ export interface HermesDesktopBridge extends IPlatformBridge {
     params?: unknown;
     headers?: Readonly<Record<string, string>>;
     maxInlineBytes?: number;
+    timeoutMs?: number;
     noRetry?: boolean;
   }) => Promise<unknown>;
   /**

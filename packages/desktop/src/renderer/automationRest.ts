@@ -28,6 +28,8 @@ export interface AutomationHttpProxyOptions {
   ticket?: string;
   body?: unknown;
   params?: Record<string, string>;
+  timeoutMs?: number;
+  noRetry?: boolean;
 }
 
 export type AutomationHttpProxyFn = (options: AutomationHttpProxyOptions) => Promise<unknown>;

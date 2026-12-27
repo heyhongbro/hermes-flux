@@ -33,7 +33,7 @@ export type ForegroundSyncTrigger = 'connected' | 'reconnected' | 'resume-alive'
 export interface ActiveViewContext {
   isMobile: boolean;
   mobilePane: 'home' | 'stage' | 'inspector';
-  homeTab: 'chats' | 'bots' | 'automation';
+  homeTab: 'chats' | 'bots' | 'automation' | 'kanban';
   botSubpage: string | null;
   settingsOpen: boolean;
   settingsSubpage: string | null;

@@ -44,6 +44,7 @@ import { zhStatusPod, enStatusPod } from './messages/statusPod.js';
 import { zhMobile, enMobile } from './messages/mobile.js';
 import { zhInteractive, enInteractive } from './messages/interactive.js';
 import { zhAutomation, enAutomation } from './messages/automation.js';
+import { zhKanban, enKanban } from './messages/kanban.js';
 import { dict as zhHantDict } from './messages/locales/zh-hant/index.js';
 import { dict as jaDict } from './messages/locales/ja/index.js';
 import { dict as koDict } from './messages/locales/ko/index.js';
@@ -96,6 +97,7 @@ export const zhDict = {
   ...zhMobile,
   ...zhInteractive,
   ...zhAutomation,
+  ...zhKanban,
 } as const;
 
 export type I18nKey = keyof typeof zhDict;
@@ -116,6 +118,7 @@ export const enDict: Record<I18nKey, string> = {
   ...enMobile,
   ...enInteractive,
   ...enAutomation,
+  ...enKanban,
 };
 export type Locale = Bcp47Locale;
 export const DICTIONARIES: Record<Locale, Record<I18nKey, string>> = {
