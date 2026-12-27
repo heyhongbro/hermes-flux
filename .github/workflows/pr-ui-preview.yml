@@ -154,7 +154,7 @@ jobs:
     if: always() && needs.detect.outputs.should_run == 'true' && needs.record.result == 'success'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
     timeout-minutes: 5
     steps:
@@ -174,9 +174,11 @@ jobs:
           name: pr-ui-preview-${{ needs.detect.outputs.pr_number || 'dispatch' }}
           path: preview-out
 
-      - name: Publish PR UI preview to R2 and PR comment
+      - name: Publish PR UI preview (R2 or ui-previews branch) and PR comment
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          UI_PREVIEWS_BRANCH: ui-previews
           PR_NUMBER: ${{ needs.detect.outputs.pr_number }}
           PR_HEAD_SHA: ${{ needs.detect.outputs.head_sha }}
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

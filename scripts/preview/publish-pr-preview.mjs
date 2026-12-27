@@ -8,8 +8,10 @@
  *   若仓库未配置 R2 凭据，则优雅跳过上传并改用 GitHub Actions Artifact 回退链接。
  */
 
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -184,6 +186,7 @@ export function buildStickyCommentMarkdown({
   runUrl,
   scenes = [],
   assetsBaseUrl = '',
+  playerUrl = '',
   skippedUploadReason = '',
 }) {
   const shortSha = String(sha || 'unknown').slice(0, 7);
@@ -227,20 +230,26 @@ export function buildStickyCommentMarkdown({
     lines.push(`#### ${scene.title}${vp}`);
     lines.push('');
 
+    const shots = Object.entries(scene.screenshots || {});
+    const videoTargetUrl = scene.video ? (playerUrl || joinUrl(assetsBaseUrl, scene.video)) : '';
+
     if (scene.gif && scene.video) {
       const gifUrl = joinUrl(assetsBaseUrl, scene.gif);
-      const mp4Url = joinUrl(assetsBaseUrl, scene.video);
-      lines.push(`[![${scene.title} walkthrough](${gifUrl})](${mp4Url})`);
+      lines.push(`[![${scene.title} walkthrough](${gifUrl})](${videoTargetUrl})`);
       lines.push('');
-      lines.push(`[Watch full MP4](${mp4Url})`);
+      lines.push(playerUrl ? `[Watch full MP4 in Player](${playerUrl})` : `[Watch full MP4](${videoTargetUrl})`);
       lines.push('');
     } else if (scene.video) {
-      const mp4Url = joinUrl(assetsBaseUrl, scene.video);
-      lines.push(`[Watch full MP4](${mp4Url})`);
+      const posterFile = shots[0]?.[1];
+      if (playerUrl && posterFile) {
+        const posterUrl = joinUrl(assetsBaseUrl, posterFile);
+        lines.push(`[![${scene.title} preview](${posterUrl})](${playerUrl})`);
+        lines.push('');
+      }
+      lines.push(playerUrl ? `[Watch full MP4 in Player](${playerUrl})` : `[Watch full MP4](${videoTargetUrl})`);
       lines.push('');
     }
 
-    const shots = Object.entries(scene.screenshots || {});
     if (shots.length > 0) {
       for (const [locale, fileName] of shots) {
         const imgUrl = joinUrl(assetsBaseUrl, fileName);
@@ -251,6 +260,9 @@ export function buildStickyCommentMarkdown({
     }
   }
 
+  if (playerUrl) {
+    lines.push(`[Open Interactive Preview Player](${playerUrl})`);
+  }
   if (runUrl) {
     lines.push(`[Workflow Run & Artifacts](${runUrl})`);
   }
@@ -333,6 +345,258 @@ function readR2Config(env) {
   return { configured, endpoint, bucket, accessKeyId, secretAccessKey, publicBaseUrl };
 }
 
+const ALLOWED_MEDIA_EXTS = new Set(['.png', '.gif', '.mp4', '.json']);
+const DEFAULT_UI_PREVIEWS_BRANCH = 'ui-previews';
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+  ));
+}
+
+function defaultGitExec(args, cwd) {
+  const nullHooksPath = process.platform === 'win32' ? 'NUL' : '/dev/null';
+  const safeEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')),
+  );
+  safeEnv.GIT_TERMINAL_PROMPT = '0';
+  safeEnv.GIT_NO_REPLACE_OBJECTS = '1';
+  return execFileSync(
+    'git',
+    ['-c', `core.hooksPath=${nullHooksPath}`, '-c', 'core.fsmonitor=false', '-c', 'protocol.ext.allow=never', ...args],
+    { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: safeEnv },
+  ).trim();
+}
+
+/**
+ * 解析当前可用的 UI 预览发布后端：
+ * 1. 若配置完整 R2 凭据，优先走 `r2`（兼容既有配置）；
+ * 2. 否则若具备 `GITHUB_TOKEN` 与 `GITHUB_REPOSITORY`（且未禁用），自动走 `ui-previews` 孤儿分支（GitHub Pages）；
+ * 3. 否则返回 `skip`。
+ */
+export function resolvePreviewBackend(env = process.env) {
+  const r2 = readR2Config(env);
+  if (r2.configured) {
+    return { mode: 'r2', r2 };
+  }
+  const branch = String(env.UI_PREVIEWS_BRANCH || DEFAULT_UI_PREVIEWS_BRANCH).trim() || DEFAULT_UI_PREVIEWS_BRANCH;
+  const disabled = String(env.UI_PREVIEWS_DISABLE_BRANCH || '').trim() === '1';
+  const token = String(env.GITHUB_TOKEN || '').trim();
+  const repoFull = String(env.GITHUB_REPOSITORY || '').trim();
+  const [owner, repo] = repoFull.split('/');
+  if (!disabled && token && owner && repo) {
+    const pagesBaseUrl = String(env.UI_PREVIEWS_PAGES_BASE_URL || `https://${owner.toLowerCase()}.github.io/${repo}`).trim().replace(/\/+$/, '');
+    return { mode: 'gh-pages', branch, pagesBaseUrl, token, repoFull, owner, repo };
+  }
+  return {
+    mode: 'skip',
+    reason: 'Neither Cloudflare R2 credentials nor GITHUB_TOKEN/GITHUB_REPOSITORY are configured; skipped remote upload.',
+  };
+}
+
+/**
+ * 计算 `ui-previews` 分支上应被清理的过期预览目录（已关闭 PR/Issue + 当前即将覆盖的目标目录）。
+ */
+export function pruneClosedPreviewDirs(existingDirNames = [], {
+  openPrNumbers = new Set(),
+  openIssueNumbers = new Set(),
+  currentDirName = '',
+} = {}) {
+  const toDelete = [];
+  for (const name of existingDirNames) {
+    if (!name) continue;
+    if (currentDirName && name === currentDirName) {
+      toDelete.push(name);
+      continue;
+    }
+    const match = /^(pr|issue)-(\d+)$/.exec(name);
+    if (!match) continue;
+    const kind = match[1];
+    const num = Number(match[2]);
+    if (kind === 'pr' && !openPrNumbers.has(num)) {
+      toDelete.push(name);
+    } else if (kind === 'issue' && !openIssueNumbers.has(num)) {
+      toDelete.push(name);
+    }
+  }
+  return toDelete;
+}
+
+/**
+ * 生成自适应浅/深色主题的 UI 预览播放页 HTML（仅嵌入经转义的元数据与媒体文件名）。
+ */
+export function buildPlayerHtml({
+  targetType = 'pr',
+  targetNumber,
+  prNumber,
+  sha = 'local',
+  repoFull = '',
+  scenes = [],
+  summary = '',
+}) {
+  const num = targetNumber ?? prNumber ?? '';
+  const isIssue = targetType === 'issue';
+  const label = isIssue ? `Issue #${num}` : `PR #${num}`;
+  const backUrl = repoFull && num
+    ? `https://github.com/${repoFull}/${isIssue ? 'issues' : 'pull'}/${num}`
+    : '';
+  const shortSha = String(sha || 'unknown').slice(0, 7);
+
+  const sections = scenes.map((scene) => {
+    const title = escapeHtml(scene.title || scene.id || 'Scene');
+    const vp = scene.viewport ? ` · ${escapeHtml(scene.viewport.width)}×${escapeHtml(scene.viewport.height)}` : '';
+    const shots = Object.entries(scene.screenshots || {});
+    const poster = shots[0]?.[1] ? escapeHtml(shots[0][1]) : '';
+    const videoBlock = scene.video
+      ? `<figure><video src="${escapeHtml(scene.video)}" controls autoplay muted playsinline${poster ? ` poster="${poster}"` : ''}></video><figcaption>${title}${vp} — video walkthrough (Space to pause)</figcaption></figure>`
+      : '';
+    const shotBlocks = shots
+      .map(([locale, fileName]) => `<figure><img src="${escapeHtml(fileName)}" alt="${title} (${escapeHtml(locale)})"><figcaption>${title} · ${escapeHtml(locale)}</figcaption></figure>`)
+      .join('\n');
+    return `<section><h2>${title}<span class="vp">${vp}</span></h2>${videoBlock}${shotBlocks}</section>`;
+  }).join('\n');
+
+  return [
+    '<!doctype html>',
+    '<html lang="en">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width,initial-scale=1">',
+    `<title>${escapeHtml(label)} UI Preview · ${escapeHtml(shortSha)}</title>`,
+    '<style>',
+    ':root{color-scheme:light dark;--bg:#f6f6f7;--fg:#1d1d1f;--muted:#6e6e73;--card:#fff;--line:#e5e5ea}',
+    '@media (prefers-color-scheme:dark){:root{--bg:#111113;--fg:#f2f2f4;--muted:#9a9aa0;--card:#1c1c1f;--line:#2c2c30}}',
+    'body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif}',
+    'main{max-width:1120px;margin:0 auto;padding:28px 16px 64px}',
+    'h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:28px 0 12px}.vp{color:var(--muted);font-weight:400}',
+    '.meta{color:var(--muted);font-size:13px;margin:0 0 20px}',
+    'video,img{display:block;max-width:100%;height:auto;border-radius:10px;border:1px solid var(--line);background:var(--card)}',
+    'figure{margin:0 0 24px}figcaption{color:var(--muted);font-size:13px;margin-top:6px}a{color:inherit}',
+    '</style>',
+    '</head>',
+    '<body>',
+    `<main><h1>${escapeHtml(label)} UI Preview</h1>`,
+    `<p class="meta">revision ${escapeHtml(shortSha)}${backUrl ? ` · <a href="${escapeHtml(backUrl)}">Back to ${escapeHtml(label)}</a>` : ''}${summary ? ` · ${escapeHtml(summary)}` : ''}</p>`,
+    sections || '<p class="meta">No scenes recorded.</p>',
+    '</main>',
+    '</body>',
+    '</html>',
+  ].join('\n');
+}
+
+/**
+ * 将允许的静态媒体文件（PNG/GIF/MP4/JSON）与受信任播放页单提交推送至 `ui-previews` 孤儿分支，
+ * 避免历史二进制滚雪球；并发推送竞争时自动重试最多 6 次。
+ */
+export async function publishToUiPreviewsBranch({
+  outDir,
+  targetType = 'pr',
+  targetNumber,
+  sha,
+  repoFull,
+  token,
+  branch = DEFAULT_UI_PREVIEWS_BRANCH,
+  pagesBaseUrl = '',
+  manifest = {},
+  openPrNumbers = new Set(),
+  openIssueNumbers = new Set(),
+  gitExec = defaultGitExec,
+}) {
+  const shortSha = String(sha || 'local').slice(0, 7);
+  const safeKind = targetType === 'issue' ? 'issue' : 'pr';
+  const currentDirName = `${safeKind}-${targetNumber || 'dispatch'}`;
+  const relDir = `${currentDirName}/${shortSha}`;
+  const [owner, repo] = String(repoFull || '').split('/');
+  const resolvedPagesBase = (pagesBaseUrl || `https://${(owner || '').toLowerCase()}.github.io/${repo || ''}`).replace(/\/+$/, '');
+  const remote = `https://x-access-token:${token}@github.com/${repoFull}.git`;
+
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-ui-previews-'));
+  try {
+    gitExec(['init', '-q'], workDir);
+    gitExec(['config', 'user.name', 'github-actions[bot]'], workDir);
+    gitExec(['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com'], workDir);
+
+    const allowedFiles = (Array.isArray(manifest.files) ? manifest.files : fs.readdirSync(outDir))
+      .filter((f) => typeof f === 'string' && !f.includes('..') && !path.isAbsolute(f))
+      .filter((f) => ALLOWED_MEDIA_EXTS.has(path.extname(f).toLowerCase()));
+
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      let baseSha = '';
+      try {
+        gitExec(['fetch', '-q', '--depth=1', remote, branch], workDir);
+        baseSha = gitExec(['rev-parse', 'FETCH_HEAD'], workDir);
+        gitExec(['checkout', '-q', '-f', '--detach', 'FETCH_HEAD'], workDir);
+      } catch {
+        // First publish when branch does not exist yet
+        baseSha = '';
+      }
+
+      const entries = fs.readdirSync(workDir).filter((name) => name !== '.git');
+      for (const stale of pruneClosedPreviewDirs(entries, { openPrNumbers, openIssueNumbers, currentDirName })) {
+        fs.rmSync(path.join(workDir, stale), { recursive: true, force: true });
+      }
+
+      const destDir = path.join(workDir, currentDirName, shortSha);
+      fs.mkdirSync(destDir, { recursive: true });
+      for (const fileName of allowedFiles) {
+        const srcPath = path.join(outDir, fileName);
+        if (!fs.existsSync(srcPath)) continue;
+        const dstPath = path.join(destDir, path.basename(fileName));
+        fs.copyFileSync(srcPath, dstPath);
+      }
+
+      const playerHtml = buildPlayerHtml({
+        targetType: safeKind,
+        targetNumber,
+        sha,
+        repoFull,
+        scenes: Array.isArray(manifest.scenes) ? manifest.scenes : [],
+      });
+      fs.writeFileSync(path.join(destDir, 'index.html'), playerHtml, 'utf8');
+      fs.writeFileSync(path.join(workDir, '.nojekyll'), '', 'utf8');
+      fs.writeFileSync(
+        path.join(workDir, 'index.html'),
+        `<!doctype html><html lang="en"><meta charset="utf-8"><title>${escapeHtml(repoFull)} UI Previews</title><p>Automated screenshots and recordings for <a href="https://github.com/${escapeHtml(repoFull)}/pulls">${escapeHtml(repoFull)}</a>.</p></html>\n`,
+        'utf8',
+      );
+
+      gitExec(['checkout', '-q', '--orphan', `tmp-${attempt}`], workDir);
+      gitExec(['add', '-A'], workDir);
+      gitExec(['commit', '-q', '-m', `ui preview for ${currentDirName} at ${shortSha}`], workDir);
+
+      try {
+        const pushArgs = baseSha
+          ? ['push', '-q', `--force-with-lease=refs/heads/${branch}:${baseSha}`, remote, `HEAD:refs/heads/${branch}`]
+          : ['push', '-q', remote, `HEAD:refs/heads/${branch}`];
+        gitExec(pushArgs, workDir);
+        const assetsBaseUrl = joinUrl(resolvedPagesBase, relDir);
+        const playerUrl = joinUrl(assetsBaseUrl, 'index.html');
+        return { assetsBaseUrl, playerUrl, fileCount: allowedFiles.length };
+      } catch (err) {
+        if (attempt === 5) throw err;
+        await new Promise((r) => setTimeout(r, 1500 + Math.floor(Math.random() * 2500)));
+      }
+    }
+    throw new Error('Exhausted retries pushing ui-previews branch');
+  } finally {
+    fs.rmSync(workDir, { recursive: true, force: true });
+  }
+}
+
+async function fetchOpenNumberSet(apiFetch, url, token) {
+  const res = await apiFetch(url, {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  if (!res.ok) return new Set();
+  const data = await res.json().catch(() => []);
+  if (!Array.isArray(data)) return new Set();
+  return new Set(data.map((item) => Number(item?.number)).filter((n) => Number.isFinite(n) && n > 0));
+}
+
 async function runCli() {
   let outDir = '.preview-out';
   for (const arg of process.argv.slice(2)) {
@@ -354,14 +618,13 @@ async function runCli() {
   const repoFull = String(process.env.GITHUB_REPOSITORY || '').trim();
   const [owner, repo] = repoFull.split('/');
 
-  const r2 = readR2Config(process.env);
+  const backend = resolvePreviewBackend(process.env);
   let assetsBaseUrl = '';
+  let playerUrl = '';
   let skippedUploadReason = '';
 
-  if (!r2.configured) {
-    skippedUploadReason = 'Cloudflare R2 secrets are not configured; skipped remote upload.';
-    console.log(`[publish-preview] ${skippedUploadReason}`);
-  } else {
+  if (backend.mode === 'r2') {
+    const r2 = backend.r2;
     const keyPrefix = `pr-${prNumber || 'dispatch'}/${sha}`;
     const files = Array.isArray(manifest.files) ? manifest.files : [];
     for (const fileName of files) {
@@ -389,7 +652,37 @@ async function runCli() {
       }
     }
     assetsBaseUrl = joinUrl(r2.publicBaseUrl, keyPrefix);
-    console.log(`[publish-preview] Uploaded ${files.length} asset(s) to ${assetsBaseUrl}`);
+    console.log(`[publish-preview] Uploaded ${files.length} asset(s) to R2 ${assetsBaseUrl}`);
+  } else if (backend.mode === 'gh-pages') {
+    const openPrNumbers = await fetchOpenNumberSet(
+      fetch,
+      `https://api.github.com/repos/${backend.repoFull}/pulls?state=open&per_page=100`,
+      backend.token,
+    );
+    const openIssueNumbers = await fetchOpenNumberSet(
+      fetch,
+      `https://api.github.com/repos/${backend.repoFull}/issues?state=open&per_page=100`,
+      backend.token,
+    );
+    const published = await publishToUiPreviewsBranch({
+      outDir: absOutDir,
+      targetType: 'pr',
+      targetNumber: prNumber || 'dispatch',
+      sha,
+      repoFull: backend.repoFull,
+      token: backend.token,
+      branch: backend.branch,
+      pagesBaseUrl: backend.pagesBaseUrl,
+      manifest,
+      openPrNumbers,
+      openIssueNumbers,
+    });
+    assetsBaseUrl = published.assetsBaseUrl;
+    playerUrl = published.playerUrl;
+    console.log(`[publish-preview] Published ${published.fileCount} asset(s) to ${backend.branch} -> ${playerUrl}`);
+  } else {
+    skippedUploadReason = backend.reason;
+    console.log(`[publish-preview] ${skippedUploadReason}`);
   }
 
   const body = buildStickyCommentMarkdown({
@@ -397,6 +690,7 @@ async function runCli() {
     runUrl,
     scenes: Array.isArray(manifest.scenes) ? manifest.scenes : [],
     assetsBaseUrl,
+    playerUrl,
     skippedUploadReason,
   });
 

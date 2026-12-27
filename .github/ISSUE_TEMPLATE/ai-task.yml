@@ -1,0 +1,53 @@
+name: AI Automation Task
+description: Create a structured task for the Hermes Flux automated AI development workflow (starts in Backlog until labeled ai:ready or approved with /ready)
+title: "[AI Task] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue starts in **Backlog** and will NOT be executed automatically until a maintainer (`@heyhongbro`) adds the `ai:ready` label or replies `/ready`.
+        External contributors: please describe the problem clearly; if accepted after review, a maintainer may reply `/ready` to queue it (freezing the current issue body hash).
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: Target Area / Goal
+      description: What problem should be solved, or what behavior should change? Include relevant module paths if known.
+      placeholder: e.g., In packages/ui/src/components-react/settings/, fix narrow-width button wrapping on the gateway panel.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: Concrete, testable conditions required for this task to pass review.
+      placeholder: |
+        - Desktop 1280px and mobile 390px render without horizontal overflow.
+        - Add unit/regression test that fails before the fix and passes after.
+        - Existing tests and coverage:new remain green.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: ui_design_gate
+    attributes:
+      label: UI Visual Design Approval Required?
+      description: If Yes, add the `ui` label so Stage 1 outputs a design proposal and preview PNGs for review before any code changes.
+      options:
+        - "No (non-UI / logic / test / tiny copy fix)"
+        - "Yes (attach `ui` label — Stage 1 design approval required before coding)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: guardrails
+    attributes:
+      label: Out-of-Scope / Do-Not-Touch Guardrails
+      description: Files, behaviors, or design decisions that must NOT be changed.
+      placeholder: |
+        - Do not modify .github/workflows/ or scripts/gates/.baseline.json.
+        - Do not change unrelated settings sections.
+    validations:
+      required: false
