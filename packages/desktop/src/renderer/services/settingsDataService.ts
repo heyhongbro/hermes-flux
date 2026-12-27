@@ -235,7 +235,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     saveGatewayConfigs: saveGatewayConfigsFn,
     syncConfiguredGateways: deps.syncConfiguredGateways,
     connect: deps.connect,
-    render: deps.render,
+    render: renderSettingsSurface,
     bootLog: deps.bootLog,
     showToast: deps.showToast,
     t: deps.t,
@@ -284,18 +284,21 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     return Boolean(resolveSettingsClient()) && state.gatewayConnected;
   }
 
-  const resolveProfileAvatar = (botId: string): string | undefined =>
+  const resolveProfileAvatar = (botId: string, selectedGwId?: string): string | undefined =>
     resolveProfileAvatarFromState(
       deps.getState(),
       deps.profileAvatarCache,
       botId,
-      resolveSelectedGatewayId() || undefined,
+      (selectedGwId ?? resolveSelectedGatewayId()) || undefined,
     );
 
-  const scopedProfileName = (): string => {
+  const scopedProfileName = (
+    selectedGwId?: string,
+    precomputedRoster?: Array<{ profile: string; displayName: string; avatar?: string }>,
+  ): string => {
     const state = deps.getState();
-    const roster = botRoster();
-    const gwId = resolveSelectedGatewayId();
+    const gwId = selectedGwId ?? resolveSelectedGatewayId();
+    const roster = precomputedRoster ?? botRoster(gwId);
     const scoped = state.settingsScopedProfile;
     if (scoped && (!gwId || roster.some((b) => b.profile === scoped))) {
       return scoped;
@@ -309,9 +312,9 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     return roster[0]?.profile || gatewayController.getProfileNameForGateway(gwId);
   };
 
-  const botRoster = () => {
+  const botRoster = (selectedGwId?: string) => {
     const state = deps.getState();
-    const gwId = resolveSelectedGatewayId();
+    const gwId = selectedGwId ?? resolveSelectedGatewayId();
     if (!gwId) {
       return resolveBotRoster(state);
     }
@@ -778,16 +781,17 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     }
     deps.render();
   }
-  function getBotManagementSnapshot(): SettingsSnapshot['botManagement'] {
+  function getBotManagementSnapshot(selectedGwId?: string): SettingsSnapshot['botManagement'] {
     const state = deps.getState();
+    const gwId = selectedGwId ?? resolveSelectedGatewayId();
     const roster: SettingsSnapshot['botManagement']['roster'] =
       state.settingsProfiles.status === 'ready'
         ? projectBotRoster(
             state.settingsProfiles.data.map((row) => ({
               name: row.name,
               displayName: row.displayName,
-              model: row.model || state.profiles.find((item) => item.name === row.name && (!item.gatewayId || item.gatewayId === resolveSelectedGatewayId()))?.model || '',
-              avatar: resolveProfileAvatar(row.name),
+              model: row.model || state.profiles.find((item) => item.name === row.name && (!item.gatewayId || item.gatewayId === gwId))?.model || '',
+              avatar: resolveProfileAvatar(row.name, gwId),
               isDefault: row.isDefault,
             })),
             state.botDrafts,
@@ -797,7 +801,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     const availableModels = availableModelsMemo(state.settingsProviderViews);
 
     const detailAvatar = state.botManagementDetail
-      ? resolveProfileAvatar(state.botManagementDetail.id) || state.botManagementDetail.avatar
+      ? resolveProfileAvatar(state.botManagementDetail.id, gwId) || state.botManagementDetail.avatar
       : undefined;
 
     return {
@@ -826,6 +830,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     const rawGateways = gatewayController.getItems();
     const gateways = attachPluginUpdatesToSettingsGateways(rawGateways, deps.pluginUpdateService?.getStatesMap(), deps.relayInstallService);
     const selectedGatewayId = resolveSelectedGatewayId();
+    const roster = botRoster(selectedGatewayId);
     const selectedGw = gateways.find((gw) => gw.id === selectedGatewayId) ?? gateways[0];
     const pluginUpdateSummary = deps.pluginUpdateService?.getSummary();
     const pendingGatewayFocus = deps.getPendingGatewayFocus?.() ?? null;
@@ -834,7 +839,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
           url: selectedGw.url,
           username: selectedGw.username || '',
           hasStoredPassword: Boolean(selectedGw.hasStoredPassword || (gateways.length === 1 && state.password)),
-          profileName: selectedGw.profileName || botRoster()[0]?.profile || state.profileName,
+          profileName: selectedGw.profileName || roster[0]?.profile || state.profileName,
           status: (
             selectedGw.status === 'connected'
               ? 'connected'
@@ -882,11 +887,11 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         const drafts = p.gatewayId === selectedGatewayId ? state.botDrafts : botDraftsByGateway.get(resolveGatewayBucketKey(p.gatewayId));
         return [{ gatewayId: p.gatewayId, id: p.name, displayName: p.displayName || p.name, description: p.description || '', model: p.model || '', avatar: p.avatar, isDefault: Boolean(p.isDefault || p.name === 'default'), hasDraft: Boolean(drafts?.[p.name]) }];
       }),
-      bots: botRoster(),
-      botManagement: getBotManagementSnapshot(),
+      bots: roster,
+      botManagement: getBotManagementSnapshot(selectedGatewayId),
       learningState: state.learningState,
       learningDetail: state.learningDetail,
-      scopedProfile: scopedProfileName(),
+      scopedProfile: scopedProfileName(selectedGatewayId, roster),
       providerViews: state.settingsProviderViews,
       providerFailures: state.settingsProviderFailures,
       subscriptionCatalog: state.settingsSubscriptionCatalog,
@@ -1034,7 +1039,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         getState: deps.getState,
         getProviderAdminController,
         gatewayId: resolveSelectedGatewayId,
-        render: deps.render,
+        render: renderSettingsSurface,
         inFlightProviderBindings,
         scopedProfileName,
         botRoster,
@@ -1413,7 +1418,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     const targetHost = overlayConnected ? overlayHost : (active ? marker : null);
     if (!targetHost || !targetHost.isConnected) { unmountReactOnboarding(); return; }
     const st = deps.getState();
-    const fp = active ? `1|${st.platform}|${st.isMaximized ? 1 : 0}|${JSON.stringify(getSettingsSnapshot())}` : '';
+    const fp = active ? `1|${st.platform}|${st.isMaximized ? 1 : 0}|${fingerprintSettingsSnapshot(getSettingsSnapshot())}` : '';
     if (mountedOnboardingHost !== targetHost || !updateReactOnboarding) {
       if (!active) return;
       unmountReactOnboarding();

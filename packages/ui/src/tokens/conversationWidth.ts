@@ -35,7 +35,14 @@ export const CONVERSATION_WIDTH_TOKENS: Record<ConversationWidthMode, string> = 
 const WIDTH_MODE_SET = new Set<string>(CONVERSATION_WIDTH_MODES);
 
 /** 应用对话区宽度所需的最小 DOM 根接口（不依赖完整 HTMLElement）。 */
-export type ConversationWidthRootTarget = { setAttribute(name: string, value: string): void; style: { setProperty(name: string, value: string): void } };
+export type ConversationWidthRootTarget = {
+  getAttribute?(name: string): string | null;
+  setAttribute(name: string, value: string): void;
+  style: {
+    getPropertyValue?(name: string): string;
+    setProperty(name: string, value: string): void;
+  };
+};
 
 /**
  * 把任意输入收敛为合法的对话区宽度档位。
@@ -75,7 +82,12 @@ export function saveConversationWidthMode(mode: ConversationWidthMode): void {
 export function applyConversationWidthMode(mode: ConversationWidthMode | string | null | undefined, root: ConversationWidthRootTarget | null = typeof document === 'undefined' ? null : document.documentElement): ConversationWidthMode {
   const resolved = resolveConversationWidthMode(mode);
   if (!root) return resolved;
-  root.setAttribute('data-chat-layout', resolved);
-  root.style.setProperty('--chat-column-max', CONVERSATION_WIDTH_TOKENS[resolved]);
+  if (typeof root.getAttribute !== 'function' || root.getAttribute('data-chat-layout') !== resolved) {
+    root.setAttribute('data-chat-layout', resolved);
+  }
+  const token = CONVERSATION_WIDTH_TOKENS[resolved];
+  if (typeof root.style.getPropertyValue !== 'function' || root.style.getPropertyValue('--chat-column-max') !== token) {
+    root.style.setProperty('--chat-column-max', token);
+  }
   return resolved;
 }

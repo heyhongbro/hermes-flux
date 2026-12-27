@@ -232,6 +232,12 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     const state = deps.getState();
     state.isSettingsOpen = true;
     deps.ensureSettingsSectionData(state.settingsSection);
+    const canDirect =
+      typeof document !== 'undefined' && !isMobileShellActive() && !state.confirmModal &&
+      document.documentElement?.dataset?.desktopOnboarding !== 'true' &&
+      Boolean(document.getElementById('react-settings-host')?.isConnected) &&
+      Boolean(document.querySelector?.('.flux-body-container'));
+    if (canDirect) { deps.syncReactSettings(); return; }
     render();
   }
 
@@ -248,7 +254,10 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     const presenceHost = document.getElementById('react-conv-presence-host');
     const relayBarActive = Boolean(deps.relaySessionLimit?.isStatusBarActive('desktop'));
     if (presenceHost && presenceHost.dataset.mobileSlot !== 'true') {
-      presenceHost.setAttribute('data-replaced', connectionPillMounted || relayBarActive ? 'true' : 'false');
+      const nextReplaced = connectionPillMounted || relayBarActive ? 'true' : 'false';
+      if (presenceHost.getAttribute?.('data-replaced') !== nextReplaced) {
+        presenceHost.setAttribute('data-replaced', nextReplaced);
+      }
     }
     syncInteractiveTopPillOffset();
   }
@@ -749,7 +758,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     updateReactNewChat();
   }
 
-  function mountReactShellComponents(): void {
+  function mountReactShellComponents(options?: { skipStreamLayout?: boolean }): void {
     if (typeof document === 'undefined') return;
     const titlebarHost = document.getElementById('react-titlebar-host');
     const leftRailHost = document.getElementById('react-leftrail-host');
@@ -830,8 +839,10 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     deps.rebuildPromptEntries();
     deps.syncPromptNavigatorMeta();
     deps.syncPromptNavigator();
-    deps.settleInitialBottom();
-    deps.syncStreamBottomInset();
+    if (!options?.skipStreamLayout) {
+      deps.settleInitialBottom();
+      deps.syncStreamBottomInset();
+    }
   }
 
   function render(): void {
@@ -875,7 +886,8 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     const forcedBottom = suppressPinOnce ? false : pendingScrollToBottom;
     pendingScrollToBottom = false;
     const streamEl = document.getElementById('conversation-stream');
-    const wasNearBottom = deps.isStreamNearBottom(streamEl);
+    const bodyContainer = root.querySelector('.flux-body-container');
+    const activeMobile = isMobileShellActive() && mobileShellCoordinator ? mobileShellCoordinator : null;
 
     const rootEl = document.documentElement;
     // 平台标识：供 CSS 表达 macOS 专属几何（系统交通灯让位）。
@@ -916,10 +928,13 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
       } else {
         rootEl.classList?.remove('oc-theme-switching');
       }
-    } else {
+    } else if (rootEl.getAttribute?.('data-appearance') !== nextAppearance) {
       rootEl.setAttribute('data-appearance', nextAppearance);
     }
-    document.documentElement.dataset.maximized = state.isMaximized ? 'true' : 'false';
+    const nextMaximized = state.isMaximized ? 'true' : 'false';
+    if (document.documentElement.dataset.maximized !== nextMaximized) {
+      document.documentElement.dataset.maximized = nextMaximized;
+    }
     applyConversationWidthMode(state.conversationWidth, rootEl);
     applyLeftRailLayout('grouped', rootEl);
 
@@ -1001,6 +1016,10 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
         lastMessagesSnapshot.rollbackActive !== currentMessagesSnapshot.rollbackActive ||
         lastMessagesSnapshot.capsuleCount !== currentMessagesSnapshot.capsuleCount);
 
+    const skipBgStreamLayout = Boolean(
+      state.isSettingsOpen && bodyContainer && !activeMobile && !messagesChanged && !forcedBottom && !deps.isSessionEnterPending(),
+    );
+    const wasNearBottom = skipBgStreamLayout ? false : deps.isStreamNearBottom(streamEl);
     // 【进入计划裁决 (Rules)】跨会话「进去之后视口在哪」由纯函数统一裁决：
     //   进入期不捕获旧 DOM、不重放锚点；非进入期沿用原有贴底/锚点语义。
     const scrollDecision = decideViewportPin({
@@ -1017,13 +1036,9 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     }
     let armedPostRenderPin: ReturnType<typeof armPostRenderPinAnchor> | null = null;
     const fallbackAnchor: StreamAnchor = { sessionId: resolveActiveViewportKey(state), id: null, offset: 0, rawScrollTop: 0 };
-    const streamAnchor = chooseViewportAnchor(scrollDecision, () => deps.captureStreamAnchor(), fallbackAnchor);
+    const streamAnchor = skipBgStreamLayout ? fallbackAnchor : chooseViewportAnchor(scrollDecision, () => deps.captureStreamAnchor(), fallbackAnchor);
     // 单点 apply：三个渲染分支共用同一判定，避免分支漂移。
     const applyAnchorAfterDom = () => { if (scrollDecision.applyAnchor) deps.applyStreamAnchor(streamAnchor, pinBottom); };
-
-    const bodyContainer = root.querySelector('.flux-body-container');
-
-    const activeMobile = isMobileShellActive() && mobileShellCoordinator ? mobileShellCoordinator : null;
     if (activeMobile) {
       deps.syncReactInputDock?.(false);
       lastInputDockSnapshot = null;
@@ -1146,7 +1161,7 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
         document.getElementById('conversation-stream'),
         buildConversationCanvasProps(state, preserveShell, deps.isStreamingActiveForCurrentSession()),
       );
-      mountReactShellComponents();
+      mountReactShellComponents({ skipStreamLayout: skipBgStreamLayout });
 
       const shellEl = root.querySelector('#flux-inspector-shell') as HTMLElement | null;
       const inspectEl = (root.querySelector('#flux-inspector-pod') ||
@@ -1247,8 +1262,10 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
     applyInputDockUpdate();
     syncAgentPresenceHost();
     syncAgentPresence();
-    deps.syncInteractiveHosts?.();
-    syncConnectionStatusPill();
+    if (dockChanged) {
+      deps.syncInteractiveHosts?.();
+      syncConnectionStatusPill();
+    }
 
       deps.modalInteractionController.updateModals(root);
 

@@ -49,10 +49,71 @@ export function buildConversationCanvasProps(
   };
 }
 
-export function createConversationCanvasSync(): (streamEl: HTMLElement | null, props: MiddlePodProps) => void {
+interface CanvasPropsStamp {
+  props: MiddlePodProps;
+  messageCount: number;
+  firstMsgId: string;
+  lastMsgId: string;
+  allHidden: boolean;
+  capsulesKey: string;
+}
+
+function captureCanvasStamp(props: MiddlePodProps): CanvasPropsStamp {
+  const msgs = props.messages ?? [];
+  const capsules = props.sideAgentCapsules ?? [];
+  return {
+    props: { ...props },
+    messageCount: msgs.length,
+    firstMsgId: msgs[0]?.id ?? '',
+    lastMsgId: msgs[msgs.length - 1]?.id ?? '',
+    allHidden: msgs.length > 0 && msgs.every((m) => (m.displayKind ?? 'user') === 'hidden'),
+    capsulesKey: capsules.map((c) => `${c.id}:${c.status ?? ''}`).join(','),
+  };
+}
+
+export function haveMiddlePodPropsChanged(prev: MiddlePodProps | null, next: MiddlePodProps): boolean {
+  if (!prev) return true;
+  if (
+    prev.gatewayConnected !== next.gatewayConnected ||
+    prev.gatewayConnecting !== next.gatewayConnecting ||
+    prev.connectionPhase !== next.connectionPhase ||
+    prev.preserveStage !== next.preserveStage ||
+    prev.gatewayUrl !== next.gatewayUrl ||
+    prev.username !== next.username ||
+    prev.password !== next.password ||
+    prev.profileName !== next.profileName ||
+    prev.messagesPhase !== next.messagesPhase ||
+    prev.hasOlderMessages !== next.hasOlderMessages ||
+    prev.isLoadingOlder !== next.isLoadingOlder ||
+    prev.isStreaming !== next.isStreaming ||
+    prev.testStatus !== next.testStatus ||
+    prev.contextUsage !== next.contextUsage ||
+    prev.messages !== next.messages ||
+    prev.sideAgentCapsules !== next.sideAgentCapsules
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function hasCanvasStampChanged(prev: CanvasPropsStamp, next: CanvasPropsStamp): boolean {
+  if (haveMiddlePodPropsChanged(prev.props, next.props)) return true;
+  return (
+    prev.messageCount !== next.messageCount ||
+    prev.firstMsgId !== next.firstMsgId ||
+    prev.lastMsgId !== next.lastMsgId ||
+    prev.allHidden !== next.allHidden ||
+    prev.capsulesKey !== next.capsulesKey
+  );
+}
+
+export function createConversationCanvasSync(
+  mountFn: typeof mountConversationCanvas = mountConversationCanvas,
+): (streamEl: HTMLElement | null, props: MiddlePodProps) => void {
   let mountedCanvasHost: HTMLElement | null = null;
   let updateConversationCanvas: (() => void) | null = null;
   let latestCanvasProps: MiddlePodProps | null = null;
+  let lastCanvasStamp: CanvasPropsStamp | null = null;
 
   return (streamEl: HTMLElement | null, props: MiddlePodProps): void => {
     latestCanvasProps = props;
@@ -60,11 +121,15 @@ export function createConversationCanvasSync(): (streamEl: HTMLElement | null, p
     if (mountedCanvasHost && (mountedCanvasHost !== streamEl || !mountedCanvasHost.isConnected)) {
       updateConversationCanvas = null;
       mountedCanvasHost = null;
+      lastCanvasStamp = null;
     }
-    if (!updateConversationCanvas) {
-      updateConversationCanvas = mountConversationCanvas(streamEl, () => latestCanvasProps as MiddlePodProps);
+    const nextStamp = captureCanvasStamp(props);
+    if (!updateConversationCanvas || !lastCanvasStamp) {
+      updateConversationCanvas = mountFn(streamEl, () => latestCanvasProps as MiddlePodProps);
       mountedCanvasHost = streamEl;
-    } else {
+      lastCanvasStamp = nextStamp;
+    } else if (hasCanvasStampChanged(lastCanvasStamp, nextStamp)) {
+      lastCanvasStamp = nextStamp;
       updateConversationCanvas();
     }
   };

@@ -786,7 +786,6 @@ export function SettingsModal({
         surface="card"
         data-testid="settings-dialog"
         data-workspace-settings={snapshot.section}
-        overlayClassName="backdrop-blur-sm"
         onOpenAutoFocus={(event) => event.preventDefault()}
         onEscapeKeyDown={(event) => {
           // 顶层 DOM ConfirmModal 开启时交由全局确认窗处理 Esc，绝不先关闭底层设置页。

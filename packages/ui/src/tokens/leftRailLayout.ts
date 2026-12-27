@@ -38,6 +38,7 @@ export const DEFAULT_GROUPED_RAIL_SECTIONS: GroupedRailSectionsState = Object.fr
 
 /** 应用左侧栏布局属性所需的最小 DOM 根接口（不依赖完整 HTMLElement）。 */
 export type LeftRailLayoutRootTarget = {
+  getAttribute?(name: string): string | null;
   setAttribute(name: string, value: string): void;
 };
 
@@ -54,7 +55,9 @@ export function applyLeftRailLayout(
   root: LeftRailLayoutRootTarget | null = typeof document === 'undefined' ? null : document.documentElement,
 ): LeftRailLayoutMode {
   if (!root) return DEFAULT_LEFT_RAIL_LAYOUT;
-  root.setAttribute('data-left-rail-layout', DEFAULT_LEFT_RAIL_LAYOUT);
+  if (typeof root.getAttribute !== 'function' || root.getAttribute('data-left-rail-layout') !== DEFAULT_LEFT_RAIL_LAYOUT) {
+    root.setAttribute('data-left-rail-layout', DEFAULT_LEFT_RAIL_LAYOUT);
+  }
   return DEFAULT_LEFT_RAIL_LAYOUT;
 }
 
