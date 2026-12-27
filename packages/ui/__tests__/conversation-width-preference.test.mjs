@@ -123,6 +123,26 @@ test('applyConversationWidthMode：显式 root、null root 与默认 document.do
 
   assert.equal(applyConversationWidthMode('full', null), 'full');
 
+  // Skip redundant writes when root already holds target attr and CSS var
+  let attrWrites = 0;
+  let propWrites = 0;
+  const memoRoot = {
+    attrs: new Map([['data-chat-layout', 'wide']]),
+    props: new Map([['--chat-column-max', '72rem']]),
+    getAttribute(k) { return this.attrs.get(k) ?? null; },
+    setAttribute(k, v) { attrWrites += 1; this.attrs.set(k, v); },
+    style: {
+      getPropertyValue(k) { return memoRoot.props.get(k) ?? ''; },
+      setProperty(k, v) { propWrites += 1; memoRoot.props.set(k, v); },
+    },
+  };
+  applyConversationWidthMode('wide', memoRoot);
+  assert.equal(attrWrites, 0, 'data-chat-layout 未变化时不得重复 setAttribute');
+  assert.equal(propWrites, 0, '--chat-column-max 未变化时不得重复 setProperty');
+  applyConversationWidthMode('narrow', memoRoot);
+  assert.equal(attrWrites, 1);
+  assert.equal(propWrites, 1);
+
   const hadDocument = 'document' in globalThis;
   const savedDocument = globalThis.document;
   try {

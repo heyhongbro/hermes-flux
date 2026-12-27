@@ -191,6 +191,18 @@ test('leftRailLayout token：统一收敛为 grouped、分组折叠存储往返�
   assert.equal(applyLeftRailLayout('invalid', root), 'grouped');
   assert.equal(attrs.get('data-left-rail-layout'), 'grouped');
   assert.equal(applyLeftRailLayout('grouped', null), 'grouped');
+
+  let attrWrites = 0;
+  const memoAttrs = new Map([['data-left-rail-layout', 'grouped']]);
+  const memoRoot = {
+    getAttribute: (k) => memoAttrs.get(k) ?? null,
+    setAttribute: (k, v) => { attrWrites += 1; memoAttrs.set(k, v); },
+  };
+  applyLeftRailLayout('grouped', memoRoot);
+  assert.equal(attrWrites, 0, 'data-left-rail-layout 已是 grouped 时不得重复 setAttribute');
+  memoAttrs.delete('data-left-rail-layout');
+  applyLeftRailLayout('grouped', memoRoot);
+  assert.equal(attrWrites, 1);
 });
 
 test('buildGroupedLeftRailModel：三段排序、头像继承、标题状态约束与搜索自动展开', () => {

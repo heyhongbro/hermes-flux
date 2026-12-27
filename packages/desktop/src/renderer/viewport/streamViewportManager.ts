@@ -212,6 +212,10 @@ export class StreamViewportManager {
   private readonly sampledTurnElements = new WeakSet<HTMLElement>();
   private lastAppliedIntrinsicValue = '';
   private lastAppliedIntrinsicStream: HTMLElement | null = null;
+  private lastTurnSamplePass: { stream: HTMLElement; sessionId: string; scrollTop: number; clientHeight: number; scrollHeight: number; count: number; first: HTMLElement | null; last: HTMLElement | null; sawStreaming: boolean } | null = null;
+  private lastPodInsetEl: HTMLElement | null = null;
+  private lastPodDockH = -1;
+  private lastPodPromptH = -1;
 
   private dockInsetObserver: ResizeObserver | null = null;
   private dockInsetTarget: HTMLElement | null = null;
@@ -476,9 +480,14 @@ export class StreamViewportManager {
     const promptRect = promptHost ? promptHost.getBoundingClientRect() : null;
     const dockHeight = Math.round(dockRect.height);
     const promptHeight = promptRect ? Math.round(promptRect.height) : 0;
-    pod.style?.setProperty?.('--flux-input-dock-h', `${dockHeight}px`);
-    pod.style?.setProperty?.('--flux-interactive-prompt-h', `${promptHeight}px`);
-    pod.style?.setProperty?.('--flux-dock-occupied-h', `${dockHeight + promptHeight}px`);
+    if (pod !== this.lastPodInsetEl || dockHeight !== this.lastPodDockH || promptHeight !== this.lastPodPromptH) {
+      pod.style?.setProperty?.('--flux-input-dock-h', `${dockHeight}px`);
+      pod.style?.setProperty?.('--flux-interactive-prompt-h', `${promptHeight}px`);
+      pod.style?.setProperty?.('--flux-dock-occupied-h', `${dockHeight + promptHeight}px`);
+      this.lastPodInsetEl = pod;
+      this.lastPodDockH = dockHeight;
+      this.lastPodPromptH = promptHeight;
+    }
 
     const presenceReserve = this.host.getPresenceLayout() === 'dock' ? 40 : 32;
     const topOccupied =
@@ -591,15 +600,22 @@ export class StreamViewportManager {
      *      因此全列表扫描 + 跳过「高度 ≈ 当前值」的样本。真实渲染过的回合（视口附近、
      *      以及 `contain-intrinsic-size: auto` 记住的历史高度）与当前值不等，会正常进入样本。
      */
-    const current = this.readIntrinsicHeightVariable(stream);
-
     const turns = stream.querySelectorAll<HTMLElement>(TURN_SELECTOR);
+    const scrollTop = Math.round(stream.scrollTop);
+    const clientHeight = Math.round(stream.clientHeight);
+    const scrollHeight = Math.round(stream.scrollHeight);
+    const firstTurn = turns[0] ?? null;
+    const lastTurn = turns[turns.length - 1] ?? null;
+    const prevPass = this.lastTurnSamplePass;
+    if (prevPass && !prevPass.sawStreaming && prevPass.stream === stream && prevPass.sessionId === activeSessionId && prevPass.scrollTop === scrollTop && prevPass.clientHeight === clientHeight && prevPass.scrollHeight === scrollHeight && prevPass.count === turns.length && prevPass.first === firstTurn && prevPass.last === lastTurn) return;
+    const current = this.readIntrinsicHeightVariable(stream);
+    let sawStreaming = false;
     for (let i = 0; i < turns.length; i += 1) {
       const turn = turns[i];
-      // 流式增长中的回合尚未定型，跳过采样直到其落定
-      const isStreaming =
-        typeof turn.getAttribute === 'function' && turn.getAttribute('data-conv-streaming') === 'true';
-      if (isStreaming) continue;
+      if (typeof turn.getAttribute === 'function' && turn.getAttribute('data-conv-streaming') === 'true') {
+        sawStreaming = true;
+        continue;
+      }
 
       const turnId = typeof turn.getAttribute === 'function' ? (turn.getAttribute('data-conv-turn') || '') : '';
       const dedupKey = turnId ? `${activeSessionId}:${turnId}` : '';
@@ -622,6 +638,7 @@ export class StreamViewportManager {
         this.sampledTurnElements.add(turn);
       }
     }
+    this.lastTurnSamplePass = { stream, sessionId: activeSessionId, scrollTop, clientHeight, scrollHeight, count: turns.length, first: firstTurn, last: lastTurn, sawStreaming };
   }
 
   /**
@@ -782,15 +799,27 @@ export class StreamViewportManager {
     let anchorOffset = 0;
     let anchorOffsetRatio = 0;
 
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows[i];
-      const rect = row.getBoundingClientRect();
-      if (anchorId === null && rect.bottom > streamTop) {
-        anchorId = row.getAttribute('data-msg-id');
-        anchorRow = row;
-        anchorOffset = rect.top - streamTop;
-        anchorOffsetRatio = rect.height > 0 ? Math.max(0, Math.min(1, (streamTop - rect.top) / rect.height)) : 0;
+    let lo = 0, hi = rows.length - 1, foundIdx = -1, foundRect: DOMRect | null = null;
+    let sawHiddenRow = false;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const rect = rows[mid].getBoundingClientRect();
+      if (rect.top === 0 && rect.bottom === 0 && rect.height === 0) { sawHiddenRow = true; break; }
+      if (rect.bottom > streamTop) { foundIdx = mid; foundRect = rect; hi = mid - 1; } else { lo = mid + 1; }
+    }
+    if (sawHiddenRow) {
+      foundIdx = -1; foundRect = null;
+      for (let i = 0; i < rows.length; i += 1) {
+        const rect = rows[i].getBoundingClientRect();
+        if (rect.bottom > streamTop) { foundIdx = i; foundRect = rect; break; }
       }
+    }
+    if (foundIdx >= 0 && foundRect) {
+      const row = rows[foundIdx];
+      anchorId = row.getAttribute('data-msg-id');
+      anchorRow = row;
+      anchorOffset = foundRect.top - streamTop;
+      anchorOffsetRatio = foundRect.height > 0 ? Math.max(0, Math.min(1, (streamTop - foundRect.top) / foundRect.height)) : 0;
     }
 
     const capturedScrollTop = stream.scrollTop;
