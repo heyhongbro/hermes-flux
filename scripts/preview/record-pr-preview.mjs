@@ -459,21 +459,26 @@ async function navigateSceneState(page, scene, liveUrl, harness, options = {}) {
     await smoothClick(page, targetEntity);
     await smoothClick(page, page.getByTestId('mobile-stage-open-inspector'));
     await page.getByTestId('mobile-inspector-pane').waitFor({ state: 'visible', timeout: 10_000 });
-    const memoryTab = page.locator('[role="tab"]').filter({ hasText: /记忆|Memory/i }).first();
-    await smoothClick(page, memoryTab);
-    await page
-      .waitForFunction(() => {
-        const panel = document.querySelector('.constellation-panel');
-        if (!panel) return false;
-        const r = panel.getBoundingClientRect();
+    await page.waitForFunction(
+      () => {
+        const firstTab = document.querySelector('[data-testid="mobile-inspector-pane"] [role="tab"]');
+        if (!firstTab) return false;
+        const label = (firstTab.textContent || '').trim();
+        const isSelected = firstTab.getAttribute('aria-selected') === 'true';
+        const pane = document.querySelector('[data-testid="mobile-subagents-pane"]');
+        if (!isSelected || !/(?:子代理|Agents)/i.test(label) || !pane) return false;
+        const r = pane.getBoundingClientRect();
         return r.width > 100 && r.left >= -1 && r.right <= window.innerWidth + 1;
-      }, null, { timeout: 15_000 });
+      },
+      null,
+      { timeout: 15_000 },
+    );
     await waitForStableLayout(page, 'mobile-inspector-pane', 36);
     await assertSceneGeometry(page, scene, options.locale || 'zh-CN');
     if (options.outDir && options.locale) {
-      const memoryShot = `mobile-memory-${options.locale}.png`;
-      await page.screenshot({ path: path.join(options.outDir, memoryShot), fullPage: false });
-      options.extraFiles?.push(memoryShot);
+      const subagentsShot = `mobile-subagents-${options.locale}.png`;
+      await page.screenshot({ path: path.join(options.outDir, subagentsShot), fullPage: false });
+      options.extraFiles?.push(subagentsShot);
     }
 
     await page.goto(`${liveUrl}/?shell=mobile`, { waitUntil: 'domcontentloaded' });
@@ -730,7 +735,7 @@ async function assertSceneLocalization(page, scene, locale, harness) {
 
   if (scene.flow === 'mobile') {
     const expectedTitle = isZh ? '网关连接' : 'Gateway Connection';
-    const expectedCloud = isZh ? '云服务' : 'Hermes Flux Cloud';
+    const expectedCloud = isZh ? '云端账号' : 'Cloud Account';
     if (!snap.bodyText.includes(expectedTitle) || !snap.bodyText.includes(expectedCloud)) {
       throw new Error(`[preview] Localization DOM assertion failed for scene "${scene.id}" (${locale}).`);
     }

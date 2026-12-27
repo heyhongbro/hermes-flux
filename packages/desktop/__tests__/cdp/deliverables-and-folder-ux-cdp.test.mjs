@@ -786,11 +786,19 @@ test('CDP L6: Desktop 与 Mobile 文件夹对齐、回合交付物画廊、灯�
   );
   assert.equal(inspectorReady, true, '点击检查舱按钮必须滑入 Inspector 屏');
 
-  await cdp.evalVal(`(() => {
+  const inspectorTabs = await cdp.evalVal(`(() => {
     const segBtns = Array.from(document.querySelectorAll('[data-testid="mobile-inspector-pane"] [role="tab"]'));
-    if (segBtns[0]) segBtns[0].click();
-    return true;
+    const summary = segBtns.map((el) => ({
+      text: (el.textContent || '').trim(),
+      selected: el.getAttribute('aria-selected') === 'true',
+    }));
+    if (segBtns[1]) segBtns[1].click();
+    return summary;
   })()`);
+  assert.equal(inspectorTabs.length, 4, `Mobile 检查舱必须渲染 4 个页签: ${JSON.stringify(inspectorTabs)}`);
+  assert.equal(inspectorTabs[0]?.selected, true, `Mobile 检查舱默认激活项必须为首项子代理: ${JSON.stringify(inspectorTabs)}`);
+  assert.match(inspectorTabs[0]?.text || '', /子代理|Agents/i, `Mobile 检查舱第 1 个页签必须为子代理: ${JSON.stringify(inspectorTabs)}`);
+  assert.match(inspectorTabs[1]?.text || '', /成果物|Outputs/i, `Mobile 检查舱第 2 个页签必须为成果物: ${JSON.stringify(inspectorTabs)}`);
 
   const mobileArtCards = await waitFor(
     () =>
