@@ -1074,6 +1074,27 @@ test('Capacitor Network 原生网络切换监听、getNetworkStatus 降级与鉴
       }
       assert.ok(recordedTimeouts.includes(30_000));
       assert.ok(recordedTimeouts.includes(120_000));
+
+      // options.timeoutMs 夹紧至 [5_000, 120_000] 并向下取整；非有限值/非数字回退默认 30_000ms
+      globalThis.fetch = async () => ({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({ ok: true }),
+      });
+      const sampleTimeout = async (b, opts) => {
+        recordedTimeouts.length = 0;
+        await b.httpProxy({ baseUrl: 'https://gw.example', path: '/api/kanban', ...opts });
+        return recordedTimeouts.at(-1);
+      };
+      assert.equal(await sampleTimeout(defaultTimeoutBridge, { timeoutMs: 1_000 }), 5_000);
+      assert.equal(await sampleTimeout(defaultTimeoutBridge, { timeoutMs: 999_999 }), 120_000);
+      assert.equal(await sampleTimeout(defaultTimeoutBridge, { timeoutMs: 45_000.9 }), 45_000);
+      assert.equal(await sampleTimeout(defaultTimeoutBridge, { timeoutMs: Number.NaN }), 30_000);
+      assert.equal(await sampleTimeout(defaultTimeoutBridge, { timeoutMs: Number.POSITIVE_INFINITY }), 30_000);
+      assert.equal(await sampleTimeout(defaultTimeoutBridge, { timeoutMs: '5000' }), 30_000);
+      // overrides.httpProxyTimeoutMs 优先级高于单次调用 options.timeoutMs
+      assert.equal(await sampleTimeout(proxyTimeoutBridge, { timeoutMs: 45_000 }), 25);
     } finally {
       globalThis.setTimeout = prevSetTimeout;
     }

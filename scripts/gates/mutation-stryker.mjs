@@ -72,6 +72,7 @@ export const DEFAULT_IGNORE_PATTERNS = [
   'stryker-output-*.json',
   'tmp-*.mjs',
   'packages/mobile/android/**',
+  '!packages/mobile/android/app/src/main/AndroidManifest.xml',
   'packages/mobile/ios/**',
   'packages/mobile/release/**',
   'packages/desktop/build/**',

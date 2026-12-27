@@ -225,3 +225,212 @@ test('Kanban v2 normalizers parse parent/child links, orchestration, roster, dec
   assert.equal(planDraft.mode, 'decompose');
   assert.equal(planDraft.title, 'Rollout Plan');
 });
+
+test('normalizer edge cases: all status aliases, timestamps, malformed rows, file extraction, and long drafts', async () => {
+  const {
+    extractKanbanResultFilePaths,
+    kanbanTaskKey,
+  } = await import('../../dist/index.js');
+
+  // Every status alias and unknown fallback
+  const statusMap = {
+    inbox: 'backlog',
+    draft: 'backlog',
+    ready: 'ready',
+    queued: 'ready',
+    open: 'ready',
+    running: 'running',
+    active: 'running',
+    claimed: 'running',
+    working: 'running',
+    review: 'review',
+    needs_review: 'review',
+    awaiting_review: 'review',
+    failed: 'blocked',
+    stalled: 'blocked',
+    paused: 'blocked',
+    done: 'done',
+    closed: 'done',
+    archive: 'archived',
+    weird_unknown: 'ready',
+    '': 'ready',
+  };
+  for (const [raw, expected] of Object.entries(statusMap)) {
+    assert.equal(normalizeKanbanStatus(raw), expected, `status ${raw}`);
+  }
+  assert.equal(normalizeKanbanStatus(null), 'ready');
+  assert.equal(normalizeKanbanStatus(123), 'ready');
+  assert.equal(toGatewayKanbanStatus('blocked'), 'blocked');
+  assert.equal(toGatewayKanbanStatus('archived'), 'archived');
+
+  assert.equal(parseKanbanBoardKey('no-sep'), null);
+  assert.equal(parseKanbanBoardKey('::slug'), null);
+  assert.equal(parseKanbanBoardKey('gw::'), null);
+  assert.equal(kanbanTaskKey({ gatewayId: 'g1', boardSlug: 'b1', id: 't1' }), 'g1::b1::t1');
+
+  // normalizeKanbanBoards from array and malformed rows
+  const arrBoards = normalizeKanbanBoards(
+    [null, {}, { slug: 's1', description: 'Main', total: -3, is_current: true }, { slug: 's2', name: 'Two', total: 2.9 }],
+    'gw-x',
+  );
+  assert.equal(arrBoards.current, '');
+  assert.equal(arrBoards.boards.length, 2);
+  assert.equal(arrBoards.boards[0].name, 's1');
+  assert.equal(arrBoards.boards[0].description, 'Main');
+  assert.equal(arrBoards.boards[0].total, 0);
+  assert.equal(arrBoards.boards[0].isCurrent, true);
+  assert.deepEqual(normalizeKanbanBoards(null, 'gw-x'), { boards: [], current: '' });
+  assert.deepEqual(extractKanbanBoardAssignees(null), []);
+  assert.deepEqual(extractKanbanBoardAssignees({ assignees: [null, { name: '' }, 'a1'] }), ['a1']);
+
+  // normalizeKanbanBoardTasks flat fallback + malformed rows + timestamps (sec, ms, ISO, invalid)
+  const flatTasks = normalizeKanbanBoardTasks(
+    {
+      columns: [null, { name: 'ready', tasks: 'not-array' }, { tasks: [null, { id: 'no-title' }] }],
+      tasks: [
+        null,
+        { id: 'f1', title: 'Flat ms', created_at: 1700000000000, started_at: '2026-01-01T00:00:00Z', completed_at: 'invalid', progress: { done: 9, total: 5 }, comment_count: -2, block_kind: 'deps', block_recurrences: 2, last_failure_error: 'boom', workspace_kind: 'git', body: 'details', priority: 3, latest_summary: 'ok' },
+        { id: 'f2', title: 'Bad progress', progress: { done: 1, total: 0 }, updated_at: 1700000000, parents: 'not-array', child_ids: [null, {}, { id: 'c9' }, 'c9'] },
+        { id: 'f3', title: 'Zero progress', progress: { done: 'x', total: 3 }, updated_at: '   ' },
+      ],
+    },
+    'gw-1',
+    'default',
+    'Default',
+  );
+  assert.equal(flatTasks.length, 3);
+  assert.equal(flatTasks[0].createdAt, 1700000000000);
+  assert.ok(Number.isFinite(flatTasks[0].startedAt));
+  assert.equal(flatTasks[0].completedAt, undefined);
+  assert.deepEqual(flatTasks[0].progress, { done: 5, total: 5 });
+  assert.equal(flatTasks[0].commentCount, 0);
+  assert.equal(flatTasks[0].blockKind, 'deps');
+  assert.equal(flatTasks[0].blockRecurrences, 2);
+  assert.equal(flatTasks[0].lastFailureError, 'boom');
+  assert.equal(flatTasks[0].workspaceKind, 'git');
+  assert.equal(flatTasks[0].priority, 3);
+  assert.equal(flatTasks[1].progress, null);
+  assert.equal(flatTasks[1].updatedAt, 1700000000 * 1000);
+  assert.deepEqual(flatTasks[1].childIds, ['c9']);
+  assert.equal(flatTasks[2].progress, null);
+  assert.equal(flatTasks[2].updatedAt, undefined);
+
+  // filterKanbanTasks gatewayId mismatch & search miss & search on body/boardName/summary
+  assert.equal(filterKanbanTasks(flatTasks, { bucket: 'all', gatewayId: 'other' }).length, 0);
+  assert.equal(filterKanbanTasks(flatTasks, { bucket: 'all', gatewayId: 'gw-1', query: 'details' }).length, 1);
+  assert.equal(filterKanbanTasks(flatTasks, { bucket: 'all', query: 'nonexistent-xyz' }).length, 0);
+
+  // normalizeKanbanTaskDetail malformed & rich event payloads
+  assert.equal(normalizeKanbanTaskDetail(null, 'g', 'b', 'B'), null);
+  assert.equal(normalizeKanbanTaskDetail({ task: {} }, 'g', 'b', 'B'), null);
+  const richDetail = normalizeKanbanTaskDetail(
+    {
+      id: 'd1',
+      title: 'Direct root task',
+      comments: [null, { body: '   ' }, { body: 'kept', author: 'bot' }],
+      runs: [null, { status: 'failed', outcome: 'err', error: 'fail', started_at: 100, ended_at: 200 }],
+      link_tasks: [null, { id: 'l1' }, { id: '' }],
+      links: { children: ['', 'l1', 'missing'], parents: 'bad' },
+      attachments: [null, { filename: '  ' }, { filename: 'note.txt', size: 12.8 }],
+      child_results: [null, { id: '' }, { id: 'cr1', latest_summary: 'done summary' }],
+      events: [
+        null,
+        { kind: '' },
+        { kind: 'str_ev', payload: '  plain payload  ', created_at: 1700000000 },
+        { kind: 'reason_ev', payload: { reason: 'retry' } },
+        { kind: 'summary_ev', payload: { summary: 'sum' } },
+        { kind: 'assignee_ev', payload: { assignee: 'coder' } },
+        { kind: 'empty_obj_ev', payload: {} },
+      ],
+    },
+    'g',
+    'b',
+    'B',
+  );
+  assert.ok(richDetail);
+  assert.equal(richDetail.comments.length, 1);
+  assert.equal(richDetail.comments[0].id, '0');
+  assert.equal(richDetail.comments[0].author, 'bot');
+  assert.equal(richDetail.runs.length, 1);
+  assert.equal(richDetail.runs[0].error, 'fail');
+  assert.equal(richDetail.children.length, 2);
+  assert.equal(richDetail.children[0].title, 'l1');
+  assert.equal(richDetail.children[1].id, 'missing');
+  assert.equal(richDetail.attachments.length, 1);
+  assert.equal(richDetail.attachments[0].size, 12);
+  assert.equal(richDetail.childResults.length, 1);
+  assert.equal(richDetail.childResults[0].latestSummary, 'done summary');
+  assert.equal(richDetail.events.length, 5);
+  assert.equal(richDetail.events[0].detail, 'plain payload');
+  assert.equal(richDetail.events[1].detail, 'retry');
+  assert.equal(richDetail.events[2].detail, 'sum');
+  assert.equal(richDetail.events[3].detail, 'coder');
+  assert.equal(richDetail.events[4].detail, undefined);
+
+  // extractKanbanResultFilePaths covers markdown links, backticks, dedup, ignores URLs/data/mailto/long/spaces
+  const extracted = extractKanbanResultFilePaths(
+    [
+      'See [doc](file:///tmp/out.md#L10-L20) and [dup](/tmp/out.md)',
+      'Ignore [web](https://example.com/a.md), [d](data:text/plain;base64,a), [m](mailto:a@b.com), [noext](foo/bar)',
+      'Code `src/app/main.ts`, `win\\dir\\file.py`, `has space/a.ts`, `plain.ts`, and `' + 'a/'.repeat(140) + 'x.ts`',
+    ].join('\n'),
+    [{ id: '1', filename: 'a.pdf' }, { id: '2', filename: 'b.pdf', storedPath: 'out/b.pdf' }, { id: '3', filename: '' }],
+  );
+  assert.deepEqual(extracted, ['a.pdf', 'out/b.pdf', '/tmp/out.md', 'src/app/main.ts', 'win\\dir\\file.py']);
+  assert.deepEqual(extractKanbanResultFilePaths(''), []);
+
+  // normalizeKanbanWorkerLog defaults, orchestration empty, roster array/malformed, decompose defaults
+  assert.deepEqual(normalizeKanbanWorkerLog(null), { exists: false, sizeBytes: 0, content: '', truncated: false });
+  assert.deepEqual(normalizeKanbanOrchestration(null, 'g0'), { gatewayId: 'g0' });
+  assert.deepEqual(normalizeKanbanProfileRoster([null, {}, { name: 'ops', provider: 'openai', skill_count: -1 }]), [
+    { name: 'ops', isDefault: false, provider: 'openai', description: '', descriptionAuto: false, skillCount: 0 },
+  ]);
+  assert.deepEqual(normalizeKanbanProfileRoster(null), []);
+  assert.deepEqual(normalizeKanbanDecomposeResult({ reason: 'too small', child_ids: ['a', 'b'] }, 'fb'), {
+    ok: false,
+    taskId: 'fb',
+    reason: 'too small',
+    fanout: 2,
+    childIds: ['a', 'b'],
+  });
+  assert.deepEqual(normalizeKanbanDecomposeResult(null, 'fb2'), {
+    ok: false,
+    taskId: 'fb2',
+    fanout: 0,
+    childIds: [],
+  });
+
+  // buildKanbanDraftFromMessage empty & long >48 chars & >=220 chars auto decompose
+  assert.deepEqual(buildKanbanDraftFromMessage('   '), { title: '', body: '', mode: 'direct' });
+  const longText = 'A'.repeat(230);
+  const longDraft = buildKanbanDraftFromMessage(longText);
+  assert.equal(longDraft.mode, 'decompose');
+  assert.ok(longDraft.title.endsWith('…'));
+  assert.equal(longDraft.title.length, 48);
+  const listDraft = buildKanbanDraftFromMessage('- item one\n- item two');
+  assert.equal(listDraft.mode, 'decompose');
+  assert.equal(listDraft.title, 'item one');
+  const nullDraft = buildKanbanDraftFromMessage(null);
+  assert.deepEqual(nullDraft, { title: '', body: '', mode: 'direct' });
+  const quoteDraft = buildKanbanDraftFromMessage('> Quoted insight! Second sentence.');
+  assert.equal(quoteDraft.title, 'Quoted insight');
+  assert.equal(quoteDraft.mode, 'direct');
+  assert.deepEqual(normalizeKanbanBoardTasks(null, 'g', 'b', 'B'), []);
+  assert.deepEqual(
+    normalizeKanbanProfileRoster([{ name: 'p1', description: 123, skill_count: 1 }])[0].description,
+    '',
+  );
+  const negAtt = normalizeKanbanTaskDetail(
+    { id: 'n1', title: 'Neg att', attachments: [{ filename: 'x.txt', size: -5 }] },
+    'g',
+    'b',
+    'B',
+  );
+  assert.equal(negAtt.attachments[0].size, undefined);
+  assert.deepEqual(extractKanbanResultFilePaths('See [empty]() and [ok](a/b.md "title")'), ['a/b.md']);
+  const noCreated = normalizeKanbanBoardTasks({ tasks: [{ id: 'nc', title: 'No ts' }] }, 'g', 'b', 'B');
+  assert.equal(noCreated[0].createdAt, undefined);
+  const bothHeading = buildKanbanDraftFromMessage('## H1\n## H2\nbody');
+  assert.equal(bothHeading.mode, 'decompose');
+  assert.equal(bothHeading.title, 'H1');
+});
