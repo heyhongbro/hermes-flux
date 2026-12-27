@@ -1,6 +1,6 @@
 {
   "name": "hermes-flux-monorepo",
-  "version": "0.1.4",
+  "version": "0.1.10",
   "private": true,
   "description": "Hermes Flux: The Elegant Universal Workspace for Hermes Agent (Desktop, Web, iOS, Android)",
   "workspaces": [
