@@ -70,7 +70,7 @@ export const mobile: Record<keyof typeof enMobile, string> = {
   'mobile.stage.emptyHint': 'Küldj egy üzenetet lent a kezdéshez',
   'mobile.stage.offlineHint': 'Csatlakozz egy Gateway-hez a Beállításokban az előzmények betöltéséhez és a beszélgetéshez',
   'mobile.stage.openSettings': 'Gateway csatlakoztatása',
-  'mobile.stage.openInspectorAria': 'Munkaterület- és memóriapanel megnyitása',
+  'mobile.stage.openInspectorAria': 'Vizsgáló megnyitása (alügynökök, kimenetek és fájlok)',
 
   'mobile.trace.subagentSingle': 'Alügynök · {name}',
   'mobile.trace.subagentMulti': '{count} alügynök feladat',
@@ -81,6 +81,10 @@ export const mobile: Record<keyof typeof enMobile, string> = {
   'mobile.trace.subagentStatusFailed': 'Sikertelen',
   'mobile.trace.subagentInterrupt': 'Kör megszakítása',
 
+  'mobile.inspector.tabSubagents': 'Ügynök',
+  'mobile.inspector.subagentsRunningHeading': 'Fut',
+  'mobile.inspector.subagentsCompletedHeading': 'Befejezve ({count})',
+  'mobile.inspector.emptySubagentsHint': 'A beszélgetés delegált alügynök-feladatai itt követhetők élőben, irányíthatók vagy állíthatók le',
   'mobile.inspector.tabArtifacts': 'Kimenetek',
   'mobile.inspector.tabDiffs': 'Eltérések',
   'mobile.inspector.tabFiles': 'Fájlok',

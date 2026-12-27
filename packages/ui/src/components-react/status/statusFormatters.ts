@@ -44,6 +44,30 @@ export function isActiveLifecycleStatus(status: SubagentLifecycleStatus): boolea
   return status === 'queued' || status === 'running';
 }
 
+export function formatSubagentTaskSubtitle(task: SubagentTaskState, description?: string): string | undefined {
+  const tokens = (task.tokensInput ?? 0) + (task.tokensOutput ?? 0);
+  if (!tokens) return description;
+  return [description, formatTokenShort(tokens)].filter(Boolean).join(' · ');
+}
+
+export function partitionSubagentTasks(subagents: readonly SubagentTaskState[]): {
+  active: SubagentTaskState[];
+  terminal: SubagentTaskState[];
+} {
+  const active: SubagentTaskState[] = [];
+  const terminal: SubagentTaskState[] = [];
+  for (const item of subagents) {
+    if (isActiveLifecycleStatus(item.lifecycleStatus)) {
+      active.push(item);
+    } else {
+      terminal.push(item);
+    }
+  }
+  active.sort((a, b) => a.startedAt - b.startedAt);
+  terminal.sort((a, b) => (b.completedAt ?? b.updatedAt) - (a.completedAt ?? a.updatedAt));
+  return { active, terminal };
+}
+
 export function resolveTaskDurationLabel(
   task: Pick<SubagentTaskState, 'lifecycleStatus' | 'durationSeconds' | 'startedAt' | 'completedAt' | 'updatedAt'>,
   now: number

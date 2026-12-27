@@ -17,12 +17,15 @@ import {
   XCircle,
 } from 'lucide-react';
 import { t } from '../../i18n/index.js';
+import { Badge, type BadgeProps } from '../primitives/Badge.js';
+import { Button } from '../primitives/Button.js';
 
 export type SubagentRowVariant = 'active' | 'terminal' | 'room_member';
 export type SubagentRowTone = 'running' | 'queued' | 'success' | 'danger' | 'muted';
 
 export interface SubagentRowProps {
   variant: SubagentRowVariant;
+  density?: 'desktop' | 'mobile';
   subagentId?: string;
   title: string;
   statusLabel: string;
@@ -31,6 +34,22 @@ export interface SubagentRowProps {
   interruptPending?: boolean;
   onInspect?: () => void;
   onInterrupt?: () => void;
+}
+
+function badgeVariantForTone(tone: SubagentRowTone): BadgeProps['variant'] {
+  switch (tone) {
+    case 'running':
+      return 'info';
+    case 'queued':
+      return 'default';
+    case 'success':
+      return 'success';
+    case 'danger':
+      return 'destructive';
+    case 'muted':
+    default:
+      return 'secondary';
+  }
 }
 
 function renderStatusGlyph(variant: SubagentRowVariant, tone: SubagentRowTone): React.ReactElement {
@@ -53,6 +72,7 @@ function renderStatusGlyph(variant: SubagentRowVariant, tone: SubagentRowTone): 
 
 export function SubagentRow({
   variant,
+  density = 'desktop',
   subagentId,
   title,
   statusLabel,
@@ -64,6 +84,73 @@ export function SubagentRow({
 }: SubagentRowProps): React.ReactElement {
   const interactive = Boolean(onInspect) && variant !== 'room_member';
   const rowTooltip = subtitle ? `${title} · ${subtitle}` : title;
+  const interruptLabel = interruptPending ? t('statusPod.interrupting') : t('statusPod.interrupt');
+
+  if (density === 'mobile') {
+    const mobileContent = (
+      <>
+        <span className="sp-agent-status-icon" data-tone={tone} aria-hidden="true">
+          {renderStatusGlyph(variant, tone)}
+        </span>
+        <span className="sp-agent-mobile-body">
+          <span className="sp-agent-mobile-head">
+            <span className="sp-agent-mobile-title">{title}</span>
+            <Badge size="status" variant={badgeVariantForTone(tone)} className="shrink-0 whitespace-nowrap">
+              {statusLabel}
+            </Badge>
+          </span>
+          {subtitle ? <span className="sp-agent-mobile-sub">{subtitle}</span> : null}
+        </span>
+        {interactive ? <ChevronRight className="status-row__chevron" size={16} aria-hidden="true" /> : null}
+      </>
+    );
+
+    return (
+      <div
+        className="sp-agent-row sp-agent-row--mobile status-row"
+        data-density="mobile"
+        data-variant={variant}
+        data-tone={tone}
+        data-subagent-id={subagentId ?? ''}
+      >
+        {interactive ? (
+          <button
+            type="button"
+            className="status-row__main status-row__main--mobile"
+            onClick={onInspect}
+            title={rowTooltip}
+          >
+            {mobileContent}
+          </button>
+        ) : (
+          <div className="status-row__main status-row__main--mobile status-row__main--readonly" title={rowTooltip}>
+            {mobileContent}
+          </div>
+        )}
+        {variant === 'active' && onInterrupt ? (
+          <div className="sp-agent-mobile-actions">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              density="mobile"
+              className="shrink-0 whitespace-nowrap font-normal"
+              disabled={interruptPending}
+              data-testid="subagent-row-interrupt-btn"
+              aria-label={interruptLabel}
+              onClick={(event) => {
+                event.stopPropagation();
+                onInterrupt();
+              }}
+            >
+              {interruptLabel}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   const stateClass =
     tone === 'running' || tone === 'queued'
       ? 'sp-agent-state sp-agent-state--running'

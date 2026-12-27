@@ -15,6 +15,7 @@ import { localeToAppLang, setLocale } from '../../packages/ui/src/i18n/index.js'
 import { fluxAppearance, fluxSurface } from '../../packages/ui/src/tokens/flux.js';
 import { MobileBotHubScreen } from '../../packages/ui/src/components-react/mobile/MobileBotHubScreen.js';
 import { MobileBotSubpagePanel } from '../../packages/ui/src/components-react/mobile/MobileBotSubpage.js';
+import { MobileInspectorScreen } from '../../packages/ui/src/components-react/mobile/MobileInspectorScreen.js';
 import { MobileSettingsPage } from '../../packages/ui/src/components-react/mobile/MobileSettingsPage.js';
 import { MobileNewChatSheet } from '../../packages/ui/src/components-react/mobile/MobileNewChatSheet.js';
 import { NewChatDialog } from '../../packages/ui/src/components-react/NewChatDialog.js';
@@ -33,6 +34,8 @@ const sizeScale = params.get('scale') || 'medium';
 const locale = params.get('locale') || 'zh-CN';
 setLocale(locale);
 document.documentElement.lang = locale;
+document.documentElement.dataset.theme = theme;
+document.documentElement.dataset.appearance = fluxAppearance(theme);
 
 const noop = () => {};
 const url = 'https://gateway.example.test:1520';
@@ -495,6 +498,48 @@ if (['new-chat', 'new-chat-offline', 'new-chat-ten', 'new-chat-long', 'new-chat-
     }
   }
   createRoot(slot).render(<BotPreview mode={screen === 'bot-desktop' ? 'desktop' : 'mobile'} />);
+} else if (screen === 'mobile-inspector-subagents') {
+  function MobileInspectorSubagentsPreview() {
+    const [tab, setTab] = React.useState('subagents');
+    const [detailId, setDetailId] = React.useState(null);
+    const now = Date.now();
+    const tasks = [
+      { subagentId: 'sub-run-1', parentSessionId: 'sess-1', goal: locale === 'zh-CN' ? '核对移动端按钮与安全区规范并输出差异清单' : 'Audit mobile button heights, safe areas, and touch targets', lifecycleStatus: 'running', phaseHint: 'tool', source: 'live_event', toolCount: 4, lastTool: 'read_file', filesRead: ['docs/design-system/buttons.md'], filesWritten: ['packages/ui/src/components-react/status/SubagentRow.tsx'], startedAt: now - 42000, updatedAt: now, targetProfile: 'default', taskTitle: 'Audit', status: 'running', progressPercent: 60, currentActionText: 'read_file: buttons.md', tokensInput: 12400, tokensOutput: 1850 },
+      { subagentId: 'deleg:syn:0', parentSessionId: 'sess-1', goal: locale === 'zh-CN' ? '排队等待分配 ID 的并发核验任务' : 'Queued verification awaiting server ID', lifecycleStatus: 'queued', phaseHint: 'idle', source: 'live_event', toolCount: 0, startedAt: now - 8000, updatedAt: now, targetProfile: 'default', taskTitle: 'Queued', status: 'queued', progressPercent: 0 },
+      { subagentId: 'sub-done-1', parentSessionId: 'sess-1', goal: locale === 'zh-CN' ? '校验 17 语言词典与占位符一致性' : 'Verify 17-locale dictionary key parity', lifecycleStatus: 'completed', phaseHint: 'idle', source: 'subagent_list', toolCount: 2, summary: locale === 'zh-CN' ? '17 套语言词典已全部对齐，无缺失占位符。' : 'All 17 locales aligned with matching placeholders.', durationSeconds: 28, startedAt: now - 120000, updatedAt: now - 92000, completedAt: now - 92000, targetProfile: 'default', taskTitle: 'i18n', status: 'completed', progressPercent: 100 },
+      { subagentId: 'sub-fail-1', parentSessionId: 'sess-1', goal: locale === 'zh-CN' ? '读取远端日志流失败示例' : 'Remote log tail fetch timeout sample', lifecycleStatus: 'failed', phaseHint: 'idle', source: 'subagent_list', toolCount: 1, error: 'Timeout after 30s', durationSeconds: 30, startedAt: now - 180000, updatedAt: now - 150000, completedAt: now - 150000, targetProfile: 'default', taskTitle: 'Fail', status: 'failed', progressPercent: 20 },
+    ];
+    const selected = detailId ? tasks.find((t) => t.subagentId === detailId) || null : null;
+    const status = {
+      rightPodMode: selected ? { kind: 'subagent', subagentId: selected.subagentId, returnTo: 'status' } : { kind: 'status' },
+      conversationMode: 'scratchpad', isStreaming: true, isFullscreen: false,
+      subject: { kind: 'agent', name: 'Hermes', profileName: 'default' }, activeScopeKey: 'session:sess-1', scope: null, effectiveCompressionRatio: null,
+      subagents: tasks, selectedSubagent: selected,
+      selectedTranscript: selected ? { status: 'degraded_tail', rows: [], nextCursor: null, running: selected.lifecycleStatus === 'running', available: false, transcriptUnsupported: true, updatedAt: now } : null,
+      selectedLogs: selected ? [{ seq: 1, timestamp: now - 3000, kind: 'tool_call', text: 'read_file docs/design-system/buttons.md' }, { seq: 2, timestamp: now - 1000, kind: 'stdout', text: locale === 'zh-CN' ? '已检查 32px 描边高度与 44px 触控热区' : 'Verified 32px visible height and 44px hit area' }] : [],
+      selectedMessages: [], locale,
+      listSyncError: locale === 'zh-CN' ? '部分历史状态同步延迟，已展示本地缓存' : 'Partial sync delay; showing cached state',
+    };
+    return (
+      <div data-flux-island="" data-flux-density="mobile" data-variant={fluxAppearance(theme)} className="m-shell" style={{ ...fluxSurface(theme, 'mobile', sizeScale), position: 'relative', height: '100vh', overflow: 'hidden' }}>
+        <div className="m-shell__main">
+          <div className="m-shell__track" style={{ transform: 'translate3d(-66.666667%, 0, 0)', transition: 'none' }}>
+            <div className="m-pane" />
+            <div className="m-pane" />
+            <MobileInspectorScreen
+              activeFocus={{ type: 'session', sessionId: 'sess-1' }} activeTab={tab} subagentDetailOpen={Boolean(selected)} subagentStatus={status}
+              readerOpen={false} readerItem={null} artifacts={[{ id: 'a1', name: 'report.md', type: 'MD', kind: 'markdown', path: '/out/report.md', size: '4 KB' }]}
+              gitDiffs={[]} openFiles={[]} fileTreeState={{ status: 'ready', nodes: [], rootPath: '' }} fileTreeExpandedPaths={[]} fileTreeFilterQuery="" activeFilePath="" groupMembers={[]}
+              onSelectTab={setTab} onOpenSubagent={setDetailId} onCloseSubagentDetail={() => setDetailId(null)} onInterruptSubagent={noop} onSteerSubagent={async () => true}
+              onCopySubagentText={async () => true} onQuoteSubagentToMain={noop} onOpenSubagentFile={noop} onOpenItem={noop} onCloseReader={noop} onCopyText={noop}
+              onLoadFileTree={noop} onToggleFileTreeDir={noop} onFilterFileTree={noop} onOpenWorkspaceFile={noop} onDownloadInspectorFile={noop}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+  createRoot(slot).render(<MobileInspectorSubagentsPreview />);
 } else if (screen === 'relay-access') {
   const relayInstances = [
     { instanceId: 'inst_1', hostname: 'mac-studio', displayName: 'Studio Mac', gwPubKeyHex: 'a'.repeat(64), hasRelay: true, relayEnabled: true, online: true, activePopId: 'p1', activePopRegion: 'Tokyo', activePopHealthy: true, deviceCount: 1 },

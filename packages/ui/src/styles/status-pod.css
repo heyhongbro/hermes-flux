@@ -1108,7 +1108,7 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
 }
 
 .subagent-switcher__caret {
-  color: var(--muted-foreground);
+  color: var(--secondary-foreground);
   flex-shrink: 0;
 }
 
@@ -1440,7 +1440,7 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
   .subagent-switcher__btn,
   .subagent-switcher__item,
   .subagent-steer__input,
-  .subagent-detail-footer button,
+  .subagent-detail-footer:not(.subagent-detail-footer--mobile) button,
   #btn-inspector-back-status {
     min-height: 44px;
   }
@@ -1454,9 +1454,142 @@ html:not([data-rail-resizing="inspector-tree"]):has(.inspector-artifacts-resize-
   .status-file-chip,
   .subagent-btn-back,
   [data-testid="subagent-close-btn"],
-  .subagent-detail-footer button,
+  .subagent-detail-footer:not(.subagent-detail-footer--mobile) button,
   #btn-inspector-back-status {
     min-width: 44px;
     justify-content: center;
   }
+}
+
+/* 7. 移动端检查舱专属子 Agent 卡片与全屏详情适配（Design 2.0） */
+.sp-agent-row--mobile {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--border-subtle);
+  background: var(--card);
+  overflow: hidden;
+}
+
+.sp-agent-row--mobile:hover {
+  background: var(--card-hover);
+}
+
+.status-row__main--mobile {
+  width: 100%;
+  min-height: 44px;
+  padding: 12px;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.sp-agent-mobile-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sp-agent-mobile-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sp-agent-mobile-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-body);
+  line-height: 1.4;
+  font-weight: 500;
+  color: var(--foreground);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.sp-agent-mobile-sub {
+  font-size: var(--fs-aux);
+  line-height: 1.4;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-agent-mobile-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 4px 12px 12px 42px;
+}
+
+.subagent-detail-window--mobile {
+  height: 100%;
+  background: var(--background);
+}
+
+.subagent-detail-topbar--mobile {
+  min-height: 52px;
+  padding: calc(env(safe-area-inset-top, 0px) + 4px) 12px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--panel);
+  gap: 8px;
+}
+
+.subagent-detail-topbar--mobile .subagent-switcher__btn {
+  min-height: 44px;
+}
+
+.subagent-detail-topbar--mobile .subagent-switcher__item {
+  min-height: 44px;
+}
+
+.subagent-detail-telemetry--mobile {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  gap: 8px;
+}
+
+.subagent-detail-telemetry--mobile .status-file-chip {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 0 12px;
+}
+
+.subagent-detail-footer--mobile {
+  padding: 12px 16px calc(var(--m-bottom-inset, 0px) + 12px);
+  border-top: 1px solid var(--border-subtle);
+  gap: 10px;
+}
+
+.subagent-steer-form--mobile {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.subagent-steer-actions-mobile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px 8px;
+}
+
+.subagent-terminal-actions--mobile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px 8px;
+  margin-left: auto;
 }

@@ -2504,6 +2504,114 @@
   color: var(--foreground);
 }
 
+/* ---------------- 移动端检查舱子代理列表与全屏详情 ---------------- */
+.m-subagents-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.m-subagents-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 0;
+}
+
+.m-subagents-summary__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--fs-aux);
+  font-weight: 500;
+  color: var(--secondary-foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.m-subagents-empty-hint {
+  padding: 4px 4px 0;
+  font-size: var(--fs-aux);
+  color: var(--muted-foreground);
+}
+
+.m-subagents-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.m-subagents-section__title {
+  padding: 0 4px;
+  font-size: var(--fs-caption);
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.m-subagents-toggle {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 4px;
+  border: none;
+  border-radius: var(--radius-panel);
+  background: transparent;
+  color: var(--secondary-foreground);
+  font-size: var(--fs-aux);
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.m-subagents-toggle:active {
+  background: var(--card-active);
+}
+
+.m-subagents-toggle__chevron {
+  color: var(--muted-foreground);
+  transition: transform 140ms ease;
+}
+
+.m-subagents-toggle__chevron[data-expanded="false"] {
+  transform: rotate(-90deg);
+}
+
+.m-subagents-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.m-inspector__subagent-detail {
+  position: absolute;
+  inset: 0;
+  z-index: 28;
+  background: var(--background);
+  display: flex;
+  flex-direction: column;
+  transform: translate3d(100%, 0, 0);
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.m-inspector__subagent-detail[data-open="true"] {
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m-inspector__subagent-detail,
+  .m-subagents-toggle__chevron {
+    transition: none;
+  }
+}
+
 /* ---------------- 全屏分层设置页与 Bot 子页 ---------------- */
 .m-settings-page,
 .m-bot-subpage {

@@ -189,8 +189,8 @@ test('MobileShellCoordinator: 成果物卡片、图片灯箱、onOpenArtifactFil
   assert.equal(snapReader.inspectorReaderOpen, true);
   assert.equal(snapReader.inspectorReaderItem?.filePath, '/out/page.html');
 
-  // 4. 在 memory/diffs 等非 files/artifacts Tab 下调用 openFileInReader 自动切到 files；异步期间切走 Tab 则丢弃过期打开
-  actions.onSelectInspectorTab('memory');
+  // 4. 在 subagents/diffs 等非 files/artifacts Tab 下调用 openFileInReader 自动切到 files；异步期间切走 Tab 则丢弃过期打开
+  actions.onSelectInspectorTab('subagents');
   await h.coordinator.openFileInReader('/out/page.html');
   assert.equal(h.coordinator.buildSnapshot().inspectorTab, 'files');
 
@@ -198,7 +198,7 @@ test('MobileShellCoordinator: 成果物卡片、图片灯箱、onOpenArtifactFil
   openResolve = () => new Promise((r) => { releaseStale = r; });
   actions.onCloseInspectorReader();
   const pendingStale = h.coordinator.openFileInReader('/out/stale.md');
-  actions.onSelectInspectorTab('memory');
+  actions.onSelectInspectorTab('subagents');
   releaseStale();
   await pendingStale;
   assert.equal(h.coordinator.buildSnapshot().inspectorReaderOpen, false, '异步加载期间切到非授权 Tab 不得弹出过期阅读器');
@@ -833,21 +833,19 @@ test('MobileShellCoordinator 文件树、认知星图与触觉反馈新钩子全
     assert.equal(coordinator.buildSnapshot().inspectorBotProfile, 'arch');
     assert.equal(coordinator.buildSnapshot().inspectorBotLabel, '架构老王');
 
-    // Inspector 切页懒加载: files & memory(按激活会话所属 Bot) & memory(群聊跳过) & Bot Hub memory(按目标 Bot)
+    // Inspector 切页懒加载: files & subagents(不再拉取记忆图谱) & Bot Hub memory(按目标 Bot)
     acts.onSelectInspectorTab('files');
-    acts.onSelectInspectorTab('memory');
+    acts.onSelectInspectorTab('subagents');
     acts.onSelectPane('inspector');
     state.activeFocus = { type: 'group', roomId: 'g-1' };
-    acts.onSelectInspectorTab('memory');
+    acts.onSelectInspectorTab('subagents');
     acts.onSelectBotSubpage('memory');
     acts.settingsActions.onSelectBotSettle('reviewer');
     assert.equal(extCalls.filter(([k]) => k === 'loadFileTree').length, 1);
     const loadGraphCalls = extCalls.filter(([k]) => k === 'loadLearningGraph');
-    assert.equal(loadGraphCalls.length, 4);
-    assert.deepEqual(loadGraphCalls[0][1], { profile: 'arch', force: false });
-    assert.deepEqual(loadGraphCalls[1][1], { profile: 'arch', force: false });
-    assert.deepEqual(loadGraphCalls[2][1], { profile: 'reviewer', force: false });
-    assert.deepEqual(loadGraphCalls[3][1], { profile: 'reviewer', force: false });
+    assert.equal(loadGraphCalls.length, 2);
+    assert.deepEqual(loadGraphCalls[0][1], { profile: 'reviewer', force: false });
+    assert.deepEqual(loadGraphCalls[1][1], { profile: 'reviewer', force: false });
 
     // FileTree actions + openWorkspaceFile (exact / backslash / root-only / blank / missing 不回退)
     acts.onSelectInspectorTab('files');

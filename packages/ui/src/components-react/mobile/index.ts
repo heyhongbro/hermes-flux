@@ -92,6 +92,10 @@ export { MobileConversationScreen, type MobileConversationScreenProps } from './
 export { MobileSubagentSheet, type MobileSubagentSheetProps } from './MobileSubagentSheet.js';
 export { MobileInspectorScreen, type MobileInspectorScreenProps } from './MobileInspectorScreen.js';
 export {
+  MobileInspectorSubagentsPane,
+  type MobileInspectorSubagentsPaneProps,
+} from './MobileInspectorSubagentsPane.js';
+export {
   MobileConstellationPanel,
   type MobileConstellationPanelProps,
 } from './MobileConstellationPanel.js';
