@@ -384,11 +384,13 @@ test('mobile approval mode sheet hides header and close button, uses single card
   );
   assert.doesNotMatch(html, /aria-label="关闭"/, '审批方式弹框不得再渲染关闭叉按钮');
   assert.doesNotMatch(html, /m-sheet-option__check/, '选中审批方式不得渲染对号图标');
-  assert.equal(html.match(/class="m-menu-card"/g)?.length, 1);
-  assert.equal(html.match(/class="m-sheet-option"/g)?.length, 3);
-  assert.equal(html.match(/m-sheet-option__icon/g)?.length, 3);
+  assert.equal(html.match(/data-sheet-card="true"/g)?.length, 1);
+  assert.equal(html.match(/data-card-option="true"/g)?.length, 3);
+  assert.equal(html.match(/data-option-tile="true"/g)?.length, 3);
   assert.match(html, /m-approval-sheet__icon--off/);
-  assert.match(html, /data-approval-mode="smart" data-active="true"/);
+  assert.match(html, /data-card-option="true"[^>]*data-approval-mode="smart"[^>]*data-active="true"[^>]*aria-pressed="true"/);
+  assert.match(html, /border-primary-border/);
+  assert.match(html, /bg-primary-subtle/);
 
   const mobileCss = fs.readFileSync(path.join(UI_STYLES, 'mobile-shell.css'), 'utf8');
   assert.match(mobileCss, /\.m-approval-sheet\s+\.m-menu-card\s+\.m-sheet-option\[data-active="true"\][\s\S]*?box-shadow:\s*inset 0 0 0 1px var\(--primary-border\)/);

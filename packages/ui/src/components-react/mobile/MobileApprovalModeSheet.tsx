@@ -10,6 +10,7 @@ import * as React from 'react';
 import { Lock, ShieldCheck, Zap, type LucideIcon } from 'lucide-react';
 import { t, type I18nKey } from '../../i18n/index.js';
 import { ModalShell } from '../patterns/ModalShell.js';
+import { OptionSwitcher, type OptionSwitcherItem } from '../patterns/OptionSwitcher.js';
 
 export type MobileApprovalMode = 'manual' | 'smart' | 'off';
 
@@ -61,40 +62,28 @@ export function MobileApprovalModeSheet({
       scrollableBody={false}
     >
       <div className="m-sheet-list">
-        <div className="m-menu-card">
-          {APPROVAL_OPTIONS.map((opt) => {
-            const active = approvalMode === opt.mode;
+        <OptionSwitcher<MobileApprovalMode>
+          variant="card"
+          elevated
+          leadingStyle="tile"
+          ariaLabel={t('dock.approval')}
+          value={approvalMode}
+          options={APPROVAL_OPTIONS.map<OptionSwitcherItem<MobileApprovalMode>>((opt) => {
             const Icon = opt.icon;
-            return (
-              <button
-                key={opt.mode}
-                type="button"
-                className="m-sheet-option"
-                data-approval-mode={opt.mode}
-                data-active={active ? 'true' : 'false'}
-                onClick={() => {
-                  onSelectApprovalMode(opt.mode);
-                  onClose();
-                }}
-              >
-                <span
-                  className={
-                    opt.mode === 'off'
-                      ? 'm-sheet-option__icon m-approval-sheet__icon--off'
-                      : 'm-sheet-option__icon'
-                  }
-                  aria-hidden="true"
-                >
-                  <Icon size={15} />
-                </span>
-                <span className="m-sheet-option__main">
-                  <span className="m-sheet-option__title">{t(opt.labelKey)}</span>
-                  <span className="m-sheet-option__meta">{t(opt.hintKey)}</span>
-                </span>
-              </button>
-            );
+            return {
+              value: opt.mode,
+              label: t(opt.labelKey),
+              description: t(opt.hintKey),
+              leading: <Icon size={16} />,
+              leadingClassName: opt.mode === 'off' ? 'm-approval-sheet__icon--off text-warning' : undefined,
+              dataAttributes: { 'data-approval-mode': opt.mode },
+            };
           })}
-        </div>
+          onChange={(mode) => {
+            onSelectApprovalMode(mode);
+            onClose();
+          }}
+        />
       </div>
     </ModalShell>
   );
