@@ -115,6 +115,7 @@ function fullGatePlan(npmCmd) {
       { label: 'Gate 2d · 豁免敞口预算', command: npmCmd, args: ['run', 'gates:allow'] },
       { label: 'Gate 2i · 测试质量与分支变更防漏检（反浅测/空断言）', command: 'node', args: ['scripts/verify/test-quality-diff.mjs', '--staged'] },
       { label: 'Gate 2g · 增量覆盖率拦截自证（行与分支覆盖杀伤力）', command: npmCmd, args: ['run', 'gates:coverage-proof'] },
+      { label: 'Gate 0g · UI 预览覆盖防漏检查', command: 'node', args: ['scripts/gates/verify-ui-preview-coverage.mjs', '--staged'] },
     ],
   };
 }
@@ -233,6 +234,22 @@ export function planPreCommitGates(stagedFiles = [], opts = {}) {
   );
   if (needsCiCheck) {
     gates.push({ label: 'Gate 0a · CI workflow 可移植性', command: npmCmd, args: ['run', 'gates:ci'] });
+  }
+
+  const needsUiPreviewCoverage = files.some(
+    (f) =>
+      f.startsWith('packages/ui/src/') ||
+      f === 'packages/desktop/src/renderer/index.html' ||
+      f === 'packages/desktop/src/renderer/styles.css' ||
+      f.startsWith('scripts/preview/') ||
+      f === 'scripts/gates/verify-ui-preview-coverage.mjs',
+  );
+  if (needsUiPreviewCoverage) {
+    gates.push({
+      label: 'Gate 0g · UI 预览覆盖防漏检查',
+      command: 'node',
+      args: ['scripts/gates/verify-ui-preview-coverage.mjs', '--staged'],
+    });
   }
 
   const hasProductSrc = files.some((f) => /^packages\/(?:core|ui|desktop|mobile)\/src\//.test(f));

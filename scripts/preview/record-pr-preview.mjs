@@ -1,105 +1,62 @@
 #!/usr/bin/env node
 /**
- * PR UI 预览自动录制器 (Screenshots + Video + Secret Scan)
+ * PR UI 预览自动录制器 (Modular Scenes + L1-L4 Shots + Review Packet + Secret Scan)
  *
  * 【设计意图 (Why)】
- *   对 UI / 样式 / 布局 / i18n / Relay / 移动端改动 PR，自动拉起隔离的
- *   `seeded-preview-harness` + `start-browser-live.mjs`，用 Playwright Chromium
- *   与光标叠加层录制桌面端 (1280x800) 与移动端 (390x844) 双语预览截图与视频，
- *   并在产物落盘前执行严格 Secret/PII 扫描。
+ *   共享 `scene-map.mjs` 路由表与 `scenes/*.mjs` 场景模块，在单次运行内仅启动 1 个
+ *   `seeded-preview-harness` + 1 个 `start-browser-live`，通过冻结时钟与逐张强校验
+ *   产出平铺命名 `<scene>-<shot>-<locale>.png`、`manifest.json` 与 `.preview-out/review-packet.json`。
  */
 
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CURSOR_OVERLAY_SCRIPT } from './cursor-overlay.mjs';
-import { startSeededPreviewHarness } from './seeded-preview-harness.mjs';
+import { PREVIEW_FIXED_NOW_MS, startSeededPreviewHarness } from './seeded-preview-harness.mjs';
+import {
+  SCENE_ORDER,
+  SHARED_UI_CANARY_SCENES,
+  classifyPreviewPath,
+  normalizeRepoPath,
+  resolvePreviewRouting,
+} from './scene-map.mjs';
+import {
+  applyUiLocale,
+  buildBrowserFrozenClockScript,
+  captureVerifiedShot,
+  evaluateSceneGeometry,
+} from './scene-helpers.mjs';
+import onboardingScene from './scenes/onboarding.mjs';
+import chatScene from './scenes/chat.mjs';
+import inspectorScene from './scenes/inspector.mjs';
+import settingsScene from './scenes/settings.mjs';
+import relayScene from './scenes/relay.mjs';
+import mobileScenes from './scenes/mobile.mjs';
+import kanbanScenes from './scenes/kanban.mjs';
+
+export { PREVIEW_FIXED_NOW_MS, evaluateSceneGeometry };
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../..');
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
+const MAX_VIDEO_PRIMARY_SCENES = 2;
 
-const SCENE_CATALOG = {
-  onboarding: {
-    id: 'onboarding',
-    title: 'Onboarding Flow (Desktop)',
-    flow: 'onboarding',
-    viewport: { width: 1280, height: 800 },
-    isMobile: false,
-    locales: ['zh-CN', 'en-US'],
-  },
-  chat: {
-    id: 'chat',
-    title: 'Chat Workspace, Markdown & Deliverables (Desktop)',
-    flow: 'chat',
-    viewport: { width: 1280, height: 800 },
-    isMobile: false,
-    locales: ['zh-CN', 'en-US'],
-  },
-  inspector: {
-    id: 'inspector',
-    title: 'Right Inspector: Automation, Artifacts & Status (Desktop)',
-    flow: 'inspector',
-    viewport: { width: 1280, height: 800 },
-    isMobile: false,
-    locales: ['zh-CN', 'en-US'],
-  },
-  settings: {
-    id: 'settings',
-    title: 'Settings & Gateway Configuration (Desktop)',
-    flow: 'settings',
-    viewport: { width: 1280, height: 800 },
-    isMobile: false,
-    locales: ['zh-CN', 'en-US'],
-  },
-  relay: {
-    id: 'relay',
-    title: 'Cloud Relay & Multi-Gateway Status (Desktop)',
-    flow: 'relay',
-    viewport: { width: 1280, height: 800 },
-    isMobile: false,
-    locales: ['zh-CN', 'en-US'],
-  },
-  i18n: {
-    id: 'i18n',
-    title: 'Localization & Bilingual UI (zh-CN / en-US)',
-    flow: 'chat',
-    viewport: { width: 1280, height: 800 },
-    isMobile: false,
-    locales: ['zh-CN', 'en-US'],
-  },
-  mobile: {
-    id: 'mobile',
-    title: 'Mobile Workspace & Settings (390x844)',
-    flow: 'mobile',
-    viewport: { width: 390, height: 844 },
-    isMobile: true,
-    locales: ['zh-CN', 'en-US'],
-  },
-  'mobile-automation': {
-    id: 'mobile-automation',
-    title: 'Mobile Automation & Sheets (390x844)',
-    flow: 'mobile-automation',
-    viewport: { width: 390, height: 844 },
-    isMobile: true,
-    locales: ['zh-CN', 'en-US'],
-  },
-};
-
-const SCENE_ORDER = ['onboarding', 'chat', 'inspector', 'settings', 'relay', 'i18n', 'mobile', 'mobile-automation'];
-
-const SCENE_PATH_RULES = [
-  { id: 'onboarding', re: /(?:^|\/)onboard/i },
-  { id: 'inspector', re: /(?:^|\/)(?:automation|inspector|artifacts|status|right-?inspector)/i },
-  { id: 'settings', re: /(?:^|\/)(?:settings|theme|skin|appearance|tokens)/i },
-  { id: 'mobile', re: /(?:^|\/)(?:mobile|packages\/mobile)/i },
-  { id: 'mobile-automation', re: /(?:^|\/)mobile\/.*(?:automation|sheet|inspector)|(?:^|\/)mobileautomation/i },
-  { id: 'relay', re: /(?:^|\/)(?:relay|noise|yamux|tunnel)/i },
-  { id: 'i18n', re: /(?:^|\/)(?:i18n|locale|messages\/)/i },
-  { id: 'chat', re: /(?:^|\/)(?:conversation|markdown|inputdock|deliverable|leftrail|rail|inspection|statuspod|statusbar)/i },
+const ALL_SCENE_MODULES = [
+  onboardingScene,
+  chatScene,
+  inspectorScene,
+  settingsScene,
+  relayScene,
+  mobileScenes,
+  kanbanScenes,
 ];
+
+export const SCENE_CATALOG = Object.fromEntries(
+  ALL_SCENE_MODULES.flatMap((mod) => (Array.isArray(mod) ? mod : [mod])).map((scene) => [scene.id, scene]),
+);
 
 const SECRET_PATTERNS = [
   { label: 'openai-or-api-sk-key', re: /\bsk-[A-Za-z0-9_-]{20,}\b/g },
@@ -114,42 +71,82 @@ const SECRET_PATTERNS = [
   { label: 'private-key-pem', re: /-----BEGIN\s+(?:[A-Z0-9 ]+\s+)?PRIVATE KEY-----/g },
 ];
 
+function cloneSceneMeta(id, extra = {}) {
+  const s = SCENE_CATALOG[id];
+  if (!s) return null;
+  return {
+    ...s,
+    viewport: { ...s.viewport },
+    locales: [...s.locales],
+    ...extra,
+  };
+}
+
 /**
- * 根据 PR 变更文件列表确定性选择预览场景（去重并保持固定顺序）。
- *
- * @param {readonly string[]} changedFiles
- * @returns {Array<{
- *   id: string,
- *   title: string,
- *   flow: string,
- *   viewport: { width: number, height: number },
- *   isMobile: boolean,
- *   locales: string[]
- * }>}
+ * 解析 `git diff --numstat` 输出，返回 `Map<posixPath, changedLineCount>`。
  */
-export function selectPreviewScenes(changedFiles = []) {
-  const matched = new Set();
-  if (Array.isArray(changedFiles)) {
-    for (const raw of changedFiles) {
-      const normalized = String(raw || '').replace(/\\/g, '/').trim();
-      if (!normalized) continue;
-      for (const rule of SCENE_PATH_RULES) {
-        if (rule.re.test(normalized)) {
-          matched.add(rule.id);
-        }
-      }
+export function parseGitNumstat(numstatText) {
+  const map = new Map();
+  for (const rawLine of String(numstatText || '').split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const parts = trimmed.split('\t');
+    if (parts.length < 3) continue;
+    const added = parts[0] === '-' ? 1 : Number(parts[0]) || 0;
+    const deleted = parts[1] === '-' ? 1 : Number(parts[1]) || 0;
+    const file = normalizeRepoPath(parts.slice(2).join('\t'));
+    if (file) map.set(file, (map.get(file) || 0) + added + deleted);
+  }
+  return map;
+}
+
+/**
+ * 根据变更文件与改动行数，确定性选择预览场景并区分 primary（主改动域）与 collateral（连带改动域）。
+ * 不再保留静默 `matched.size === 0 -> chat` 回退，无视觉改动时返回空数组。
+ */
+export function selectPreviewScenes(changedFiles = [], { numstatMap = null } = {}) {
+  const routing = resolvePreviewRouting(changedFiles);
+  if (routing.sceneIds.length === 0) return [];
+
+  const lineCounts = new Map();
+  for (const id of routing.sceneIds) lineCounts.set(id, 0);
+
+  for (const raw of Array.isArray(changedFiles) ? changedFiles : []) {
+    const file = normalizeRepoPath(raw);
+    if (!file) continue;
+    const info = classifyPreviewPath(file);
+    if (info.scenes.length === 0) continue;
+    const weight = numstatMap instanceof Map ? (numstatMap.get(file) ?? 1) : 1;
+    // Direct visual files count full weight; sharedUi/infra count baseline weight 1
+    const effectiveWeight = info.bucket === 'visual' ? Math.max(1, weight) : 1;
+    for (const id of info.scenes) {
+      lineCounts.set(id, (lineCounts.get(id) || 0) + effectiveWeight);
     }
   }
 
-  if (matched.size === 0) {
-    matched.add('chat');
+  const maxLines = Math.max(1, ...lineCounts.values());
+  const rankedByLines = [...routing.sceneIds].sort((a, b) => {
+    const diff = (lineCounts.get(b) || 0) - (lineCounts.get(a) || 0);
+    if (diff !== 0) return diff;
+    return SCENE_ORDER.indexOf(a) - SCENE_ORDER.indexOf(b);
+  });
+
+  const primarySet = new Set();
+  for (const id of rankedByLines) {
+    const lines = lineCounts.get(id) || 0;
+    if (primarySet.size === 0 || (lines >= maxLines * 0.25 && primarySet.size < 3)) {
+      primarySet.add(id);
+    }
   }
 
-  return SCENE_ORDER.filter((id) => matched.has(id)).map((id) => ({
-    ...SCENE_CATALOG[id],
-    viewport: { ...SCENE_CATALOG[id].viewport },
-    locales: [...SCENE_CATALOG[id].locales],
-  }));
+  return SCENE_ORDER.filter((id) => routing.sceneIds.includes(id))
+    .map((id) =>
+      cloneSceneMeta(id, {
+        role: primarySet.has(id) ? 'primary' : 'collateral',
+        changedLines: lineCounts.get(id) || 0,
+      }),
+    )
+    .filter(Boolean);
 }
 
 function redactMatch(raw) {
@@ -160,9 +157,6 @@ function redactMatch(raw) {
 
 /**
  * 扫描捕获的 DOM 文本、控制台输出与 URL 中是否意外泄露凭据或私钥。
- *
- * @param {string} text
- * @returns {{ ok: boolean, findings: Array<{ pattern: string, matchPreview: string }> }}
  */
 export function scanTextForSecrets(text) {
   const input = String(text || '');
@@ -184,13 +178,22 @@ export function scanTextForSecrets(text) {
   return { ok: findings.length === 0, findings };
 }
 
-function parseCliArgs(argv) {
+export function parseCliArgs(argv) {
+  const changed = argv.includes('--changed');
+  const hasExplicitVideo = argv.includes('--video');
+  const hasExplicitNoVideo = argv.includes('--no-video');
   const opts = {
     outDir: '.preview-out',
     baseRef: '',
     maxBytes: DEFAULT_MAX_BYTES,
     scenes: [],
-    noVideo: false,
+    changed,
+    noVideo: hasExplicitNoVideo || (changed && !hasExplicitVideo),
+    noBuild: argv.includes('--no-build') || !changed,
+    noGallery: argv.includes('--no-gallery'),
+    skipGate: argv.includes('--skip-gate'),
+    softGeometry: argv.includes('--soft-geometry'),
+    designFiles: [],
   };
   for (const arg of argv) {
     if (arg.startsWith('--out=')) {
@@ -210,8 +213,17 @@ function parseCliArgs(argv) {
           if (!opts.scenes.includes(id)) opts.scenes.push(id);
         }
       }
-    } else if (arg === '--no-video') {
-      opts.noVideo = true;
+    } else if (arg.startsWith('--design=')) {
+      const raw = arg.slice('--design='.length).trim();
+      if (raw) {
+        for (const item of raw.split(',').map((s) => s.trim()).filter(Boolean)) {
+          const ext = path.extname(item).toLowerCase();
+          if (ext !== '.html' && ext !== '.htm') {
+            throw new Error(`--design only accepts .html/.htm files, got "${item}"`);
+          }
+          opts.designFiles.push(item);
+        }
+      }
     }
   }
   return opts;
@@ -228,43 +240,91 @@ function getFreePort() {
   });
 }
 
-function resolveChangedFiles(baseRefInput) {
+function runGitSafe(args) {
+  try {
+    return execFileSync('git', args, {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      maxBuffer: 16 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+  // gate-degrade: git diff 基准缺失时允许回退备选 ref
+  } catch {
+    return null;
+  }
+}
+
+function resolveDiffState({ baseRefInput, threeSource }) {
   const rawBase = (baseRefInput || process.env.GITHUB_BASE_REF || '').trim();
   const candidates = rawBase
-    ? [rawBase.startsWith('origin/') ? `${rawBase}...HEAD` : `origin/${rawBase}...HEAD`, `${rawBase}...HEAD`]
-    : ['HEAD~1..HEAD'];
+    ? [rawBase.startsWith('origin/') ? rawBase : `origin/${rawBase}`, rawBase]
+    : ['origin/main', 'main', 'HEAD~1'];
 
-  for (const range of candidates) {
-    try {
-      const out = execFileSync('git', ['diff', '--name-only', range], {
-        cwd: REPO_ROOT,
-        encoding: 'utf8',
-        maxBuffer: 8 * 1024 * 1024,
-        stdio: ['ignore', 'pipe', 'ignore'],
-      });
-      const files = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-      if (files.length > 0) return files;
-    // gate-degrade: 若指定 git diff 基准不存在，继续尝试备选基准或回退默认场景
-    } catch {
-      // try next candidate
+  let baseCommit = '';
+  for (const ref of candidates) {
+    const mb = runGitSafe(['merge-base', 'HEAD', ref]);
+    if (mb && mb.trim()) {
+      baseCommit = mb.trim();
+      break;
+    }
+    const rev = runGitSafe(['rev-parse', '--verify', ref]);
+    if (rev && rev.trim()) {
+      baseCommit = rev.trim();
+      break;
     }
   }
-  return [];
+  if (!baseCommit) baseCommit = 'HEAD';
+
+  const diffRange = threeSource ? [baseCommit] : [`${baseCommit}...HEAD`];
+  const nameOut = runGitSafe(['diff', '--name-only', ...diffRange]) || '';
+  const numstatOut = runGitSafe(['diff', '--numstat', ...diffRange]) || '';
+  const numstatMap = parseGitNumstat(numstatOut);
+  const fileSet = new Set(nameOut.split(/\r?\n/).map(normalizeRepoPath).filter(Boolean));
+
+  if (threeSource) {
+    const untrackedOut = runGitSafe(['ls-files', '--others', '--exclude-standard']) || '';
+    for (const rel of untrackedOut.split(/\r?\n/).map(normalizeRepoPath).filter(Boolean)) {
+      fileSet.add(rel);
+      const abs = path.join(REPO_ROOT, rel);
+      if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+        const lines = fs.readFileSync(abs, 'utf8').split(/\r?\n/).length;
+        numstatMap.set(rel, lines);
+      }
+    }
+  }
+
+  return { baseCommit, changedFiles: [...fileSet].sort(), numstatMap };
+}
+
+function extractDiffHints(changedFiles, baseCommit, threeSource) {
+  const testIds = new Set();
+  const tabsAndStates = new Set();
+  const components = changedFiles.filter((f) => f.startsWith('packages/ui/src/components-react/'));
+  const diffRange = threeSource ? [baseCommit] : [`${baseCommit}...HEAD`];
+  const diffText = runGitSafe(['diff', '--unified=0', '--no-color', ...diffRange, '--', 'packages/ui/src/']) || '';
+
+  for (const line of diffText.split(/\r?\n/)) {
+    if (!line.startsWith('+') || line.startsWith('+++')) continue;
+    for (const m of line.matchAll(/\bdata-testid\s*=\s*["']([^"'{}]+)["']/g)) {
+      testIds.add(m[1]);
+    }
+    for (const m of line.matchAll(/\b(?:data-tab|data-settings-section|data-preview-view|role)\s*=\s*["']([^"'{}]+)["']/g)) {
+      tabsAndStates.add(m[1]);
+    }
+  }
+
+  return {
+    changedComponents: components.slice(0, 40),
+    addedTestIds: [...testIds].slice(0, 40),
+    touchedStatesOrTabs: [...tabsAndStates].slice(0, 30),
+  };
 }
 
 function resolveHeadSha() {
   const envSha = (process.env.PR_HEAD_SHA || process.env.GITHUB_SHA || '').trim();
   if (envSha) return envSha;
-  try {
-    return execFileSync('git', ['rev-parse', 'HEAD'], {
-      cwd: REPO_ROOT,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-  // gate-degrade: 无 git 上下文时使用确定性占位 SHA 标识本地预览输出
-  } catch {
-    return 'local-preview';
-  }
+  const out = runGitSafe(['rev-parse', 'HEAD']);
+  return out ? out.trim() : 'local-preview';
 }
 
 function hasFfmpegOnPath() {
@@ -277,9 +337,47 @@ function hasFfmpegOnPath() {
   }
 }
 
-async function startBrowserLiveServer(controlPlaneUrl) {
+function runNpmStep(label, args) {
+  console.log(`[preview] ${label}: npm ${args.join(' ')}`);
+  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const res = spawnSync(npmCmd, args, {
+    cwd: REPO_ROOT,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+  });
+  if (res.status !== 0) {
+    throw new Error(`[preview] Step "${label}" failed with exit code ${res.status ?? 1}.`);
+  }
+}
+
+async function renderDesignRefsToPng(browser, designFiles, outDir) {
+  const rendered = [];
+  for (let i = 0; i < designFiles.length; i += 1) {
+    const absPath = path.resolve(REPO_ROOT, designFiles[i]);
+    if (!fs.existsSync(absPath)) {
+      throw new Error(`[preview] --design file not found: ${absPath}`);
+    }
+    const stem = path.basename(absPath, path.extname(absPath)).replace(/[^A-Za-z0-9_-]+/g, '-');
+    const outName = `design-ref-${i + 1}-${stem}.png`;
+    const outPath = path.join(outDir, outName);
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await ctx.newPage();
+      await page.goto(pathToFileURL(absPath).href, { waitUntil: 'load', timeout: 30_000 });
+      await page.screenshot({ path: outPath, fullPage: true, animations: 'disabled' });
+      rendered.push({ source: designFiles[i], file: outName });
+      console.log(`[preview] Rendered design reference -> ${outName}`);
+    } finally {
+      await ctx.close();
+    }
+  }
+  return rendered;
+}
+
+export async function startBrowserLiveServer(controlPlaneUrl) {
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
+  const resetToken = crypto.randomBytes(16).toString('hex');
   const child = spawn(process.execPath, [path.join(REPO_ROOT, 'scripts', 'start-browser-live.mjs')], {
     cwd: REPO_ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -289,6 +387,8 @@ async function startBrowserLiveServer(controlPlaneUrl) {
       FLUX_NO_OPEN_BROWSER: '1',
       FLUX_GATEWAY_URL: '',
       FLUX_E2E_SUPPRESS_TELEMETRY_PROMPT: '1',
+      FLUX_PREVIEW_ALLOW_STATE_RESET: '1',
+      FLUX_PREVIEW_RESET_TOKEN: resetToken,
       ...(controlPlaneUrl ? { FLUX_RELAY_CONTROL_PLANE_URL: controlPlaneUrl } : {}),
     },
   });
@@ -330,6 +430,15 @@ async function startBrowserLiveServer(controlPlaneUrl) {
   return {
     baseUrl,
     port,
+    resetState: async () => {
+      const res = await fetch(`${baseUrl}/__live/reset-state`, {
+        method: 'POST',
+        headers: { 'X-Flux-Preview-Reset-Token': resetToken },
+      });
+      if (!res.ok) {
+        throw new Error(`Failed to reset browser-live state: HTTP ${res.status}`);
+      }
+    },
     close: async () => {
       if (child.exitCode !== null) return;
       child.kill('SIGTERM');
@@ -350,273 +459,6 @@ async function startBrowserLiveServer(controlPlaneUrl) {
       });
     },
   };
-}
-
-async function smoothClick(page, locator) {
-  await locator.waitFor({ state: 'visible', timeout: 15_000 });
-  const box = await locator.boundingBox();
-  if (box) {
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 10 });
-  }
-  await locator.click();
-}
-
-async function smoothFill(page, locator, value) {
-  await smoothClick(page, locator);
-  await locator.fill(value);
-}
-
-async function connectDirectInUi(page, liveUrl, harness, { mobile = false } = {}) {
-  const qs = mobile ? '?shell=mobile&reset=1' : '?reset=1';
-  await page.goto(`${liveUrl}/${qs}`, { waitUntil: 'domcontentloaded' });
-  await page.getByTestId('gateway-onboarding-flow').waitFor({ state: 'visible', timeout: 15_000 });
-  if (mobile) {
-    await smoothClick(page, page.getByTestId('onboard-mobile-tab-direct'));
-    await page.getByTestId('onboard-mobile-direct-screen').waitFor({ state: 'visible', timeout: 10_000 });
-  } else {
-    await smoothClick(page, page.getByTestId('onboard-direct'));
-    await page.getByTestId('onboard-direct-screen').waitFor({ state: 'visible', timeout: 10_000 });
-  }
-  await smoothFill(page, page.getByTestId('onboard-direct-host'), harness.gatewayUrl);
-  await smoothFill(page, page.getByTestId('onboard-direct-user'), harness.username);
-  await smoothFill(page, page.getByTestId('onboard-direct-pass'), harness.password);
-  await smoothClick(page, page.getByTestId('onboard-connect-btn'));
-  await page.getByTestId('gateway-onboarding-flow').waitFor({ state: 'detached', timeout: 15_000 });
-}
-
-async function openSeededRichSession(page) {
-  const firstItem = page.locator('.session-item').first();
-  await firstItem.waitFor({ state: 'visible', timeout: 15_000 });
-  await smoothClick(page, firstItem);
-  await page.locator('#conversation-stream').waitFor({ state: 'visible', timeout: 15_000 });
-}
-
-async function applyUiLocale(page, langCode) {
-  const shortLang = langCode.startsWith('en') ? 'en' : 'zh';
-  await page.evaluate((val) => {
-    localStorage.setItem('hermes_flux_lang', val);
-  }, shortLang);
-  await page.reload({ waitUntil: 'domcontentloaded' });
-}
-
-async function waitForStableLayout(page, testId, minWidth = 240) {
-  await page.waitForFunction(
-    ({ id, minW }) => {
-      const el = document.querySelector(`[data-testid="${id}"]`);
-      if (!(el instanceof HTMLElement)) return false;
-      const r = el.getBoundingClientRect();
-      if (r.width < minW || r.height <= 0) return false;
-      const pod = document.getElementById('flux-inspector-pod');
-      if (pod && pod.classList.contains('inspector-collapsed')) return false;
-      if (typeof pod?.getAnimations === 'function') {
-        const running = pod.getAnimations().some((anim) => anim.playState === 'running');
-        if (running) return false;
-      }
-      return true;
-    },
-    { id: testId, minW: minWidth },
-    { timeout: 15_000, polling: 60 },
-  );
-}
-
-async function navigateSceneState(page, scene, liveUrl, harness, options = {}) {
-  const { initialConnect = true } = options;
-  if (scene.flow === 'onboarding') {
-    if (initialConnect) {
-      await page.goto(`${liveUrl}/?reset=1`, { waitUntil: 'domcontentloaded' });
-    }
-    await page.getByTestId('gateway-onboarding-flow').waitFor({ state: 'visible', timeout: 15_000 });
-    await smoothClick(page, page.getByTestId('onboard-cloud-entry-btn'));
-    await page.getByTestId('onboard-cloud-auth').waitFor({ state: 'visible', timeout: 10_000 });
-    return;
-  }
-
-  if (scene.flow === 'mobile') {
-    if (initialConnect) {
-      await connectDirectInUi(page, liveUrl, harness, { mobile: true });
-    }
-    await page.getByTestId('mobile-settings-trigger').waitFor({ state: 'visible', timeout: 15_000 });
-    await page
-      .waitForFunction(() => document.querySelectorAll('.conn-pill').length === 0, null, { timeout: 5_000 })
-      .catch((err) => {
-        // gate-degrade: 若胶囊已提前退场或不存在则忽略等待超时
-        if (err && !/Timeout/i.test(String(err.message || err))) {
-          console.warn('[preview] conn-pill detach warning:', err?.message || String(err));
-        }
-      });
-    await waitForStableLayout(page, 'mobile-settings-trigger', 36);
-    await assertSceneGeometry(page, scene, options.locale || 'zh-CN');
-    if (options.outDir && options.locale) {
-      const homeShot = `mobile-home-${options.locale}.png`;
-      await page.screenshot({ path: path.join(options.outDir, homeShot), fullPage: false });
-      options.extraFiles?.push(homeShot);
-    }
-
-    const nonGroupEntity = page
-      .locator('.m-entity-row[data-kind="session"], .m-entity-row[data-kind="bot"]')
-      .first();
-    const targetEntity = (await nonGroupEntity.count()) > 0 ? nonGroupEntity : page.locator('.m-entity-row').first();
-    await smoothClick(page, targetEntity);
-    await smoothClick(page, page.getByTestId('mobile-stage-open-inspector'));
-    await page.getByTestId('mobile-inspector-pane').waitFor({ state: 'visible', timeout: 10_000 });
-    const memoryTab = page.locator('[role="tab"]').filter({ hasText: /记忆|Memory/i }).first();
-    await smoothClick(page, memoryTab);
-    await page
-      .waitForFunction(() => {
-        const panel = document.querySelector('.constellation-panel');
-        if (!panel) return false;
-        const r = panel.getBoundingClientRect();
-        return r.width > 100 && r.left >= -1 && r.right <= window.innerWidth + 1;
-      }, null, { timeout: 15_000 });
-    await waitForStableLayout(page, 'mobile-inspector-pane', 36);
-    await assertSceneGeometry(page, scene, options.locale || 'zh-CN');
-    if (options.outDir && options.locale) {
-      const memoryShot = `mobile-memory-${options.locale}.png`;
-      await page.screenshot({ path: path.join(options.outDir, memoryShot), fullPage: false });
-      options.extraFiles?.push(memoryShot);
-    }
-
-    await page.goto(`${liveUrl}/?shell=mobile`, { waitUntil: 'domcontentloaded' });
-    await page.getByTestId('mobile-settings-trigger').waitFor({ state: 'visible', timeout: 15_000 });
-    await smoothClick(page, page.getByTestId('mobile-settings-trigger'));
-    await smoothClick(page, page.getByTestId('mobile-settings-row-gateway'));
-    await page.getByTestId('mobile-settings-gateway').waitFor({ state: 'visible', timeout: 10_000 });
-    return;
-  }
-
-  if (scene.flow === 'mobile-automation') {
-    if (initialConnect) {
-      await connectDirectInUi(page, liveUrl, harness, { mobile: true });
-    }
-    await page.getByTestId('mobile-hub-menu-trigger').waitFor({ state: 'visible', timeout: 15_000 });
-    await smoothClick(page, page.getByTestId('mobile-hub-menu-trigger'));
-    await smoothClick(page, page.getByTestId('mobile-hub-menu-automation'));
-    await page.getByTestId('mobile-automation-screen').waitFor({ state: 'visible', timeout: 15_000 });
-    await page.locator('[data-testid^="cron-job-card-"]').first().waitFor({ state: 'visible', timeout: 15_000 });
-    // 等待连接同步完成胶囊淡出，避免截图抓拍到瞬态浮层遮挡页签
-    await page
-      .waitForFunction(() => document.querySelectorAll('.conn-pill').length === 0, null, { timeout: 5_000 })
-      .catch((err) => {
-        // gate-degrade: 若胶囊已提前退场或不存在则忽略等待超时
-        if (err && !/Timeout/i.test(String(err.message || err))) {
-          console.warn('[preview] conn-pill detach warning:', err?.message || String(err));
-        }
-      });
-    return;
-  }
-
-  if (scene.flow === 'inspector') {
-    if (initialConnect) {
-      await connectDirectInUi(page, liveUrl, harness);
-    }
-    if (!initialConnect && (await page.locator('.session-item').count()) > 1) {
-      await smoothClick(page, page.locator('.session-item').nth(1));
-    }
-    await openSeededRichSession(page);
-    await page.getByTestId('turn-deliverables').waitFor({ state: 'visible', timeout: 8_000 }).catch((err) => {
-      // gate-degrade: 兜底等待交付物渲染，不阻塞后续多态验收
-      console.warn('[preview] turn-deliverables wait warning:', err?.message || String(err));
-    });
-    await page.evaluate(() => {
-      document.documentElement.style.setProperty('--rail-w-right', '380px');
-    });
-    const artifactsTab = page.locator('#flux-inspector-rail button[data-tab="artifacts"]');
-    await smoothClick(page, artifactsTab);
-    await page.getByTestId('desktop-artifacts-pane').waitFor({ state: 'visible', timeout: 15_000 });
-    await waitForStableLayout(page, 'desktop-artifacts-pane', 260);
-    await assertSceneGeometry(page, scene, options.locale || 'zh-CN');
-    if (options.outDir && options.locale) {
-      const artShot = `inspector-artifacts-${options.locale}.png`;
-      await page.screenshot({ path: path.join(options.outDir, artShot), fullPage: false });
-      options.extraFiles?.push(artShot);
-    }
-
-    const statusBtn = page.locator('#toggle-inspector-btn');
-    await smoothClick(page, statusBtn);
-    await page.getByTestId('session-status-panel').waitFor({ state: 'visible', timeout: 15_000 });
-    await waitForStableLayout(page, 'session-status-panel', 240);
-    await assertSceneGeometry(page, scene, options.locale || 'zh-CN');
-    if (options.outDir && options.locale) {
-      const statusShot = `inspector-status-${options.locale}.png`;
-      await page.screenshot({ path: path.join(options.outDir, statusShot), fullPage: false });
-      options.extraFiles?.push(statusShot);
-    }
-
-    await smoothClick(page, page.getByTestId('desktop-automation-rail-btn'));
-    await page.getByTestId('automation-dashboard').waitFor({ state: 'visible', timeout: 15_000 });
-    await page.locator('[data-testid^="cron-job-card-"]').first().waitFor({ state: 'visible', timeout: 15_000 });
-    await waitForStableLayout(page, 'automation-dashboard', 340);
-    await assertSceneGeometry(page, scene, options.locale || 'zh-CN');
-    await page.evaluate(() => {
-      document.documentElement.style.setProperty('--rail-w-right', '450px');
-    });
-    await waitForStableLayout(page, 'automation-dashboard', 420);
-    return;
-  }
-
-  if (scene.flow === 'relay') {
-    if (initialConnect) {
-      await page.goto(`${liveUrl}/?reset=1`, { waitUntil: 'domcontentloaded' });
-      await page.getByTestId('gateway-onboarding-flow').waitFor({ state: 'visible', timeout: 15_000 });
-      await smoothClick(page, page.getByTestId('onboard-cloud-entry-btn'));
-      await smoothClick(page, page.getByTestId('onboard-toggle-auth-mode'));
-      await smoothFill(page, page.getByTestId('onboard-cloud-email-input'), harness.cloudEmail);
-      await smoothFill(page, page.getByTestId('onboard-cloud-password-input'), harness.cloudPassword);
-      await smoothClick(page, page.getByTestId('onboard-cloud-login-btn'));
-      await page.getByTestId('gateway-onboarding-flow').waitFor({ state: 'detached', timeout: 15_000 });
-    }
-    await smoothClick(page, page.locator('#rail-open-settings-btn'));
-    const dialog = page.getByTestId('settings-dialog');
-    await dialog.waitFor({ state: 'visible', timeout: 10_000 });
-    await smoothClick(page, dialog.locator('[data-settings-section="gateway"]'));
-    await page.getByTestId('gateway-settings-panel').waitFor({ state: 'visible', timeout: 10_000 });
-
-    const relayGwId = `relay_${harness.onlineRelayInstanceId || 'inst_preview_online'}`;
-    const activeRouteBadge = page.getByTestId(`gateway-active-route-${relayGwId}`);
-    const reauthBtn = page.getByTestId(`gateway-reauth-btn-${relayGwId}`);
-    if (initialConnect) {
-      await activeRouteBadge.or(reauthBtn).first().waitFor({ state: 'visible', timeout: 15_000 });
-      if (await reauthBtn.isVisible()) {
-        await smoothClick(page, reauthBtn);
-        await smoothFill(page, page.getByTestId(`gateway-reauth-username-${relayGwId}`), harness.username);
-        await smoothFill(page, page.getByTestId(`gateway-reauth-password-${relayGwId}`), harness.password);
-        await smoothClick(page, page.getByTestId(`gateway-reauth-submit-${relayGwId}`));
-        await page.getByTestId('gateway-reauth-dialog').waitFor({ state: 'detached', timeout: 15_000 });
-      }
-    }
-    await page.getByTestId('gateway-cloud-signedin-card').waitFor({ state: 'visible', timeout: 15_000 });
-    await activeRouteBadge.waitFor({ state: 'visible', timeout: 15_000 });
-    await page.waitForFunction(
-      (id) => {
-        const badge = document.querySelector(`[data-testid="gateway-active-route-${id}"]`);
-        const row = document.querySelector(`[data-testid="gateway-item-${id}"]`);
-        const badgeText = badge?.textContent || '';
-        const rowText = row?.textContent || '';
-        return /(?:中继|Relay)/i.test(badgeText) && /(?:已连接|Connected)/i.test(rowText);
-      },
-      relayGwId,
-      { timeout: 15_000 },
-    );
-    return;
-  }
-
-  if (scene.flow === 'settings') {
-    if (initialConnect) {
-      await connectDirectInUi(page, liveUrl, harness);
-    }
-    await smoothClick(page, page.locator('#rail-open-settings-btn'));
-    const dialog = page.getByTestId('settings-dialog');
-    await dialog.waitFor({ state: 'visible', timeout: 10_000 });
-    await smoothClick(page, dialog.locator('[data-settings-section="gateway"]'));
-    await page.getByTestId('gateway-settings-panel').waitFor({ state: 'visible', timeout: 10_000 });
-    return;
-  }
-
-  // Default: chat / i18n workspace
-  if (initialConnect) {
-    await connectDirectInUi(page, liveUrl, harness);
-  }
-  await openSeededRichSession(page);
 }
 
 function transcodeWithFfmpeg({ webmPath, mp4Path, gifPath, maxBytes }) {
@@ -667,343 +509,174 @@ function transcodeWithFfmpeg({ webmPath, mp4Path, gifPath, maxBytes }) {
   }
 }
 
-async function assertSceneLocalization(page, scene, locale, harness) {
-  const snap = await page.evaluate(() => ({
-    bodyText: document.body?.innerText || '',
-    dockPlaceholder: document.querySelector('#dock-prompt-input')?.getAttribute('placeholder') || '',
-    settingsText: document.querySelector('[data-testid="settings-dialog"]')?.textContent || '',
-    leftRailText: document.querySelector('[data-testid="react-left-rail"]')?.textContent || '',
-  }));
-
-  if (snap.bodyText.trim().length < 20) {
-    throw new Error(`[preview] Blank/empty DOM detected in scene "${scene.id}" (${locale}).`);
-  }
-
-  const isZh = locale.startsWith('zh');
-  if (scene.flow === 'onboarding') {
-    const expectedHeading = isZh ? '登录或注册 Hermes Flux Cloud' : 'Sign in or Register for Hermes Flux Cloud';
-    const expectedBadge = isZh ? '端到端加密' : 'End-to-End Encrypted';
-    if (!snap.bodyText.includes(expectedHeading) || !snap.bodyText.includes(expectedBadge)) {
-      throw new Error(`[preview] Localization DOM assertion failed for scene "${scene.id}" (${locale}): expected "${expectedHeading}" & "${expectedBadge}".`);
-    }
-    return;
-  }
-
-  if (scene.flow === 'chat') {
-    const expectedPlaceholder = isZh ? '规划、构建或提问' : 'Plan, build, or ask';
-    const expectedRail = isZh ? '普通会话' : 'Sessions';
-    if (!snap.dockPlaceholder.includes(expectedPlaceholder) || !snap.leftRailText.includes(expectedRail)) {
-      throw new Error(
-        `[preview] Localization DOM assertion failed for scene "${scene.id}" (${locale}): placeholder="${snap.dockPlaceholder}", rail="${snap.leftRailText.slice(0, 120)}".`,
-      );
-    }
-    return;
-  }
-
-  if (scene.flow === 'settings') {
-    const expectedManage = isZh ? '管理' : 'Manage';
-    const expectedSection = isZh ? '网关' : 'Gateway';
-    if (!snap.settingsText.includes(expectedManage) || !snap.settingsText.includes(expectedSection)) {
-      throw new Error(`[preview] Localization DOM assertion failed for scene "${scene.id}" (${locale}).`);
-    }
-    return;
-  }
-
-  if (scene.flow === 'relay') {
-    const relayGwId = `relay_${harness.onlineRelayInstanceId || 'inst_preview_online'}`;
-    const expectedConn = isZh ? '已连接' : 'Connected';
-    const expectedSummary = isZh ? '已同步' : 'synced Gateways';
-    const expectedManage = isZh ? '管理' : 'Manage';
-    const badgeText = await page.getByTestId(`gateway-active-route-${relayGwId}`).textContent();
-    if (
-      !snap.settingsText.includes(expectedConn) ||
-      !snap.settingsText.includes(expectedSummary) ||
-      !snap.settingsText.includes(expectedManage) ||
-      !/(?:中继|Relay)/i.test(String(badgeText || ''))
-    ) {
-      throw new Error(
-        `[preview] Relay/localization DOM assertion failed for scene "${scene.id}" (${locale}): badge="${badgeText}", settings="${snap.settingsText.slice(0, 200)}".`,
-      );
-    }
-    return;
-  }
-
-  if (scene.flow === 'mobile') {
-    const expectedTitle = isZh ? '网关连接' : 'Gateway Connection';
-    const expectedCloud = 'Hermes Flux Cloud';
-    if (!snap.bodyText.includes(expectedTitle) || !snap.bodyText.includes(expectedCloud)) {
-      throw new Error(`[preview] Localization DOM assertion failed for scene "${scene.id}" (${locale}).`);
-    }
-    return;
-  }
-
-  if (scene.flow === 'mobile-automation') {
-    const expectedTab = isZh ? '定时任务' : 'Schedules';
-    const expectedBlueprints = isZh ? '蓝图' : 'Blueprints';
-    if (!snap.bodyText.includes(expectedTab) || !snap.bodyText.includes(expectedBlueprints)) {
-      throw new Error(`[preview] Localization DOM assertion failed for scene "${scene.id}" (${locale}).`);
-    }
-    return;
-  }
-
-  if (scene.flow === 'inspector') {
-    const expectedHeading = isZh ? '定时任务与蓝图' : 'Schedules & Blueprints';
-    if (!snap.bodyText.includes(expectedHeading)) {
-      throw new Error(`[preview] Localization DOM assertion failed for scene "${scene.id}" (${locale}).`);
-    }
-  }
-}
-
-/**
- * 评估桌面端右侧栏（双栏头 40px+36px、348px 窄栏不溢出）与移动端 44px 触控热区几何合规性。
- *
- * @param {{
- *   inspectorShells?: Array<{
- *     testId?: string,
- *     headerMode?: string,
- *     scrollWidth: number,
- *     clientWidth: number,
- *     right: number,
- *     headerHeight: number,
- *     utilityHeight: number | null,
- *     overflowingHeaderChildren?: Array<{ label: string, right: number }>,
- *   }>,
- *   mobileTouchTargets?: Array<{
- *     label: string,
- *     effectiveWidth: number,
- *     effectiveHeight: number,
- *   }>,
- * }} metrics
- * @param {{ isMobile?: boolean, minTouchPx?: number }} [opts]
- * @returns {{ ok: boolean, violations: string[] }}
- */
-export function evaluateSceneGeometry(metrics, opts = {}) {
-  const violations = [];
-  const shells = Array.isArray(metrics?.inspectorShells) ? metrics.inspectorShells : [];
-
-  for (const shell of shells) {
-    const label = shell.testId || 'unknown';
-    if (shell.scrollWidth > shell.clientWidth + 1) {
-      violations.push(
-        `RightInspectorShell "${label}" overflows horizontally (scrollWidth=${shell.scrollWidth} > clientWidth=${shell.clientWidth}).`,
-      );
-    }
-    if ((shell.headerMode || 'default') === 'default') {
-      if (shell.headerHeight > 44) {
-        violations.push(
-          `RightInspectorShell "${label}" header height ${Math.round(shell.headerHeight)}px exceeds 40px budget.`,
-        );
-      }
-      if (shell.utilityHeight !== null && shell.utilityHeight !== undefined && shell.utilityHeight > 40) {
-        violations.push(
-          `RightInspectorShell "${label}" utilityBar height ${Math.round(shell.utilityHeight)}px exceeds 36px budget.`,
-        );
-      }
-      const totalChrome = (shell.headerHeight || 0) + (shell.utilityHeight || 0);
-      if (totalChrome > 80) {
-        violations.push(
-          `RightInspectorShell "${label}" combined top chrome ${Math.round(totalChrome)}px exceeds 80px budget.`,
-        );
-      }
-      for (const child of shell.overflowingHeaderChildren || []) {
-        violations.push(
-          `RightInspectorShell "${label}" header child "${child.label}" clips past right edge (${Math.round(child.right)} > ${Math.round(shell.right)}).`,
-        );
-      }
-    }
-  }
-
-  if (opts.isMobile) {
-    const minTouchPx = opts.minTouchPx ?? 44;
-    const controls = Array.isArray(metrics?.mobileTouchTargets) ? metrics.mobileTouchTargets : [];
-    for (const ctrl of controls) {
-      if (ctrl.effectiveWidth < minTouchPx - 0.5 || ctrl.effectiveHeight < minTouchPx - 0.5) {
-        violations.push(
-          `Mobile control "${ctrl.label}" hit target ${Math.round(ctrl.effectiveWidth)}x${Math.round(ctrl.effectiveHeight)}px is below ${minTouchPx}px minimum.`,
-        );
-      }
-    }
-  }
-
-  return { ok: violations.length === 0, violations };
-}
-
-async function collectSceneGeometryMetrics(page, scene) {
-  return page.evaluate((isMobile) => {
-    const isVisible = (el) => {
-      if (!(el instanceof HTMLElement)) return false;
-      const style = window.getComputedStyle(el);
-      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
-      const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
-    };
-
-    const inspectorShells = [];
-    for (const shell of document.querySelectorAll('[data-pattern="right-inspector-shell"]')) {
-      if (!isVisible(shell)) continue;
-      const rect = shell.getBoundingClientRect();
-      const headerMode = shell.getAttribute('data-header-mode') || 'default';
-      const headerEl = shell.querySelector(':scope > header');
-      const headerHeight = headerEl ? headerEl.getBoundingClientRect().height : 0;
-      const directDivs = [...shell.children].filter((child) => child.tagName === 'DIV');
-      const utilityEl =
-        headerMode === 'default' && directDivs.length >= 2 && directDivs[0].classList.contains('h-9')
-          ? directDivs[0]
-          : null;
-      const utilityHeight = utilityEl ? utilityEl.getBoundingClientRect().height : null;
-
-      const overflowingHeaderChildren = [];
-      if (headerEl) {
-        for (const child of headerEl.querySelectorAll('button, [role="button"], h1, input')) {
-          if (!isVisible(child)) continue;
-          const cr = child.getBoundingClientRect();
-          if (cr.right > rect.right + 2) {
-            overflowingHeaderChildren.push({
-              label: child.getAttribute('data-testid') || child.textContent?.trim() || child.tagName,
-              right: cr.right,
-            });
-          }
-        }
-      }
-
-      inspectorShells.push({
-        testId: shell.getAttribute('data-testid') || '',
-        headerMode,
-        scrollWidth: shell.scrollWidth,
-        clientWidth: shell.clientWidth,
-        right: rect.right,
-        headerHeight,
-        utilityHeight,
-        overflowingHeaderChildren,
-      });
-    }
-
-    const mobileTouchTargets = [];
-    if (isMobile) {
-      const roots = document.querySelectorAll(
-        '[data-testid="mobile-automation-screen"], [data-testid="mobile-inspector-pane"], [data-slot="dialog-content"]',
-      );
-      const seen = new Set();
-      for (const root of roots) {
-        if (!isVisible(root)) continue;
-        const candidates = root.querySelectorAll(
-          'button, [role="switch"], [role="tab"], input:not([type="hidden"])',
-        );
-        for (const el of candidates) {
-          if (seen.has(el) || !isVisible(el)) continue;
-          seen.add(el);
-          const style = window.getComputedStyle(el);
-          const rect = el.getBoundingClientRect();
-          // 跳过摘要区纯文本内联链接（非 tab、无边框、无垂直内边距且无 aria-label）
-          if (
-            el.tagName === 'BUTTON' &&
-            el.getAttribute('role') !== 'tab' &&
-            !el.getAttribute('aria-label') &&
-            style.borderTopWidth === '0px' &&
-            style.paddingTop === '0px' &&
-            style.paddingBottom === '0px'
-          ) {
-            continue;
-          }
-          // 若是 <input> 包在可见输入容器（如 .h-11）内，测外层交互容器与自身的最大值
-          let effectiveWidth = rect.width;
-          let effectiveHeight = rect.height;
-          if (el.tagName === 'INPUT' && el.parentElement) {
-            const pr = el.parentElement.getBoundingClientRect();
-            effectiveWidth = Math.max(effectiveWidth, pr.width);
-            effectiveHeight = Math.max(effectiveHeight, pr.height);
-          }
-          // 计入 ::after 触控光环（如 Switch density="mobile" 的 after:-inset-4）
-          const afterStyle = window.getComputedStyle(el, '::after');
-          if (
-            afterStyle &&
-            afterStyle.content !== 'none' &&
-            afterStyle.display !== 'none' &&
-            afterStyle.pointerEvents !== 'none' &&
-            afterStyle.position === 'absolute'
-          ) {
-            const aw = Number.parseFloat(afterStyle.width);
-            const ah = Number.parseFloat(afterStyle.height);
-            if (Number.isFinite(aw) && aw > 0) effectiveWidth = Math.max(effectiveWidth, aw);
-            if (Number.isFinite(ah) && ah > 0) effectiveHeight = Math.max(effectiveHeight, ah);
-          }
-          mobileTouchTargets.push({
-            label:
-              el.getAttribute('data-testid') ||
-              el.getAttribute('aria-label') ||
-              el.textContent?.trim() ||
-              el.tagName,
-            effectiveWidth,
-            effectiveHeight,
-          });
-        }
-      }
-    }
-
-    return { inspectorShells, mobileTouchTargets };
-  }, Boolean(scene.isMobile));
-}
-
-async function assertSceneGeometry(page, scene, locale) {
-  const metrics = await collectSceneGeometryMetrics(page, scene);
-  const result = evaluateSceneGeometry(metrics, { isMobile: scene.isMobile });
-  if (!result.ok) {
-    throw new Error(
-      `[preview] DOM geometry assertion failed for scene "${scene.id}" (${locale}):\n- ${result.violations.join('\n- ')}`,
-    );
-  }
+export function buildReviewPacket({
+  sha,
+  outDir,
+  changedFiles,
+  diffHints,
+  scenes,
+  designRefs = [],
+  fluxGalleryRan = false,
+  softGeometry = false,
+  geometryViolations = [],
+}) {
+  return {
+    sha,
+    generatedAt: new Date(PREVIEW_FIXED_NOW_MS).toISOString(),
+    outDir,
+    changedFiles,
+    primaryScenes: scenes.filter((s) => s.role === 'primary').map((s) => s.id),
+    collateralScenes: scenes.filter((s) => s.role !== 'primary').map((s) => s.id),
+    fluxGalleryRan,
+    softGeometry: Boolean(softGeometry),
+    geometryViolations,
+    designRefs,
+    diffHints,
+    scenes: scenes.map((s) => ({
+      id: s.id,
+      title: s.title,
+      role: s.role,
+      viewport: s.viewport,
+      shots: s.shots,
+    })),
+  };
 }
 
 async function runCli() {
   const opts = parseCliArgs(process.argv.slice(2));
+  const isCi = String(process.env.CI || '').toLowerCase() === 'true' || process.env.CI === '1';
+
+  // Local 4-in-1 step 1: coverage gate first
+  if (opts.changed && !opts.skipGate) {
+    const gateArgs = [path.join(REPO_ROOT, 'scripts/gates/verify-ui-preview-coverage.mjs')];
+    if (opts.baseRef) gateArgs.push(`--base=${opts.baseRef}`);
+    const gateRes = spawnSync(
+      process.execPath,
+      gateArgs,
+      { cwd: REPO_ROOT, stdio: 'inherit' },
+    );
+    if (gateRes.status !== 0) {
+      process.exitCode = gateRes.status ?? 1;
+      return;
+    }
+  }
+
+  const diffState = resolveDiffState({ baseRefInput: opts.baseRef, threeSource: opts.changed });
+  const { changedFiles } = diffState;
+  const routing = resolvePreviewRouting(changedFiles);
+
+  let selectedScenes = opts.scenes.length > 0
+    ? opts.scenes.map((id) => cloneSceneMeta(id, { role: 'primary', changedLines: 0 })).filter(Boolean)
+    : selectPreviewScenes(changedFiles, { numstatMap: diffState.numstatMap });
+
+  const isForcedTrigger =
+    process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ||
+    String(process.env.FORCE_UI_PREVIEW || '').toLowerCase() === 'true';
+  if (selectedScenes.length === 0 && isForcedTrigger) {
+    selectedScenes = SHARED_UI_CANARY_SCENES.map((id) => cloneSceneMeta(id, { role: 'primary', changedLines: 0 })).filter(Boolean);
+  }
+
+  // Filter out scenes whose UI doesn't exist on this branch (e.g., kanban on main)
+  const scenes = [];
+  for (const scene of selectedScenes) {
+    if (typeof scene.isAvailable === 'function' && !scene.isAvailable(REPO_ROOT)) {
+      console.log(`[preview] Skipping unavailable scene "${scene.id}" (UI not present on current branch).`);
+      continue;
+    }
+    scenes.push(scene);
+  }
+
   const outDir = path.resolve(REPO_ROOT, opts.outDir);
   const tmpVideoDir = path.join(outDir, '.tmp-video');
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(tmpVideoDir, { recursive: true });
 
-  const changedFiles = opts.scenes.length > 0 ? [] : resolveChangedFiles(opts.baseRef);
-  const scenes = opts.scenes.length > 0
-    ? opts.scenes.map((id) => ({
-        ...SCENE_CATALOG[id],
-        viewport: { ...SCENE_CATALOG[id].viewport },
-        locales: [...SCENE_CATALOG[id].locales],
-      }))
-    : selectPreviewScenes(changedFiles);
   const sha = resolveHeadSha();
+  if (scenes.length === 0 && opts.designFiles.length === 0) {
+    const emptyManifest = {
+      sha,
+      generatedAt: new Date(PREVIEW_FIXED_NOW_MS).toISOString(),
+      changedFiles,
+      scenes: [],
+      files: [],
+      skippedReason: 'No visual UI changes detected; skipped screenshot recording.',
+    };
+    fs.writeFileSync(path.join(outDir, 'manifest.json'), `${JSON.stringify(emptyManifest, null, 2)}\n`, 'utf8');
+    fs.rmSync(tmpVideoDir, { recursive: true, force: true });
+    console.log('[preview] No visual UI scenes matched diff; wrote empty manifest.');
+    return;
+  }
+
+  // Local 4-in-1 step 2: build ui & desktop unless --no-build
+  if (!opts.noBuild) {
+    runNpmStep('Build @hermes-flux/ui', ['run', 'build:ui']);
+    runNpmStep('Build @hermes-flux/desktop', ['run', 'build:desktop']);
+  }
+
+  // Local sharedUi bonus: run verify:flux-gallery (CI already runs it in ci-gates-and-unit.yml)
+  let fluxGalleryRan = false;
+  if (opts.changed && !isCi && !opts.noGallery && routing.triggersFluxGallery && opts.scenes.length === 0) {
+    runNpmStep('Verify Flux DS2 Gallery (sharedUi)', ['run', 'verify:flux-gallery']);
+    fluxGalleryRan = true;
+  }
+
   const ffmpegAvailable = hasFfmpegOnPath();
   const requireVideo = !opts.noVideo;
-  const isCi = String(process.env.CI || '').toLowerCase() === 'true' || process.env.CI === '1';
   if (isCi && requireVideo && !ffmpegAvailable) {
     throw new Error('[preview] CI=true requires ffmpeg on PATH when video recording is enabled, but ffmpeg was not found.');
   }
 
+  // Video only recorded for Top 1-2 primary scenes
+  const videoSceneIds = new Set(
+    requireVideo
+      ? scenes.filter((s) => s.role === 'primary').slice(0, MAX_VIDEO_PRIMARY_SCENES).map((s) => s.id)
+      : [],
+  );
+
   const { chromium } = await import('@playwright/test');
   let harness = null;
+  let live = null;
   let browser = null;
 
   const capturedLogs = [];
   const capturedUrls = [];
   const manifestScenes = [];
   const generatedFiles = [];
+  const geometryViolations = [];
+  let designRefs = [];
   let secretLeakDetected = false;
 
   try {
-    harness = await startSeededPreviewHarness();
     browser = await chromium.launch({ headless: true });
+
+    if (opts.designFiles.length > 0) {
+      designRefs = await renderDesignRefsToPng(browser, opts.designFiles, outDir);
+      for (const d of designRefs) generatedFiles.push(d.file);
+    }
+
+    if (scenes.length > 0) {
+      harness = await startSeededPreviewHarness({ fixedNowMs: PREVIEW_FIXED_NOW_MS });
+      live = await startBrowserLiveServer(harness.controlPlaneUrl);
+    }
+
+    const frozenClockScript = buildBrowserFrozenClockScript(PREVIEW_FIXED_NOW_MS);
 
     for (let idx = 0; idx < scenes.length; idx += 1) {
       const scene = scenes[idx];
-      console.log(`[preview] Recording scene ${idx + 1}/${scenes.length}: ${scene.id} (${scene.viewport.width}x${scene.viewport.height})`);
-      const live = await startBrowserLiveServer(harness.controlPlaneUrl);
+      const recordThisVideo = videoSceneIds.has(scene.id);
+      await live.resetState();
+      harness.resetState?.();
+      console.log(
+        `[preview] Recording scene ${idx + 1}/${scenes.length}: ${scene.id} [${scene.role}] (${scene.viewport.width}x${scene.viewport.height}, video=${recordThisVideo})`,
+      );
+
       const context = await browser.newContext({
         viewport: scene.viewport,
         isMobile: scene.isMobile,
         locale: 'zh-CN',
-        recordVideo: {
-          dir: tmpVideoDir,
-          size: scene.viewport,
-        },
+        ...(recordThisVideo ? { recordVideo: { dir: tmpVideoDir, size: scene.viewport } } : {}),
       });
+      await context.addInitScript(frozenClockScript);
       await context.addInitScript(CURSOR_OVERLAY_SCRIPT);
 
       const page = await context.newPage();
@@ -1012,9 +685,7 @@ async function runCli() {
       page.on('console', (msg) => {
         const text = msg.text();
         capturedLogs.push(text);
-        if (msg.type() === 'error') {
-          consoleErrors.push(text);
-        }
+        if (msg.type() === 'error') consoleErrors.push(text);
       });
       page.on('pageerror', (err) => {
         pageErrors.push(err?.message || String(err));
@@ -1023,75 +694,68 @@ async function runCli() {
         capturedUrls.push(frame.url());
       });
 
-      const screenshots = {};
+      const shots = [];
       const domSnapshots = [];
       let contextClosed = false;
 
       try {
-        try {
-          await navigateSceneState(page, scene, live.baseUrl, harness, {
-            initialConnect: true,
-            locale: 'zh-CN',
-            outDir,
-            extraFiles: generatedFiles,
-          });
-          await assertSceneLocalization(page, scene, 'zh-CN', harness);
-          await assertSceneGeometry(page, scene, 'zh-CN');
-        } catch (err) {
-          const diagUrl = page.url();
-          let diagBody = '';
-          try {
-            diagBody = await page.evaluate(() => (document.body?.innerText || '').slice(0, 300));
-          // gate-degrade: 诊断信息读取失败时忽略，直接抛出原始定位异常
-          } catch (evalErr) {
-            console.warn('[preview] diagnostic body read warning:', evalErr?.message || String(evalErr));
+        for (let locIdx = 0; locIdx < scene.locales.length; locIdx += 1) {
+          const locale = scene.locales[locIdx];
+          if (locIdx > 0) {
+            await applyUiLocale(page, locale);
           }
-          console.error(`[preview] Scene "${scene.id}" navigation failed at url=${diagUrl} pageErrors=${JSON.stringify(pageErrors)} consoleErrors=${JSON.stringify(consoleErrors)} body=${JSON.stringify(diagBody)}`);
-          throw err;
+          const runCtx = {
+            page,
+            scene,
+            liveUrl: live.baseUrl,
+            harness,
+            initialConnect: locIdx === 0,
+            locale,
+            outDir,
+            shots,
+            generatedFiles,
+            domSnapshots,
+            pageErrors,
+            consoleErrors,
+            capture: (shotSpec) =>
+              captureVerifiedShot(
+                {
+                  page,
+                  scene,
+                  locale,
+                  outDir,
+                  shots,
+                  generatedFiles,
+                  domSnapshots,
+                  pageErrors,
+                  consoleErrors,
+                  softGeometry: opts.softGeometry,
+                  geometryViolations,
+                },
+                shotSpec,
+              ),
+          };
+          try {
+            await scene.run(runCtx);
+          } catch (err) {
+            const diagUrl = page.url();
+            let diagBody = '';
+            try {
+              diagBody = await page.evaluate(() => (document.body?.innerText || '').slice(0, 300));
+            // gate-degrade: 诊断信息读取失败时忽略，直接抛出原始定位异常
+            } catch {
+              // ignore
+            }
+            console.error(
+              `[preview] Scene "${scene.id}" (${locale}) failed at url=${diagUrl} pageErrors=${JSON.stringify(pageErrors)} consoleErrors=${JSON.stringify(consoleErrors)} body=${JSON.stringify(diagBody)}`,
+            );
+            throw err;
+          }
         }
-        const zhName = `${scene.id}-zh-CN.png`;
-        await page.screenshot({ path: path.join(outDir, zhName), fullPage: false });
-        screenshots['zh-CN'] = zhName;
-        generatedFiles.push(zhName);
-        domSnapshots.push(await page.evaluate(() => document.body?.innerText || ''));
 
-        await applyUiLocale(page, 'en-US');
-        try {
-          await navigateSceneState(page, scene, live.baseUrl, harness, {
-            initialConnect: false,
-            locale: 'en-US',
-            outDir,
-            extraFiles: generatedFiles,
-          });
-          await assertSceneLocalization(page, scene, 'en-US', harness);
-          await assertSceneGeometry(page, scene, 'en-US');
-        } catch (err) {
-          const diagUrl = page.url();
-          let diagBody = '';
-          try {
-            diagBody = await page.evaluate(() => {
-              const pod = document.getElementById('flux-inspector-pod');
-              const pane = document.querySelector('[data-testid="desktop-artifacts-pane"]');
-              return JSON.stringify({
-                podClass: pod?.className,
-                podMode: pod?.getAttribute('data-pod-mode'),
-                podTab: pod?.getAttribute('data-inspector-tab'),
-                paneRect: pane ? pane.getBoundingClientRect() : null,
-                text: (document.body?.innerText || '').slice(0, 200),
-              });
-            });
-          // gate-degrade: 诊断信息读取失败时忽略，直接抛出原始定位异常
-          } catch (evalErr) {
-            console.warn('[preview] diagnostic body read warning:', evalErr?.message || String(evalErr));
-          }
-          console.error(`[preview] Scene "${scene.id}" (en-US) failed at url=${diagUrl} diag=${diagBody}`);
-          throw err;
+        if (shots.length === 0) {
+          throw new Error(`[preview] Scene "${scene.id}" produced 0 screenshots.`);
         }
-        const enName = `${scene.id}-en-US.png`;
-        await page.screenshot({ path: path.join(outDir, enName), fullPage: false });
-        screenshots['en-US'] = enName;
-        generatedFiles.push(enName);
-        domSnapshots.push(await page.evaluate(() => document.body?.innerText || ''));
 
         if (pageErrors.length > 0 || consoleErrors.length > 0) {
           throw new Error(
@@ -1109,7 +773,7 @@ async function runCli() {
           break;
         }
 
-        const videoHandle = page.video();
+        const videoHandle = recordThisVideo ? page.video() : null;
         await context.close();
         contextClosed = true;
         const rawWebmPath = videoHandle ? await videoHandle.path() : null;
@@ -1122,12 +786,7 @@ async function runCli() {
             gifName = `${scene.id}.gif`;
             const mp4Path = path.join(outDir, mp4Name);
             const gifPath = path.join(outDir, gifName);
-            transcodeWithFfmpeg({
-              webmPath: rawWebmPath,
-              mp4Path,
-              gifPath,
-              maxBytes: opts.maxBytes,
-            });
+            transcodeWithFfmpeg({ webmPath: rawWebmPath, mp4Path, gifPath, maxBytes: opts.maxBytes });
             if (fs.existsSync(mp4Path)) generatedFiles.push(mp4Name);
             else mp4Name = null;
             if (fs.existsSync(gifPath)) generatedFiles.push(gifName);
@@ -1136,10 +795,21 @@ async function runCli() {
           fs.rmSync(rawWebmPath, { force: true });
         }
 
+        const screenshots = {};
+        for (const s of shots) {
+          if (s.level === 'L1' || !screenshots[s.locale]) {
+            screenshots[s.locale] = s.file;
+          }
+        }
+
         manifestScenes.push({
           id: scene.id,
           title: scene.title,
+          role: scene.role || 'primary',
+          changedLines: scene.changedLines || 0,
           viewport: scene.viewport,
+          isMobile: scene.isMobile,
+          shots,
           screenshots,
           video: mp4Name,
           gif: gifName,
@@ -1148,7 +818,6 @@ async function runCli() {
         if (!contextClosed) {
           await context.close().catch((closeErr) => console.warn('[preview] context close warning:', closeErr));
         }
-        await live.close().catch((liveErr) => console.warn('[preview] browser-live close warning:', liveErr));
       }
     }
 
@@ -1158,20 +827,41 @@ async function runCli() {
       return;
     }
 
+    const diffHints = extractDiffHints(changedFiles, diffState.baseCommit, opts.changed);
+    const reviewPacket = buildReviewPacket({
+      sha,
+      outDir: opts.outDir,
+      changedFiles,
+      diffHints,
+      scenes: manifestScenes,
+      designRefs,
+      fluxGalleryRan,
+      softGeometry: opts.softGeometry,
+      geometryViolations,
+    });
+
     const manifest = {
       sha,
-      generatedAt: new Date().toISOString(),
+      generatedAt: new Date(PREVIEW_FIXED_NOW_MS).toISOString(),
       changedFiles,
       scenes: manifestScenes,
-      files: generatedFiles,
-      skippedReason: ffmpegAvailable ? null : 'ffmpeg not available on PATH; video transcoding skipped',
+      designRefs,
+      softGeometry: Boolean(opts.softGeometry),
+      geometryViolations,
+      files: [...new Set(generatedFiles)],
+      skippedReason: requireVideo && !ffmpegAvailable ? 'ffmpeg not available on PATH; video transcoding skipped' : null,
     };
+
     fs.writeFileSync(path.join(outDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-    console.log(`[preview] Recorded ${manifestScenes.length} scene(s) -> ${outDir}`);
+    fs.writeFileSync(path.join(outDir, 'review-packet.json'), `${JSON.stringify(reviewPacket, null, 2)}\n`, 'utf8');
+    console.log(
+      `[preview] Recorded ${manifestScenes.length} scene(s), ${manifest.files.length} file(s) -> ${outDir}`,
+    );
   } catch (err) {
     fs.rmSync(outDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
     throw err;
   } finally {
+    await live?.close().catch((err) => console.warn('[preview] browser-live close warning:', err));
     await browser?.close().catch((err) => console.warn('[preview] browser close warning:', err));
     await harness?.close().catch((err) => console.warn('[preview] harness close warning:', err));
     try {

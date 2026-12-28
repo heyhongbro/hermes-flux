@@ -31,9 +31,10 @@ test('pre-commit-plan · empty 与 PRECOMMIT_FULL=1 边界', () => {
     npmCmd: 'npm',
   });
   assert.equal(full.mode, 'full');
-  assert.equal(full.gates.length, 11);
+  assert.equal(full.gates.length, 12);
   assert.equal(hasCmd(full, 'npm run verify:formal'), true);
   assert.equal(hasCmd(full, 'scripts/verify/test-quality-diff.mjs --staged'), true);
+  assert.equal(hasCmd(full, 'scripts/gates/verify-ui-preview-coverage.mjs --staged'), true);
 });
 
 test('pre-commit-plan · docs 档位按文档域最小运行，不触发编译与单测', () => {
@@ -138,6 +139,8 @@ test('pre-commit-plan · scoped 档位按变更包精确缩放构建、类型检
   assert.equal(hasCmd(uiWithDesktop, 'npm run build:desktop'), true);
   assert.equal(hasCmd(uiWithDesktop, 'code-copy.test.mjs'), true);
   assert.equal(hasCmd(uiWithDesktop, 'render-coordinator.test.mjs'), true);
+  assert.equal(hasCmd(uiWithDesktop, 'scripts/gates/verify-ui-preview-coverage.mjs --staged'), true);
+  assert.equal(hasCmd(coreOnly, 'scripts/gates/verify-ui-preview-coverage.mjs --staged'), false);
 
   const wfOnly = planPreCommitGates(['.github/workflows/ci-gates-and-unit.yml'], {
     unitFiles: SAMPLE_UNITS,
