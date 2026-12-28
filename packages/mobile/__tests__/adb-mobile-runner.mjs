@@ -39,6 +39,7 @@ function resolveAdbBinary() {
 }
 
 function resolveDebugApk() {
+  if (process.env.E2E_APK_PATH) return process.env.E2E_APK_PATH;
   const candidates = [
     path.join(REPO_ROOT, `packages/mobile/release/Hermes-Flux-${appVersion}-debug.apk`),
     path.join(REPO_ROOT, 'packages/mobile/android/app/build/outputs/apk/debug/app-debug.apk'),
@@ -243,12 +244,18 @@ async function connectCdpPage(cdpPort) {
 }
 
 async function waitForCondition(cdpClient, expr, desc, timeoutMs = 20_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (true) {
+  if (timeoutMs === 0) {
     const ok = await cdpClient.evalExpr(`Boolean(${expr})`);
     if (ok) return;
-    if (Date.now() >= deadline) break;
-    await sleep(Math.min(250, Math.max(0, deadline - Date.now())));
+    throw new Error(`Timed out after ${timeoutMs}ms waiting for: ${desc}`);
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const ok = await cdpClient.evalExpr(`Boolean(${expr})`);
+    if (ok) return;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await sleep(Math.min(250, remaining));
   }
   throw new Error(`Timed out after ${timeoutMs}ms waiting for: ${desc}`);
 }
@@ -1225,10 +1232,18 @@ async function main() {
   console.log('======================================================\n');
 }
 
-const isMainEntry =
-  Boolean(process.argv[1]) &&
-  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
-if (isMainEntry) {
+function resolveIsMainEntry() {
+  if (typeof import.meta.main === 'boolean') return import.meta.main;
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(path.resolve(process.argv[1]));
+  } catch {
+    // gate-degrade: fallback to lexical URL comparison when realpath cannot resolve argv[1]
+    return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+  }
+}
+
+if (resolveIsMainEntry()) {
   main().catch((err) => {
     console.error('✖ Android Emulator Verification failed:', err);
     process.exit(1);
