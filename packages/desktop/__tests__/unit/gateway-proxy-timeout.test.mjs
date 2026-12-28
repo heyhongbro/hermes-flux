@@ -44,13 +44,24 @@ function fetchOptionsLiteral(body) {
 
 test('gateway:http-proxy 必须给 fetch 挂超时，否则在途锁会被永久占用', () => {
   const body = handlerBody('gateway:http-proxy');
-  assert.ok(
-    /signal:\s*AbortSignal\.timeout\(\s*\d[\d_]*\s*\)/.test(body),
-    '必须使用 AbortSignal.timeout(...)：手写 AbortController 容易漏掉清理',
+  const literalMatch = body.match(/signal:\s*AbortSignal\.timeout\(\s*(\d[\d_]*)\s*\)/);
+  if (literalMatch) {
+    const ms = Number(literalMatch[1].replace(/_/g, ''));
+    assert.ok(ms > 0 && ms <= 120_000, `超时必须是有界正数且在 2 分钟内，实测 ${ms}`);
+    return;
+  }
+  const varMatch = body.match(/signal:\s*AbortSignal\.timeout\(\s*([A-Za-z_$][\w$]*)\s*\)/);
+  assert.ok(varMatch, '必须使用 AbortSignal.timeout(...)：手写 AbortController 容易漏掉清理');
+  const varName = varMatch[1];
+  const clampRe = new RegExp(
+    `const\\s+${varName}\\s*=[^;]*Math\\.min\\(\\s*(\\d[\\d_]*)\\s*,\\s*Math\\.max\\(\\s*(\\d[\\d_]*)\\s*,[^;]*:\\s*(\\d[\\d_]*)`,
   );
-  const match = body.match(/AbortSignal\.timeout\(\s*(\d[\d_]*)\s*\)/);
-  const ms = Number(match[1].replace(/_/g, ''));
-  assert.ok(ms > 0 && ms <= 120_000, `超时必须是有界正数且在 2 分钟内，实测 ${ms}`);
+  const clampMatch = body.match(clampRe);
+  assert.ok(clampMatch, `${varName} 必须显式钳制上下界并提供默认超时`);
+  const maxMs = Number(clampMatch[1].replace(/_/g, ''));
+  const minMs = Number(clampMatch[2].replace(/_/g, ''));
+  const defaultMs = Number(clampMatch[3].replace(/_/g, ''));
+  assert.ok(minMs > 0 && defaultMs >= minMs && maxMs <= 120_000 && maxMs >= defaultMs, `超时边界无效: min=${minMs}, default=${defaultMs}, max=${maxMs}`);
 });
 
 test('signal 必须写在 fetchOptions 对象字面量内部，声明在外部等于没生效', () => {

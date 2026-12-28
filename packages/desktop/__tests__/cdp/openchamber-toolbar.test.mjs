@@ -244,7 +244,7 @@ test('OpenChamber File Bar - Live Headless Browser CDP Test', async (t) => {
     });
 
     assert.equal(res.result.value.hasRail, true, 'Far-right vertical rail must be mounted');
-    assert.deepEqual(res.result.value.tabs, ['preview', 'artifacts', 'automation'], 'Vertical rail must expose preview, artifacts and automation tabs');
+    assert.deepEqual(res.result.value.tabs, ['preview', 'artifacts', 'automation', 'kanban'], 'Vertical rail must expose preview, artifacts, automation and kanban tabs');
   });
 
   await t.test('CDP verify Silent clipboard copy button without dockNotice pollution', async () => {

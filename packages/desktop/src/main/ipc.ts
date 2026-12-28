@@ -860,6 +860,7 @@ export function registerIpcHandlers(
     params?: unknown;
     headers?: Readonly<Record<string, string>>;
     maxInlineBytes?: number;
+    timeoutMs?: number;
     noRetry?: boolean;
   }) => {
     const { baseUrl: base, fullUrl } = validateGatewayProxyTarget({
@@ -896,13 +897,14 @@ export function registerIpcHandlers(
     const isIdempotentMethod = httpMethod === 'GET' || httpMethod === 'HEAD' || httpMethod === 'OPTIONS';
     const allowRelayAutoRetry = !options.noRetry && isIdempotentMethod;
 
+    const timeoutMs = typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs) ? Math.min(120_000, Math.max(5_000, Math.floor(options.timeoutMs))) : 30_000;
     const fetchOptions: RequestInit = {
       method: httpMethod,
       headers,
       redirect: 'manual',
       // 【规则】必须带超时：REST 代理无超时会让调用方的在途锁（如提供商绑定合流）永久占用，
       //   界面从此点不动，只能重启。超时统一按一次网关往返的上限处理。
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(timeoutMs),
     };
     if (options.body && httpMethod !== 'GET') {
       headers['Content-Type'] = 'application/json';
@@ -922,7 +924,7 @@ export function registerIpcHandlers(
       await ensureRelayConnectedForUrl(fullUrl, { forceRefreshPop: recovery.forceRefreshPop });
       res = await relayBridge.fetchImpl(fullUrl, {
         ...fetchOptions,
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     }
     if (res.status >= 300 && res.status < 400) {

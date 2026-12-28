@@ -53,9 +53,10 @@
 }
 
 #flux-inspector-pod[data-pod-mode="subagent"] > #react-right-pod-host,
-#flux-inspector-pod[data-pod-mode="files"]:not([data-inspector-tab="artifacts"]):not([data-inspector-tab="automation"]) > #flux-inspector-files-host,
+#flux-inspector-pod[data-pod-mode="files"]:not([data-inspector-tab="artifacts"]):not([data-inspector-tab="automation"]):not([data-inspector-tab="kanban"]) > #flux-inspector-files-host,
 #flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="artifacts"][data-has-open-files="false"] > #react-artifacts-host,
-#flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="automation"] > #react-automation-host {
+#flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="automation"] > #react-automation-host,
+#flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="kanban"] > #react-kanban-host {
   flex: 1 1 0%;
   min-width: 0;
   width: 100%;
@@ -113,19 +114,24 @@
 #flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="artifacts"][data-has-open-files="false"] > [data-artifacts-resize-handle="true"],
 #flux-inspector-pod[data-pod-mode="files"]:not([data-inspector-tab="automation"]) > #react-automation-host,
 #flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="automation"] > #flux-inspector-files-host,
+#flux-inspector-pod[data-pod-mode="files"]:not([data-inspector-tab="kanban"]) > #react-kanban-host,
+#flux-inspector-pod[data-pod-mode="files"][data-inspector-tab="kanban"] > #flux-inspector-files-host,
 #flux-inspector-pod[data-pod-mode="status"] > #flux-inspector-files-host,
 #flux-inspector-pod[data-pod-mode="status"] > #react-artifacts-host,
 #flux-inspector-pod[data-pod-mode="status"] > [data-artifacts-resize-handle="true"],
 #flux-inspector-pod[data-pod-mode="status"] > #react-automation-host,
+#flux-inspector-pod[data-pod-mode="status"] > #react-kanban-host,
 #flux-inspector-pod[data-pod-mode="subagent"] > #flux-inspector-files-host,
 #flux-inspector-pod[data-pod-mode="subagent"] > #react-artifacts-host,
 #flux-inspector-pod[data-pod-mode="subagent"] > [data-artifacts-resize-handle="true"],
 #flux-inspector-pod[data-pod-mode="subagent"] > #react-automation-host,
+#flux-inspector-pod[data-pod-mode="subagent"] > #react-kanban-host,
 #flux-inspector-pod[data-pod-mode="closed"] > #react-right-pod-host,
 #flux-inspector-pod[data-pod-mode="closed"] > #react-artifacts-host,
 #flux-inspector-pod[data-pod-mode="closed"] > [data-artifacts-resize-handle="true"],
 #flux-inspector-pod[data-pod-mode="closed"] > #flux-inspector-files-host,
-#flux-inspector-pod[data-pod-mode="closed"] > #react-automation-host {
+#flux-inspector-pod[data-pod-mode="closed"] > #react-automation-host,
+#flux-inspector-pod[data-pod-mode="closed"] > #react-kanban-host {
   display: none;
 }
 

@@ -60,6 +60,7 @@ import { MobileSubagentSheet } from './MobileSubagentSheet.js';
 import { MobileSettingsPage } from './MobileSettingsPage.js';
 import { MobileBotSubpagePanel, MobileBotWizardSheet } from './MobileBotSubpage.js';
 import type { MobileAutomationOverlayState } from '../automation/MobileAutomationScreen.js';
+import type { KanbanMobileOverlayState } from '../kanban/types.js';
 import { ConnectionStatusPill } from '../ConnectionStatusPill.js';
 import { RelayClientLimitModal } from '../patterns/RelayClientLimitModal.js';
 import { MediaLightbox } from '../conversation/MediaLightbox.js';
@@ -95,6 +96,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
   const [projectPickerOpen, setProjectPickerOpen] = React.useState(false);
   const [targetPickerOpen, setTargetPickerOpen] = React.useState(false);
   const [automationOverlay, setAutomationOverlay] = React.useState<MobileAutomationOverlayState>(null);
+  const [kanbanOverlay, setKanbanOverlay] = React.useState<KanbanMobileOverlayState>(null);
   const [hubMenuOpen, setHubMenuOpen] = React.useState(false);
   const hubDetailBack = React.useRef<(() => void) | null>(null);
   const settingsNestedBackRef = React.useRef<(() => void) | null>(null);
@@ -147,9 +149,23 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
     }
   }, [snapshot.newChatOpen]);
 
+  const [pendingCreateNonceSeen, setPendingCreateNonceSeen] = React.useState(0);
+  React.useEffect(() => {
+    const nonce = snapshot.kanbanSnapshot?.pendingCreateDraft?.nonce ?? 0;
+    if (nonce > 0 && nonce !== pendingCreateNonceSeen) {
+      setPendingCreateNonceSeen(nonce);
+      if (snapshot.homeTab === 'kanban') {
+        setKanbanOverlay({ kind: 'create' });
+      }
+    }
+  }, [snapshot.kanbanSnapshot?.pendingCreateDraft?.nonce, snapshot.homeTab, pendingCreateNonceSeen]);
+
   React.useEffect(() => {
     if (snapshot.homeTab !== 'automation') {
       setAutomationOverlay(null);
+    }
+    if (snapshot.homeTab !== 'kanban') {
+      setKanbanOverlay(null);
     }
     if (snapshot.homeTab !== 'chats' || snapshot.activePane !== 'home') {
       setHubMenuOpen(false);
@@ -198,6 +214,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         botNestedBack: hasBotNestedBack,
         automationOverlayOpen: Boolean(automationOverlay),
         inspectorSubagentOpen: Boolean(snapshot.inspectorSubagentOpen),
+        kanbanOverlayOpen: snapshot.activePane === 'home' && Boolean(kanbanOverlay),
         inspectorReaderOpen: snapshot.inspectorReaderOpen,
       });
 
@@ -271,6 +288,10 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         case 'closeInspectorSubagent':
           actions.onCloseInspectorSubagent?.();
           break;
+        case 'closeKanbanOverlay':
+          setKanbanOverlay(null);
+          actions.kanbanActions?.onSelectTask(null);
+          break;
         case 'closeInspectorReader':
           actions.onCloseInspectorReader();
           break;
@@ -286,7 +307,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
 
     window.addEventListener('hermes-mobile-back', handleMobileBack);
     return () => window.removeEventListener('hermes-mobile-back', handleMobileBack);
-  }, [snapshot, actions, modelPickerOpen, approvalPickerOpen, hasExpandedInteractiveDock, targetPickerOpen, projectPickerOpen, sheetStep, botWizardOpen, automationOverlay, hubMenuOpen, hasSettingsNestedBack, hasBotNestedBack]);
+  }, [snapshot, actions, modelPickerOpen, approvalPickerOpen, hasExpandedInteractiveDock, targetPickerOpen, projectPickerOpen, sheetStep, botWizardOpen, automationOverlay, kanbanOverlay, hubMenuOpen, hasSettingsNestedBack, hasBotNestedBack]);
 
   const isMobileOnboardingActive =
     !snapshot.gatewayConnected &&
@@ -306,7 +327,8 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
       hubMenuOpen ||
       snapshot.homeTab !== 'chats' ||
       snapshot.botSubpage !== null ||
-      automationOverlay !== null
+      automationOverlay !== null ||
+      (snapshot.activePane === 'home' && kanbanOverlay !== null)
     ) {
       return;
     }
@@ -482,6 +504,10 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
             automationOverlay={automationOverlay}
             onChangeAutomationOverlay={setAutomationOverlay}
             onOpenBotAutomation={actions.onOpenBotAutomation}
+            kanbanSnapshot={snapshot.kanbanSnapshot}
+            kanbanActions={actions.kanbanActions}
+            kanbanOverlay={snapshot.activePane === 'home' ? kanbanOverlay : null}
+            onChangeKanbanOverlay={setKanbanOverlay}
             hubMenuOpen={hubMenuOpen}
             onChangeHubMenuOpen={setHubMenuOpen}
           />

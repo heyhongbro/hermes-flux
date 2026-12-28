@@ -52,7 +52,7 @@ export interface BotSelectorProps {
   readonly showCounts?: boolean;
 }
 
-function BotMiniAvatar({
+export function BotMiniAvatar({
   id,
   label,
   avatar,
@@ -436,8 +436,18 @@ export function BotSelector({
         const label = picked.displayName || picked.id;
         return (
           <span className="flex min-w-0 items-center gap-2">
-            <BotMiniAvatar id={picked.avatarId ?? picked.id} label={label} avatar={picked.avatar} size={16} />
-            <span className="truncate text-foreground">{label}</span>
+            <BotMiniAvatar
+              id={picked.avatarId ?? picked.id}
+              label={label}
+              avatar={picked.avatar}
+              size={isMobile && picked.subtitle ? 20 : 16}
+            />
+            <span className="min-w-10 truncate text-foreground">{label}</span>
+            {picked.subtitle ? (
+              <span className="min-w-0 max-w-28 shrink truncate text-caption text-muted-foreground">
+                · {picked.subtitle}
+              </span>
+            ) : null}
           </span>
         );
       }}
@@ -458,8 +468,20 @@ export function BotSelector({
         return (
           <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
             <span className="flex min-w-0 items-center gap-2">
-              <BotMiniAvatar id={item.id} label={label} avatar={item.avatar} size={16} />
-              <span className="truncate">{label}</span>
+              <BotMiniAvatar
+                id={item.avatarId ?? item.id}
+                label={label}
+                avatar={item.avatar}
+                size={item.subtitle ? (isMobile ? 24 : 20) : 16}
+              />
+              {item.subtitle ? (
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate font-medium text-foreground">{label}</span>
+                  <span className="truncate text-caption text-muted-foreground">{item.subtitle}</span>
+                </span>
+              ) : (
+                <span className="truncate">{label}</span>
+              )}
             </span>
             {showCounts && item.count !== undefined ? (
               <span className="shrink-0 font-code text-micro text-muted-foreground">{item.count}</span>

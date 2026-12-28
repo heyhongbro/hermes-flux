@@ -39,11 +39,14 @@ function buildVerticalRailHtml(
   podMode: string,
   deliverablesCount: number,
   automationActiveCount: number,
+  kanbanAttentionCount: number,
+  kanbanHasBlocked: boolean,
 ): string {
   const isPodFilesOpen = !collapsed && podMode === 'files';
   const isArtifactsActive = isPodFilesOpen && activeTab === 'artifacts';
   const isAutomationActive = isPodFilesOpen && activeTab === 'automation';
-  const isFilesActive = isPodFilesOpen && !isArtifactsActive && !isAutomationActive;
+  const isKanbanActive = isPodFilesOpen && activeTab === 'kanban';
+  const isFilesActive = isPodFilesOpen && !isArtifactsActive && !isAutomationActive && !isKanbanActive;
   const countBadge =
     deliverablesCount > 0
       ? `<span class="vertical-tab-badge" data-testid="desktop-artifacts-badge">${deliverablesCount > 99 ? '99+' : deliverablesCount}</span>`
@@ -51,6 +54,10 @@ function buildVerticalRailHtml(
   const automationBadge =
     automationActiveCount > 0
       ? `<span class="vertical-tab-badge" data-testid="desktop-automation-badge">${automationActiveCount > 99 ? '99+' : automationActiveCount}</span>`
+      : '';
+  const kanbanBadge =
+    kanbanAttentionCount > 0
+      ? `<span class="vertical-tab-badge ${kanbanHasBlocked ? 'is-danger' : 'is-warning'}" data-testid="desktop-kanban-badge">${kanbanAttentionCount > 99 ? '99+' : kanbanAttentionCount}</span>`
       : '';
   return `
     <nav id="flux-inspector-rail" class="inspector-vertical-rail" aria-label="${t('inspector.filesRailTitle')}">
@@ -64,6 +71,10 @@ function buildVerticalRailHtml(
       <button type="button" class="vertical-tab-item ${isAutomationActive ? 'active-tab' : ''}" data-tab="automation" data-testid="desktop-automation-rail-btn" title="${t('automation.railTitle')}" aria-pressed="${isAutomationActive ? 'true' : 'false'}">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h5"/><path d="M17.5 17.5 16 16.3V14"/><circle cx="16" cy="16" r="6"/></svg>
         ${automationBadge}
+      </button>
+      <button type="button" class="vertical-tab-item ${isKanbanActive ? 'active-tab' : ''}" data-tab="kanban" data-testid="desktop-kanban-rail-btn" title="${t('kanban.railTitle')}" aria-pressed="${isKanbanActive ? 'true' : 'false'}">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10.656V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12.344"/><path d="m9 11 3 3L22 4"/></svg>
+        ${kanbanBadge}
       </button>
     </nav>
   `;
@@ -92,6 +103,8 @@ export function renderInspectionPodShellHtml(props: InspectionPodProps): string 
     podMode,
     deliverables.length,
     props.automationActiveCount ?? 0,
+    props.kanbanAttentionCount ?? 0,
+    Boolean(props.kanbanHasBlocked),
   );
   return `
     <div id="flux-inspector-shell" class="flux-inspector-shell ${isFullscreen ? 'inspector-shell-fullscreen' : ''}">
@@ -102,6 +115,7 @@ export function renderInspectionPodShellHtml(props: InspectionPodProps): string 
         <div class="inspector-tree-resize-handle inspector-artifacts-resize-handle" data-inspector-tree-handle="true" data-artifacts-resize-handle="true" role="separator" aria-orientation="vertical" tabindex="0" title="${t('inspector.treeResizeHandleTitle')}"></div>
         <div id="flux-inspector-files-host"></div>
         <div id="react-automation-host" data-flux-island=""></div>
+        <div id="react-kanban-host" data-flux-island=""></div>
       </aside>
       ${railHtml}
     </div>
@@ -160,6 +174,20 @@ function getAutomationActiveCount(state: AppState): number {
     : 0;
 }
 
+function getKanbanAttentionMeta(state: AppState): { count: number; hasBlocked: boolean } {
+  if (state.kanbanTasksState?.status !== 'ready') return { count: 0, hasBlocked: false };
+  let count = 0;
+  let hasBlocked = false;
+  for (const item of state.kanbanTasksState.data) {
+    if (item.status === 'review') count += 1;
+    else if (item.status === 'blocked') {
+      count += 1;
+      hasBlocked = true;
+    }
+  }
+  return { count, hasBlocked };
+}
+
 /** 安全切换元素 CSS 类名（兼容轻量测试 DOM 桩）。 */
 export function setInspectorClassFlag(el: Element | null | undefined, cls: string, on: boolean): void {
   if (!el?.classList) return;
@@ -214,6 +242,8 @@ export function buildInspectorProps(
     ),
     deliverables,
     automationActiveCount,
+    kanbanAttentionCount: getKanbanAttentionMeta(state).count,
+    kanbanHasBlocked: getKanbanAttentionMeta(state).hasBlocked,
     artifactsFilterQuery: state.artifactsFilterQuery ?? '',
     artifactsCategoryFilter: state.artifactsCategoryFilter ?? 'all',
     artifactsViewMode: state.artifactsViewMode ?? 'list',
@@ -226,18 +256,21 @@ export function buildInspectorProps(
   };
 }
 
-function syncVerticalTabBadge(btn: Element, testId: string, count: number): void {
+function syncVerticalTabBadge(btn: Element, testId: string, count: number, extraClass?: string): void {
   if (typeof btn.querySelector !== 'function') return;
   let badge = btn.querySelector('.vertical-tab-badge') as HTMLElement | null;
   if (count > 0) {
     const label = count > 99 ? '99+' : String(count);
     if (!badge && typeof document !== 'undefined' && typeof btn.appendChild === 'function') {
       badge = document.createElement('span');
-      badge.className = 'vertical-tab-badge';
+      badge.className = extraClass ? `vertical-tab-badge ${extraClass}` : 'vertical-tab-badge';
       badge.setAttribute('data-testid', testId);
       btn.appendChild(badge);
     }
-    if (badge) badge.textContent = label;
+    if (badge) {
+      badge.className = extraClass ? `vertical-tab-badge ${extraClass}` : 'vertical-tab-badge';
+      badge.textContent = label;
+    }
   } else if (badge) {
     badge.remove();
   }
@@ -282,7 +315,9 @@ export function syncInspectorRailChrome(
         ? state.activeInspectorTab === 'artifacts'
         : btnTab === 'automation'
           ? state.activeInspectorTab === 'automation'
-          : state.activeInspectorTab !== 'artifacts' && state.activeInspectorTab !== 'automation');
+          : btnTab === 'kanban'
+            ? state.activeInspectorTab === 'kanban'
+            : state.activeInspectorTab !== 'artifacts' && state.activeInspectorTab !== 'automation' && state.activeInspectorTab !== 'kanban');
     setInspectorClassFlag(btn, 'active-tab', active);
     btn.setAttribute?.('aria-pressed', active ? 'true' : 'false');
     if (btnTab === 'artifacts') {
@@ -291,6 +326,10 @@ export function syncInspectorRailChrome(
     } else if (btnTab === 'automation') {
       btn.setAttribute?.('title', t('automation.railTitle'));
       syncVerticalTabBadge(btn, 'desktop-automation-badge', automationActiveCount);
+    } else if (btnTab === 'kanban') {
+      const meta = getKanbanAttentionMeta(state);
+      btn.setAttribute?.('title', t('kanban.railTitle'));
+      syncVerticalTabBadge(btn, 'desktop-kanban-badge', meta.count, meta.hasBlocked ? 'is-danger' : 'is-warning');
     } else {
       btn.setAttribute?.('title', t('inspector.filesRailTitle'));
     }
@@ -313,6 +352,7 @@ export function syncInspectorFilesHost(
     state.inspectorCollapsed ||
     targetMode !== 'files' ||
     state.activeInspectorTab === 'automation' ||
+    state.activeInspectorTab === 'kanban' ||
     (state.activeInspectorTab === 'artifacts' && !hasOpenFiles)
   ) {
     if (filesHost) {

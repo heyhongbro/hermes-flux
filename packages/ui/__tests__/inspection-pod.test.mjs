@@ -40,8 +40,12 @@ test('InspectionPod renders collapsed rail, expanded floating window, search Inp
   assert.ok(expandedHtml.includes('inspector-fullscreen'));
   assert.ok(expandedHtml.includes('id="btn-inspector-back-status"'));
   assert.ok(expandedHtml.includes('id="inspector-search-input"'));
+  assert.ok(expandedHtml.includes('autofocus=""') || expandedHtml.includes('autoFocus'));
   assert.ok(expandedHtml.includes('value="hello"'));
   assert.ok(expandedHtml.includes('id="btn-close-search"'));
+  const closeBtnTag = expandedHtml.match(/<button[^>]*id="btn-close-search"[^>]*>/)?.[0] ?? '';
+  assert.ok(closeBtnTag.includes('focus-visible:ring-2'), '#btn-close-search must keep Button focus-visible ring');
+  assert.ok(!/\bicon-btn\b/.test(closeBtnTag), '#btn-close-search must not mix legacy .icon-btn box-shadow:none with Button ring');
   assert.ok(expandedHtml.includes('id="btn-file-toggle-mode"'));
 
   const autoHtml = renderToStaticMarkup(

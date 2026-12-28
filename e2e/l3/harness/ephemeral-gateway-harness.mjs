@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createGatewayCrudController } from './ephemeral-gateway-crud-state.mjs';
+import { createEphemeralKanbanController } from './ephemeral-kanban-state.mjs';
 import { createValidDeliverablePng } from './wan-shaper-proxy.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -209,6 +210,7 @@ export async function createEphemeralGateway(opts = {}) {
   let activeProvider = opts.initialProvider ?? 'openai';
   let slowStreamDelayMs = opts.slowStreamDelayMs ?? 0;
 
+  const kanbanController = createEphemeralKanbanController(opts);
   const validCookies = new Set();
   const activeTickets = new Map(); // ticket -> { used: boolean }
   const wsSockets = new Set();
@@ -558,6 +560,10 @@ export async function createEphemeralGateway(opts = {}) {
     if (req.method === 'GET' && p === '/api/cron/jobs') {
       if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
       return sendJson(res, 200, { jobs: cronJobs, running: true });
+    }
+
+    if (await kanbanController.handle(req, res, urlObj, { sendJson, readJsonReqBody, hasValidCookie })) {
+      return;
     }
 
     return sendJson(res, 404, { error: 'not found' });
@@ -1027,6 +1033,7 @@ export async function createEphemeralGateway(opts = {}) {
     setEmptyModels: (flag) => {
       emptyModels = Boolean(flag);
     },
+    kanban: kanbanController,
     setSlowStreamDelayMs: (ms) => {
       slowStreamDelayMs = ms;
     },

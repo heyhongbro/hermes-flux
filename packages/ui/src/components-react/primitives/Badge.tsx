@@ -17,6 +17,7 @@ const badgeVariants = cva('inline-flex items-center gap-1 rounded-full px-2 text
       secondary: 'border-transparent bg-secondary text-secondary-foreground',
       outline: 'border-border text-foreground',
       destructive: 'badge-tint-destructive',
+      warning: 'badge-tint-warning',
       info: 'badge-tint-cloud',
       success: 'surface-success-pill',
     },

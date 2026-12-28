@@ -1,6 +1,7 @@
 import type { I18nKey } from '../../../index.js';
 import { agents } from './agents.js';
 import { automation } from './automation.js';
+import { enKanban } from '../../kanban.js';
 import { bot } from './bot.js';
 import { chrome } from './chrome.js';
 import { conversation } from './conversation.js';
@@ -31,4 +32,5 @@ export const dict: Record<I18nKey, string> = {
   ...mobile,
   ...interactive,
   ...automation,
+  ...enKanban,
 };
