@@ -256,16 +256,25 @@ test.describe('L3 19 · Desktop Inspector .icon-btn Fix, TurnDeliverables & Arti
         expect(s.width).toBeLessThanOrEqual(29);
       }
 
-      // Open search -> verify #btn-close-search and focus-visible ring via Tab
+      // Open search -> verify #btn-close-search, auto-focus on search input, and focus-visible rings via Tab
       await page.locator('#btn-file-search').click();
       await expect(page.locator('#btn-close-search')).toBeVisible({ timeout: 5_000 });
+      await expect(page.locator('#inspector-search-input')).toBeFocused({ timeout: 5_000 });
       const closeSearchStyle = await inspectIconBtnStyle(page, '#btn-close-search');
       expect(closeSearchStyle.backgroundColor).toBe('rgba(0, 0, 0, 0)');
+      await page.keyboard.press('Tab');
+      const closeSearchFocusRing = await page.evaluate(() => {
+        const ae = document.activeElement;
+        if (!ae || ae.id !== 'btn-close-search') return false;
+        const cs = getComputedStyle(ae);
+        return ae.matches(':focus-visible') && (cs.outlineStyle !== 'none' || cs.boxShadow !== 'none');
+      });
+      expect(closeSearchFocusRing).toBe(true);
       await page.locator('#btn-file-refresh-focus-target, #btn-file-tree-refresh').first().focus();
       await page.keyboard.press('Tab');
       const hasFocusRing = await page.evaluate(() => {
         const ae = document.activeElement;
-        if (!ae || !ae.classList.contains('icon-btn')) return false;
+        if (!ae || ae.id !== 'btn-file-tree-toggle' || !ae.classList.contains('icon-btn')) return false;
         return ae.matches(':focus-visible') && getComputedStyle(ae).outlineStyle !== 'none';
       });
       // Tab from #btn-file-tree-refresh lands on #btn-file-tree-toggle with :focus-visible outline

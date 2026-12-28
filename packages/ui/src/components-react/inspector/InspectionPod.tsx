@@ -428,6 +428,7 @@ export function InspectorFilesPane(props: InspectionPodProps): React.ReactElemen
               className="min-w-0 flex-1"
               size="sm"
               type="text"
+              autoFocus
               defaultValue={searchQuery}
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
@@ -437,7 +438,6 @@ export function InspectorFilesPane(props: InspectionPodProps): React.ReactElemen
               id="btn-close-search"
               variant="ghost"
               size="icon-xs"
-              className="icon-btn"
               title={t('inspector.closeSearch')}
             >
               <X size={12} strokeWidth={2} aria-hidden="true" />

@@ -1074,11 +1074,6 @@ export function createFileViewerService(deps: FileViewerServiceDeps): FileViewer
       state.fileSearchQuery = '';
     }
     render();
-    if (state.fileSearchOpen && typeof document !== 'undefined') {
-      setTimeout(() => {
-        document.getElementById('inspector-search-input')?.focus();
-      }, 50);
-    }
   }
 
   function closeFileSearch(): void {
