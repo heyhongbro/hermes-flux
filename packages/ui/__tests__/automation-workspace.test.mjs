@@ -238,10 +238,16 @@ test('blueprint transfer and inline preview preserve slots', async () => {
   view.unmount();
 });
 
-test('mobile back targets the open filter sheet, missing delivery destination is visible in details', async () => {
-  const { click, current, view } = workspace(null);
-  await click('mobile-auto-filter-btn');
-  assert.equal(current()?.kind, 'filters');
+test('mobile header omits filter/refresh and expands inline search, missing delivery destination is visible in details', async () => {
+  const { click, change, all, view } = workspace(null);
+  assert.equal(all(testId('mobile-auto-filter-btn')).length, 0);
+  assert.equal(all(testId('automation-refresh-btn')).length, 0);
+  assert.equal(all(testId('automation-search-input')).length, 0);
+  await click('mobile-automation-search-btn');
+  await change('automation-search-input', 'Prod Relay');
+  assert.equal(all(testId('automation-owner')).length, 1);
+  await click('mobile-automation-search-done');
+  assert.equal(all(testId('automation-search-input')).length, 0);
   view.unmount();
   const job = { ...jobs[0], deliver: 'ops' };
   const detail = workspace({ kind: 'detail', jobKey: automationJobKey(job) }, {}, true, {

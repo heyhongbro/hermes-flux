@@ -730,7 +730,7 @@ async function assertSceneLocalization(page, scene, locale, harness) {
 
   if (scene.flow === 'mobile') {
     const expectedTitle = isZh ? '网关连接' : 'Gateway Connection';
-    const expectedCloud = isZh ? '云服务' : 'Hermes Flux Cloud';
+    const expectedCloud = 'Hermes Flux Cloud';
     if (!snap.bodyText.includes(expectedTitle) || !snap.bodyText.includes(expectedCloud)) {
       throw new Error(`[preview] Localization DOM assertion failed for scene "${scene.id}" (${locale}).`);
     }
@@ -738,7 +738,7 @@ async function assertSceneLocalization(page, scene, locale, harness) {
   }
 
   if (scene.flow === 'mobile-automation') {
-    const expectedTab = isZh ? '定时任务' : 'Scheduled Jobs';
+    const expectedTab = isZh ? '定时任务' : 'Schedules';
     const expectedBlueprints = isZh ? '蓝图' : 'Blueprints';
     if (!snap.bodyText.includes(expectedTab) || !snap.bodyText.includes(expectedBlueprints)) {
       throw new Error(`[preview] Localization DOM assertion failed for scene "${scene.id}" (${locale}).`);

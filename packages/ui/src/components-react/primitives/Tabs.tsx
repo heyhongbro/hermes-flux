@@ -2,7 +2,7 @@ import * as React from 'react';
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { cn } from '../../lib/utils.js';
 
-export type TabsVariant = 'underline' | 'segmented';
+export type TabsVariant = 'underline' | 'segmented' | 'pill';
 export type TabsAlign = 'start' | 'equal';
 export type TabsIndicator = 'label' | 'cell';
 export type TabsDensity = 'desktop' | 'mobile';
@@ -203,18 +203,23 @@ export const TabsList = React.forwardRef<React.ElementRef<typeof TabsPrimitive.L
           data-variant={variant}
           data-density={density}
           className={cn(
-            variant === 'segmented'
+            variant === 'pill'
               ? cn(
-                  'inline-flex min-w-0 items-center gap-1 rounded-panel bg-foreground/5 p-1',
-                  isMobile && 'm-no-swipe min-h-11 w-full',
-                )
-              : cn(
-                  'relative min-w-0',
-                  equalGridClass,
-                  align === 'start' && isMobile && 'gap-4',
+                  'inline-grid min-w-0 max-w-full auto-cols-fr grid-flow-col items-center gap-1 rounded-full border border-border-subtle bg-foreground/5 p-1',
                   isMobile && 'm-no-swipe',
-                  hairline && 'border-b border-border-subtle',
-                ),
+                )
+              : variant === 'segmented'
+                ? cn(
+                    'inline-flex min-w-0 items-center gap-1 rounded-panel bg-foreground/5 p-1',
+                    isMobile && 'm-no-swipe min-h-11 w-full',
+                  )
+                : cn(
+                    'relative min-w-0',
+                    equalGridClass,
+                    align === 'start' && isMobile && 'gap-4',
+                    isMobile && 'm-no-swipe',
+                    hairline && 'border-b border-border-subtle',
+                  ),
             className,
           )}
           {...props}
@@ -280,26 +285,36 @@ export const TabsTrigger = React.forwardRef<React.ElementRef<typeof TabsPrimitiv
         data-density={listCtx.density}
         onClick={handleClick}
         className={cn(
-          listCtx.variant === 'segmented'
+          listCtx.variant === 'pill'
             ? cn(
-                'box-border inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-card border transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-                isMobile ? 'min-h-11 min-w-0 flex-1 px-2 text-aux' : 'h-7 px-3 text-caption',
+                'relative box-border inline-flex min-w-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border px-3 transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                isMobile
+                  ? "h-8 text-aux after:pointer-events-auto after:absolute after:-inset-y-2 after:inset-x-0 after:content-['']"
+                  : 'h-7 text-caption',
                 active
                   ? 'border-border-subtle bg-popover font-semibold text-foreground shadow-card'
                   : 'border-transparent bg-transparent font-medium text-muted-foreground hover:text-foreground',
               )
-            : cn(
-                'relative box-border inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap border-0 bg-transparent text-aux transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-                isMobile
-                  ? isEqual
-                    ? "h-9 px-2 after:pointer-events-auto after:absolute after:-inset-y-1 after:inset-x-0 after:content-['']"
-                    : 'min-h-11 px-2'
-                  : 'h-full px-0',
-                isEqual ? 'min-w-0 flex-1 px-2' : 'shrink-0',
-                active
-                  ? cn('text-foreground', isEqual && isMobile ? 'font-semibold' : 'font-medium')
-                  : 'font-medium text-muted-foreground hover:text-foreground',
-              ),
+            : listCtx.variant === 'segmented'
+              ? cn(
+                  'box-border inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-card border transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                  isMobile ? 'min-h-11 min-w-0 flex-1 px-2 text-aux' : 'h-7 px-3 text-caption',
+                  active
+                    ? 'border-border-subtle bg-popover font-semibold text-foreground shadow-card'
+                    : 'border-transparent bg-transparent font-medium text-muted-foreground hover:text-foreground',
+                )
+              : cn(
+                  'relative box-border inline-flex cursor-pointer items-center justify-center gap-1 whitespace-nowrap border-0 bg-transparent text-aux transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                  isMobile
+                    ? isEqual
+                      ? "h-9 px-2 after:pointer-events-auto after:absolute after:-inset-y-1 after:inset-x-0 after:content-['']"
+                      : 'min-h-11 px-2'
+                    : 'h-full px-0',
+                  isEqual ? 'min-w-0 flex-1 px-2' : 'shrink-0',
+                  active
+                    ? cn('text-foreground', isEqual && isMobile ? 'font-semibold' : 'font-medium')
+                    : 'font-medium text-muted-foreground hover:text-foreground',
+                ),
           className,
         )}
         {...props}

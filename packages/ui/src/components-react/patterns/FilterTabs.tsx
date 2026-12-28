@@ -6,6 +6,7 @@ import {
   TabsTrigger,
   type TabsAlign,
   type TabsIndicator,
+  type TabsVariant,
 } from '../primitives/Tabs.js';
 
 export interface FilterTabOption<T extends string = string> {
@@ -22,7 +23,7 @@ export interface FilterTabsProps<T extends string = string> {
   readonly options: readonly FilterTabOption<T>[];
   readonly onChange: (value: T) => void;
   readonly ariaLabel: string;
-  readonly variant?: 'underline' | 'segmented';
+  readonly variant?: TabsVariant;
   readonly align?: TabsAlign;
   readonly indicator?: TabsIndicator;
   readonly hairline?: boolean;
@@ -54,11 +55,13 @@ export function FilterTabs<T extends string>({
       value={value}
       onValueChange={(next) => onChange(next as T)}
       className={cn(
-        variant === 'segmented'
-          ? 'flex min-w-0 items-center justify-between gap-2'
-          : isEqualUnderline
-            ? 'flex w-full min-w-0 items-center justify-between gap-2'
-            : 'flex h-full w-full min-w-0 items-center justify-between gap-2',
+        variant === 'pill'
+          ? 'inline-flex max-w-full min-w-0 items-center justify-center gap-2'
+          : variant === 'segmented'
+            ? 'flex min-w-0 items-center justify-between gap-2'
+            : isEqualUnderline
+              ? 'flex w-full min-w-0 items-center justify-between gap-2'
+              : 'flex h-full w-full min-w-0 items-center justify-between gap-2',
         className,
       )}
     >

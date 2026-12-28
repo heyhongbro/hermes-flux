@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Bot,
   CalendarClock,
+  ChevronLeft,
   Maximize2,
   Minimize2,
   Monitor,
@@ -14,7 +15,6 @@ import {
   Plug,
   Sparkles,
   Mail,
-  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { automationJobKey, createInitialSlotValues, type CronJobItem } from '@hermes-flux/core';
@@ -51,6 +51,11 @@ function JobRow({
   const issue = job.lastDeliveryError || job.lastError || job.lastFireError;
   const props = { snapshot: s, actions: a, density, job };
   const status = running ? 'live' : !job.enabled ? 'paused' : issue ? 'error' : 'active';
+  const scheduleSuffix = !job.enabled
+    ? tr('statusPaused')
+    : job.overdue
+      ? tr('lateShort')
+      : formatRelativeFireLabel(job.nextRunAt);
   const text =
     job.lastStatus === 'delivery_failed'
       ? 'statusDeliveryFailed'
@@ -76,13 +81,7 @@ function JobRow({
           <>
             {issue && <span>{tr(text)} · </span>}
             {formatScheduleHuman(job.schedule)}
-            {!issue &&
-              ' · ' +
-                (!job.enabled
-                  ? tr('statusPaused')
-                  : job.overdue
-                    ? tr('lateShort')
-                    : formatRelativeFireLabel(job.nextRunAt))}
+            {!issue && scheduleSuffix ? ' · ' + scheduleSuffix : null}
           </>
         )}
       </div>
@@ -167,6 +166,7 @@ export function AutomationWorkspace({
   };
   const changeTab = (v: typeof tab) => {
     clear();
+    search(false);
     selectTab(v);
     a.onSelectTab?.(v);
   };
@@ -174,6 +174,7 @@ export function AutomationWorkspace({
   const tabs = (
     <FilterTabs
       density={density}
+      variant={mobile ? 'pill' : 'underline'}
       value={active}
       onChange={changeTab}
       ariaLabel={tr('wbTitle')}
@@ -186,8 +187,8 @@ export function AutomationWorkspace({
         )
       }
       options={[
-        { id: 'jobs', label: tr('tabJobs'), count: jobs.length },
-        { id: 'blueprints', label: tr('tabBlueprints'), count: catalog.length },
+        { id: 'jobs', label: tr('tabJobs'), ...(mobile ? {} : { count: jobs.length }) },
+        { id: 'blueprints', label: tr('tabBlueprints'), ...(mobile ? {} : { count: catalog.length }) },
       ]}
     />
   );
@@ -199,7 +200,6 @@ export function AutomationWorkspace({
       value={term}
       placeholder={placeholder}
       aria-label={placeholder}
-      autoFocus={mobile}
       data-testid="automation-search-input"
       onChange={(e) => query(e.target.value)}
     />
@@ -256,18 +256,18 @@ export function AutomationWorkspace({
         data-testid="automation-refresh-btn"
         onClick={a.onRefresh}
       >
-        <RefreshCw size={15} />
+        <RefreshCw size={mobile ? 17 : 15} />
       </Button>
       <Button
         density={density}
-        variant="outline"
+        variant={mobile ? 'ghost' : 'outline'}
         disabled={!connected}
         size={mobile ? 'icon' : 'xs'}
         aria-label={tr('newJob')}
         data-testid={mobile ? 'mobile-automation-create-trigger' : 'automation-create-trigger'}
         onClick={() => show({ kind: 'create' })}
       >
-        <Plus size={15} />
+        <Plus size={mobile ? 19 : 15} />
         {!mobile && tr('newLabel')}
       </Button>
       {!mobile && (
@@ -533,14 +533,34 @@ export function AutomationWorkspace({
   );
   return (
     <div className="m-auto-root auto-ds auto-phone" data-flux-island="" data-testid="mobile-automation-screen">
-      <header className="auto-bar">
+      <header className="auto-bar" data-searching={searching ? 'true' : 'false'}>
         {searching ? (
-          <>
-            {input}
-            <Button density="mobile" size="sm" variant="ghost" onClick={() => search(false)}>
+          <div className="auto-bar-search">
+            <div className="auto-search-box">
+              <Search size={15} aria-hidden="true" />
+              <Input
+                type="search"
+                variant="ghost"
+                size="sm"
+                value={term}
+                placeholder={placeholder}
+                aria-label={placeholder}
+                autoFocus
+                data-testid="automation-search-input"
+                onChange={(e) => query(e.target.value)}
+                className="h-9 min-w-0 flex-1 px-0 text-aux"
+              />
+            </div>
+            <Button
+              density="mobile"
+              size="sm"
+              variant="ghost"
+              data-testid="mobile-automation-search-done"
+              onClick={() => search(false)}
+            >
               {tr('done')}
             </Button>
-          </>
+          </div>
         ) : (
           <>
             <Button
@@ -551,34 +571,39 @@ export function AutomationWorkspace({
               data-testid="mobile-automation-back-btn"
               onClick={a.onClose}
             >
-              <ArrowLeft size={16} />
+              <ChevronLeft size={20} strokeWidth={2} />
             </Button>
-            <h2>{tr('allTasks')}</h2>
-            <Button
-              variant="ghost"
-              density="mobile"
-              size="icon"
-              aria-label={tr('searchBtn')}
-              onClick={() => search(true)}
-            >
-              <Search size={16} />
-            </Button>
-            <Button
-              variant="ghost"
-              density="mobile"
-              size="icon"
-              aria-label={tr('filtersBtn')}
-              data-testid="mobile-auto-filter-btn"
-              onClick={() => sheet(true)}
-            >
-              <SlidersHorizontal size={16} />
-            </Button>
-            {tools}
+            <div className="auto-bar-tabs">{tabs}</div>
+            <div className="auto-bar-actions">
+              <Button
+                density="mobile"
+                size="icon"
+                variant="ghost"
+                className="auto-search-btn rounded-full"
+                aria-label={tr('searchBtn')}
+                data-testid="mobile-automation-search-btn"
+                data-active={term ? 'true' : 'false'}
+                onClick={() => search(true)}
+              >
+                <Search size={18} />
+              </Button>
+              <Button
+                density="mobile"
+                variant="default"
+                disabled={!connected}
+                size="icon"
+                className="auto-create-btn rounded-full"
+                aria-label={tr('newJob')}
+                data-testid="mobile-automation-create-trigger"
+                onClick={() => show({ kind: 'create' })}
+              >
+                <Plus size={17} strokeWidth={2.25} />
+              </Button>
+            </div>
           </>
         )}
       </header>
       {banner}
-      {tabs}
       {list}
       {layer && typeof document !== 'undefined'
         ? createPortal(layer, document.querySelector('.m-shell') ?? document.body)
