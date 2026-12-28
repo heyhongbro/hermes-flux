@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { SKINS, SKIN_IDS, resolveSkinId, getToggleTheme } from '../dist/tokens/skins.js';
-import { fluxSurface } from '../dist/tokens/flux.js';
+import { fluxMetrics, fluxSurface } from '../dist/tokens/flux.js';
 import { DICTIONARIES, zhDict, enDict, t, setLocale, getLocale } from '../dist/i18n/index.js';
 
 const root = path.resolve(import.meta.dirname, '../../..');
@@ -33,6 +33,12 @@ test('first paint CSS and both running shells agree for every Flux role', () => 
       }
     }
   }
+  const rootBlock = css.match(/:root\s*\{([^}]+)\}/);
+  assert.ok(rootBlock, ':root block missing in styles.css');
+  const rootVars = Object.fromEntries([...rootBlock[1].matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(m => [m[1], m[2]]));
+  const desktopMetrics = fluxMetrics('desktop');
+  assert.equal(rootVars['--duration-fast'], desktopMetrics['--duration-fast'], '--duration-fast must match flux.ts');
+  assert.equal(rootVars['--duration-normal'], desktopMetrics['--duration-normal'], '--duration-normal must match flux.ts');
 });
 
 test('no retired CSS roles or skin selectors in any product shell', () => {
@@ -237,6 +243,10 @@ test('static islands use the shared input and confirmation button contracts', as
     assert.doesNotMatch(html, /<script>/);
     assert.ok(html.includes(isDanger ? 'btn-tint-destructive' : 'btn-tint-primary'));
   }
+  const desktopConfirm = renderToStaticMarkup(createElement(ConfirmModal, { density: 'desktop', isOpen: true, title: 'Rename', message: 'Enter name', inputDefaultValue: 'demo' }));
+  const desktopInputTag = desktopConfirm.match(/<input[^>]*id="flux-confirm-modal-input"[^>]*>/)?.[0] ?? '';
+  assert.match(desktopInputTag, /\bh-9\b/);
+  assert.doesNotMatch(desktopInputTag, /\bmin-h-11\b/);
   const remainingComponents = [];
   const walk = (dir) => {
     for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {

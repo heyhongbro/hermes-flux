@@ -1,42 +1,51 @@
 # Flux Design System 2.0
 
-桌面、手机和浏览器预览共用这一套规范。先找现成组件，缺少状态就扩展共享组件，最后接入真实页面。每项改动同时评审桌面和手机。
+> 桌面、移动与浏览器预览的单一设计规范；具体数值真值以代码（[skins.ts](../../packages/ui/src/tokens/skins.ts)、[flux.ts](../../packages/ui/src/tokens/flux.ts)、[tailwind-entry.css](../../packages/ui/src/tailwind-entry.css)）为准，组件速查见 [components.md](./components.md)，历史视觉稿见 [previews/README.md](./previews/README.md)。
 
-[查看设计评审与视觉稿归档](./previews/README.md)。下载整个目录后可离线打开 [预览首页](./previews/index.html)。
+## 0. 裁决顺序
 
-## 设计依据
+遇到规范与视觉稿或旧实现冲突时，按以下优先级裁决：
 
-按用户明确要求、Design 2.0 公共组件规范、页面设计稿的顺序处理冲突。页面设计稿决定具体流程、信息和布局。说明冲突和取舍，缺少依据时复用最接近的现有模式。
+1. **用户明确要求**
+2. **Design 2.0 核心原则与公共组件契约**（本文与 [components.md](./components.md)）
+3. **页面视觉稿**（仅作布局、信息架构与流程参考）
 
-操作与状态先查[按钮与状态规范](./buttons.md)。普通描边按钮使用主题卡片底色。手机文字按钮仅在独占整行时使用 44px 高度，非全宽按钮单行高 32px，两者触控范围均至少 44×44px。
+偏离公共约定须在提交或评审说明中留痕理由；缺少明确依据时复用最接近的现有模式。
 
-## 选组件
+## 1. Reuse, Never Reinvent
 
-代码从 [packages/ui/src/components-react](../../packages/ui/src/components-react) 开始找。内部按文件导入，例如 `../primitives/Button.js`。业务模块不跨目录引用设置页私有组件。跨页面模式放在 `patterns/`，平台只处理导航、数据和设备能力。
+- **唯一组件入口**：交互控件一律复用 `packages/ui/src/components-react/primitives/`，跨页结构一律复用 `patterns/`（详见 [components.md](./components.md)）。
+- **禁止裸写原生控件**：业务组件禁止裸写 `<button>`、文本/搜索 `<input>`、`<select>`、`<textarea>` 及手写 `role="switch|dialog|menu"`。
+- **单向与按文件导入**：`components-react/` 内部一律按文件导入（`../primitives/<Name>.js`，禁止 barrel）；禁止跨业务域偷引 `settings/` 内部实现。
+- **扩公共、不复制**：缺少小变体或密度态时只扩展公共组件，不在业务页复制私有变体，并禁止留存仅被 `Gallery.tsx` 或测试引用的僵尸组件。
 
-| 场景 | 复用入口 |
-| --- | --- |
-| 操作、输入、开关 | Button、Input、Textarea、Select、Switch。短互斥选项用 SegmentedControl |
-| 布局、列表、状态 | Surface、ListRow、Toolbar、Badge、Skeleton、EmptyState、ActivityIndicator |
-| 切页、过滤、批量操作 | Tabs、FilterTabs、CollectionFilterBar、BatchActionBar |
-| 弹层、菜单、提示 | Dialog、ModalShell、Menu、Tooltip。保证键盘可达、关闭后恢复焦点 |
-| 设置 | SettingGroup、SettingRow、SettingsSectionHeading、SettingInset。关于页每项一行 |
-| 网关、BOT、模型 | GatewayScope、GatewayResources、GatewaySwitcher、BotSelector、ModelSelector |
-| 对话与检查器 | TurnSurface、TurnTrace、ThoughtBlock、ToolCallGroup、ToolOutput、RightInspectorShell |
+## 2. Single Token Truth
 
-## 视觉
+- **双皮肤单真值**：全站仅深色与浅色两套皮肤（跟随系统只决定择其一，旧皮肤 ID 仅在读取边界归一化）。色值唯一真值在 [skins.ts](../../packages/ui/src/tokens/skins.ts)，尺寸/字阶/圆角/动效在 [flux.ts](../../packages/ui/src/tokens/flux.ts)；改色后运行 `node --experimental-strip-types scripts/design-audit/emit-skins.mjs` 同步首屏样式，确保宿主、Portal、预览同源。
+- **全量消费语义 Token**：语义色（`background`/`sidebar`/`panel`/`card`/`popover`/`foreground`/`info`/`success`/`warning`/`destructive`）、4px 网格、圆角（`inner`/`card`/`panel`/`window`/`full`）、阴影（`card`/`window`/`dock`）、字阶（`hero`–`micro`）、字体（`font-ui`/`font-code`）与动效（`--duration-fast`/`--duration-normal`，遵守减少动态效果偏好）一律走语义 Token。
+- **层级与零覆写**：平铺容器零阴影，浮层才投影，严禁「盒中盒」；禁止向原语传颜色/表面覆写或硬编码色值、字号、圆角像素及任意值/小数间距。
 
-- 仅深色和浅色。跟随系统只决定选哪一套。颜色改 [skins.ts](../../packages/ui/src/tokens/skins.ts)，执行 `node --experimental-strip-types scripts/design-audit/emit-skins.mjs`。首屏、页面、预览及 Portal 用相同颜色。旧偏好只在读取时转换。
-- 宿主用 [fluxSurface](../../packages/ui/src/tokens/flux.ts)。背景按 background、sidebar、panel、card、popover 分层，正文用 foreground、secondary-foreground、muted-foreground。交互用 card-hover、card-active、ring，状态用 info、success、warning、destructive 并配文字或图标。
-- 4px 网格，圆角用 inner、card、panel、window。字号用语义档位，正文桌面 13px、手机 15px。动效 120ms 或 180ms，遵守减少动态效果偏好。禁止写死主题颜色、私改原语外观、任意值和分数间距。
-- 桌面常规操作高 32px。停靠检查器用 bg-card，顶部最多 40px 标题加 36px 工具栏。独立状态栏高 22px。手机传 `density="mobile"`，热区至少 44px，底部面板留出 `var(--m-bottom-inset)`。
+## 3. Unified Overlays & Sheets
 
-## 多语言
+- **桌面弹框**：一律走 `ModalShell`（禁止新建裸 `DialogContent` 或手搓 `ConfirmModal`）；最多允许 **1 层**子确认弹窗；保证键盘可达、Esc 分层与关闭后恢复焦点。
+- **移动端底部抽屉（收口为 2 种标准态）**：
+  1. **无标题卡片式（选单 / 菜单类）**：顶部抓手、无标题、无 `×` 关闭按钮、分组圆角卡片与统一选中态（用于模型、审批、网关及操作选单）。
+  2. **有标题表单式（输入 / 筛选 / 二级确认）**：顶部抓手 + 标题 + 底部安全区主次操作。
+- **深度边界**：长流程或复杂表单走全屏子页，严禁抽屉套抽屉。
 
-用户可见文字、空态、错误、辅助名称和提示都用 `t(key, params)`，在 [对应词典](../../packages/ui/src/i18n/messages) 同时补齐简体中文和英文。用命名参数表达整句，保留用户输入、品牌、代码和远端原始诊断。切换语言后更新已挂载内容，保留输入、展开和滚动状态。允许长文案换行，截断内容须可查看全文。
+## 4. Gateway & Scope Discipline
 
-## 提交前
+- **唯一标准**：正式以 **`GatewaySwitcher` + `GatewayScopeGuard`** 作为多网关切换与不可用态拦截的唯一标准（已废弃 `GatewayScope` / `GatewayResources`）。
+- **单网关隐身与竞态防护**：仅 1 个有效网关时自动隐身；多网关写操作须显式绑定目标 `gatewayId`，异步读写捕获发起时的目标并拦截过期响应回写。
+- **克制呈现**：`GatewaySwitcher` 不显示 gateway 地址与 URL，保持充裕的高度、留白与呼吸感；禁止各业务页手搓网关选择器或模型选择器。
 
-1. 对照[页面规则](./flux-2.md)和[逐页清单](./flux-2-review.md)检查窄屏、明暗、中英文、键盘、触控、加载、空态与错误态。记录实际页面结果。
-2. 按仓库工作流先写失败用例。运行 `npm run build:ui`、`node --test packages/ui/__tests__/flux-cutover.test.mjs`、`npm run gates:changed`，再按影响范围执行类型、覆盖率和真实网关测试。
-3. 视觉修改运行 `npm run verify:flux-gallery`，共享组件修改还需运行 `npm run verify:gallery`。为变更场景补充实际渲染与交互断言。逐页对照设计稿检查截图，交付时列明证据位置和未验证项。
+## 5. Platform Density & UX Baseline
+
+- **桌面端**：13px 正文，常规操作 32px（`size="action"`）/ 紧凑工具 28px（`size="xs"`），停靠检查器采用 `bg-card` 表面且顶部最多双栏（40px 标题栏 + 36px 工具栏）。
+- **移动端**：显式传递 `density="mobile"`，15px 正文，全部交互热区 ≥44×44px；仅独占整行的主按钮可见高 44px（`fullWidth`），其余行内/并排按钮可见高 32px（扩展热区 ≥44×44px）；底部浮层留出 `var(--m-bottom-inset)` 兼顾安全区与软键盘；**严禁把关键操作藏在 hover 后**；遵循原生返回栈逐层退回。
+- **双端通用**：同一视图维持单一对齐主轴；所有异步区必有加载（`Skeleton`）、空态（`EmptyState`）与错态恢复；高危/破坏性操作必经二次确认；全量 17 种语言用户可见文案与可访问名称一律走 `t()`（同步 [messages](../../packages/ui/src/i18n/messages)），允许长文案换行且不截断关键语义。
+
+## 6. Gate Over Reminder
+
+- **静态门禁兜底**：非组件标签、Token 越界、样式表硬编码色值/字号/圆角、跨业务域偷引 `settings/` 与僵尸组件由自动化门禁拦截（见 [quality-gates.md](../quality-gates.md)）；提交前至少跑通 `npm run build:ui`、`node --test packages/ui/__tests__/flux-cutover.test.mjs`、`npm run gates`。
+- **视觉与双视角盲审**：视觉改动须运行 `npm run verify:flux-gallery`（共享组件改动叠加 `npm run verify:gallery`），覆盖窄屏、深浅主题、长文案与异常态；代码 Review 通过后、交付用户前，由独立只读子 Agent 对照本文与 [components.md](./components.md) 执行**代码 + 渲染双视角盲审**。

@@ -58,6 +58,7 @@ const CONSUMPTION = {
       'components-react/learning/ConstellationNodeDetailDialog.tsx',
       'components-react/patterns/CodeBlock.tsx',
       'components-react/patterns/GatewaySwitcher.tsx',
+      'components-react/patterns/LanguagePicker.tsx',
       'components-react/patterns/ModalShell.tsx',
       'components-react/patterns/ModelSelector.tsx',
       'components-react/patterns/RightInspectorShell.tsx',
@@ -343,7 +344,7 @@ const CONSUMPTION = {
       'components-react/onboarding/GatewayOnboardingCloudSteps.tsx',
     ],
   },
-  ListRow: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx', 'components-react/patterns/GatewayScope.tsx'] },
+  ListRow: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx'] },
   Toolbar: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx'] },
   Stat: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx'] },
   /**

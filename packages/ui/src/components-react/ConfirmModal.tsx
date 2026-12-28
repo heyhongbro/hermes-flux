@@ -168,7 +168,7 @@ export function ConfirmModal({
             <Input
               ref={inputRef}
               id="flux-confirm-modal-input"
-              density="mobile"
+              density={density}
               type="text"
               value={inputVal}
               placeholder={inputPlaceholder}

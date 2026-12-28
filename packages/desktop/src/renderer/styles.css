@@ -110,8 +110,8 @@
   --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
   --duration-enter: 120ms;
   --duration-exit: 200ms;
-  --duration-fast: 140ms;
-  --duration-normal: 240ms;
+  --duration-fast: 120ms;
+  --duration-normal: 180ms;
 
   /* 左轨活动指示器色（深色皮肤取亮白，浅色皮肤在下方覆盖块里回落为蓝）。
      设计意图(Why)：深色底上亮蓝点阵与低饱和界面互抢，且十几颗纯色点读起来像告警；

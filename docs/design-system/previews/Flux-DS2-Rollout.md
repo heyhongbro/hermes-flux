@@ -1,3 +1,5 @@
+> **[HISTORICAL ARCHIVE — SUPERSEDED BY 2-THEME DS 2.0]** 本文为早期 5 皮肤阶段实施提案，仅作历史参考；现行双皮肤规范见 [README.md](../README.md) 与 [components.md](../components.md)。
+
 # Flux Design System 2.0 实施顺序
 
 基线为 origin/feat/relay 的 9ad24da3。本文是产品迁移建议，尚未修改正式客户端。设置、会话、自动化三个原型用于视觉评审，正式组件继续维护在 packages/ui。

@@ -291,7 +291,7 @@ export const noRawPalette = makeClassTokenRule({
     `\\b(?:bg|text|border|ring|divide|outline|from|via|to|fill|stroke|shadow|accent|caret|decoration|placeholder)-(?:${PALETTE_FAMILY})\\b`,
   ),
   buildMessage: ({ token }) =>
-    `禁止原生调色板类 ${token}（硬编码色相，切皮肤后仍是同一块灰）：改用语义 Token 类 bg-card / bg-panel / bg-input / text-foreground / text-muted-foreground / border-border-subtle / text-primary，色板见 docs/design-system/04-tokens-and-design-system-spec.md`,
+    `禁止原生调色板类 ${token}（硬编码色相，切皮肤后仍是同一块灰）：改用语义 Token 类 bg-card / bg-panel / bg-input / text-foreground / text-muted-foreground / border-border-subtle / text-primary，色板见 docs/design-system/README.md`,
 });
 
 /** 旧圆角档 → 语义档（映射来自 packages/ui/src/tailwind-entry.css 的 --radius-* 桥接，像素值以 styles.css :root 为准） */
@@ -945,6 +945,151 @@ export const noRawInput = {
   },
 };
 
+export const noLiteralRadiusPx = {
+  id: 'visual/no-literal-radius-px',
+  gate: 'Gate 4',
+  title: '视觉契约 · 样式表禁止字面量 border-radius 像素值（改用 var(--radius-*)）',
+  cssAware: true,
+  check(file, ctx) {
+    if (!isVisualSurface(file)) return [];
+    if (!/\.css$/.test(file)) return [];
+
+    const out = [];
+    const seen = new Set();
+    const src = ctx.stripped;
+    const declRe = /border(?:-(?:top|bottom)-(?:left|right))?-radius\s*:\s*([^;}\n]+)/gi;
+    let m;
+
+    while ((m = declRe.exec(src)) !== null) {
+      const valueWithoutVar = m[1].replace(/var\([^)]*\)/gi, '');
+      const pxMatches = [...valueWithoutVar.matchAll(/(?<![0-9.])(\d+(?:\.\d+)?)px\b/gi)]
+        .filter((pm) => {
+          const num = Number(pm[1]);
+          return num !== 0 && num !== 9999;
+        })
+        .map((pm) => pm[0]);
+      if (pxMatches.length === 0) continue;
+
+      const lineNo = lineAt(src, m.index);
+      const lineIdx = lineNo - 1;
+      if (seen.has(lineNo)) continue;
+      seen.add(lineNo);
+      if (hasInlineAllowance(ctx.rawLines, lineIdx, 'theme')) continue;
+
+      out.push({
+        file,
+        line: lineNo,
+        lineIdx,
+        ruleId: 'visual/no-literal-radius-px',
+        message: `禁止样式表裸写圆角像素 ${pxMatches.join(' / ')}：改用 var(--radius-inner|card|panel|window|pill)（允许 0 / 9999px / 50%）`,
+        snippet: (ctx.rawLines[lineIdx] ?? '').trim().slice(0, 110),
+      });
+    }
+
+    return out;
+  },
+};
+
+const REACT_COMPONENTS_PREFIX = 'packages/ui/src/components-react/';
+
+export const noRawButton = {
+  id: 'visual/no-raw-button',
+  gate: 'Gate 4',
+  title: '视觉契约 · 禁止业务组件裸写 <button>（必须使用 primitives/Button）',
+  check(file, ctx) {
+    if (!file.startsWith(REACT_COMPONENTS_PREFIX)) return [];
+    if (/\.css$/.test(file)) return [];
+    if (file.startsWith(PRIMITIVES_PREFIX)) return [];
+
+    const out = [];
+    const seen = new Set();
+    const re = /<button(?:\s|>|\/)/g;
+    let m;
+    while ((m = re.exec(ctx.stripped)) !== null) {
+      const lineNo = lineAt(ctx.stripped, m.index);
+      if (seen.has(lineNo)) continue;
+      seen.add(lineNo);
+      if (hasInlineAllowance(ctx.rawLines, lineNo - 1, 'theme')) continue;
+      out.push({
+        file,
+        line: lineNo,
+        lineIdx: lineNo - 1,
+        ruleId: 'visual/no-raw-button',
+        message: '禁止业务组件裸写 <button>：统一改用 primitives/Button 或共享原语/模式组件',
+        snippet: (ctx.rawLines[lineNo - 1] ?? '').trim().slice(0, 110),
+      });
+    }
+    return out;
+  },
+};
+
+export const noRawTextarea = {
+  id: 'visual/no-raw-textarea',
+  gate: 'Gate 4',
+  title: '视觉契约 · 禁止业务组件裸写 <textarea>（必须使用 primitives/Textarea）',
+  check(file, ctx) {
+    if (!file.startsWith(REACT_COMPONENTS_PREFIX)) return [];
+    if (/\.css$/.test(file)) return [];
+    if (file.startsWith(PRIMITIVES_PREFIX)) return [];
+
+    const out = [];
+    const seen = new Set();
+    const re = /<textarea(?:\s|>|\/)/g;
+    let m;
+    while ((m = re.exec(ctx.stripped)) !== null) {
+      const lineNo = lineAt(ctx.stripped, m.index);
+      if (seen.has(lineNo)) continue;
+      seen.add(lineNo);
+      if (hasInlineAllowance(ctx.rawLines, lineNo - 1, 'theme')) continue;
+      out.push({
+        file,
+        line: lineNo,
+        lineIdx: lineNo - 1,
+        ruleId: 'visual/no-raw-textarea',
+        message: '禁止业务组件裸写 <textarea>：统一改用 primitives/Textarea',
+        snippet: (ctx.rawLines[lineNo - 1] ?? '').trim().slice(0, 110),
+      });
+    }
+    return out;
+  },
+};
+
+const DIALOG_OR_MENU_EXEMPT = new Set([
+  `${PRIMITIVES_PREFIX}Dialog.tsx`,
+  `${PRIMITIVES_PREFIX}Menu.tsx`,
+  `${PRIMITIVES_PREFIX}Select.tsx`,
+  'packages/ui/src/components-react/patterns/ModalShell.tsx',
+]);
+
+export const noRawDialogOrMenu = {
+  id: 'visual/no-raw-dialog-or-menu',
+  gate: 'Gate 4',
+  title: '视觉契约 · 禁止手写遮罩/裸 dialog|menu 或绕过 ModalShell 直调 DialogContent',
+  check(file, ctx) {
+    if (!file.startsWith(REACT_COMPONENTS_PREFIX)) return [];
+    if (/\.css$/.test(file)) return [];
+    if (DIALOG_OR_MENU_EXEMPT.has(file)) return [];
+
+    const out = [];
+    ctx.codeLines.forEach((line, i) => {
+      const hitFixedBackdrop = /\bfixed\s+inset-0\b|\binset-0\s+fixed\b/.test(line);
+      const hitRawRole = /\brole\s*=\s*(?:"(?:dialog|menu)"|'(?:dialog|menu)'|\{\s*['"](?:dialog|menu)['"]\s*\})/.test(line);
+      const hitDirectDialog = /<DialogContent(?:\s|>|\/)/.test(line);
+      if (!hitFixedBackdrop && !hitRawRole && !hitDirectDialog) return;
+      if (hasInlineAllowance(ctx.rawLines, i, 'theme')) return;
+      out.push({
+        file,
+        line: i + 1,
+        lineIdx: i,
+        ruleId: 'visual/no-raw-dialog-or-menu',
+        message: '禁止手写 fixed inset-0 遮罩、裸 role="dialog"|"menu" 或直接调用 <DialogContent>：桌面弹框统一走 patterns/ModalShell，菜单走 primitives/Menu',
+        snippet: (ctx.rawLines[i] ?? '').trim().slice(0, 110),
+      });
+    });
+    return out;
+  },
+};
+
 export const visualRules = [
   noRawPalette,
   noLegacyRadius,
@@ -960,4 +1105,8 @@ export const visualRules = [
   noPrimitiveCssOverride,
   noPrimitiveColorOverride,
   noRawInput,
+  noLiteralRadiusPx,
+  noRawButton,
+  noRawTextarea,
+  noRawDialogOrMenu,
 ];

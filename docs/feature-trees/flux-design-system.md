@@ -1,6 +1,6 @@
 # Flux Design System 2.0 · 客户端功能树
 
-桌面、移动与浏览器预览共用 packages/ui，平台保留自己的数据和权限边界。详见[开发规范](../design-system/README.md)与[评审清单](../design-system/flux-2-review.md)。
+桌面、移动与浏览器预览共用 packages/ui，平台保留自己的数据和权限边界。详见[开发规范](../design-system/README.md)与[组件速查表](../design-system/components.md)。
 
 ## P0 影响清单
 
@@ -176,7 +176,7 @@ P3.1–P3.3 迁移设置中心的通用、外观和网关页，P3.4–P6 覆盖�
 
 ### 常规操作与按钮验收
 
-- [按钮与状态](../design-system/buttons.md)规定七种变体。项目刷新、新建项目、重连、前往网关管理、添加网关和输入账号密码均使用 32px 行内描边按钮，触控区至少 44px。项目网关抽屉继承本页主题与字号，切换后显示选中网关并归还焦点。
+- [组件速查表](../design-system/components.md)规定七种 Button 变体与双端密度矩阵。项目刷新、新建项目、重连、前往网关管理、添加网关和输入账号密码均使用 32px 行内描边按钮，触控区至少 44px。项目网关抽屉继承本页主题与字号，切换后显示选中网关并归还焦点。
 - settings-button-system.test.mjs 与 mobile-settings-subpages.test.mjs 校验组件选用。verify:flux-gallery 在 Chromium 逐项检查项目管理、离线恢复、桌面网关和双端绑定的实际尺寸、颜色与状态。
 
 ### 新建会话
