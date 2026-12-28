@@ -13,17 +13,19 @@ export function buildBrowserFrozenClockScript(fixedNowMs) {
   return `(() => {
     const FIXED = ${Number(fixedNowMs)};
     const OrigDate = Date;
-    class FrozenDate extends OrigDate {
-      constructor(...args) {
-        if (args.length === 0) super(FIXED);
-        else super(...args);
-      }
-      static now() {
-        return FIXED;
-      }
-    }
-    FrozenDate.parse = OrigDate.parse;
-    FrozenDate.UTC = OrigDate.UTC;
+    const FrozenDate = new Proxy(OrigDate, {
+      apply() {
+        return new OrigDate(FIXED).toString();
+      },
+      construct(target, args, newTarget) {
+        if (args.length === 0) return Reflect.construct(target, [FIXED], newTarget);
+        return Reflect.construct(target, args, newTarget);
+      },
+      get(target, prop, receiver) {
+        if (prop === 'now') return () => FIXED;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
     globalThis.Date = FrozenDate;
   })();`;
 }

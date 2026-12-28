@@ -47,8 +47,9 @@ const kanbanDesktopScene = {
 
     if (locale !== 'zh-CN') return;
 
-    // L2: Fullscreen board columns
+    // L2: Fullscreen board columns (默认视图为 tasks，全屏后需切换到 board 视图才会渲染 kanban-board-picker)
     await smoothClick(page, page.getByTestId('kanban-fullscreen-btn'));
+    await smoothClick(page, page.getByTestId('kanban-view-board-btn'));
     await page.getByTestId('kanban-board-picker').waitFor({ state: 'visible', timeout: 10_000 });
     await capture({
       shotId: 'fullscreen',
@@ -70,7 +71,7 @@ const kanbanDesktopScene = {
       testId: 'kanban-task-detail',
     });
     const drawerClose = page.getByTestId('kanban-drawer-close-btn');
-    if (await drawerClose.isVisible().catch(() => false)) {
+    if ((await drawerClose.count()) > 0 && (await drawerClose.isVisible())) {
       await smoothClick(page, drawerClose);
     }
 
@@ -157,7 +158,10 @@ const kanbanMobileScene = {
       bilingual: false,
       testId: 'mobile-kanban-detail',
     });
-    await smoothClick(page, page.getByTestId('mobile-kanban-back-btn'));
+    // 关闭详情页必须点详情页顶栏返回按钮（不能点底层列表的 mobile-kanban-back-btn，否则会退出整个看板）
+    const detailBackBtn = page.getByTestId('mobile-kanban-detail').locator('header button').first();
+    await smoothClick(page, detailBackBtn);
+    await page.getByTestId('mobile-kanban-detail').waitFor({ state: 'hidden', timeout: 10_000 });
 
     // L4: Mobile create sheet
     await smoothClick(page, page.getByTestId('mobile-kanban-create-btn'));

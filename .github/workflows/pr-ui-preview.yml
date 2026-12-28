@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       should_run: ${{ steps.decide.outputs.should_run }}
+      force_preview: ${{ steps.decide.outputs.force_preview }}
       pr_number: ${{ steps.decide.outputs.pr_number }}
       head_sha: ${{ steps.decide.outputs.head_sha }}
     steps:
@@ -63,19 +64,23 @@ jobs:
             same_repo="false"
           fi
           should_run="false"
+          force_preview="false"
           if [ "$same_repo" = "true" ]; then
             if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
               should_run="true"
+              force_preview="true"
             elif [ "$UI_PREVIEW" = "true" ]; then
               should_run="true"
             elif [ "$EVENT_ACTION" = "labeled" ] && [ "$LABEL_NAME" = "ui-preview" ]; then
               should_run="true"
+              force_preview="true"
             fi
           fi
           pr_number="${PR_NUMBER_EVENT:-$PR_NUMBER_INPUT}"
           head_sha="${PR_HEAD_SHA:-$DEFAULT_SHA}"
           {
             echo "should_run=${should_run}"
+            echo "force_preview=${force_preview}"
             echo "pr_number=${pr_number}"
             echo "head_sha=${head_sha}"
           } >> "$GITHUB_OUTPUT"
@@ -135,6 +140,7 @@ jobs:
           PR_HEAD_SHA: ${{ needs.detect.outputs.head_sha }}
           GITHUB_BASE_REF: ${{ github.base_ref }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
+          FORCE_UI_PREVIEW: ${{ needs.detect.outputs.force_preview }}
         run: node scripts/preview/record-pr-preview.mjs --no-build --out=preview-out
 
       - name: Upload PR UI preview artifact

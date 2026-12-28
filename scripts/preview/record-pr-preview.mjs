@@ -215,6 +215,10 @@ export function parseCliArgs(argv) {
       const raw = arg.slice('--design='.length).trim();
       if (raw) {
         for (const item of raw.split(',').map((s) => s.trim()).filter(Boolean)) {
+          const ext = path.extname(item).toLowerCase();
+          if (ext !== '.html' && ext !== '.htm') {
+            throw new Error(`--design only accepts .html/.htm files, got "${item}"`);
+          }
           opts.designFiles.push(item);
         }
       }
@@ -526,9 +530,11 @@ async function runCli() {
 
   // Local 4-in-1 step 1: coverage gate first
   if (opts.changed && !opts.skipGate) {
+    const gateArgs = [path.join(REPO_ROOT, 'scripts/gates/verify-ui-preview-coverage.mjs')];
+    if (opts.baseRef) gateArgs.push(`--base=${opts.baseRef}`);
     const gateRes = spawnSync(
       process.execPath,
-      [path.join(REPO_ROOT, 'scripts/gates/verify-ui-preview-coverage.mjs')],
+      gateArgs,
       { cwd: REPO_ROOT, stdio: 'inherit' },
     );
     if (gateRes.status !== 0) {
@@ -538,14 +544,17 @@ async function runCli() {
   }
 
   const diffState = resolveDiffState({ baseRefInput: opts.baseRef, threeSource: opts.changed });
-  const changedFiles = opts.scenes.length > 0 ? diffState.changedFiles : diffState.changedFiles;
+  const { changedFiles } = diffState;
   const routing = resolvePreviewRouting(changedFiles);
 
   let selectedScenes = opts.scenes.length > 0
     ? opts.scenes.map((id) => cloneSceneMeta(id, { role: 'primary', changedLines: 0 })).filter(Boolean)
     : selectPreviewScenes(changedFiles, { numstatMap: diffState.numstatMap });
 
-  if (selectedScenes.length === 0 && process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
+  const isForcedTrigger =
+    process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' ||
+    String(process.env.FORCE_UI_PREVIEW || '').toLowerCase() === 'true';
+  if (selectedScenes.length === 0 && isForcedTrigger) {
     selectedScenes = SHARED_UI_CANARY_SCENES.map((id) => cloneSceneMeta(id, { role: 'primary', changedLines: 0 })).filter(Boolean);
   }
 

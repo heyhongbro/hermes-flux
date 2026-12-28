@@ -111,6 +111,8 @@ export const PREVIEW_INFRA_FILES = new Set([
   'scripts/preview/cursor-overlay.mjs',
   'scripts/preview/scene-helpers.mjs',
   'scripts/gates/verify-ui-preview-coverage.mjs',
+  'scripts/gates/detect-ci-scope.mjs',
+  'scripts/gates/lib/test-targets.mjs',
   '.github/workflows/pr-ui-preview.yml',
 ]);
 
@@ -144,6 +146,9 @@ export function classifyPreviewPath(rawPath) {
   }
 
   // 2. Preview infrastructure & scene modules
+  if (file === 'scripts/preview/seeded-kanban-routes.mjs') {
+    return { bucket: 'visual', scenes: ['kanban', 'mobile-kanban'], triggersFluxGallery: false };
+  }
   if (PREVIEW_INFRA_FILES.has(file)) {
     return { bucket: 'infra', scenes: [...SHARED_UI_CANARY_SCENES], triggersFluxGallery: false };
   }

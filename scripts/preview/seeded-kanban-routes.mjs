@@ -77,6 +77,29 @@ export function createSeededKanbanHandler({ tag = 'Primary', fixedNowSec = 1_760
     { name: 'architect', is_default: false, model: 'claude-sonnet-4-5', description: '架构评审、任务拆解与回归测试', description_auto: false, skill_count: 4 },
   ];
 
+  const BOARD_COLUMN_ORDER = [
+    'triage',
+    'backlog',
+    'todo',
+    'ready',
+    'running',
+    'in_progress',
+    'review',
+    'in_review',
+    'blocked',
+    'done',
+    'archived',
+  ];
+
+  function buildBoardColumns() {
+    const cols = new Map(BOARD_COLUMN_ORDER.map((name) => [name, []]));
+    for (const item of tasks) {
+      const bucket = cols.has(item.status) ? item.status : 'ready';
+      cols.get(bucket).push({ ...item });
+    }
+    return BOARD_COLUMN_ORDER.map((name) => ({ name, tasks: cols.get(name) }));
+  }
+
   return async function handleKanbanHttp(req, res, urlObj, { sendJson, readJsonReqBody, hasValidCookie }) {
     const p = urlObj.pathname;
     if (!p.startsWith('/api/plugins/kanban')) return false;
@@ -86,7 +109,18 @@ export function createSeededKanbanHandler({ tag = 'Primary', fixedNowSec = 1_760
     }
 
     if (req.method === 'GET' && p === '/api/plugins/kanban/boards') {
-      sendJson(res, 200, { boards, current_board: 'main' });
+      const list = boards.map((b) => ({ ...b, total: tasks.length }));
+      sendJson(res, 200, { boards: list, current: 'main', total: tasks.length });
+      return true;
+    }
+    if (req.method === 'GET' && p === '/api/plugins/kanban/board') {
+      sendJson(res, 200, {
+        columns: buildBoardColumns(),
+        tenants: [],
+        assignees: ['default', 'architect'],
+        latest_event_id: 1,
+        now: fixedNowSec,
+      });
       return true;
     }
     if (req.method === 'GET' && p === '/api/plugins/kanban/tasks') {
@@ -169,8 +203,8 @@ export function createSeededKanbanHandler({ tag = 'Primary', fixedNowSec = 1_760
       }
     }
 
-    const logsMatch = /^\/api\/plugins\/kanban\/tasks\/([^/]+)\/logs$/.exec(p);
-    if (req.method === 'GET' && logsMatch) {
+    const logMatch = /^\/api\/plugins\/kanban\/tasks\/([^/]+)\/log$/.exec(p);
+    if (req.method === 'GET' && logMatch) {
       sendJson(res, 200, {
         exists: true,
         size_bytes: 96,

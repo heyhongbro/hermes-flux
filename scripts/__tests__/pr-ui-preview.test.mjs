@@ -5,10 +5,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { CURSOR_OVERLAY_SCRIPT } from '../preview/cursor-overlay.mjs';
+import { buildBrowserFrozenClockScript } from '../preview/scene-helpers.mjs';
+import { createSeededKanbanHandler } from '../preview/seeded-kanban-routes.mjs';
 import {
   PREVIEW_FIXED_NOW_MS,
   buildReviewPacket,
   evaluateSceneGeometry,
+  parseCliArgs,
   parseGitNumstat,
   selectPreviewScenes,
   scanTextForSecrets,
@@ -328,12 +331,18 @@ test('CURSOR_OVERLAY_SCRIPT is syntactically valid, publish-pr-preview is self-c
   assert.ok(workflowSrc.includes('timeout-minutes:'));
   assert.ok(workflowSrc.includes('--no-build'));
   assert.ok(workflowSrc.includes('ui-preview-summary:'));
+  assert.ok(workflowSrc.includes('force_preview:'));
+  assert.ok(workflowSrc.includes('FORCE_UI_PREVIEW:'));
   // Ensure UI_PREVIEW == true takes precedence over labeled action (no bypass hole)
   assert.ok(workflowSrc.indexOf('elif [ "$UI_PREVIEW" = "true" ]; then') < workflowSrc.indexOf('elif [ "$EVENT_ACTION" = "labeled" ]'));
 
   const audit = auditWorkflow(workflowSrc);
   assert.deepEqual(audit.failures, []);
   assert.ok(audit.steps >= 10);
+
+  // parseCliArgs enforces .html/.htm on --design
+  assert.deepEqual(parseCliArgs(['--design=docs/mock.html', '--design=a.HTM']).designFiles, ['docs/mock.html', 'a.HTM']);
+  assert.throws(() => parseCliArgs(['--design=docs/mock.png']), /only accepts \.html\/\.htm/i);
 });
 
 test('resolvePreviewBackend prefers R2, falls back to gh-pages ui-previews branch, and skips without credentials', () => {
@@ -434,10 +443,37 @@ test('buildPlayerHtml escapes untrusted text and buildStickyCommentMarkdown link
   assert.ok(md.includes('[![Chat Main preview](https://heyhongbro.github.io/hermes-flux/pr-88/abcdef1/chat-workspace-zh-CN.png)](https://heyhongbro.github.io/hermes-flux/pr-88/abcdef1/index.html)'));
   assert.ok(md.includes('| Scene | Role | Viewport | Shots | Media |'));
   assert.ok(md.includes('<details><summary>Collateral UI scenes (1)</summary>'));
-  // Hard cap: <= 6 standalone inline shot images (excluding the linked poster thumbnail)
-  const standaloneImgs = md.match(/^!\[/gm) || [];
-  assert.equal(standaloneImgs.length, 6);
+  // Hard cap: total inline Markdown images (including poster/GIF) <= 6, and shots[0] is not duplicated when poster is shown
+  const allInlineImgs = md.match(/!\[/g) || [];
+  assert.equal(allInlineImgs.length, 6);
+  assert.equal(md.split('chat-workspace-zh-CN.png').length - 1, 2); // once in coverage table, once as video poster (not duplicated)
   assert.equal(/<video\b/i.test(md), false);
+
+  // GIF also counts against the 6-image budget
+  const gifMd = buildStickyCommentMarkdown({
+    sha: 'abcdef1234567890',
+    runUrl: 'https://github.com/heyhongbro/hermes-flux/actions/runs/99',
+    assetsBaseUrl: 'https://heyhongbro.github.io/hermes-flux/pr-88/abcdef1',
+    playerUrl: 'https://heyhongbro.github.io/hermes-flux/pr-88/abcdef1/index.html',
+    scenes: [
+      {
+        id: 'chat',
+        title: 'Chat GIF Budget',
+        role: 'primary',
+        viewport: { width: 1280, height: 800 },
+        gif: 'chat.gif',
+        video: 'chat.mp4',
+        shots: Array.from({ length: 8 }, (_, idx) => ({
+          id: `s-${idx}`,
+          label: `Shot ${idx}`,
+          level: 'L1',
+          locale: 'zh-CN',
+          file: `chat-s-${idx}-zh-CN.png`,
+        })),
+      },
+    ],
+  });
+  assert.equal((gifMd.match(/!\[/g) || []).length, 6);
 
   // Player HTML must render ALL shots[] (no dropped extraFiles)
   const playerAll = buildPlayerHtml({
@@ -471,4 +507,61 @@ test('issue-command-router.yml enforces maintainer allowlist and passes CI workf
   assert.ok(routerSrc.includes('issue_comment:'));
   assert.ok(routerSrc.includes('timeout-minutes: 5'));
   assert.deepEqual(auditWorkflow(routerSrc).failures, []);
+});
+
+test('buildBrowserFrozenClockScript supports Date(), new Date(), Date.now(), and instanceof Date', () => {
+  const sandbox = { Date };
+  const fn = new Function('globalThis', 'Date', buildBrowserFrozenClockScript(PREVIEW_FIXED_NOW_MS));
+  fn(sandbox, Date);
+  const Frozen = sandbox.Date;
+  assert.equal(Frozen.now(), PREVIEW_FIXED_NOW_MS);
+  assert.equal(new Frozen().getTime(), PREVIEW_FIXED_NOW_MS);
+  assert.equal(new Frozen(12345).getTime(), 12345);
+  assert.equal(typeof Frozen(), 'string');
+  assert.equal(Frozen(), new Date(PREVIEW_FIXED_NOW_MS).toString());
+  assert.equal(new Frozen() instanceof Date, true);
+});
+
+test('createSeededKanbanHandler serves PR #89 /boards, /board columns, and singular /log endpoints', async () => {
+  const fixedNowSec = Math.floor(PREVIEW_FIXED_NOW_MS / 1000);
+  const handler = createSeededKanbanHandler({ tag: 'Test', fixedNowSec });
+  const call = async (method, pathname) => {
+    let status = 0;
+    let payload = null;
+    const handled = await handler(
+      { method },
+      {},
+      new URL(`http://127.0.0.1${pathname}`),
+      {
+        hasValidCookie: () => true,
+        readJsonReqBody: async () => ({}),
+        sendJson: (_res, s, data) => {
+          status = s;
+          payload = data;
+        },
+      },
+    );
+    return { handled, status, payload };
+  };
+
+  const boardsRes = await call('GET', '/api/plugins/kanban/boards');
+  assert.equal(boardsRes.handled, true);
+  assert.equal(boardsRes.status, 200);
+  assert.equal(boardsRes.payload.current, 'main');
+  assert.equal(boardsRes.payload.total, 4);
+
+  const boardRes = await call('GET', '/api/plugins/kanban/board');
+  assert.equal(boardRes.handled, true);
+  assert.equal(boardRes.status, 200);
+  assert.ok(Array.isArray(boardRes.payload.columns));
+  assert.deepEqual(boardRes.payload.assignees, ['default', 'architect']);
+  assert.equal(boardRes.payload.now, fixedNowSec);
+  const totalTasks = boardRes.payload.columns.reduce((sum, c) => sum + c.tasks.length, 0);
+  assert.equal(totalTasks, 4);
+
+  const logRes = await call('GET', '/api/plugins/kanban/tasks/Test-kb-run/log');
+  assert.equal(logRes.handled, true);
+  assert.equal(logRes.status, 200);
+  assert.equal(logRes.payload.exists, true);
+  assert.match(logRes.payload.content, /Starting seeded kanban worker/);
 });

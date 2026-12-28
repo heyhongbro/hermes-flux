@@ -256,25 +256,39 @@ export function buildStickyCommentMarkdown({
 
     const shots = scene.resolvedShots;
     const videoTargetUrl = scene.video ? (playerUrl || joinUrl(assetsBaseUrl, scene.video)) : '';
+    let skipFirstShot = false;
 
     if (scene.gif && scene.video) {
-      const gifUrl = joinUrl(assetsBaseUrl, scene.gif);
-      targetLines.push(`[![${scene.title} walkthrough](${gifUrl})](${videoTargetUrl})`);
-      targetLines.push('');
+      if (inlineImagesUsed < MAX_INLINE_COMMENT_IMAGES) {
+        inlineImagesUsed += 1;
+        const gifUrl = joinUrl(assetsBaseUrl, scene.gif);
+        targetLines.push(`[![${scene.title} walkthrough](${gifUrl})](${videoTargetUrl})`);
+        targetLines.push('');
+      } else {
+        omittedImagesCount += 1;
+      }
       targetLines.push(playerUrl ? `[Watch full MP4 in Player](${playerUrl})` : `[Watch full MP4](${videoTargetUrl})`);
       targetLines.push('');
     } else if (scene.video) {
       const posterFile = shots[0]?.file;
       if (playerUrl && posterFile) {
-        const posterUrl = joinUrl(assetsBaseUrl, posterFile);
-        targetLines.push(`[![${scene.title} preview](${posterUrl})](${playerUrl})`);
-        targetLines.push('');
+        if (inlineImagesUsed < MAX_INLINE_COMMENT_IMAGES) {
+          inlineImagesUsed += 1;
+          skipFirstShot = true;
+          const posterUrl = joinUrl(assetsBaseUrl, posterFile);
+          targetLines.push(`[![${scene.title} preview](${posterUrl})](${playerUrl})`);
+          targetLines.push('');
+        } else {
+          omittedImagesCount += 1;
+        }
       }
       targetLines.push(playerUrl ? `[Watch full MP4 in Player](${playerUrl})` : `[Watch full MP4](${videoTargetUrl})`);
       targetLines.push('');
     }
 
-    for (const shot of shots) {
+    for (let i = 0; i < shots.length; i += 1) {
+      if (i === 0 && skipFirstShot) continue;
+      const shot = shots[i];
       const imgUrl = joinUrl(assetsBaseUrl, shot.file);
       const caption = shot.label && shot.label !== shot.locale
         ? `${shot.level} · ${shot.label} (${shot.locale})`

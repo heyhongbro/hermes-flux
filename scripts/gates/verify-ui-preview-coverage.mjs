@@ -261,8 +261,32 @@ export function scanJsxOpeningTags(source) {
   return tags;
 }
 
-export function loadPreviewReferenceCorpus(repoRoot = DEFAULT_REPO_ROOT) {
+export function loadPreviewReferenceCorpus(repoRoot = DEFAULT_REPO_ROOT, mode = 'local') {
   const chunks = [];
+  if (mode === 'staged') {
+    const listed = runGit(
+      repoRoot,
+      [
+        'ls-files',
+        '--cached',
+        '--',
+        'scripts/preview/scenes',
+        'scripts/verify/flux-gallery.mjs',
+        'scripts/verify/flux-settings.mjs',
+      ],
+      true,
+    );
+    if (listed.status === 0) {
+      for (const raw of listed.stdout.split(/\r?\n/)) {
+        const rel = normalizeRepoPath(raw);
+        if (!rel || !rel.endsWith('.mjs')) continue;
+        const show = runGit(repoRoot, ['show', `:${rel}`], true);
+        if (show.status === 0) chunks.push(show.stdout);
+      }
+    }
+    return chunks.join('\n');
+  }
+
   const scenesDir = path.join(repoRoot, 'scripts/preview/scenes');
   if (fs.existsSync(scenesDir)) {
     for (const entry of fs.readdirSync(scenesDir, { withFileTypes: true })) {
@@ -418,6 +442,7 @@ export function main(argv = process.argv.slice(2)) {
     changedLines,
     addedFiles,
     readSource: (rel) => readDiffSource(repoRoot, resolved.mode, rel),
+    referenceCorpus: loadPreviewReferenceCorpus(repoRoot, resolved.mode),
   });
 
   if (!result.ok) {

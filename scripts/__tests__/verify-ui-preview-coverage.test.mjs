@@ -58,6 +58,21 @@ test('scene-map · 三桶分类覆盖 visual / sharedUi / nonVisual 并对未映
     scenes: ['kanban', 'mobile-kanban'],
     triggersFluxGallery: false,
   });
+  assert.deepEqual(classifyPreviewPath('scripts/preview/seeded-kanban-routes.mjs'), {
+    bucket: 'visual',
+    scenes: ['kanban', 'mobile-kanban'],
+    triggersFluxGallery: false,
+  });
+  assert.deepEqual(classifyPreviewPath('scripts/gates/detect-ci-scope.mjs'), {
+    bucket: 'infra',
+    scenes: SHARED_UI_CANARY_SCENES,
+    triggersFluxGallery: false,
+  });
+  assert.deepEqual(classifyPreviewPath('scripts/gates/lib/test-targets.mjs'), {
+    bucket: 'infra',
+    scenes: SHARED_UI_CANARY_SCENES,
+    triggersFluxGallery: false,
+  });
   assert.deepEqual(classifyPreviewPath('packages/ui/src/components-react/primitives/Button.tsx'), {
     bucket: 'sharedUi',
     scenes: SHARED_UI_CANARY_SCENES,
@@ -231,6 +246,48 @@ test('verify-ui-preview-coverage · CLI --staged 与本地三源 diff 真实 Git
     git(['add', fileRel]);
     fs.writeFileSync(fileAbs, 'export function QuickModal() { return <ModalShell open>dirty-unstaged</ModalShell>; }\n', 'utf8');
     assert.equal(runCoverageCli(['--staged', `--repo-root=${dir}`]), 0);
+
+    // 4. --staged 语料也必须来自暂存区：仅在工作区修改 scene（未 git add）不能让 --staged 误放行
+    const sceneAbs = path.join(dir, 'scripts/preview/scenes/chat.mjs');
+    fs.writeFileSync(
+      sceneAbs,
+      "export const chatScene = { id: 'chat', shots: [{ testId: 'known-chat-modal' }, { testId: 'unstaged-only-modal' }] };\n",
+      'utf8',
+    );
+    fs.writeFileSync(fileAbs, 'export function QuickModal() { return <ModalShell open data-testid="unstaged-only-modal">Hi</ModalShell>; }\n', 'utf8');
+    git(['add', fileRel]);
+    assert.equal(runCoverageCli(['--staged', `--repo-root=${dir}`]), 1);
+    git(['add', 'scripts/preview/scenes/chat.mjs']);
+    assert.equal(runCoverageCli(['--staged', `--repo-root=${dir}`]), 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('verify-ui-preview-coverage · CLI --ci (merge-base) 模式真实 Git 集成自证', () => {
+  const { dir, git } = makeTempGitRepo();
+  try {
+    git(['checkout', '-q', '-b', 'feat/ci-cov-test']);
+    const fileRel = 'packages/ui/src/components-react/conversation/CiModal.tsx';
+    const fileAbs = path.join(dir, fileRel);
+    fs.mkdirSync(path.dirname(fileAbs), { recursive: true });
+
+    // 1. 分支提交未引用的 Modal -> --ci --base=main 必拦
+    fs.writeFileSync(fileAbs, 'export function CiModal() { return <ModalShell open data-testid="ci-unreferenced-modal">Hi</ModalShell>; }\n', 'utf8');
+    git(['add', fileRel]);
+    git(['commit', '-q', '-m', 'feat: add unreferenced modal']);
+    assert.equal(runCoverageCli(['--ci', '--base=main', `--repo-root=${dir}`]), 1);
+
+    // 2. 修复并提交已引用的 Modal，且即便工作区存在未提交的坏文件，--ci 只检查 merge-base...HEAD -> 放行
+    fs.writeFileSync(fileAbs, 'export function CiModal() { return <ModalShell open data-testid="known-chat-modal">Hi</ModalShell>; }\n', 'utf8');
+    git(['add', fileRel]);
+    git(['commit', '-q', '-m', 'fix: wire known testid']);
+    fs.writeFileSync(
+      path.join(dir, 'packages/ui/src/components-react/conversation/UntrackedBrokenModal.tsx'),
+      'export function Broken() { return <ModalShell open>no id</ModalShell>; }\n',
+      'utf8',
+    );
+    assert.equal(runCoverageCli(['--ci', '--base=main', `--repo-root=${dir}`]), 0);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
