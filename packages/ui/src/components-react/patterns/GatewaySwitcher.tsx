@@ -95,15 +95,57 @@ function GatewayTriggerContent({ gateway, pill = false }: { gateway: GatewaySwit
   );
 }
 
-function GatewayOptionContent({ gateway, mobile }: { gateway: GatewaySwitcherItem; mobile: boolean }): React.ReactElement {
+function GatewayOptionContent({ gateway, mobile, selected = false }: { gateway: GatewaySwitcherItem; mobile: boolean; selected?: boolean }): React.ReactElement {
   const meta = resolveGatewayStatusVisual(gateway.status);
+  if (mobile) {
+    return (
+      <span className="flex min-w-0 flex-1 items-center gap-3">
+        <span
+          data-gw-icon-tile="true"
+          className={cn(
+            'inline-flex size-8 shrink-0 items-center justify-center rounded-panel border transition-colors',
+            selected
+              ? 'border-transparent bg-card text-info shadow-card'
+              : 'border-border-subtle bg-card-hover text-muted-foreground',
+          )}
+          aria-hidden="true"
+        >
+          <Server size={16} />
+        </span>
+        <span
+          className={cn(
+            'min-w-0 flex-1 truncate text-section',
+            selected ? 'font-semibold text-info' : 'font-medium text-foreground',
+          )}
+        >
+          {gateway.name}
+        </span>
+        <span
+          data-gw-status="true"
+          className="inline-flex shrink-0 items-center gap-2 text-aux font-normal text-muted-foreground"
+        >
+          <span
+            className={cn(
+              'size-2 shrink-0 rounded-full',
+              meta.dotClass,
+              gateway.status === 'offline' && 'bg-muted-foreground',
+              gateway.status === 'disabled' && 'bg-muted-foreground opacity-50',
+              meta.dotPulse && 'hf-gw-status-dot--pulse',
+            )}
+            aria-hidden="true"
+          />
+          <span>{t(meta.labelKey)}</span>
+        </span>
+      </span>
+    );
+  }
   return (
-    <span className={cn('flex min-w-0 flex-1 items-center', mobile ? 'gap-3' : 'gap-2')}>
+    <span className="flex min-w-0 flex-1 items-center gap-2">
       <span className={cn('size-2 shrink-0 rounded-full', meta.dotClass,
         gateway.status === 'offline' && 'bg-muted-foreground',
         gateway.status === 'disabled' && 'bg-muted-foreground opacity-50')} aria-hidden="true" />
-      <span className={cn('truncate font-medium text-foreground', mobile ? 'text-section' : 'text-aux')}>{gateway.name}</span>
-      <span className={cn('shrink-0 text-muted-foreground', mobile ? 'text-aux' : 'font-code text-micro')}>{t(meta.labelKey)}</span>
+      <span className="truncate text-aux font-medium text-foreground">{gateway.name}</span>
+      <span className="shrink-0 font-code text-micro text-muted-foreground">{t(meta.labelKey)}</span>
     </span>
   );
 }
@@ -150,6 +192,7 @@ export function GatewaySwitcher({
       density={density}
       touchHalo={isPill}
       sheetPortal={variant !== 'bar'}
+      sheetDividerInset={isSheet}
       indicator={isPill ? 'chevron' : 'chevrons'}
       align="end"
       presentation={isSheet ? 'sheet' : 'menu'}
@@ -164,9 +207,9 @@ export function GatewaySwitcher({
         const gw = byId.get(val) ?? selected;
         return gw ? <GatewayTriggerContent gateway={gw} pill={isPill} /> : <span>{t('flux.choose')}</span>;
       }}
-      renderOption={(option) => {
+      renderOption={(option, state) => {
         const gw = byId.get(option.value);
-        return gw ? <GatewayOptionContent gateway={gw} mobile={isSheet} /> : <span>{option.label}</span>;
+        return gw ? <GatewayOptionContent gateway={gw} mobile={isSheet} selected={Boolean(state?.selected)} /> : <span>{option.label}</span>;
       }}
     />
   );
