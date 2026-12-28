@@ -222,7 +222,7 @@ test('mobile action sheet requires two-step confirmation before deleting a sessi
   }
 });
 
-test('issue #90: mobile automation keeps safe-area clearance scoped away from sheets and renders refined cards with tab hairline', () => {
+test('issue #90: mobile automation keeps safe-area clearance scoped away from sheets and renders title-less single-row pill header with refined cards', () => {
   setLocale('zh-CN');
   const css = fs.readFileSync(path.join(UI_STYLES, 'automation.css'), 'utf8');
 
@@ -278,6 +278,19 @@ test('issue #90: mobile automation keeps safe-area clearance scoped away from sh
       onOpenSettingsGateway: () => {},
     }),
   );
-  assert.match(html, /data-atom="tabs-list"[^>]*border-b border-border-subtle/);
+  assert.match(html, /data-atom="tabs-list"[^>]*data-variant="pill"/);
+  assert.doesNotMatch(html, /<h2\b/, '移动端顶栏不得再渲染冗余的「自动化」标题');
+  assert.doesNotMatch(html, /data-testid="mobile-auto-filter-btn"/, '移动端顶栏不得再渲染过滤按钮');
+  assert.doesNotMatch(html, /data-testid="automation-refresh-btn"/, '移动端顶栏不得再渲染刷新按钮');
   assert.doesNotMatch(html, /每天 09:00\s*·\s*<\//);
+  assert.match(html, /class="auto-bar-actions"[\s\S]*?data-testid="mobile-automation-search-btn"[\s\S]*?data-testid="mobile-automation-create-trigger"/);
+  assert.match(html, /data-variant="default"[^>]*data-testid="mobile-automation-create-trigger"|data-testid="mobile-automation-create-trigger"[^>]*data-variant="default"/);
+  assert.match(html, /rounded-full[^>]*data-testid="mobile-automation-create-trigger"|data-testid="mobile-automation-create-trigger"[^>]*rounded-full/);
+
+  const rootBarMatch = css.match(/\.auto-ds\.m-auto-root\s*>\s*\.auto-bar\s*\{([^}]*)\}/);
+  assert.ok(rootBarMatch, '必须为 .auto-ds.m-auto-root > .auto-bar 单独声明单行对称网格样式');
+  assert.match(rootBarMatch[1], /display:\s*grid/);
+  assert.match(rootBarMatch[1], /background:\s*var\(--background\)/);
+  assert.match(rootBarMatch[1], /border-bottom:\s*var\(--line\)/);
+  assert.match(css, /@container\s*\(max-width:364px\)\s*\{[\s\S]*?\.auto-ds\.m-auto-root\s*>\s*\.auto-bar\s*\{[^}]*grid-template-columns:\s*36px\s+minmax\(0,\s*1fr\)\s+auto/);
 });

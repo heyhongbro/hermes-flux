@@ -96,6 +96,22 @@ test('TC-L2-TAB-01: primitives/Tabs 支持受控/非受控、disabled、2-5 列�
   );
   assert.match(segMobileHtml, /role="tab"[^>]*min-h-11/);
 
+  const pillMobileHtml = renderToStaticMarkup(
+    React.createElement(
+      Tabs,
+      { value: 'a', onValueChange: () => {} },
+      React.createElement(
+        TabsList,
+        { ariaLabel: 'Pill', variant: 'pill', density: 'mobile', itemCount: 2 },
+        React.createElement(TabsTrigger, { value: 'a' }, 'A'),
+        React.createElement(TabsTrigger, { value: 'b' }, 'B'),
+      ),
+    ),
+  );
+  assert.match(pillMobileHtml, /data-variant="pill"/);
+  assert.match(pillMobileHtml, /rounded-full/);
+  assert.match(pillMobileHtml, /role="tab"[^>]*after:-inset-y-2/);
+
   const emptyAndUnmatchedHtml = renderToStaticMarkup(
     React.createElement(
       Tabs,
