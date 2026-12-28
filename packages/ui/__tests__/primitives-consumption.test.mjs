@@ -59,6 +59,7 @@ const CONSUMPTION = {
       'components-react/learning/ConstellationNodeDetailDialog.tsx',
       'components-react/patterns/CodeBlock.tsx',
       'components-react/patterns/GatewaySwitcher.tsx',
+      'components-react/patterns/LanguagePicker.tsx',
       'components-react/patterns/ModalShell.tsx',
       'components-react/patterns/ModelSelector.tsx',
       'components-react/patterns/RightInspectorShell.tsx',
@@ -127,6 +128,7 @@ const CONSUMPTION = {
       'components-react/settings/BotWizardForm.tsx',
       'components-react/mobile/MobileHomeScreen.tsx',
       'components-react/mobile/MobileInspectorScreen.tsx',
+      'components-react/mobile/MobileInspectorSubagentsPane.tsx',
       'components-react/mobile/MobileMenuPrimitives.tsx',
       'components-react/mobile/MobileMorphingComposer.tsx',
       'components-react/mobile/MobileNewChatSheet.tsx',
@@ -208,7 +210,7 @@ const CONSUMPTION = {
       'components-react/patterns/ModelSelector.tsx',
       'components-react/NewChatDialog.tsx',
       'components-react/patterns/BotSelector.tsx',
-      'components-react/patterns/GatewaySwitcher.tsx',
+      'components-react/patterns/OptionSwitcher.tsx',
       'components-react/gallery/Gallery.tsx',
       'components-react/settings/BotWizardForm.tsx',
       'components-react/settings/AppearanceSettingsPanel.tsx',
@@ -238,6 +240,7 @@ const CONSUMPTION = {
       'components-react/settings/GatewayRelayAccessSubpage.tsx',
       'components-react/onboarding/GatewayOnboardingCloudSteps.tsx',
       'components-react/settings/ProvidersAdminPanel.tsx',
+      'components-react/settings/ProviderDirectory.tsx',
       'components-react/settings/SwitchDefaultProviderDialog.tsx',
       'components-react/settings/McpAddDialog.tsx',
       'components-react/settings/SkillDetailDialog.tsx',
@@ -281,6 +284,13 @@ const CONSUMPTION = {
     consumers: [
       'components-react/patterns/ModelSelector.tsx',
       'components-react/settings/ModelPicker.tsx',
+    ],
+  },
+  OptionCardList: {
+    state: 'consumed',
+    consumers: [
+      'components-react/patterns/BotSelector.tsx',
+      'components-react/patterns/OptionSwitcher.tsx',
     ],
   },
   ReasoningDepthBar: { state: 'consumed', consumers: ['components-react/mobile/MobileMorphingComposer.tsx', 'components-react/input-dock/InputDock.tsx'] },
@@ -348,7 +358,7 @@ const CONSUMPTION = {
       'components-react/onboarding/GatewayOnboardingCloudSteps.tsx',
     ],
   },
-  ListRow: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx', 'components-react/patterns/GatewayScope.tsx'] },
+  ListRow: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx'] },
   Toolbar: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx'] },
   Stat: { state: 'consumed', consumers: ['components-react/gallery/Gallery.tsx'] },
   /**
@@ -441,7 +451,7 @@ test('primitives 消费守卫：登记表结构完整且状态合法', async (t)
     // 2026-11-13：BOT 能力矩阵接入逐项开关，Switch 由 pending 转正为 consumed。
     // 2026-11-19：设置中心三处弹窗收编 primitives/Dialog（焦点陷阱 + Esc 分层），Dialog 由 pending 转正。
     // 2026-11-20：Tooltip 微组件入库并由 LeftRail 新建按钮消费，Tooltip 登记为 consumed。
-    assert.deepEqual(consumed, ['ActivityIndicator', 'Badge', 'Button', 'Dialog', 'Input', 'ListRow', 'Menu', 'ReasoningDepthBar', 'Select', 'Skeleton', 'Stat', 'Surface', 'Switch', 'Tabs', 'Textarea', 'Toolbar', 'Tooltip'], '已消费集合只增不减；若确有迁移请同步更新本断言并在 PR 里说明');
+    assert.deepEqual(consumed, ['ActivityIndicator', 'Badge', 'Button', 'Dialog', 'Input', 'ListRow', 'Menu', 'OptionCardList', 'ReasoningDepthBar', 'Select', 'Skeleton', 'Stat', 'Surface', 'Switch', 'Tabs', 'Textarea', 'Toolbar', 'Tooltip'], '已消费集合只增不减；若确有迁移请同步更新本断言并在 PR 里说明');
   });
 });
 

@@ -5178,7 +5178,7 @@ details[open] > summary > .tool-row__expand {
   opacity: 1;
   transition:
     opacity var(--duration-enter, 120ms) var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)),
-    transform var(--duration-fast, 140ms) var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)),
+    transform var(--duration-fast, 120ms) var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)),
     background-color var(--duration-enter, 120ms) var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)),
     border-color var(--duration-enter, 120ms) var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)),
     color var(--duration-enter, 120ms) var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1)),
@@ -5222,7 +5222,7 @@ details[open] > summary > .tool-row__expand {
   flex: 0 0 auto;
   width: 14px;
   height: 14px;
-  transition: transform var(--duration-fast, 140ms) var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1));
+  transition: transform var(--duration-fast, 120ms) var(--ease-spring, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
 .scroll-end__icon > svg {
@@ -5495,7 +5495,7 @@ html[data-app-hidden="true"] .conv-presence *::after {
 }
 
 .flux-activity-dot--unread[data-transition="just-completed"] {
-  animation: fluxActivityUnreadConfirm var(--duration-normal, 240ms) var(--ease-spring) 1 both;
+  animation: fluxActivityUnreadConfirm var(--duration-normal, 180ms) var(--ease-spring) 1 both;
 }
 
 .flux-activity-dot--unread[data-transition="just-completed"]::after {
@@ -5506,7 +5506,7 @@ html[data-app-hidden="true"] .conv-presence *::after {
   border: 1.5px solid var(--flux-activity-ink-done);
   border-radius: var(--radius-pill, 9999px);
   pointer-events: none;
-  animation: fluxActivityUnreadHalo var(--duration-normal, 240ms) var(--ease-spring) 1 both;
+  animation: fluxActivityUnreadHalo var(--duration-normal, 180ms) var(--ease-spring) 1 both;
 }
 
 @keyframes fluxActivityUnreadConfirm {
@@ -5533,7 +5533,7 @@ html[data-app-hidden="true"] .conv-presence *::after {
 
 .flux-activity-dot--settle {
   background: var(--flux-activity-ink);
-  animation: fluxActivitySettle var(--duration-fast, 140ms) var(--ease-spring) 1 forwards;
+  animation: fluxActivitySettle var(--duration-fast, 120ms) var(--ease-spring) 1 forwards;
 }
 
 .flux-activity-dot--waiting {

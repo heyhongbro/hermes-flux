@@ -26,6 +26,7 @@ export function isSkinSurface(rel) {
   return (
     rel.startsWith('packages/ui/src/components/') ||
     rel.startsWith('packages/ui/src/components-react/') ||
+    rel.startsWith('packages/ui/src/styles/') ||
     rel.startsWith('packages/desktop/src/renderer/') ||
     rel.startsWith('packages/ui/src/i18n/')
   );
@@ -160,7 +161,9 @@ const architectureRules = {
     }
 
     // 跨功能域禁止直接导入 settings/ 内部实现（共享组件必须放进 primitives/ 或 patterns/）
-    const STRICT_NO_SETTINGS_FEATURE_RE = /^packages\/ui\/src\/components-react\/(?:automation|conversation|status|inspector|learning)\//;
+    // 泛化覆盖 packages/ui/src/components-react/* 下除 settings/ 与 gallery/ 外的所有业务目录
+    // （mobile/ 保留既有设置面板桥接，仅拦截已迁移至 patterns/ 的共享控件）。
+    const STRICT_NO_SETTINGS_FEATURE_RE = /^packages\/ui\/src\/components-react\/(?!settings\/|gallery\/|mobile\/)[^/]+\//;
     const MOBILE_FEATURE_RE = /^packages\/ui\/src\/components-react\/mobile\//;
     if (STRICT_NO_SETTINGS_FEATURE_RE.test(file)) {
       codeLines.forEach((line, i) => {
@@ -208,7 +211,21 @@ const themeRules = {
     if (file.includes('/tokens/')) return [];
 
     const out = [];
+    const isCss = file.endsWith('.css');
+    let inAutoSkinTable = false;
     ctx.codeLines.forEach((line, i) => {
+      if (isCss) {
+        const raw = ctx.rawLines[i] ?? '';
+        if (raw.includes('AUTO-GENERATED SKIN TABLE') && !raw.includes('END AUTO-GENERATED SKIN TABLE')) {
+          inAutoSkinTable = true;
+          return;
+        }
+        if (raw.includes('END AUTO-GENERATED SKIN TABLE')) {
+          inAutoSkinTable = false;
+          return;
+        }
+        if (inAutoSkinTable) return;
+      }
       const colors = extractColorLiterals(line).filter((c) => !NEUTRAL_COLOR.test(c.trim()));
       if (colors.length === 0) return;
       if (hasInlineAllowance(ctx.rawLines, i, 'theme')) return;
@@ -225,6 +242,7 @@ const themeRules = {
     });
     return out;
   },
+  cssAware: true,
 };
 
 /* ------------------------------------------------------------------ *
@@ -776,9 +794,10 @@ const literalFontSizeRules = {
   id: 'typo-font-size',
   gate: 'Gate 4',
   title: '字面量字号审计（typo/no-literal-font-size）',
+  cssAware: true,
   check(file, ctx) {
     if (!isSkinSurface(file) || file.includes('/tokens/')) return [];
-    if (!ctx.warnings) ctx.warnings = [];
+    const out = [];
 
     ctx.codeLines.forEach((line, i) => {
       const fsMatches = line.match(/font-size\s*:\s*(\d+(?:\.\d+)?px)\b/gi);
@@ -790,16 +809,18 @@ const literalFontSizeRules = {
         return;
       }
       for (const matchText of fsMatches) {
-        ctx.warnings.push({
+        out.push({
           file,
           line: i + 1,
+          lineIdx: i,
           ruleId: 'typo/no-literal-font-size',
-          message: `[typo/no-literal-font-size] :${i + 1} 发现字面量字号「${matchText.trim()}」，必须收敛至设计系统 7 档变量（--fs-*）`,
+          message: `[typo/no-literal-font-size] :${i + 1} 发现字面量字号「${matchText.trim()}」，必须收敛至设计系统语义字阶变量（--fs-*）`,
+          snippet: (ctx.rawLines[i] ?? '').trim().slice(0, 110),
         });
       }
     });
 
-    return [];
+    return out;
   },
 };
 

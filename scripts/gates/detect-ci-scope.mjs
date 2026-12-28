@@ -12,6 +12,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolvePreviewRouting } from '../preview/scene-map.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, '../..');
@@ -177,12 +178,10 @@ const IOS_E2E_PATTERNS = [
   '.github/workflows/nightly.yml',
 ];
 
-const UI_PREVIEW_PATTERNS = [
-  /^packages\/ui\/src\//,
-  /^packages\/desktop\/src\/renderer\//,
-  /^packages\/mobile\/src\//,
-  /^scripts\/preview\//,
+const UI_PREVIEW_SELF_TRIGGER_PATTERNS = [
   ...GATE_SELF_TRIGGER_PATTERNS,
+  'scripts/preview/scene-map.mjs',
+  'scripts/gates/verify-ui-preview-coverage.mjs',
   '.github/workflows/pr-ui-preview.yml',
 ];
 
@@ -230,7 +229,9 @@ export function classifyWorkflowScopes(changedFiles = [], { eventName = 'pull_re
     e2e_macos: files.some((f) => matchesAnyPattern(f, MACOS_E2E_PATTERNS)),
     e2e_android: files.some((f) => matchesAnyPattern(f, ANDROID_E2E_PATTERNS)),
     e2e_ios: files.some((f) => matchesAnyPattern(f, IOS_E2E_PATTERNS)),
-    ui_preview: files.some((f) => matchesAnyPattern(f, UI_PREVIEW_PATTERNS)),
+    ui_preview:
+      resolvePreviewRouting(files).shouldRunUiPreview ||
+      files.some((f) => matchesAnyPattern(f, UI_PREVIEW_SELF_TRIGGER_PATTERNS)),
   };
 }
 

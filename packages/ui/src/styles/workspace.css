@@ -61,11 +61,49 @@ button.provider-line:focus-visible {outline:2px solid var(--ring);outline-offset
 @media (hover:hover) {
   button.provider-line:enabled:hover {background:var(--card-hover)}
 }
+.flux-providers .provider-card {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-height: 68px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-window);
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+  font-size: var(--fs-body);
+  text-align: start;
+  color: var(--foreground);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transition: background-color 120ms;
+}
+.flux-providers .provider-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.flux-providers .provider-card:active {
+  background: var(--card-active);
+}
+@media (hover:hover) {
+  .flux-providers .provider-card:hover {
+    background: var(--card-hover);
+  }
+}
 .flux-providers[data-density=mobile] .provider-group {
-  border:1px solid var(--border-subtle);
-  border-radius:var(--radius-panel);
-  background:var(--card);
-  overflow:hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-window);
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+.flux-providers[data-density=mobile] .provider-surface-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-window);
+  background: var(--card);
+  box-shadow: var(--shadow-card);
 }
 .flux-providers[data-density=mobile] .provider-line {
   padding-inline:12px;
@@ -77,7 +115,8 @@ button.provider-line:focus-visible {outline:2px solid var(--ring);outline-offset
   padding-top:calc(env(safe-area-inset-top,0px) + 72px);
 }
 @media (prefers-reduced-motion:reduce) {
-  button.provider-line {transition:none}
+  button.provider-line,
+  .flux-providers .provider-card {transition:none}
 }
 .flux-providers .flux-provider-row { border-radius: var(--radius-panel); }
 

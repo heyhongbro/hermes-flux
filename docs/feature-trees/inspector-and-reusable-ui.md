@@ -1,7 +1,7 @@
 # 功能树：移动端「成果物」A2 重设计、全站可复用 UI 套件与桌面端 `.icon-btn` 修复（穷尽叶子清单 · 双审修订版）
 
 > 关联测试设计：[`docs/testing/inspector-reusable-ui-spec.md`](../testing/inspector-reusable-ui-spec.md)。
-> 设计规范：[`docs/design-system/README.md`](../design-system/README.md)。
+> 设计规范：[`DESIGN.md`](../../DESIGN.md)。
 > 审阅状态：已接收阶段 3 双独立只读子 Agent 审查意见（覆盖完备性与反假绿），全部补充叶子节点、事件兼容性、门禁盲区与 Harness 缺口已闭环修订。
 > 覆盖状态口径：表内状态将在 Stage 4/5/7 完成后依次由 `🟡 待实现` 更新为 `✅ 已测`。
 
@@ -35,7 +35,7 @@
      - `Titlebar` `.flux-titlebar .icon-btn` 优先级与移动端 `28×28px + ::after(-8px)` 几何不变量。
 
 4. **设计系统规则、机械门禁与测试/Harness 同步**
-   - `AGENTS.md` 与 `docs/design-system/README.md`：写入简洁两句话「禁止重复造轮子、UI 优先复用 `primitives/` 与 `patterns/`」硬规约及速查表；
+   - `AGENTS.md` 与 `DESIGN.md`：写入简洁两句话「禁止重复造轮子、UI 优先复用 `primitives/` 与 `patterns/`」硬规约及速查表；
    - `scripts/gates/rules/visual.mjs`：将 `Tabs` / `TabsList` / `TabsTrigger` / `CollectionFilterBar` / `BatchActionBar` 纳入 `noPrimitiveColorOverride`（或新增语义覆写守卫）并在 `noPrimitiveCssOverride` 中增加 `[role="tablist"]` / `[role="tab"]` / `[data-tabs-glider]` 防护，同步在 `scripts/verify/gallery.mjs` 验证新组件真实挂载；
    - `e2e/l3/harness/ephemeral-gateway-harness.mjs`：扩展 `messagesBySession` / `promptSubmitHandler` 与 `.mp4`/`.html`/`.md`/`.svg` MIME 响应；
    - 更新受影响现有测试（`mobile-settings-subpages.test.mjs`、`mobile-deliverables.test.mjs`、`turn-deliverables-gallery.test.mjs`、`primitives-consumption.test.mjs`、`titlebar-geometry.test.mjs`、`deliverables-and-folder-ux-cdp.test.mjs`）及 `e2e/l3/playwright.config.mjs`、`.github/workflows/e2e-common.yml`（修正 `FLUX_L3_MIN_PASSED` 基线）。
@@ -105,4 +105,4 @@
 | :--- | :--- | :---: | :---: | :---: | :--- |
 | `FT-DSK-ICO-01` | 桌面右侧工作区文件树（`#btn-file-tree-refresh`、`#btn-file-tree-toggle`、`#btn-file-tree-expand`）、预览面板与工具栏全部 10 个控制按钮（`#btn-inspector-back-status`、`#toggle-inspector-fullscreen-btn`、`#toggle-inspector-close-btn`、`#btn-file-toggle-mode`、`#btn-file-search`、`#btn-file-toggle-lineno`、`#btn-file-open-external`、`#btn-file-copy-content`、`#btn-file-copy-path`、`#btn-file-download`、`#btn-close-search`）以及 `SubagentDetailView` 顶栏 3 个按钮（`subagent-back-btn`、`subagent-fullscreen-btn`、`subagent-close-btn`）：非激活常态具有 `backgroundColor === rgba(0, 0, 0, 0)`、`border: 1px solid transparent`、`28×28px` 尺寸与 `var(--secondary-foreground)` 图标色（深浅双皮肤均绝非白底黑字方块）；`.active-tool-btn`（如 `rendered` 模式 `#btn-file-toggle-mode`）呈现 `--card-active` 激活底；悬停呈现 `--card-hover`；`:focus-visible` 呈现 `--ring`；`:disabled` 呈现 `opacity: 0.35` | P0 | ✅ 已测 | N/A | L2 CSS 顺序/规则断言 + L3 计算样式实测（深浅双皮肤） |
 | `FT-DSK-ICO-02` | 回归保护：`Titlebar` 内 `.flux-titlebar .icon-btn` 优先级、`--ring` 焦点环、移动端 `@media (max-width: 768px)` `28×28px + ::after(-8px)` 及 `SubagentDetailView` 移动端隐藏全屏键与 `44px` 返回/关闭热区全部保真零回归 | P0 | ✅ 已测 | ✅ 已测 | L2 `titlebar-geometry.test.mjs` |
-| `FT-GOV-DOC-01` | 规范、展示与门禁闭环：`AGENTS.md` 与 `docs/design-system/README.md` 写入简洁两句话的「禁止重复造轮子、UI 优先复用组件」硬规则及速查表；`Gallery.tsx` 与 `i18n/messages/gallery.ts` 接入 `Tabs`、`CollectionFilterBar`、`BatchActionBar` 并通过 `verify:gallery` 与 `i18n-dict-integrity`；`primitives-consumption.test.mjs` 登记 `Tabs` 为 `consumed`；`visual.mjs` 将 `Tabs*`、`CollectionFilterBar`、`BatchActionBar` 与 `[role="tablist"]`/`[role="tab"]`/`[data-tabs-glider]` 纳入原生颜色/CSS 覆写门禁 | P0 | ✅ 已测 | ✅ 已测 | Gate 4e + `verify:gallery` + `primitives-consumption` + `i18n-dict-integrity` |
+| `FT-GOV-DOC-01` | 规范、展示与门禁闭环：`AGENTS.md` 与 `DESIGN.md` 写入简洁两句话的「禁止重复造轮子、UI 优先复用组件」硬规则及速查表；`Gallery.tsx` 与 `i18n/messages/gallery.ts` 接入 `Tabs`、`CollectionFilterBar`、`BatchActionBar` 并通过 `verify:gallery` 与 `i18n-dict-integrity`；`primitives-consumption.test.mjs` 登记 `Tabs` 为 `consumed`；`visual.mjs` 将 `Tabs*`、`CollectionFilterBar`、`BatchActionBar` 与 `[role="tablist"]`/`[role="tab"]`/`[data-tabs-glider]` 纳入原生颜色/CSS 覆写门禁 | P0 | ✅ 已测 | ✅ 已测 | Gate 4e + `verify:gallery` + `primitives-consumption` + `i18n-dict-integrity` |

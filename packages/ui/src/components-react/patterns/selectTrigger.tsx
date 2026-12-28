@@ -9,6 +9,7 @@ export const selectTriggerVariants = cva(
         field: 'rounded-card border border-border bg-input hover:bg-card-hover focus-visible:border-border-strong',
         subtle: 'rounded-card border border-border-subtle bg-card hover:border-border hover:bg-card-hover focus-visible:border-border-strong',
         ghost: 'rounded-card border border-transparent bg-transparent hover:bg-card-hover',
+        pill: 'rounded-full border border-border-subtle bg-card shadow-card hover:border-border hover:bg-card-hover focus-visible:border-border-strong',
         tinted: 'rounded-card border border-primary/25 bg-primary-subtle text-foreground hover:bg-card-hover focus-visible:border-border-strong',
       },
       size: {

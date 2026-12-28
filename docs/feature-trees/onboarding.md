@@ -1,7 +1,7 @@
 # 功能树：桌面全屏引导页与直连完整地址输入（穷尽叶子清单 · 双审修订版）
 
 > 关联测试设计：[`docs/testing/onboarding-fullscreen-direct-url-spec.md`](../testing/onboarding-fullscreen-direct-url-spec.md)。
-> 关联视觉规范：[`docs/design-system/README.md`](../design-system/README.md) & `flux-cloud-platform/design.md`。
+> 关联视觉规范：[`DESIGN.md`](../../DESIGN.md) & `flux-cloud-platform/design.md`。
 > 审阅状态：已完成阶段 3 与阶段 6 双独立只读子 Agent 审查闭环与事实口径对齐。
 
 ---

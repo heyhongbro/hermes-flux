@@ -114,14 +114,17 @@ export function SubagentRow({
         data-subagent-id={subagentId ?? ''}
       >
         {interactive ? (
-          <button
+          <Button
             type="button"
-            className="status-row__main status-row__main--mobile"
+            variant="ghost"
+            density="mobile"
+            fullWidth
+            className="status-row__main status-row__main--mobile h-auto justify-start rounded-none border-0 p-3 text-left font-normal tracking-normal"
             onClick={onInspect}
             title={rowTooltip}
           >
             {mobileContent}
-          </button>
+          </Button>
         ) : (
           <div className="status-row__main status-row__main--mobile status-row__main--readonly" title={rowTooltip}>
             {mobileContent}

@@ -13,6 +13,7 @@ import { isSyntheticSubagentId } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
 import { Badge } from '../primitives/Badge.js';
+import { Button } from '../primitives/Button.js';
 import { EmptyState } from '../patterns/EmptyState.js';
 import { SubagentRow } from '../status/SubagentRow.js';
 import {
@@ -211,9 +212,12 @@ export function MobileInspectorSubagentsPane({
 
       {terminal.length > 0 ? (
         <section className="m-subagents-section" data-testid="mobile-subagents-terminal-section">
-          <button
+          <Button
             type="button"
-            className="m-subagents-toggle"
+            variant="ghost"
+            density="mobile"
+            fullWidth
+            className="m-subagents-toggle justify-between px-1 py-0 text-aux font-semibold"
             data-testid="mobile-subagents-terminal-toggle"
             aria-expanded={terminalExpanded}
             onClick={() => setTerminalOverride(!terminalExpanded)}
@@ -225,7 +229,7 @@ export function MobileInspectorSubagentsPane({
               data-expanded={terminalExpanded ? 'true' : 'false'}
               aria-hidden="true"
             />
-          </button>
+          </Button>
           {terminalExpanded ? (
             <div className="m-subagents-list">
               {terminal.map((task) => {

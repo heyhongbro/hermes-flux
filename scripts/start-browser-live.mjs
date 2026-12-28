@@ -100,11 +100,19 @@ function createBrowserLiveSecretStore() {
       if (res && String(k).startsWith(RELAY_IDENTITY_PERSIST_PREFIX)) persistIdentities();
       return res;
     },
+    clear() {
+      backing.clear();
+      if (!IS_BROWSER_LIVE_E2E_ENV) persistIdentities();
+    },
   };
 }
 
 const secretStore = createBrowserLiveSecretStore();
 const SECRET_CSRF_TOKEN = crypto.randomBytes(32).toString('hex');
+const PREVIEW_RESET_TOKEN =
+  IS_BROWSER_LIVE_E2E_ENV && process.env.FLUX_PREVIEW_ALLOW_STATE_RESET === '1'
+    ? String(process.env.FLUX_PREVIEW_RESET_TOKEN || '').trim()
+    : '';
 const relayLive = createRelayBrowserBridge({ secretStore });
 let lastKnownBaseUrl = '';
 
@@ -708,6 +716,20 @@ async function start() {
       const body = await readBody(req);
       const targetUrl = normalizeGatewayUrl(body?.url || body?.origin || '');
       if (targetUrl) clearOriginCookie(targetUrl);
+      return sendJson({ ok: true });
+    }
+
+    // 1b-preview. 仅限隔离 E2E/UI 预览模式使用的跨场景状态重置接口（需进程级随机令牌校验）
+    if (url.pathname === '/__live/reset-state' && req.method === 'POST') {
+      const headerToken = String(req.headers['x-flux-preview-reset-token'] || '').trim();
+      if (!PREVIEW_RESET_TOKEN || !headerToken || headerToken !== PREVIEW_RESET_TOKEN) {
+        return sendJson({ error: 'Forbidden' }, 403);
+      }
+      cookieByOrigin.clear();
+      cookieCredHashByOrigin.clear();
+      secretStore.clear();
+      lastKnownBaseUrl = '';
+      await relayLive.reset();
       return sendJson({ ok: true });
     }
 

@@ -12,9 +12,10 @@ const gw = (id, status = 'connected') => ({
 });
 const a = gw('a');
 const b = gw('b');
-const rows = ['a', 'b'].map(gatewayId => ({ gatewayId, id: 'local', label: 'Hermes' }));
-const selected = { mode: 'selected', onSelectGateway: assert.fail, selectedGatewayId: 'b', gateways: [a, b] };
-const scope = (props, children = g => 'allowed:' + g.id) => html(ui.GatewayScope, { ...selected, ...props, children });
+const switcher = (props) => html(ui.GatewaySwitcher, { gateways: [a, b], selectedGatewayId: 'b', onSelectGateway: assert.fail, ...props });
+const guard = (props, children = 'allowed') => html(ui.GatewayScopeGuard, {
+  gateways: [a, b], selectedGatewayId: 'b', onOpenGatewaySettings: assert.fail, ...props, children,
+});
 const call = (id, status, output) => ({ id, status, name: 'terminal', args: 'npm test', output });
 const trace = (steps, density = 'desktop') => html(ui.ConversationTrace, {
   gatewayId: 'a', sessionId: 's', turnId: 't', steps, density,
@@ -44,52 +45,39 @@ test('F1 two opt-in palettes use all slots with accessible labels', () => {
   assert.equal(ui.fluxMetrics('desktop')['--flux-hit'], '32px');
 });
 
-test('G1 flat lists retain order and distinguish same names without any switcher', () => {
-  const show = (gateways, resources = rows) => html(ui.GatewayResources, { gateways, resources, onOpen: assert.fail });
-  const out = show([a,b]);
-  assert.doesNotMatch(out, /data-atom="select"|sentinel|data-segmented/);
-  assert.equal(out.match(/data-atom="list-row"/g).length, 2);
-  assert.ok(out.indexOf('1 · Studio') < out.indexOf('2 · Studio'));
-  assert.match(out, /1 · Studio/);
-  assert.match(show([a], []), /empty-state/);
-  assert.equal(show([a]).match(/disabled=""/g).length, 1);
-  assert.equal(show([a,gw('b','offline')]).match(/disabled=""/g).length, 1);
-  assert.match(show([a,a]), /disabled=""/);
-  assert.equal(show([a,a,b]).match(/disabled=""/g).length, 1);
-  assert.equal(show([a,b,gw(' ')]).match(/disabled=""/g), null);
-  const twins = [a,b].map(g => ({...g,name:'同名网关及一个非常长的后缀'}));
-  assert.match(show(twins.reverse()), /1 · 同名网关.*2 · 同名网关/);
-  assert.doesNotMatch(show([a],[rows[0]]), /disabled=""/);
+test('G1 deprecated GatewayScope and GatewayResources are retired in favor of GatewaySwitcher + GatewayScopeGuard', () => {
+  assert.equal('GatewayScope' in ui, false);
+  assert.equal('GatewayResources' in ui, false);
+  assert.equal(typeof ui.GatewaySwitcher, 'function');
+  assert.equal(typeof ui.GatewayScopeGuard, 'function');
 });
 
-test('G2 missing, ambiguous or unusable scope never mounts an actionable child', () => {
-  for (const gateways of [[],[a],[a,a],[b,b],[{...b,enabled:false}],...['connecting','offline','auth_error','disabled'].map(status=>[a,gw('b',status)])]) {
-    const out = scope({gateways}, assert.fail);
-    assert.match(out, /empty-state/);
-    assert.doesNotMatch(out, /sentinel/);
-  }
-  for (const selectedGatewayId of [undefined,'missing']) {
-    const out = scope({gateways:[a],selectedGatewayId}, assert.fail);
+test('G2 GatewaySwitcher hides on single valid gateway and respects strictSelection, segments, and mobile density', () => {
+  assert.equal(switcher({ gateways: [] }), '');
+  assert.equal(switcher({ gateways: [b], selectedGatewayId: 'b' }), '');
+  for (const selectedGatewayId of [undefined, 'missing']) {
+    const out = switcher({ gateways: [a], selectedGatewayId, strictSelection: true });
     assert.match(out, /data-atom="select"/);
     assert.doesNotMatch(out, /aria-haspopup="menu".*Studio/);
   }
-  assert.match(scope({gateways:[b]}), /allowed:b/);
-  assert.doesNotMatch(scope({gateways:[b]}), /data-atom="select"/);
-  assert.match(scope({}), /allowed:b/);
-  assert.match(scope({gateways:[{...a,name:'这是一个长中文网关名称'},{...b,name:'另一个长中文网关名'}],presentation:'segments'}),/data-atom="select"/);
-  assert.match(scope({density:'mobile'}), /min-h-11/);
-  const choices = [{...a,name:'Lab'}, {...b,name:'Work'}];
-  assert.match(scope({gateways:choices,presentation:'segments'}), /data-segmented-value="b"/);
-  assert.match(scope({gateways:[a,{...b,name:'Long gateway name'}],presentation:'segments'}), /data-atom="select"/);
-  assert.match(scope({gateways:[a,b,gw('c')],presentation:'segments'}), /data-atom="select"/);
+  assert.match(switcher({ gateways: [{ ...a, name: '这是一个长中文网关名称' }, { ...b, name: '另一个长中文网关名' }], variant: 'segments' }), /data-atom="select"/);
+  assert.match(switcher({ density: 'mobile' }), /min-h-11/);
+  const choices = [{ ...a, name: 'Lab' }, { ...b, name: 'Work' }];
+  assert.match(switcher({ gateways: choices, variant: 'segments' }), /data-segmented-value="b"/);
+  assert.match(switcher({ gateways: [a, { ...b, name: 'Long gateway name' }], variant: 'segments' }), /data-atom="select"/);
+  assert.match(switcher({ gateways: [a, b, gw('c')], variant: 'segments' }), /data-atom="select"/);
 });
 
-test('G3 bound scope has no control and cannot silently use another source', () => {
-  const out = scope({mode:'bound'});
-  assert.match(out,/2 · Studio/);
-  assert.match(out,/allowed:b/);
-  assert.doesNotMatch(out,/button|select|sentinel/);
-  assert.match(scope({mode:'bound',selectedGatewayId:'gone'},assert.fail),/empty-state/);
+test('G3 GatewayScopeGuard blocks offline, connecting, auth_error, and disabled targets and mounts connected targets', () => {
+  assert.match(guard({ gateways: [a, b], selectedGatewayId: 'b' }, 'allowed:b'), /allowed:b/);
+  for (const status of ['connecting', 'offline', 'auth_error']) {
+    const out = guard({ gateways: [a, gw('b', status)], selectedGatewayId: 'b' }, 'allowed:b');
+    assert.match(out, /settings-gateway-offline-guard/);
+    assert.doesNotMatch(out, /allowed:b/);
+  }
+  const disabledOut = guard({ gateways: [a, { ...b, enabled: false, status: 'disabled' }], selectedGatewayId: 'b' }, 'allowed:b');
+  assert.match(disabledOut, /settings-gateway-disabled-guard/);
+  assert.doesNotMatch(disabledOut, /allowed:b/);
 });
 
 test('C1 alternating steps preserve order and independently expose live thought and elapsed time', () => {

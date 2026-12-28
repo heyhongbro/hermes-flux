@@ -726,7 +726,7 @@ export function MobileSettingsPage({
           mobileShell={subpageNestedNav}
         />
       </div>,
-      { hideSwitcher: Boolean(nestedNav) || Boolean(snapshot.gateways?.some(g => g.id === snapshot.selectedGatewayId && g.status === 'connected')) },
+      { hideSwitcher: true },
     );
 
   const renderAboutSubpage = (): React.ReactElement => (
@@ -816,10 +816,44 @@ export function MobileSettingsPage({
   const title = subpage ? t(SUBPAGE_TITLE_KEY[subpage]) : t('mobile.settings.title');
 
   const activeTitle = activeNestedNav?.title || title;
-  const canSearch = subpage === 'providers' && (!activeNestedNav || activeNestedNav.searchable);
+  const providersOfflineGuarded = Boolean(
+    subpage === 'providers' && (snapshot.gateways?.length ?? 0) >= 2 && !selectedGwConnected,
+  );
+  const canSearch = subpage === 'providers' && ((!activeNestedNav && !providersOfflineGuarded) || Boolean(activeNestedNav?.searchable));
   const query = activeNestedNav ? modelQuery : providerQuery;
   const updateQuery = activeNestedNav ? setModelQuery : setProviderQuery;
   const searchLabel = t(activeNestedNav ? 'settings.providerModelSearchPlaceholder' : 'flow.providerSearch');
+  const providersCenterContent = subpage === 'providers' && !activeNestedNav && (snapshot.gateways?.length ?? 0) > 1 ? (
+    <div className="max-w-full min-w-0" data-testid="settings-gateway-scope-bar">
+      <GatewaySwitcher
+        density="mobile"
+        variant="pill"
+        gateways={snapshot.gateways}
+        selectedGatewayId={snapshot.selectedGatewayId}
+        onSelectGateway={settingsActions.onSelectSettingsGateway}
+      />
+    </div>
+  ) : undefined;
+  const searchAction = canSearch ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      density="mobile"
+      aria-label={searchLabel}
+      data-testid="provider-search-open"
+      onClick={() => updateQuery('')}
+    >
+      <Search aria-hidden size={20} />
+    </Button>
+  ) : null;
+  const trailingExtra = activeNestedNav ? activeNestedNav.rightAction : providersOfflineGuarded ? null : rootHeaderAction;
+  const barRightAction = searchAction || trailingExtra ? (
+    <>
+      {searchAction}
+      {trailingExtra}
+    </>
+  ) : undefined;
 
   return (
     <aside
@@ -834,15 +868,16 @@ export function MobileSettingsPage({
       aria-label={activeTitle}
     >
       {canSearch && query !== null ? <div className="m-float-back-bar">
-        <div className="pointer-events-auto flex w-full items-center gap-2">
-          <Input type="search" density="mobile" autoFocus value={query} data-testid="provider-search-input"
+        <div className="pointer-events-auto flex w-full min-w-0 items-center gap-2">
+          <Input className="min-w-0 flex-1" type="search" density="mobile" autoFocus value={query} data-testid="provider-search-input"
             aria-label={searchLabel} placeholder={searchLabel} onChange={event => updateQuery(event.target.value)}
             onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) updateQuery(null); }} />
-          <Button density="mobile" size="sm" variant="ghost" data-testid="provider-search-cancel"
+          <Button className="shrink-0 whitespace-nowrap" density="mobile" size="sm" variant="ghost" data-testid="provider-search-cancel"
             onClick={() => updateQuery(null)}>{t('directory.cancel')}</Button>
         </div>
       </div> : <MobileFloatingBackBar
         title={activeTitle}
+        centerContent={providersCenterContent}
         backDisabled={Boolean(activeNestedNav?.backDisabled)}
         onBack={() => {
           if (activeNestedNav) {
@@ -855,10 +890,7 @@ export function MobileSettingsPage({
         }}
         backAriaLabel={t('mobile.settings.backAria')}
         backTestId="mobile-settings-back"
-        rightAction={canSearch ? <Button type="button" variant="ghost" size="icon-sm" density="mobile"
-          aria-label={searchLabel} data-testid="provider-search-open" onClick={() => updateQuery('')}>
-          <Search aria-hidden size={20} />
-        </Button> : activeNestedNav ? activeNestedNav.rightAction : rootHeaderAction}
+        rightAction={barRightAction}
       />}
 
       <div ref={scrollRef} className="m-settings-page__scroll">{renderContent()}</div>

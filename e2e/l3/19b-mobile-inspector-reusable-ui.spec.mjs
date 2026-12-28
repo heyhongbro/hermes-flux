@@ -239,6 +239,14 @@ test.describe('L3 19b · Mobile Inspector Option A2, Radix Menu Filter & Reusabl
       await pane.locator('[role="tab"]').first().focus();
       await page.keyboard.press('Home');
       await expect(pane.locator('[role="tab"]').nth(0)).toHaveAttribute('aria-selected', 'true');
+      await expect(pane.locator('[role="tab"]').nth(0)).toBeFocused();
+      await expect(async () => {
+        const glider = await pane.locator('[data-tabs-glider="true"]').boundingBox();
+        const label = await pane.locator('[role="tab"]').nth(0).locator('[data-tab-label="true"]').boundingBox();
+        expect(glider).not.toBeNull();
+        expect(label).not.toBeNull();
+        expect(Math.abs(glider.x + glider.width / 2 - label.x - label.width / 2)).toBeLessThanOrEqual(2);
+      }).toPass({ timeout: 5_000 });
       const beforeGlider = await pane.locator('[data-tabs-glider="true"]').boundingBox();
       await page.keyboard.press('ArrowRight');
       await expect(pane.locator('[role="tab"]').nth(1)).toHaveAttribute('aria-selected', 'true');
@@ -263,6 +271,8 @@ test.describe('L3 19b · Mobile Inspector Option A2, Radix Menu Filter & Reusabl
       expect(filesBodyTop).toBeGreaterThanOrEqual(topBottom - 1);
 
       await page.keyboard.press('Home');
+      await expect(pane.locator('[role="tab"]').nth(0)).toHaveAttribute('aria-selected', 'true');
+      await expect(pane.locator('[role="tab"]').nth(0)).toBeFocused();
       await page.keyboard.press('ArrowRight');
       await expect(pane.locator('[role="tab"]').nth(1)).toHaveAttribute('aria-selected', 'true');
 

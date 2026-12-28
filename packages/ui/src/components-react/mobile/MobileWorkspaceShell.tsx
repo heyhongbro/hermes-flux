@@ -14,8 +14,10 @@
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import {
+  AlertTriangle,
   Check,
   ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Folder,
   FolderGit2,
@@ -749,7 +751,9 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         </div>
       ) : null}
 
-      {activeSheet ? (
+      {activeSheet ? (() => {
+        const isActionSheetMainMenu = sheetStep === 'menu' && !renameMode;
+        return (
         <ModalShell
           open
           onOpenChange={(next) => {
@@ -757,9 +761,11 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
           }}
           portal
           mobileSheet
+          hideHeader={isActionSheetMainMenu}
+          showClose={false}
           maxHeight="none"
           leading={
-            sheetStep !== 'menu' && !renameMode ? (
+            !isActionSheetMainMenu ? (
               <Button
                 type="button"
                 variant="ghost"
@@ -767,8 +773,12 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
                 density="mobile"
                 aria-label={t('mobile.settings.backAria')}
                 onClick={() => {
-                  setSheetStep('menu');
-                  setPendingMoveTarget(null);
+                  if (renameMode) {
+                    setRenameMode(false);
+                  } else {
+                    setSheetStep('menu');
+                    setPendingMoveTarget(null);
+                  }
                 }}
               >
                 <ChevronLeft size={18} />
@@ -776,20 +786,24 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
             ) : undefined
           }
           title={
-            sheetStep === 'confirm-done'
-              ? t('mobile.actionSheet.confirmDoneTitle')
-              : sheetStep === 'move-folder'
-                ? t('mobile.actionSheet.moveFolderTitle')
-                : sheetStep === 'new-folder'
-                  ? t('mobile.actionSheet.newFolder')
-                  : sheetStep === 'confirm-delete-folder'
-                    ? t('ctx.confirmDeleteFolderTitle')
-                    : activeSheet.title
+            renameMode
+              ? t('mobile.actionSheet.rename')
+              : sheetStep === 'confirm-done'
+                ? t('mobile.actionSheet.confirmDoneTitle')
+                : sheetStep === 'confirm-delete-session'
+                  ? t('ctx.deleteSessionTitle')
+                  : sheetStep === 'move-folder'
+                    ? t('mobile.actionSheet.moveFolderTitle')
+                    : sheetStep === 'new-folder'
+                      ? t('mobile.actionSheet.newFolder')
+                      : sheetStep === 'confirm-delete-folder'
+                        ? t('ctx.confirmDeleteFolderTitle')
+                        : activeSheet.title
           }
           srDescription={t('mobile.actionSheet.title')}
           closeAriaLabel={t('mobile.common.close')}
           data-testid="mobile-action-sheet"
-          contentClassName="m-bottom-sheet m-no-swipe"
+          contentClassName="m-bottom-sheet m-action-sheet m-no-swipe"
           bodyClassName="p-0"
           scrollableBody={false}
         >
@@ -871,11 +885,53 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
                   </Button>
                 </div>
               </div>
+            ) : sheetStep === 'confirm-delete-session' ? (
+              <div className="m-action-sheet__rename" data-testid="mobile-action-confirm-delete-session">
+                <div className="m-action-sheet__confirm-row">
+                  <span className="m-action-sheet__warn-icon" aria-hidden="true">
+                    <AlertTriangle size={16} />
+                  </span>
+                  <p className="m-action-sheet__confirm-desc">
+                    {t('ctx.confirmDeleteSession', { name: activeSheet.title })}
+                  </p>
+                </div>
+                <div className="m-settings-btn-row">
+                  <Button
+                    type="button"
+                    density="mobile"
+                    size="action"
+                    variant="outline"
+                    data-testid="mobile-action-confirm-delete-session-cancel"
+                    onClick={() => setSheetStep('menu')}
+                  >
+                    {t('mobile.actionSheet.cancel')}
+                  </Button>
+                  <Button
+                    type="button"
+                    density="mobile"
+                    size="action"
+                    variant="destructive"
+                    data-testid="mobile-action-confirm-delete-session-btn"
+                    onClick={() => {
+                      actions.onActionDelete(activeSheet);
+                      setSheetStep('menu');
+                      actions.onCloseActionSheet();
+                    }}
+                  >
+                    {t('mobile.actionSheet.delete')}
+                  </Button>
+                </div>
+              </div>
             ) : sheetStep === 'confirm-delete-folder' ? (
               <div className="m-action-sheet__rename" data-testid="mobile-action-confirm-delete-folder">
-                <p className="m-action-sheet__confirm-desc">
-                  {t('mobile.actionSheet.confirmDeleteFolder', { name: activeSheet.title })}
-                </p>
+                <div className="m-action-sheet__confirm-row">
+                  <span className="m-action-sheet__warn-icon" aria-hidden="true">
+                    <AlertTriangle size={16} />
+                  </span>
+                  <p className="m-action-sheet__confirm-desc">
+                    {t('mobile.actionSheet.confirmDeleteFolder', { name: activeSheet.title })}
+                  </p>
+                </div>
                 <div className="m-settings-btn-row">
                   <Button
                     type="button"
@@ -947,112 +1003,157 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
                 </div>
               </div>
             ) : sheetStep === 'move-folder' ? (
-              <div className="m-sheet-list" data-testid="mobile-action-move-folder">
-                {activeSheet.currentContainerId ? (
-                  <button
-                    type="button"
-                    className="m-sheet-option"
-                    onClick={() => {
-                      actions.onActionMoveToFolder?.(activeSheet, null);
-                      actions.onCloseActionSheet();
-                    }}
-                  >
-                    <X size={16} aria-hidden="true" />
-                    <span className="m-sheet-option__title">{t('mobile.actionSheet.removeFromFolder')}</span>
-                  </button>
-                ) : null}
-                {(snapshot.projects || [])
-                  .filter((proj) => !proj.archived && Boolean(proj.id))
-                  .map((proj) => {
-                    const containerId = proj.id.startsWith('prj:') ? proj.id : `prj:${proj.id}`;
-                    const selected = activeSheet.currentContainerId === containerId;
-                    return (
+              (() => {
+                const moveProjects = (snapshot.projects || []).filter((proj) => !proj.archived && Boolean(proj.id));
+                const moveFolders = snapshot.folders || [];
+                return (
+                  <div className="m-action-sheet__groups" data-testid="mobile-action-move-folder">
+                    {moveProjects.length > 0 || moveFolders.length > 0 ? (
+                      <div className="m-menu-card">
+                        {moveProjects.map((proj) => {
+                          const containerId = proj.id.startsWith('prj:') ? proj.id : `prj:${proj.id}`;
+                          const selected = activeSheet.currentContainerId === containerId;
+                          return (
+                            <button
+                              key={containerId}
+                              type="button"
+                              className="m-sheet-option"
+                              data-active={selected ? 'true' : 'false'}
+                              data-folder-target={containerId}
+                              onClick={() => {
+                                actions.onActionMoveToFolder?.(activeSheet, containerId);
+                                actions.onCloseActionSheet();
+                              }}
+                            >
+                              <FolderGit2 size={16} aria-hidden="true" />
+                              <span className="m-sheet-option__title">{proj.name}</span>
+                              {selected ? <Check size={16} className="m-sheet-option__check" /> : null}
+                            </button>
+                          );
+                        })}
+                        {moveFolders.map((folder) => {
+                          const selected = activeSheet.currentContainerId === folder.id;
+                          return (
+                            <button
+                              key={folder.id}
+                              type="button"
+                              className="m-sheet-option"
+                              data-active={selected ? 'true' : 'false'}
+                              data-folder-target={folder.id}
+                              onClick={() => {
+                                actions.onActionMoveToFolder?.(activeSheet, folder.id);
+                                actions.onCloseActionSheet();
+                              }}
+                            >
+                              <Folder size={16} aria-hidden="true" />
+                              <span className="m-sheet-option__title">{folder.name}</span>
+                              {selected ? <Check size={16} className="m-sheet-option__check" /> : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                    <div className="m-menu-card">
+                      {activeSheet.currentContainerId ? (
+                        <button
+                          type="button"
+                          className="m-sheet-option"
+                          onClick={() => {
+                            actions.onActionMoveToFolder?.(activeSheet, null);
+                            actions.onCloseActionSheet();
+                          }}
+                        >
+                          <X size={16} aria-hidden="true" />
+                          <span className="m-sheet-option__title">{t('mobile.actionSheet.removeFromFolder')}</span>
+                        </button>
+                      ) : null}
                       <button
-                        key={containerId}
                         type="button"
                         className="m-sheet-option"
-                        data-active={selected ? 'true' : 'false'}
-                        data-folder-target={containerId}
+                        data-sheet-action="move-create-folder"
                         onClick={() => {
-                          actions.onActionMoveToFolder?.(activeSheet, containerId);
-                          actions.onCloseActionSheet();
+                          setPendingMoveTarget(activeSheet);
+                          setFolderNameDraft('');
+                          setSheetStep('new-folder');
                         }}
                       >
-                        <FolderGit2 size={16} aria-hidden="true" />
-                        <span className="m-sheet-option__title">{proj.name}</span>
-                        {selected ? <Check size={16} className="m-sheet-option__check" /> : null}
+                        <FolderPlus size={16} aria-hidden="true" />
+                        <span className="m-sheet-option__title">{t('mobile.actionSheet.newFolder')}</span>
+                        <ChevronRight size={16} className="m-sheet-option__chevron" aria-hidden="true" />
                       </button>
-                    );
-                  })}
-                {(snapshot.folders || []).map((folder) => {
-                  const selected = activeSheet.currentContainerId === folder.id;
-                  return (
+                    </div>
+                  </div>
+                );
+              })()
+            ) : (
+              <div className="m-action-sheet__groups">
+                <div className="m-menu-card">
+                  {activeSheet.kind !== 'folder' ? (
                     <button
-                      key={folder.id}
                       type="button"
                       className="m-sheet-option"
-                      data-active={selected ? 'true' : 'false'}
-                      data-folder-target={folder.id}
+                      data-sheet-action="open"
                       onClick={() => {
-                        actions.onActionMoveToFolder?.(activeSheet, folder.id);
+                        actions.onActionOpen(activeSheet);
                         actions.onCloseActionSheet();
                       }}
                     >
-                      <Folder size={16} aria-hidden="true" />
-                      <span className="m-sheet-option__title">{folder.name}</span>
-                      {selected ? <Check size={16} className="m-sheet-option__check" /> : null}
+                      <ExternalLink size={16} aria-hidden="true" />
+                      <span className="m-sheet-option__title">{t('mobile.actionSheet.open')}</span>
                     </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  className="m-sheet-option"
-                  data-sheet-action="move-create-folder"
-                  onClick={() => {
-                    setPendingMoveTarget(activeSheet);
-                    setFolderNameDraft('');
-                    setSheetStep('new-folder');
-                  }}
-                >
-                  <FolderPlus size={16} aria-hidden="true" />
-                  <span className="m-sheet-option__title">{t('mobile.actionSheet.newFolder')}</span>
-                </button>
-              </div>
-            ) : (
-              <div className="m-sheet-list">
-                {activeSheet.kind !== 'folder' ? (
-                  <button
-                    type="button"
-                    className="m-sheet-option"
-                    data-sheet-action="open"
-                    onClick={() => {
-                      actions.onActionOpen(activeSheet);
-                      actions.onCloseActionSheet();
-                    }}
-                  >
-                    <ExternalLink size={16} aria-hidden="true" />
-                    <span className="m-sheet-option__title">{t('mobile.actionSheet.open')}</span>
-                  </button>
-                ) : null}
+                  ) : null}
 
-                {activeSheet.kind !== 'bot' ? (
-                  <button
-                    type="button"
-                    className="m-sheet-option"
-                    data-sheet-action="rename"
-                    onClick={() => setRenameMode(true)}
-                  >
-                    <Pencil size={16} aria-hidden="true" />
-                    <span className="m-sheet-option__title">
-                      {activeSheet.kind === 'folder'
-                        ? t('mobile.actionSheet.renameFolder')
-                        : t('mobile.actionSheet.rename')}
-                    </span>
-                  </button>
-                ) : null}
+                  {activeSheet.kind !== 'bot' ? (
+                    <button
+                      type="button"
+                      className="m-sheet-option"
+                      data-sheet-action="rename"
+                      onClick={() => setRenameMode(true)}
+                    >
+                      <Pencil size={16} aria-hidden="true" />
+                      <span className="m-sheet-option__title">
+                        {activeSheet.kind === 'folder'
+                          ? t('mobile.actionSheet.renameFolder')
+                          : t('mobile.actionSheet.rename')}
+                      </span>
+                    </button>
+                  ) : null}
+
+                  {activeSheet.kind === 'session' ? (
+                    <button
+                      type="button"
+                      className="m-sheet-option"
+                      data-sheet-action="pin"
+                      onClick={() => {
+                        actions.onActionPin(activeSheet);
+                        actions.onCloseActionSheet();
+                      }}
+                    >
+                      <Pin size={16} aria-hidden="true" />
+                      <span className="m-sheet-option__title">{t('mobile.actionSheet.pin')}</span>
+                    </button>
+                  ) : null}
+
+                  {activeSheet.kind === 'folder' ? (
+                    <button
+                      type="button"
+                      className="m-sheet-option"
+                      data-sheet-action="new-folder"
+                      onClick={() => {
+                        setPendingMoveTarget(null);
+                        setFolderNameDraft('');
+                        setSheetStep('new-folder');
+                      }}
+                    >
+                      <FolderPlus size={16} aria-hidden="true" />
+                      <span className="m-sheet-option__title">{t('mobile.actionSheet.newFolder')}</span>
+                      <ChevronRight size={16} className="m-sheet-option__chevron" aria-hidden="true" />
+                    </button>
+                  ) : null}
+                </div>
 
                 {activeSheet.kind === 'session' || activeSheet.kind === 'group' ? (
-                  <>
+                  <div className="m-menu-card">
                     {!activeSheet.isDone ? (
                       <button
                         type="button"
@@ -1090,6 +1191,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
                     >
                       <FolderInput size={16} aria-hidden="true" />
                       <span className="m-sheet-option__title">{t('mobile.actionSheet.moveToFolder')}</span>
+                      <ChevronRight size={16} className="m-sheet-option__chevron" aria-hidden="true" />
                     </button>
 
                     <button
@@ -1104,79 +1206,48 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
                     >
                       <FolderPlus size={16} aria-hidden="true" />
                       <span className="m-sheet-option__title">{t('mobile.actionSheet.newFolder')}</span>
+                      <ChevronRight size={16} className="m-sheet-option__chevron" aria-hidden="true" />
                     </button>
-                  </>
+                  </div>
                 ) : null}
 
-                {activeSheet.kind === 'session' ? (
-                  <>
-                    <button
-                      type="button"
-                      className="m-sheet-option"
-                      data-sheet-action="pin"
-                      onClick={() => {
-                        actions.onActionPin(activeSheet);
-                        actions.onCloseActionSheet();
-                      }}
-                    >
-                      <Pin size={16} aria-hidden="true" />
-                      <span className="m-sheet-option__title">{t('mobile.actionSheet.pin')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="m-sheet-option m-sheet-option--danger"
-                      data-sheet-action="delete"
-                      onClick={() => {
-                        actions.onActionDelete(activeSheet);
-                        actions.onCloseActionSheet();
-                      }}
-                    >
-                      <Trash2 size={16} aria-hidden="true" />
-                      <span className="m-sheet-option__title">{t('mobile.actionSheet.delete')}</span>
-                    </button>
-                  </>
-                ) : null}
-
-                {activeSheet.kind === 'group' ? (
-                  <button
-                    type="button"
-                    className="m-sheet-option m-sheet-option--danger"
-                    data-sheet-action="disband"
-                    onClick={() => {
-                      actions.onActionDisband(activeSheet);
-                      actions.onCloseActionSheet();
-                    }}
-                  >
-                    <Trash2 size={16} aria-hidden="true" />
-                    <span className="m-sheet-option__title">{t('mobile.actionSheet.disband')}</span>
-                  </button>
-                ) : null}
-
-                {activeSheet.kind === 'folder' ? (
-                  <>
-                    <button
-                      type="button"
-                      className="m-sheet-option"
-                      data-sheet-action="new-folder"
-                      onClick={() => {
-                        setPendingMoveTarget(null);
-                        setFolderNameDraft('');
-                        setSheetStep('new-folder');
-                      }}
-                    >
-                      <FolderPlus size={16} aria-hidden="true" />
-                      <span className="m-sheet-option__title">{t('mobile.actionSheet.newFolder')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="m-sheet-option m-sheet-option--danger"
-                      data-sheet-action="delete-folder"
-                      onClick={() => setSheetStep('confirm-delete-folder')}
-                    >
-                      <Trash2 size={16} aria-hidden="true" />
-                      <span className="m-sheet-option__title">{t('mobile.actionSheet.deleteFolder')}</span>
-                    </button>
-                  </>
+                {activeSheet.kind !== 'bot' ? (
+                  <div className="m-menu-card">
+                    {activeSheet.kind === 'session' ? (
+                      <button
+                        type="button"
+                        className="m-sheet-option m-sheet-option--danger"
+                        data-sheet-action="delete"
+                        onClick={() => setSheetStep('confirm-delete-session')}
+                      >
+                        <Trash2 size={16} aria-hidden="true" />
+                        <span className="m-sheet-option__title">{t('mobile.actionSheet.delete')}</span>
+                      </button>
+                    ) : activeSheet.kind === 'group' ? (
+                      <button
+                        type="button"
+                        className="m-sheet-option m-sheet-option--danger"
+                        data-sheet-action="disband"
+                        onClick={() => {
+                          actions.onActionDisband(activeSheet);
+                          actions.onCloseActionSheet();
+                        }}
+                      >
+                        <Trash2 size={16} aria-hidden="true" />
+                        <span className="m-sheet-option__title">{t('mobile.actionSheet.disband')}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="m-sheet-option m-sheet-option--danger"
+                        data-sheet-action="delete-folder"
+                        onClick={() => setSheetStep('confirm-delete-folder')}
+                      >
+                        <Trash2 size={16} aria-hidden="true" />
+                        <span className="m-sheet-option__title">{t('mobile.actionSheet.deleteFolder')}</span>
+                      </button>
+                    )}
+                  </div>
                 ) : null}
 
                 {activeSheet.kind === 'bot' ? (
@@ -1188,7 +1259,8 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
               </div>
             )}
         </ModalShell>
-      ) : null}
+        );
+      })() : null}
       {snapshot.relayLimitModal?.open ? (
         <RelayClientLimitModal {...snapshot.relayLimitModal} mobileSheet portal />
       ) : null}
