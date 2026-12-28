@@ -287,10 +287,10 @@ export const TabsTrigger = React.forwardRef<React.ElementRef<typeof TabsPrimitiv
         className={cn(
           listCtx.variant === 'pill'
             ? cn(
-                'relative box-border inline-flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border px-3 transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                'relative box-border inline-flex min-w-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-full border px-3 transition-colors disabled:cursor-not-allowed disabled:opacity-40',
                 isMobile
-                  ? "text-aux after:pointer-events-auto after:absolute after:-inset-y-2 after:inset-x-0 after:content-['']"
-                  : 'text-caption',
+                  ? "h-8 text-aux after:pointer-events-auto after:absolute after:-inset-y-2 after:inset-x-0 after:content-['']"
+                  : 'h-7 text-caption',
                 active
                   ? 'border-border-subtle bg-popover font-semibold text-foreground shadow-card'
                   : 'border-transparent bg-transparent font-medium text-muted-foreground hover:text-foreground',

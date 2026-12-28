@@ -197,7 +197,7 @@
 .auto-ds.m-auto-root .auto-create-btn::after {
   content: '';
   position: absolute;
-  inset: -6px -4px;
+  inset: -7px;
 }
 .auto-ds.m-auto-root .auto-search-btn[data-active='true'] {
   background: var(--card-active);
