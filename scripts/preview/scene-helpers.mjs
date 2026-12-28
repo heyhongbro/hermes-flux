@@ -77,6 +77,20 @@ export async function applyUiLocale(page, langCode) {
   await page.reload({ waitUntil: 'domcontentloaded' });
 }
 
+export async function applyUiTheme(page, themeId = 'obsidian-gold', { reload = true } = {}) {
+  const isLight = themeId === 'jade-white';
+  await page.evaluate(
+    ({ theme, light }) => {
+      localStorage.setItem('hermes_flux_theme', theme);
+      localStorage.setItem('hermes_flux_mobile_appearance', light ? 'light' : 'dark');
+    },
+    { theme: themeId, light: isLight },
+  );
+  if (reload) {
+    await page.reload({ waitUntil: 'domcontentloaded' });
+  }
+}
+
 export async function waitForStableLayout(page, testId, minWidth = 240) {
   await page.waitForFunction(
     ({ id, minW }) => {
@@ -113,36 +127,61 @@ export async function waitForConnPillDetach(page) {
  */
 export function evaluateSceneGeometry(metrics, opts = {}) {
   const violations = [];
+  const details = [];
+  const record = (detail) => {
+    violations.push(detail.message);
+    details.push(detail);
+  };
   const shells = Array.isArray(metrics?.inspectorShells) ? metrics.inspectorShells : [];
 
   for (const shell of shells) {
     const label = shell.testId || 'unknown';
     if (shell.scrollWidth > shell.clientWidth + 1) {
-      violations.push(
-        `RightInspectorShell "${label}" overflows horizontally (scrollWidth=${shell.scrollWidth} > clientWidth=${shell.clientWidth}).`,
-      );
+      record({
+        kind: 'inspector-horizontal-overflow',
+        selector: label,
+        measured: `scrollWidth=${shell.scrollWidth}px > clientWidth=${shell.clientWidth}px`,
+        threshold: `scrollWidth<=${shell.clientWidth + 1}px`,
+        message: `RightInspectorShell "${label}" overflows horizontally (scrollWidth=${shell.scrollWidth} > clientWidth=${shell.clientWidth}).`,
+      });
     }
     if ((shell.headerMode || 'default') === 'default') {
       if (shell.headerHeight > 44) {
-        violations.push(
-          `RightInspectorShell "${label}" header height ${Math.round(shell.headerHeight)}px exceeds 40px budget.`,
-        );
+        record({
+          kind: 'inspector-header-height',
+          selector: label,
+          measured: `${Math.round(shell.headerHeight)}px`,
+          threshold: '<=44px (40px budget)',
+          message: `RightInspectorShell "${label}" header height ${Math.round(shell.headerHeight)}px exceeds 40px budget.`,
+        });
       }
       if (shell.utilityHeight !== null && shell.utilityHeight !== undefined && shell.utilityHeight > 40) {
-        violations.push(
-          `RightInspectorShell "${label}" utilityBar height ${Math.round(shell.utilityHeight)}px exceeds 36px budget.`,
-        );
+        record({
+          kind: 'inspector-utility-height',
+          selector: label,
+          measured: `${Math.round(shell.utilityHeight)}px`,
+          threshold: '<=40px (36px budget)',
+          message: `RightInspectorShell "${label}" utilityBar height ${Math.round(shell.utilityHeight)}px exceeds 36px budget.`,
+        });
       }
       const totalChrome = (shell.headerHeight || 0) + (shell.utilityHeight || 0);
       if (totalChrome > 80) {
-        violations.push(
-          `RightInspectorShell "${label}" combined top chrome ${Math.round(totalChrome)}px exceeds 80px budget.`,
-        );
+        record({
+          kind: 'inspector-combined-chrome',
+          selector: label,
+          measured: `${Math.round(totalChrome)}px`,
+          threshold: '<=80px',
+          message: `RightInspectorShell "${label}" combined top chrome ${Math.round(totalChrome)}px exceeds 80px budget.`,
+        });
       }
       for (const child of shell.overflowingHeaderChildren || []) {
-        violations.push(
-          `RightInspectorShell "${label}" header child "${child.label}" clips past right edge (${Math.round(child.right)} > ${Math.round(shell.right)}).`,
-        );
+        record({
+          kind: 'inspector-header-child-clip',
+          selector: `${label} > ${child.label}`,
+          measured: `right=${Math.round(child.right)}px > shell.right=${Math.round(shell.right)}px`,
+          threshold: `right<=${Math.round(shell.right) + 2}px`,
+          message: `RightInspectorShell "${label}" header child "${child.label}" clips past right edge (${Math.round(child.right)} > ${Math.round(shell.right)}).`,
+        });
       }
     }
   }
@@ -152,14 +191,18 @@ export function evaluateSceneGeometry(metrics, opts = {}) {
     const controls = Array.isArray(metrics?.mobileTouchTargets) ? metrics.mobileTouchTargets : [];
     for (const ctrl of controls) {
       if (ctrl.effectiveWidth < minTouchPx - 0.5 || ctrl.effectiveHeight < minTouchPx - 0.5) {
-        violations.push(
-          `Mobile control "${ctrl.label}" hit target ${Math.round(ctrl.effectiveWidth)}x${Math.round(ctrl.effectiveHeight)}px is below ${minTouchPx}px minimum.`,
-        );
+        record({
+          kind: 'mobile-touch-target',
+          selector: ctrl.label,
+          measured: `${Math.round(ctrl.effectiveWidth)}x${Math.round(ctrl.effectiveHeight)}px`,
+          threshold: `>=${minTouchPx}x${minTouchPx}px`,
+          message: `Mobile control "${ctrl.label}" hit target ${Math.round(ctrl.effectiveWidth)}x${Math.round(ctrl.effectiveHeight)}px is below ${minTouchPx}px minimum.`,
+        });
       }
     }
   }
 
-  return { ok: violations.length === 0, violations };
+  return { ok: violations.length === 0, violations, details };
 }
 
 export async function collectSceneGeometryMetrics(page, scene) {
@@ -214,12 +257,24 @@ export async function collectSceneGeometryMetrics(page, scene) {
 
     const mobileTouchTargets = [];
     if (isMobile) {
-      const roots = document.querySelectorAll(
-        '[data-testid="mobile-automation-screen"], [data-testid="mobile-inspector-pane"], [data-testid="mobile-kanban-screen"], [data-testid="mobile-kanban-detail"], [role="dialog"], [data-mobile-sheet="true"]',
-      );
+      const isInViewport = (el) => {
+        if (!isVisible(el)) return false;
+        if (el.getAttribute('aria-hidden') === 'true' || el.getAttribute('data-open') === 'false') return false;
+        const r = el.getBoundingClientRect();
+        return r.right > 0 && r.left < window.innerWidth && r.bottom > 0 && r.top < window.innerHeight;
+      };
+      const dialogRoots = [
+        ...document.querySelectorAll('[role="dialog"][data-state="open"], [data-mobile-sheet="true"]'),
+      ].filter((el) => isVisible(el) && el.getAttribute('aria-hidden') !== 'true');
+      const subpageRoots = [...document.querySelectorAll('[data-testid="mobile-kanban-detail"]')].filter(isInViewport);
+      const baseRoots = [
+        ...document.querySelectorAll(
+          '[data-testid="mobile-automation-screen"], [data-testid="mobile-inspector-pane"], [data-testid="mobile-kanban-screen"]',
+        ),
+      ].filter(isInViewport);
+      const roots = dialogRoots.length > 0 ? dialogRoots : subpageRoots.length > 0 ? subpageRoots : baseRoots;
       const seen = new Set();
       for (const root of roots) {
-        if (!isVisible(root)) continue;
         const candidates = root.querySelectorAll(
           'button, [role="switch"], [role="tab"], input:not([type="hidden"])',
         );
@@ -245,12 +300,13 @@ export async function collectSceneGeometryMetrics(page, scene) {
             effectiveWidth = Math.max(effectiveWidth, pr.width);
             effectiveHeight = Math.max(effectiveHeight, pr.height);
           }
+          const isDisabledControl = Boolean(el.disabled) || el.getAttribute('aria-disabled') === 'true';
           const afterStyle = window.getComputedStyle(el, '::after');
           if (
             afterStyle &&
             afterStyle.content !== 'none' &&
             afterStyle.display !== 'none' &&
-            afterStyle.pointerEvents !== 'none' &&
+            (afterStyle.pointerEvents !== 'none' || isDisabledControl) &&
             afterStyle.position === 'absolute'
           ) {
             const aw = Number.parseFloat(afterStyle.width);
@@ -275,14 +331,34 @@ export async function collectSceneGeometryMetrics(page, scene) {
   }, Boolean(scene.isMobile));
 }
 
-export async function assertSceneGeometry(page, scene, locale) {
+export async function assertSceneGeometry(page, scene, locale, { soft = false, shotId = '', geometryViolations = null } = {}) {
   const metrics = await collectSceneGeometryMetrics(page, scene);
   const result = evaluateSceneGeometry(metrics, { isMobile: scene.isMobile });
   if (!result.ok) {
+    if (soft) {
+      const entries = result.details.map((d) => ({
+        scene: scene.id,
+        shot: shotId,
+        locale,
+        kind: d.kind,
+        selector: d.selector,
+        measured: d.measured,
+        threshold: d.threshold,
+        message: d.message,
+      }));
+      if (Array.isArray(geometryViolations)) {
+        geometryViolations.push(...entries);
+      }
+      console.warn(
+        `[preview] [soft-geometry] Recorded ${entries.length} geometry violation(s) for "${scene.id}/${shotId}" (${locale}):\n- ${result.violations.join('\n- ')}`,
+      );
+      return entries;
+    }
     throw new Error(
       `[preview] DOM geometry assertion failed for scene "${scene.id}" (${locale}):\n- ${result.violations.join('\n- ')}`,
     );
   }
+  return [];
 }
 
 /**
@@ -297,7 +373,19 @@ export async function captureVerifiedShot(ctx, {
   bilingual = level === 'L1',
   verify,
 }) {
-  const { page, scene, locale, outDir, shots, generatedFiles, domSnapshots, pageErrors, consoleErrors } = ctx;
+  const {
+    page,
+    scene,
+    locale,
+    outDir,
+    shots,
+    generatedFiles,
+    domSnapshots,
+    pageErrors,
+    consoleErrors,
+    softGeometry = false,
+    geometryViolations = null,
+  } = ctx;
   if (locale !== 'zh-CN' && !bilingual) {
     return null;
   }
@@ -305,6 +393,25 @@ export async function captureVerifiedShot(ctx, {
   if (testId) {
     const loc = page.getByTestId(testId).first();
     await loc.waitFor({ state: 'visible', timeout: 15_000 });
+    await page
+      .waitForFunction(
+        (id) => {
+          const el = document.querySelector(`[data-testid="${id}"]`);
+          if (!(el instanceof HTMLElement)) return false;
+          const style = window.getComputedStyle(el);
+          if (Number.parseFloat(style.opacity) < 0.99) return false;
+          if (typeof el.getAnimations === 'function') {
+            const running = el.getAnimations().some((anim) => anim.playState === 'running');
+            if (running) return false;
+          }
+          return true;
+        },
+        testId,
+        { timeout: 3_000, polling: 40 },
+      )
+      .catch(() => {
+        // gate-degrade: 持续循环动效超时后继续执行几何与截图校验
+      });
     const box = await loc.boundingBox();
     if (!box || box.width <= 0 || box.height <= 0) {
       throw new Error(`[preview] Shot "${scene.id}/${shotId}" (${locale}) target "${testId}" has zero dimensions.`);
@@ -340,7 +447,11 @@ export async function captureVerifiedShot(ctx, {
     throw new Error(`[preview] pageerror detected before shot "${scene.id}/${shotId}" (${locale}): ${JSON.stringify(pageErrors)}`);
   }
 
-  await assertSceneGeometry(page, scene, locale);
+  const shotGeometryViolations = await assertSceneGeometry(page, scene, locale, {
+    soft: softGeometry,
+    shotId,
+    geometryViolations,
+  });
 
   const fileName = `${scene.id}-${shotId}-${locale}.png`;
   const filePath = path.join(outDir, fileName);
@@ -357,6 +468,7 @@ export async function captureVerifiedShot(ctx, {
     locale,
     file: fileName,
     testId: testId || null,
+    ...(shotGeometryViolations.length > 0 ? { geometryViolations: shotGeometryViolations } : {}),
   };
   shots.push(record);
   if (!generatedFiles.includes(fileName)) generatedFiles.push(fileName);

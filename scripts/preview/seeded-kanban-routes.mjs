@@ -18,6 +18,7 @@ export function createSeededKanbanHandler({ tag = 'Primary', fixedNowSec = 1_760
       parent_ids: [],
       child_ids: ['c1', 'c2'],
       comment_count: 1,
+      started_at: fixedNowSec - 120,
       created_at: fixedNowSec - 900,
       updated_at: fixedNowSec - 120,
     },
@@ -173,17 +174,24 @@ export function createSeededKanbanHandler({ tag = 'Primary', fixedNowSec = 1_760
       const id = decodeURIComponent(detailMatch[1]);
       const task = tasks.find((item) => item.id === id) || tasks[0];
       if (req.method === 'GET') {
+        const isUnstartedBacklog = task.status === 'triage' || task.status === 'backlog';
         sendJson(res, 200, {
           task,
-          comments: [
-            { id: 1, author: 'reviewer', body: '请确认窄屏与暗色模式下的按钮层次。', created_at: fixedNowSec - 180 },
-          ],
-          attachments: [
-            { id: 'att-1', filename: 'route-latency.png', stored_path: '/workspace/charts/route-latency.png', size: 4096 },
-          ],
-          runs: [
-            { id: 1, profile: task.assignee || 'default', status: 'completed', outcome: 'success', summary: 'Preview seeded run', started_at: fixedNowSec - 400, ended_at: fixedNowSec - 320 },
-          ],
+          comments: isUnstartedBacklog
+            ? []
+            : [
+                { id: 1, author: 'reviewer', body: '请确认窄屏与暗色模式下的按钮层次。', created_at: fixedNowSec - 180 },
+              ],
+          attachments: isUnstartedBacklog
+            ? []
+            : [
+                { id: 'att-1', filename: 'route-latency.png', stored_path: '/workspace/charts/route-latency.png', size: 4096 },
+              ],
+          runs: isUnstartedBacklog
+            ? []
+            : [
+                { id: 1, profile: task.assignee || 'default', status: 'completed', outcome: 'success', summary: 'Preview seeded run', started_at: fixedNowSec - 400, ended_at: fixedNowSec - 320 },
+              ],
           links: { children: task.child_ids || [], parents: task.parent_ids || [] },
           link_tasks: task.child_ids?.length
             ? [

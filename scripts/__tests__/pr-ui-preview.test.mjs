@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { CURSOR_OVERLAY_SCRIPT } from '../preview/cursor-overlay.mjs';
-import { buildBrowserFrozenClockScript } from '../preview/scene-helpers.mjs';
+import { assertSceneGeometry, buildBrowserFrozenClockScript } from '../preview/scene-helpers.mjs';
 import { createSeededKanbanHandler } from '../preview/seeded-kanban-routes.mjs';
 import {
   PREVIEW_FIXED_NOW_MS,
@@ -564,4 +564,141 @@ test('createSeededKanbanHandler serves PR #89 /boards, /board columns, and singu
   assert.equal(logRes.status, 200);
   assert.equal(logRes.payload.exists, true);
   assert.match(logRes.payload.content, /Starting seeded kanban worker/);
+
+  const runningDetail = await call('GET', '/api/plugins/kanban/tasks/Test-kb-run');
+  assert.equal(runningDetail.status, 200);
+  assert.equal(runningDetail.payload.task.started_at, fixedNowSec - 120);
+  assert.ok(runningDetail.payload.runs.length > 0);
+
+  const backlogDetail = await call('GET', '/api/plugins/kanban/tasks/Test-kb-backlog');
+  assert.equal(backlogDetail.status, 200);
+  assert.deepEqual(backlogDetail.payload.comments, []);
+  assert.deepEqual(backlogDetail.payload.attachments, []);
+  assert.deepEqual(backlogDetail.payload.runs, []);
+});
+
+test('soft-geometry CLI flag, review-packet fields, evaluateSceneGeometry details[], and assertSceneGeometry strict vs soft', async () => {
+  // 1. CLI parsing: strict default vs --soft-geometry opt-in
+  assert.equal(parseCliArgs([]).softGeometry, false);
+  assert.equal(parseCliArgs(['--changed']).softGeometry, false);
+  assert.equal(parseCliArgs(['--changed', '--soft-geometry']).softGeometry, true);
+
+  // 2. buildReviewPacket includes softGeometry & geometryViolations
+  const sampleViolation = {
+    scene: 'mobile',
+    shot: 'list',
+    locale: 'zh-CN',
+    kind: 'mobile-touch-target',
+    selector: 'mobile-filter-btn',
+    measured: '72x40px',
+    threshold: '>=44x44px',
+    message: 'Mobile control "mobile-filter-btn" hit target 72x40px is below 44px minimum.',
+  };
+  const defaultPacket = buildReviewPacket({
+    sha: 'deadbeef',
+    outDir: '.preview-out',
+    changedFiles: [],
+    diffHints: { changedComponents: [], addedTestIds: [], touchedStatesOrTabs: [] },
+    scenes: [],
+  });
+  assert.equal(defaultPacket.softGeometry, false);
+  assert.deepEqual(defaultPacket.geometryViolations, []);
+
+  const softPacket = buildReviewPacket({
+    sha: 'deadbeef',
+    outDir: '.preview-out',
+    changedFiles: [],
+    diffHints: { changedComponents: [], addedTestIds: [], touchedStatesOrTabs: [] },
+    scenes: [],
+    softGeometry: true,
+    geometryViolations: [sampleViolation],
+  });
+  assert.equal(softPacket.softGeometry, true);
+  assert.deepEqual(softPacket.geometryViolations, [sampleViolation]);
+
+  // 3. evaluateSceneGeometry structured details[]
+  const broken = evaluateSceneGeometry(
+    {
+      inspectorShells: [
+        {
+          testId: 'automation-dashboard',
+          headerMode: 'default',
+          scrollWidth: 410,
+          clientWidth: 348,
+          right: 1240,
+          headerHeight: 52,
+          utilityHeight: 42,
+          overflowingHeaderChildren: [{ label: 'create-btn', right: 1260 }],
+        },
+      ],
+      mobileTouchTargets: [{ label: 'mobile-filter-btn', effectiveWidth: 72, effectiveHeight: 40 }],
+    },
+    { isMobile: true },
+  );
+  assert.equal(broken.ok, false);
+  assert.equal(broken.details.length, 6);
+  assert.deepEqual(
+    broken.details.map((d) => d.kind),
+    [
+      'inspector-horizontal-overflow',
+      'inspector-header-height',
+      'inspector-utility-height',
+      'inspector-combined-chrome',
+      'inspector-header-child-clip',
+      'mobile-touch-target',
+    ],
+  );
+  const mobileDetail = broken.details[5];
+  assert.equal(mobileDetail.selector, 'mobile-filter-btn');
+  assert.equal(mobileDetail.measured, '72x40px');
+  assert.equal(mobileDetail.threshold, '>=44x44px');
+
+  // 4. assertSceneGeometry: strict throws, soft records & warns without throwing
+  const fakeBadPage = {
+    evaluate: async () => ({
+      inspectorShells: [],
+      mobileTouchTargets: [{ label: 'tiny-btn', effectiveWidth: 32, effectiveHeight: 32 }],
+    }),
+  };
+  const fakeCleanPage = {
+    evaluate: async () => ({
+      inspectorShells: [],
+      mobileTouchTargets: [{ label: 'ok-btn', effectiveWidth: 44, effectiveHeight: 44 }],
+    }),
+  };
+  const mobileScene = { id: 'mobile', isMobile: true };
+
+  // Strict mode throws on violation
+  await assert.rejects(
+    () => assertSceneGeometry(fakeBadPage, mobileScene, 'zh-CN'),
+    /DOM geometry assertion failed for scene "mobile"/,
+  );
+
+  // Strict mode returns [] when clean
+  assert.deepEqual(await assertSceneGeometry(fakeCleanPage, mobileScene, 'zh-CN'), []);
+
+  // Soft mode warns and records structured entries instead of throwing
+  const collected = [];
+  const origWarn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args.join(' '));
+  try {
+    const entries = await assertSceneGeometry(fakeBadPage, mobileScene, 'zh-CN', {
+      soft: true,
+      shotId: 'list',
+      geometryViolations: collected,
+    });
+    assert.equal(entries.length, 1);
+    assert.equal(collected.length, 1);
+    assert.equal(collected[0].scene, 'mobile');
+    assert.equal(collected[0].shot, 'list');
+    assert.equal(collected[0].locale, 'zh-CN');
+    assert.equal(collected[0].kind, 'mobile-touch-target');
+    assert.equal(collected[0].selector, 'tiny-btn');
+    assert.equal(collected[0].measured, '32x32px');
+    assert.equal(collected[0].threshold, '>=44x44px');
+    assert.ok(warnings.some((w) => w.includes('[soft-geometry]') && w.includes('mobile/list')));
+  } finally {
+    console.warn = origWarn;
+  }
 });

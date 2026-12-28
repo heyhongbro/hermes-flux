@@ -191,6 +191,7 @@ export function parseCliArgs(argv) {
     noBuild: argv.includes('--no-build') || !changed,
     noGallery: argv.includes('--no-gallery'),
     skipGate: argv.includes('--skip-gate'),
+    softGeometry: argv.includes('--soft-geometry'),
     designFiles: [],
   };
   for (const arg of argv) {
@@ -503,6 +504,8 @@ export function buildReviewPacket({
   scenes,
   designRefs = [],
   fluxGalleryRan = false,
+  softGeometry = false,
+  geometryViolations = [],
 }) {
   return {
     sha,
@@ -512,6 +515,8 @@ export function buildReviewPacket({
     primaryScenes: scenes.filter((s) => s.role === 'primary').map((s) => s.id),
     collateralScenes: scenes.filter((s) => s.role !== 'primary').map((s) => s.id),
     fluxGalleryRan,
+    softGeometry: Boolean(softGeometry),
+    geometryViolations,
     designRefs,
     diffHints,
     scenes: scenes.map((s) => ({
@@ -624,6 +629,7 @@ async function runCli() {
   const capturedUrls = [];
   const manifestScenes = [];
   const generatedFiles = [];
+  const geometryViolations = [];
   let designRefs = [];
   let secretLeakDetected = false;
 
@@ -698,7 +704,19 @@ async function runCli() {
             consoleErrors,
             capture: (shotSpec) =>
               captureVerifiedShot(
-                { page, scene, locale, outDir, shots, generatedFiles, domSnapshots, pageErrors, consoleErrors },
+                {
+                  page,
+                  scene,
+                  locale,
+                  outDir,
+                  shots,
+                  generatedFiles,
+                  domSnapshots,
+                  pageErrors,
+                  consoleErrors,
+                  softGeometry: opts.softGeometry,
+                  geometryViolations,
+                },
                 shotSpec,
               ),
           };
@@ -803,6 +821,8 @@ async function runCli() {
       scenes: manifestScenes,
       designRefs,
       fluxGalleryRan,
+      softGeometry: opts.softGeometry,
+      geometryViolations,
     });
 
     const manifest = {
@@ -811,6 +831,8 @@ async function runCli() {
       changedFiles,
       scenes: manifestScenes,
       designRefs,
+      softGeometry: Boolean(opts.softGeometry),
+      geometryViolations,
       files: [...new Set(generatedFiles)],
       skippedReason: requireVideo && !ffmpegAvailable ? 'ffmpeg not available on PATH; video transcoding skipped' : null,
     };
