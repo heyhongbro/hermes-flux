@@ -105,10 +105,32 @@ function formatBytes(bytes?: number): string {
 function formatRunDuration(startedAt?: number, endedAt?: number): string {
   if (!startedAt || !endedAt || endedAt < startedAt) return '';
   const totalSec = Math.round((endedAt - startedAt) / 1000);
-  if (totalSec < 60) return `${totalSec}s`;
+  if (totalSec < 60) return t('kanban.durationSeconds', { seconds: totalSec });
   const min = Math.floor(totalSec / 60);
   const sec = totalSec % 60;
-  return sec > 0 ? `${min}m ${sec}s` : `${min}m`;
+  return sec > 0
+    ? t('kanban.durationMinutesSeconds', { minutes: min, seconds: sec })
+    : t('kanban.durationMinutes', { minutes: min });
+}
+
+function localizeRunStatus(raw?: string): string {
+  const key = (raw || '').trim().toLowerCase();
+  if (key === 'success' || key === 'succeeded' || key === 'completed' || key === 'ok') {
+    return t('kanban.runStatusSuccess');
+  }
+  if (key === 'failed' || key === 'error') {
+    return t('kanban.runStatusFailed');
+  }
+  if (key === 'running' || key === 'in_progress') {
+    return t('kanban.runStatusRunning');
+  }
+  if (key === 'aborted' || key === 'cancelled' || key === 'canceled' || key === 'stopped') {
+    return t('kanban.runStatusAborted');
+  }
+  if (key === 'queued' || key === 'pending') {
+    return t('kanban.runStatusQueued');
+  }
+  return raw || '';
 }
 
 function formatElapsedClock(startedAt?: number, nowMs = Date.now()): string {
@@ -142,6 +164,7 @@ export function KanbanTaskDetailView({
   allTasks,
   capabilities,
   isDecomposing = false,
+  showDeviceMeta = false,
   offline = false,
   pending = false,
   feedbackMode,
@@ -177,8 +200,14 @@ export function KanbanTaskDetailView({
     () =>
       assignees && assignees.length > 0
         ? assignees
-        : [{ id: 'default', displayName: 'default', ...(deviceName ? { subtitle: deviceName } : {}) }],
-    [assignees, deviceName],
+        : [
+            {
+              id: 'default',
+              displayName: t('kanban.defaultOrchestratorName'),
+              ...(showDeviceMeta && deviceName ? { subtitle: deviceName } : {}),
+            },
+          ],
+    [assignees, deviceName, showDeviceMeta],
   );
   const defaultAssignee = React.useMemo(
     () => assigneeOptions.find((opt) => opt.id === 'default')?.id ?? assigneeOptions[0]?.id ?? 'default',
@@ -380,10 +409,13 @@ export function KanbanTaskDetailView({
         {parents.length > 0 ? (
           <div className="kanban-detail-meta">
             {parents.map((parent) => (
-              <button
+              <Button
                 key={parent.id}
                 type="button"
-                className="kanban-parent-breadcrumb is-detail"
+                density={density}
+                variant="outline"
+                size={density === 'mobile' ? 'sm' : 'xs'}
+                className="kanban-parent-breadcrumb is-detail justify-start"
                 data-testid="kanban-detail-parent-breadcrumb"
                 onClick={() =>
                   actions.onSelectTask(
@@ -397,7 +429,7 @@ export function KanbanTaskDetailView({
               >
                 <ArrowLeft size={12} aria-hidden="true" />
                 <span>{t('kanban.parentBreadcrumb', { title: parent.title })}</span>
-              </button>
+              </Button>
             ))}
             {hasUnfinishedParent ? (
               <Badge variant="warning" size="status" data-testid="kanban-upstream-dep-badge">
@@ -424,7 +456,7 @@ export function KanbanTaskDetailView({
             </Badge>
           ) : null}
           {updatedText ? (
-            <span>
+            <span className="tabular-nums">
               {offline ? `${t('kanban.offlineCache')} · ` : ''}
               {t('kanban.updatedAt', { time: updatedText })}
             </span>
@@ -447,7 +479,7 @@ export function KanbanTaskDetailView({
         <h3 className="kanban-detail-title">{activeTask.title}</h3>
         <div className="kanban-detail-meta">
           <span className="kanban-meta-chip">
-            {deviceName ? (
+            {showDeviceMeta && deviceName ? (
               <>
                 <Server size={12} aria-hidden="true" />
                 {`${deviceName} · ${activeTask.boardName}`}
@@ -491,8 +523,9 @@ export function KanbanTaskDetailView({
                 <Tooltip content={t('kanban.copyPath')} placement="top">
                   <Button
                     type="button"
+                    density={density}
                     variant="ghost"
-                    size="icon-xs"
+                    size={density === 'mobile' ? 'icon' : 'icon-xs'}
                     aria-label={t('kanban.copyPath')}
                     onClick={() => void actions.onCopyText?.(activeTask.workspacePath!)}
                   >
@@ -511,17 +544,6 @@ export function KanbanTaskDetailView({
             <div className="kanban-live-status">
               <span className="kanban-badge-dot kanban-pulse text-info" aria-hidden="true" />
               <strong>{t('kanban.liveRunningTitle')}</strong>
-              {activeTask.assignee ? (
-                <span className="kanban-live-agent">
-                  <BotMiniAvatar
-                    id={assigneeProfile?.id ?? activeTask.assignee}
-                    label={assigneeLabel || activeTask.assignee}
-                    avatar={assigneeProfile?.avatar}
-                    size={16}
-                  />
-                  {assigneeLabel}
-                </span>
-              ) : null}
               <Badge variant="info" size="status" className="font-code tabular-nums" data-testid="kanban-live-elapsed">
                 {t('kanban.liveElapsed', { duration: formatElapsedClock(activeTask.startedAt, nowMs) })}
               </Badge>
@@ -532,6 +554,7 @@ export function KanbanTaskDetailView({
                 density={density}
                 variant="destructive"
                 size="xs"
+                className="shrink-0 whitespace-nowrap"
                 disabled={offline || pending}
                 data-testid="kanban-abort-btn"
                 onClick={() => setAbortConfirmOpen(true)}
@@ -789,7 +812,7 @@ export function KanbanTaskDetailView({
                   type="button"
                   density={density}
                   variant="ghost"
-                  size="xs"
+                  size="action"
                   data-testid="kanban-backlog-orch-btn"
                   onClick={() => onOpenOrchestration(activeTask.gatewayId)}
                 >
@@ -1013,9 +1036,11 @@ export function KanbanTaskDetailView({
               return (
                 <div key={step.id} className={cn('kanban-step-wrap', isDone && 'is-done')}>
                   <div className="kanban-step">
-                    <button
+                    <Button
                       type="button"
-                      className="kanban-step-open"
+                      density={density}
+                      variant="ghost"
+                      className="kanban-step-open h-auto justify-start text-left font-normal"
                       data-testid={`kanban-step-open-${step.id}`}
                       onClick={() => actions.onSelectTask(childKey)}
                     >
@@ -1036,12 +1061,13 @@ export function KanbanTaskDetailView({
                       <Badge variant={statusBadgeVariant(step.status)} size="status">
                         {t(statusLabelKey(step.status))}
                       </Badge>
-                    </button>
+                    </Button>
                     {stepMarkdown ? (
                       <Button
                         type="button"
+                        density={density}
                         variant="ghost"
-                        size="icon-xs"
+                        size={density === 'mobile' ? 'icon' : 'icon-xs'}
                         aria-label={t('kanban.resultHeading')}
                         aria-expanded={expanded}
                         onClick={() => toggleStepExpand(step.id)}
@@ -1092,11 +1118,11 @@ export function KanbanTaskDetailView({
                       ) : null}
                       <span>{run.profile || t('kanban.agentLabel')}</span>
                       <Badge variant={runVariant} size="status">
-                        {run.outcome || run.status}
+                        {localizeRunStatus(run.outcome || run.status)}
                       </Badge>
                     </div>
                     {duration ? (
-                      <span className="font-code">{t('kanban.runDuration', { duration })}</span>
+                      <span className="font-code tabular-nums">{t('kanban.runDuration', { duration })}</span>
                     ) : null}
                   </div>
                   {run.error ? (
@@ -1121,7 +1147,7 @@ export function KanbanTaskDetailView({
             <div key={cm.id} className="kanban-comment" data-testid="kanban-comment-item">
               <div className="kanban-comment-head">
                 <strong>{cm.author || t('kanban.agentLabel')}</strong>
-                <span>{formatKanbanRelativeTime(cm.createdAt)}</span>
+                <span className="tabular-nums">{formatKanbanRelativeTime(cm.createdAt)}</span>
               </div>
               <div className="kanban-comment-body">
                 <MarkdownBlock
@@ -1170,15 +1196,19 @@ export function KanbanTaskDetailView({
       </section>
 
       <section className="kanban-detail-section">
-        <button
+        <Button
           type="button"
-          className="kanban-log-toggle"
+          density={density}
+          variant="outline"
+          size={density === 'mobile' ? 'action' : 'sm'}
+          fullWidth
+          className="kanban-log-toggle justify-between"
           data-testid="kanban-log-toggle-btn"
           onClick={handleToggleLogs}
         >
-          <span>{t('kanban.logsToggle', { count: logLines })}</span>
+          <span className="tabular-nums">{t('kanban.logsToggle', { count: logLines })}</span>
           {logsExpanded ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-        </button>
+        </Button>
         {logsExpanded ? (
           logState.status === 'loading' ? (
             <div className="kanban-muted-note" data-testid="kanban-log-loading">{t('kanban.logsLoading')}</div>

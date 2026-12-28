@@ -7,9 +7,10 @@
  */
 
 import * as React from 'react';
-import { Check, Shield } from 'lucide-react';
+import { Lock, ShieldCheck, Zap, type LucideIcon } from 'lucide-react';
 import { t, type I18nKey } from '../../i18n/index.js';
 import { ModalShell } from '../patterns/ModalShell.js';
+import { OptionSwitcher, type OptionSwitcherItem } from '../patterns/OptionSwitcher.js';
 
 export type MobileApprovalMode = 'manual' | 'smart' | 'off';
 
@@ -22,12 +23,13 @@ export interface MobileApprovalModeSheetProps {
 
 const APPROVAL_OPTIONS: ReadonlyArray<{
   mode: MobileApprovalMode;
+  icon: LucideIcon;
   labelKey: I18nKey;
   hintKey: I18nKey;
 }> = [
-  { mode: 'manual', labelKey: 'dock.approvalManual', hintKey: 'dock.approvalManualHint' },
-  { mode: 'smart', labelKey: 'dock.approvalSmart', hintKey: 'dock.approvalSmartHint' },
-  { mode: 'off', labelKey: 'dock.approvalOff', hintKey: 'dock.approvalOffHint' },
+  { mode: 'manual', icon: Lock, labelKey: 'dock.approvalManual', hintKey: 'dock.approvalManualHint' },
+  { mode: 'smart', icon: ShieldCheck, labelKey: 'dock.approvalSmart', hintKey: 'dock.approvalSmartHint' },
+  { mode: 'off', icon: Zap, labelKey: 'dock.approvalOff', hintKey: 'dock.approvalOffHint' },
 ];
 
 export function MobileApprovalModeSheet({
@@ -46,41 +48,42 @@ export function MobileApprovalModeSheet({
       }}
       portal
       mobileSheet
+      hideHeader
+      showClose={false}
       maxHeight="none"
-      leading={<Shield size={16} className="mt-1 shrink-0 text-muted-foreground" aria-hidden="true" />}
       title={t('dock.approval')}
       srDescription={t('dock.approval')}
       closeAriaLabel={t('mobile.common.close')}
       overlayClassName="m-sheet-overlay--approval"
       contentDataAttrs={{ 'data-sheet-kind': 'approval' }}
       data-testid="mobile-approval-picker-sheet"
-      contentClassName="m-bottom-sheet m-no-swipe"
+      contentClassName="m-bottom-sheet m-approval-sheet m-no-swipe"
       bodyClassName="p-0"
       scrollableBody={false}
     >
       <div className="m-sheet-list">
-        {APPROVAL_OPTIONS.map((opt) => {
-          const active = approvalMode === opt.mode;
-          return (
-            <button
-              key={opt.mode}
-              type="button"
-              className="m-sheet-option"
-              data-approval-mode={opt.mode}
-              data-active={active ? 'true' : 'false'}
-              onClick={() => {
-                onSelectApprovalMode(opt.mode);
-                onClose();
-              }}
-            >
-              <span className="m-sheet-option__main">
-                <span className="m-sheet-option__title">{t(opt.labelKey)}</span>
-                <span className="m-sheet-option__meta">{t(opt.hintKey)}</span>
-              </span>
-              {active ? <Check size={16} className="m-sheet-option__check" /> : null}
-            </button>
-          );
-        })}
+        <OptionSwitcher<MobileApprovalMode>
+          variant="card"
+          elevated
+          leadingStyle="tile"
+          ariaLabel={t('dock.approval')}
+          value={approvalMode}
+          options={APPROVAL_OPTIONS.map<OptionSwitcherItem<MobileApprovalMode>>((opt) => {
+            const Icon = opt.icon;
+            return {
+              value: opt.mode,
+              label: t(opt.labelKey),
+              description: t(opt.hintKey),
+              leading: <Icon size={16} />,
+              leadingClassName: opt.mode === 'off' ? 'm-approval-sheet__icon--off text-warning' : undefined,
+              dataAttributes: { 'data-approval-mode': opt.mode },
+            };
+          })}
+          onChange={(mode) => {
+            onSelectApprovalMode(mode);
+            onClose();
+          }}
+        />
       </div>
     </ModalShell>
   );

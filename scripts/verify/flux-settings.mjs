@@ -446,12 +446,20 @@ async function checkPage(page, dir, scenario) {
   if (mobile) await id('provider-search-open').click();
   await id('provider-search-input').fill('studio-code');
   assert.equal(await id('provider-manage-gemini').count(), 0);
-  await id('directory-models').click();
-  await id('provider-model-studio-studio-code').waitFor();
+  if (mobile) {
+    assert.equal(await id('directory-models').count(), 0);
+    await id('provider-manage-studio').waitFor();
+    assert.match(await id('provider-manage-studio').innerText(), /studio-code/);
+  } else {
+    await id('directory-models').click();
+    await id('provider-model-studio-studio-code').waitFor();
+  }
   await capture('providers-search');
   if (mobile) await id('provider-search-cancel').click();
-  else await id('provider-search-input').fill('');
-  await id('directory-providers').click();
+  else {
+    await id('provider-search-input').fill('');
+    await id('directory-providers').click();
+  }
   await id('provider-manage-openai-codex').click();
   await id('provider-login-pixel').waitFor();
   await capture('providers-access');

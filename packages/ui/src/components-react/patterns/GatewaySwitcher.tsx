@@ -3,9 +3,8 @@ import { isRelayDeviceIdentityError, isRelayGatewayDisabledError, isRelayQuotaEx
 import { KeyRound, Power, RefreshCw, Server, Settings2 } from 'lucide-react';
 import { t, type I18nKey } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
-import { SegmentedControl } from './SegmentedControl.js';
 import { Button } from '../primitives/Button.js';
-import { Select, type SelectOption } from '../primitives/Select.js';
+import { OptionSwitcher, type OptionSwitcherItem } from './OptionSwitcher.js';
 
 export type GatewayStatusKind = 'connected' | 'connecting' | 'offline' | 'disabled' | 'auth_error';
 
@@ -45,8 +44,8 @@ export interface GatewaySwitcherProps {
   readonly gateways?: readonly GatewaySwitcherItem[];
   readonly selectedGatewayId?: string;
   readonly onSelectGateway?: (gatewayId: string) => void;
-  /** toolbar=顶栏无框紧凑选择器；bar=带作用域标签与地址提示的横条；sheet=移动端底部抽屉模式 */
-  readonly variant?: 'toolbar' | 'bar' | 'sheet' | 'segments';
+  /** toolbar=顶栏无框紧凑选择器；bar=带作用域标签与地址提示的横条；sheet=移动端底部抽屉模式；pill=移动端顶栏居中状态胶囊 */
+  readonly variant?: 'toolbar' | 'bar' | 'sheet' | 'segments' | 'pill';
   readonly strictSelection?: boolean;
   readonly includeAll?: boolean;
   readonly allLabel?: string;
@@ -61,18 +60,33 @@ export interface GatewaySwitcherProps {
   readonly 'data-testid'?: string;
 }
 
-function formatGatewayHost(url: string): string {
-  return url.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-}
-
 export function GatewayTriggerContent({
   gateway,
+  pill = false,
   extraLabel,
 }: {
   gateway: GatewaySwitcherItem;
+  pill?: boolean;
   extraLabel?: string;
 }): React.ReactElement {
   const meta = resolveGatewayStatusVisual(gateway.status);
+  if (pill) {
+    return (
+      <span className="flex min-w-0 items-center gap-2">
+        <span
+          className={cn(
+            'size-2 shrink-0 rounded-full',
+            meta.dotClass,
+            gateway.status === 'offline' && 'bg-muted-foreground',
+            gateway.status === 'disabled' && 'bg-muted-foreground opacity-50',
+            meta.dotPulse && 'hf-gw-status-dot--pulse',
+          )}
+          aria-hidden="true"
+        />
+        <span className="truncate text-section font-semibold text-foreground">{gateway.name}</span>
+      </span>
+    );
+  }
   return (
     <span className="flex min-w-0 items-center gap-2">
       <span
@@ -100,30 +114,67 @@ export function GatewayTriggerContent({
 export function GatewayOptionContent({
   gateway,
   mobile,
+  selected = false,
   extraLabel,
-  showHost = true,
+  showHost: _showHost = false,
 }: {
   gateway: GatewaySwitcherItem;
   mobile: boolean;
+  selected?: boolean;
   extraLabel?: string;
   showHost?: boolean;
 }): React.ReactElement {
   const meta = resolveGatewayStatusVisual(gateway.status);
-  const host = showHost && gateway.url ? formatGatewayHost(gateway.url) : '';
-  return (
-    <span className="flex min-w-0 flex-1 flex-col gap-0">
-      <span className="flex min-w-0 items-center gap-2">
-        <span className={cn('size-2 shrink-0 rounded-full', meta.dotClass,
-          gateway.status === 'offline' && 'bg-muted-foreground',
-          gateway.status === 'disabled' && 'bg-muted-foreground opacity-50')} aria-hidden="true" />
-        <span className={cn('truncate font-medium text-foreground', mobile ? 'text-body' : 'text-aux')}>
-          {extraLabel ? `${gateway.name} · ${extraLabel}` : gateway.name}
+  const displayName = extraLabel ? `${gateway.name} · ${extraLabel}` : gateway.name;
+  if (mobile) {
+    return (
+      <span className="flex min-w-0 flex-1 items-center gap-3">
+        <span
+          data-gw-icon-tile="true"
+          className={cn(
+            'inline-flex size-8 shrink-0 items-center justify-center rounded-panel border transition-colors',
+            selected
+              ? 'border-transparent bg-card text-info shadow-card'
+              : 'border-border-subtle bg-card-hover text-muted-foreground',
+          )}
+          aria-hidden="true"
+        >
+          <Server size={16} />
         </span>
-        <span className={cn('shrink-0 text-muted-foreground', mobile ? 'text-caption' : 'font-code text-micro')}>{t(meta.labelKey)}</span>
+        <span
+          className={cn(
+            'min-w-0 flex-1 truncate text-section',
+            selected ? 'font-semibold text-info' : 'font-medium text-foreground',
+          )}
+        >
+          {displayName}
+        </span>
+        <span
+          data-gw-status="true"
+          className="inline-flex shrink-0 items-center gap-2 text-aux font-normal text-muted-foreground"
+        >
+          <span
+            className={cn(
+              'size-2 shrink-0 rounded-full',
+              meta.dotClass,
+              gateway.status === 'offline' && 'bg-muted-foreground',
+              gateway.status === 'disabled' && 'bg-muted-foreground opacity-50',
+              meta.dotPulse && 'hf-gw-status-dot--pulse',
+            )}
+            aria-hidden="true"
+          />
+          <span>{t(meta.labelKey)}</span>
+        </span>
       </span>
-      {host ? (
-        <span className={cn('truncate pl-4 font-code text-muted-foreground', mobile ? 'text-aux' : 'text-micro')}>{host}</span>
-      ) : null}
+    );
+  }
+  return (
+    <span className="flex min-w-0 flex-1 items-center gap-2">
+      <span className={cn('size-2 shrink-0 rounded-full', meta.dotClass,
+        gateway.status === 'offline' && 'bg-muted-foreground',
+        gateway.status === 'disabled' && 'bg-muted-foreground opacity-50')} aria-hidden="true" />
+      <span className="truncate text-aux font-medium text-foreground">{displayName}</span>
+      <span className="shrink-0 font-code text-micro text-muted-foreground">{t(meta.labelKey)}</span>
     </span>
   );
 }
@@ -144,7 +195,7 @@ export function GatewaySwitcher({
   size,
   sheetPortal,
   fit,
-  showHost = true,
+  showHost = false,
   density = 'desktop',
   className,
   selectClassName,
@@ -157,43 +208,45 @@ export function GatewaySwitcher({
   const byId = new Map<string, GatewaySwitcherItem>(gateways.map((gw) => [gw.id, gw]));
   const allText = allLabel ?? t('settings.gatewayScopeLabel');
   const isAll = Boolean(includeAll && (!selectedGatewayId || selectedGatewayId === 'all'));
-  const options: SelectOption[] = [
-    ...(includeAll ? [{ value: 'all', label: allText }] : []),
+  const options: OptionSwitcherItem[] = [
+    ...(includeAll ? [{ value: 'all', label: allText, textLabel: allText }] : []),
     ...gateways.map((gw) => ({
       value: gw.id,
       label: gw.name,
+      textLabel: gw.name,
     })),
   ];
-  const isSheet = variant === 'sheet' || density === 'mobile';
-  const resolvedFit = fit ?? (variant === 'sheet' ? 'full' : 'auto');
+  const isPill = variant === 'pill';
+  const isSheet = variant === 'sheet' || isPill || density === 'mobile';
+  const useSegments =
+    !includeAll && variant === 'segments' && Boolean(selected) && gateways.length === 2 && gateways.every((g) => g.name.length <= 8);
+  const resolvedVariant = useSegments ? 'segments' : variant === 'segments' ? 'toolbar' : variant;
 
-  if (!includeAll && variant === 'segments' && selected && gateways.length === 2 && gateways.every(g => g.name.length <= 8)) {
-    return <SegmentedControl density={density} fullWidth={density === 'mobile'} ariaLabel={t('settings.gatewayScopeLabel')}
-      value={selected.id} options={options} disabled={!onSelectGateway}
-      onChange={id => onSelectGateway?.(id)} />;
-  }
-
-  const selectControl = (
-    <Select
+  return (
+    <OptionSwitcher
       id={strictSelection || includeAll ? uid : 'settings-gateway-scope-select'}
       data-testid={dataTestId}
-      variant={triggerVariant ?? 'ghost'}
-      size={size ?? (isSheet && variant !== 'toolbar' ? 'sm' : 'xs')}
-      fit={resolvedFit}
+      barTestId="settings-gateway-scope-bar"
+      barIcon={<Server size={14} />}
+      barLabel={t('settings.gatewayScopeLabel')}
+      variant={resolvedVariant}
       density={density}
-      sheetPortal={sheetPortal ?? (variant !== 'bar')}
-      indicator="chevrons"
-      align="end"
-      presentation={isSheet ? 'sheet' : 'menu'}
-      className={cn(
-        resolvedFit === 'full' ? 'w-full' : 'w-auto min-w-0 max-w-44 gap-2 px-2',
-        selectClassName,
-      )}
+      className={className}
+      selectClassName={selectClassName}
       contentClassName="w-64"
       ariaLabel={t('settings.gatewayScopeLabel')}
       value={isAll ? 'all' : (selected?.id ?? '')}
       disabled={!onSelectGateway}
-      groups={[{ label: t('settings.gatewayScopeLabel'), options }]}
+      options={options}
+      triggerVariant={triggerVariant ?? (isPill ? 'pill' : 'ghost')}
+      triggerSize={size ?? (isPill ? 'default' : isSheet && variant !== 'toolbar' ? 'sm' : 'xs')}
+      fit={fit}
+      touchHalo={isPill}
+      sheetPortal={sheetPortal ?? variant !== 'bar'}
+      sheetDividerInset={isSheet}
+      indicator={isPill ? 'chevron' : 'chevrons'}
+      align="end"
+      presentation={isSheet ? 'sheet' : 'menu'}
       onChange={(nextId) => onSelectGateway?.(nextId)}
       renderValue={(val) => {
         if (includeAll && val === 'all') {
@@ -205,9 +258,9 @@ export function GatewaySwitcher({
           );
         }
         const gw = byId.get(val) ?? selected;
-        return gw ? <GatewayTriggerContent gateway={gw} /> : <span>{t('flux.choose')}</span>;
+        return gw ? <GatewayTriggerContent gateway={gw} pill={isPill} /> : <span>{t('flux.choose')}</span>;
       }}
-      renderOption={(option) => {
+      renderOption={(option, state) => {
         if (includeAll && option.value === 'all') {
           return (
             <span className="flex min-w-0 items-center gap-2">
@@ -219,34 +272,13 @@ export function GatewaySwitcher({
           );
         }
         const gw = byId.get(option.value);
-        return gw ? <GatewayOptionContent gateway={gw} mobile={isSheet} showHost={showHost} /> : <span>{option.label}</span>;
+        return gw ? (
+          <GatewayOptionContent gateway={gw} mobile={isSheet} selected={Boolean(state?.selected)} showHost={showHost} />
+        ) : (
+          <span>{option.label}</span>
+        );
       }}
     />
-  );
-
-  if (variant === 'toolbar' || variant === 'segments' || variant === 'sheet') {
-    return selectControl;
-  }
-
-  return (
-    <div
-      data-testid="settings-gateway-scope-bar"
-      title={selected?.url}
-      className={cn(
-        'm-settings-scope-bar flex items-center justify-between gap-3 border-b border-border-subtle py-2',
-        className,
-      )}
-    >
-      <div className="flex min-w-0 items-center gap-2">
-        <Server size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className="truncate text-caption font-medium text-muted-foreground">
-          {t('settings.gatewayScopeLabel')}
-        </span>
-      </div>
-      <div className="flex min-w-0 shrink-0 items-center">
-        {selectControl}
-      </div>
-    </div>
   );
 }
 

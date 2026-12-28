@@ -10,6 +10,7 @@ import {
 } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
 import { selectTriggerVariants } from '../patterns/selectTrigger.js';
+import { Button } from '../primitives/Button.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/Dialog.js';
 
 export interface LanguagePickerProps extends VariantProps<typeof selectTriggerVariants> {
@@ -124,14 +125,17 @@ export function LanguagePicker({
                   {SUPPORTED_LANGUAGES.length}
                 </span>
               </div>
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon"
+                density="mobile"
                 aria-label={t('titlebar.close')}
                 onClick={() => setOpen(false)}
-                className="flex size-8 shrink-0 items-center justify-center rounded-inner text-muted-foreground transition-colors hover:bg-card-hover hover:text-foreground"
+                className="shrink-0"
               >
                 <X size={16} aria-hidden="true" />
-              </button>
+              </Button>
             </div>
             <DialogDescription className="sr-only">{headingText}</DialogDescription>
             <div className="flux-language-sheet-list mx-4 mb-4 flex min-w-0 flex-col gap-1">
@@ -183,14 +187,17 @@ export function LanguagePicker({
                   {SUPPORTED_LANGUAGES.length}
                 </span>
               </div>
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-sm"
+                density="desktop"
                 aria-label={t('titlebar.close')}
                 onClick={() => setOpen(false)}
-                className="flex size-8 shrink-0 items-center justify-center rounded-inner text-muted-foreground transition-colors hover:bg-card-hover hover:text-foreground"
+                className="shrink-0"
               >
                 <X size={16} aria-hidden="true" />
-              </button>
+              </Button>
             </div>
             <DialogDescription className="sr-only">{headingText}</DialogDescription>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">

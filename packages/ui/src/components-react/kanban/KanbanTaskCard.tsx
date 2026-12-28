@@ -116,6 +116,7 @@ export function KanbanTaskCard({
         density={density}
         variant="default"
         size={isMobile ? 'sm' : 'xs'}
+        className="shrink-0 whitespace-nowrap"
         disabled={pending}
         data-testid="kanban-card-review-btn"
         onClick={onOpen}
@@ -127,6 +128,7 @@ export function KanbanTaskCard({
         density={density}
         variant="destructive"
         size={isMobile ? 'sm' : 'xs'}
+        className="shrink-0 whitespace-nowrap"
         disabled={pending}
         data-testid="kanban-card-reason-btn"
         onClick={onOpen}
@@ -138,6 +140,7 @@ export function KanbanTaskCard({
         density={density}
         variant="outline"
         size={isMobile ? 'sm' : 'xs'}
+        className="shrink-0 whitespace-nowrap"
         disabled={pending || offline}
         data-testid="kanban-card-start-btn"
         onClick={onStart}
@@ -158,7 +161,13 @@ export function KanbanTaskCard({
       data-testid={`kanban-task-card-${kanbanTaskKey(task)}`}
       data-status={task.status}
     >
-      <button type="button" className="kanban-card-open" data-testid="kanban-card-open-btn" onClick={onOpen}>
+      <Button
+        type="button"
+        variant="ghost"
+        className="kanban-card-open h-auto w-full flex-col items-stretch justify-start p-0 text-left font-normal"
+        data-testid="kanban-card-open-btn"
+        onClick={onOpen}
+      >
         <div className="kanban-card-meta-top">
           <div className="kanban-card-badges">
             <Badge
@@ -182,7 +191,7 @@ export function KanbanTaskCard({
               </Badge>
             ) : null}
           </div>
-          {timeText ? <span className="kanban-card-time" data-testid="kanban-card-time">{timeText}</span> : null}
+          {timeText ? <span className="kanban-card-time tabular-nums" data-testid="kanban-card-time">{timeText}</span> : null}
         </div>
         <div className="kanban-card-title">{task.title}</div>
         {summary ? <p className="kanban-card-summary">{summary}</p> : null}
@@ -207,34 +216,41 @@ export function KanbanTaskCard({
             </div>
           </div>
         ) : null}
-      </button>
+      </Button>
       {parentTask ? (
-        <button
+        <Button
           type="button"
-          className="kanban-parent-breadcrumb"
+          density={density}
+          variant="outline"
+          size={isMobile ? 'sm' : 'xs'}
+          className="kanban-parent-breadcrumb justify-start"
           data-testid="kanban-card-parent-breadcrumb"
           onClick={() => onSelectTask?.(kanbanTaskKey(parentTask))}
         >
           <CornerDownRight size={12} aria-hidden="true" />
           <span>{t('kanban.parentBreadcrumb', { title: parentTask.title })}</span>
-        </button>
+        </Button>
       ) : null}
       {hasChildren ? (
         <div className="kanban-card-children" data-testid="kanban-card-children">
-          <button
+          <Button
             type="button"
-            className="kanban-card-children-toggle"
+            density={density}
+            variant="ghost"
+            size={isMobile ? 'sm' : 'xs'}
+            fullWidth
+            className="kanban-card-children-toggle justify-between"
             aria-expanded={childrenExpanded}
             data-testid="kanban-card-children-toggle"
             onClick={() => setChildrenExpanded((prev) => !prev)}
           >
-            <span>
+            <span className="tabular-nums">
               {childrenExpanded
                 ? t('kanban.collapseSubtasks')
                 : `${t('kanban.expandSubtasks')} (${childTasks!.length})`}
             </span>
             {childrenExpanded ? <ChevronDown size={13} aria-hidden="true" /> : <ChevronRight size={13} aria-hidden="true" />}
-          </button>
+          </Button>
           {childrenExpanded ? (
             <div className="kanban-card-children-list">
               {childTasks!.map((child) => {
@@ -242,10 +258,14 @@ export function KanbanTaskCard({
                 const cProf = resolveAssigneeProfile?.(child.gatewayId, child.assignee);
                 const cName = cProf?.displayName || child.assignee;
                 return (
-                  <button
+                  <Button
                     key={cKey}
                     type="button"
-                    className="kanban-child-mini-row"
+                    density={density}
+                    variant="outline"
+                    size={isMobile ? 'sm' : 'xs'}
+                    fullWidth
+                    className="kanban-child-mini-row justify-start"
                     data-testid={`kanban-child-mini-${child.id}`}
                     onClick={() => onSelectTask?.(cKey)}
                   >
@@ -268,7 +288,7 @@ export function KanbanTaskCard({
                         size={14}
                       />
                     ) : null}
-                  </button>
+                  </Button>
                 );
               })}
             </div>
@@ -279,8 +299,8 @@ export function KanbanTaskCard({
         <div className="kanban-owner">
           {showDeviceMeta && deviceName ? (
             <span data-testid="kanban-card-device-meta">
-              <Server size={12} aria-hidden="true" />
-              {deviceName}
+              <Server size={12} className="shrink-0" aria-hidden="true" />
+              <span className="min-w-0 truncate">{deviceName}</span>
             </span>
           ) : null}
           <span>
@@ -292,12 +312,12 @@ export function KanbanTaskCard({
                   avatar={assigneeProfile?.avatar}
                   size={16}
                 />
-                {assigneeLabel}
+                <span className="min-w-0 truncate">{assigneeLabel}</span>
               </>
             ) : (
               <>
-                <Bot size={12} aria-hidden="true" />
-                {t('kanban.unassigned')}
+                <Bot size={12} className="shrink-0" aria-hidden="true" />
+                <span className="min-w-0 truncate">{t('kanban.unassigned')}</span>
               </>
             )}
           </span>

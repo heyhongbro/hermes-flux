@@ -33,6 +33,7 @@ import {
   type OpenFileItem,
   type OpenFilePreviewProjection,
 } from '../../lib/inspectorViewHelpers.js';
+import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 
 export type { InspectorTab, FileViewMode, OpenFileItem, OpenFilePreviewProjection };
@@ -431,14 +432,16 @@ export function InspectorFilesPane(props: InspectionPodProps): React.ReactElemen
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
             />
-            <button
+            <Button
               type="button"
               id="btn-close-search"
+              variant="ghost"
+              size="icon-xs"
               className="icon-btn"
               title={t('inspector.closeSearch')}
             >
               <X size={12} strokeWidth={2} aria-hidden="true" />
-            </button>
+            </Button>
           </div>
         ) : null}
 

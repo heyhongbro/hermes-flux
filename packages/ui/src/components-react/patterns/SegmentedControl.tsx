@@ -38,8 +38,8 @@ export function SegmentedControl<T extends string>({
   const isTabList = variant === 'tabs';
   const mobileTabs = isMobile && isTabList;
   const stretch = fullWidth || isTabList;
-  // Extend the 36px visual segment into the track's 4px top/bottom padding.
-  const mobileSegment = "relative h-9 text-aux after:absolute after:-inset-y-1 after:inset-x-0 after:content-['']";
+  // Extend the 36px visual segment by 8px top/bottom for >= 44px touch target (52px).
+  const mobileSegment = "relative h-9 text-aux after:absolute after:-inset-y-2 after:inset-x-0 after:content-['']";
   const selectedSurface = 'border border-info/75 bg-info/15 shadow-card';
   const trackRef = React.useRef<HTMLDivElement>(null);
   const btnRefs = React.useRef<Map<string, HTMLButtonElement>>(new Map());

@@ -446,8 +446,11 @@ test('KanbanCreateModal and KanbanOrchestrationModal handle forms, cold-start, o
   await flushMicrotasks();
   findByTestId(tree, 'kanban-create-open-orch-btn').props.onClick();
   const boardSel = findByTestId(tree, 'mobile-kanban-create-board-select');
-  boardSel.props.renderValue('gw-1::default');
-  boardSel.props.renderOption({ value: 'gw-1::default', label: 'Default' });
+  assert.ok(boardSel);
+  assert.equal(boardSel.props.variant, 'card');
+  assert.equal(boardSel.props.leadingStyle, 'tile');
+  assert.equal(boardSel.props.elevated, false);
+  boardSel.props.onChange('gw-1::default');
   assert.ok(log.some((e) => e[0] === 'coldStart'));
   assert.ok(log.some((e) => e[0] === 'loadOrch'));
 
@@ -582,7 +585,9 @@ test('KanbanWorkspace drives docked, fullscreen tasks/board, mobile overlays, qu
       onChangeOverlay: (next) => { overlay = next; },
     }),
   );
-  findByTestId(mobTree, 'mobile-kanban-open-orch-btn').props.onClick();
+  const filterSheetModal = findByTestId(mobTree, 'mobile-kanban-filter-sheet');
+  const openOrchBtn = findByTestId(filterSheetModal.props.footer, 'mobile-kanban-open-orch-btn');
+  openOrchBtn.props.onClick();
   assert.equal(overlay.kind, 'orchestration');
 
   for (const [taskKey, testId] of [

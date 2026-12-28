@@ -598,10 +598,13 @@ export function MobileHomeScreen({
               <ChevronRight size={15} className="m-hub-menu-item__chevron" aria-hidden="true" />
             </button>
 
-            <button
+            <Button
               type="button"
               role="menuitem"
-              className="m-hub-menu-item"
+              variant="ghost"
+              density="mobile"
+              fullWidth
+              className="m-hub-menu-item justify-start"
               data-testid="mobile-hub-menu-kanban"
               onClick={() => {
                 setEffectiveHubMenuOpen(false);
@@ -614,7 +617,7 @@ export function MobileHomeScreen({
               <span className="m-hub-menu-item__title">{t('kanban.navLabel')}</span>
               <span className="m-hub-menu-item__meta">{kanbanMeta}</span>
               <ChevronRight size={15} className="m-hub-menu-item__chevron" aria-hidden="true" />
-            </button>
+            </Button>
           </nav>
         </>
       ) : null}

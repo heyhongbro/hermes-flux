@@ -23,6 +23,7 @@ import {
   handleModelSearchKeyDown,
   resolveGatewayStatusVisual,
   setLocale,
+  t,
 } from '../dist/index.js';
 import { createHookDriver, findAll, findByTestId } from './helpers/reactHookDriver.mjs';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../dist/components-react/primitives/Dialog.js';
@@ -248,7 +249,8 @@ test('GatewaySwitcher, GatewayScopeGuard & BotSelector handle single, filter, mu
     }),
   );
   assert.match(barHtml, /data-testid="settings-gateway-scope-bar"/);
-  assert.match(barHtml, /https:\/\/gw2\.local/);
+  assert.doesNotMatch(barHtml, /https:\/\/gw2\.local/);
+  assert.doesNotMatch(barHtml, /\btitle="/);
   assert.equal(barHtml.includes('>gw2.local<'), false);
 
   const toolbarHtml = renderToStaticMarkup(
@@ -264,6 +266,23 @@ test('GatewaySwitcher, GatewayScopeGuard & BotSelector handle single, filter, mu
   assert.match(toolbarHtml, /lucide-server/);
   assert.match(toolbarHtml, /lucide-chevrons-up-down/);
 
+  const pillHtml = renderToStaticMarkup(
+    React.createElement(GatewaySwitcher, {
+      gateways: GATEWAYS,
+      selectedGatewayId: 'gw-1',
+      variant: 'pill',
+      density: 'mobile',
+      onSelectGateway: () => {},
+    }),
+  );
+  assert.match(pillHtml, /rounded-full/);
+  assert.match(pillHtml, /bg-card/);
+  assert.match(pillHtml, /shadow-card/);
+  assert.match(pillHtml, /lucide-chevron-down/);
+  assert.match(pillHtml, /text-section/);
+  assert.equal(pillHtml.includes('lucide-server'), false);
+  assert.equal(pillHtml.includes('lucide-chevrons-up-down'), false);
+
   const sheetDriver = createHookDriver({}, { shallowComponents: [Dialog, DialogContent, DialogTitle, DialogDescription] });
   const sheet = sheetDriver.mount(() => React.createElement(GatewaySwitcher, {
     gateways: GATEWAYS, selectedGatewayId: 'gw-1', variant: 'bar', density: 'mobile', onSelectGateway() {},
@@ -274,16 +293,44 @@ test('GatewaySwitcher, GatewayScopeGuard & BotSelector handle single, filter, mu
   sheet.rerender();
   const content = findAll(sheet.tree, node => node.type === DialogContent)[0];
   assert.equal(content.props.portal, false);
+  assert.equal(content.props.surface, 'background');
+  assert.equal(String(content.props.className).includes('min-h-60'), false);
   let restored = false;
   trigger.props.ref.current = { focus(options) { restored = options.preventScroll; } };
   content.props.onCloseAutoFocus({ preventDefault() {} });
   assert.equal(restored, true);
+  const sheetCard = findAll(sheet.tree, node => node.props?.['data-sheet-card'] === 'true')[0];
+  assert.ok(sheetCard, 'mobile sheet should render a single grouped card container');
+  assert.match(sheetCard.props.className, /rounded-window/);
+  assert.match(sheetCard.props.className, /bg-card/);
+  assert.match(sheetCard.props.className, /shadow-card/);
+  const dividers = findAll(sheet.tree, node => node.type === 'div' && node.props?.['aria-hidden'] === 'true' && String(node.props?.className).includes('h-px'));
+  assert.equal(dividers.length, GATEWAYS.length - 2);
+  for (const div of dividers) {
+    assert.match(div.props.className, /ml-14 mr-3/);
+  }
   const rows = findAll(sheet.tree, node => node.props?.['data-card-option'] === 'true');
   assert.equal(rows.length, GATEWAYS.length);
   assert.deepEqual(rows.map(row => row.props['aria-pressed']), [true, false, false, false, false]);
-  assert.match(renderToStaticMarkup(rows[0]), /gw1\.local/);
-  assert.match(renderToStaticMarkup(rows[0]), /lucide-check/);
-  assert.doesNotMatch(renderToStaticMarkup(rows[1]), /lucide-check/);
+  assert.equal(rows[0].props['data-active'], 'true');
+  assert.equal(rows[1].props['data-active'], 'false');
+  const firstRowHtml = renderToStaticMarkup(rows[0]);
+  const secondRowHtml = renderToStaticMarkup(rows[1]);
+  assert.doesNotMatch(firstRowHtml, /gw1\.local/);
+  assert.ok(firstRowHtml.includes(GATEWAYS[0].name));
+  assert.ok(firstRowHtml.includes(t(resolveGatewayStatusVisual(GATEWAYS[0].status).labelKey)));
+  assert.match(firstRowHtml, /border-primary-border/);
+  assert.match(firstRowHtml, /bg-primary-subtle/);
+  assert.match(firstRowHtml, /text-info/);
+  assert.match(firstRowHtml, /data-gw-icon-tile="true"/);
+  assert.match(firstRowHtml, /bg-card text-info/);
+  assert.match(firstRowHtml, /lucide-server/);
+  assert.match(firstRowHtml, /data-gw-status="true"/);
+  assert.match(firstRowHtml, /font-normal text-muted-foreground/);
+  assert.doesNotMatch(firstRowHtml, /lucide-check/);
+  assert.match(secondRowHtml, /border-transparent/);
+  assert.match(secondRowHtml, /border-border-subtle bg-card-hover text-muted-foreground/);
+  assert.doesNotMatch(secondRowHtml, /lucide-check/);
   assert.match(renderToStaticMarkup(React.createElement(MenuSelectionIndicator)), /size-3 text-primary/);
   sheet.unmount();
 

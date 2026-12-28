@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { DirectoryTools, ProviderDirectory, ProviderMark, describeDetail, scopeLabel, type DirectoryTab } from './ProviderDirectory.js';
+import { DirectoryTools, ProviderDirectory, ProviderMark, describeDetail, resolveProviderAvailabilityBadge, scopeLabel, type DirectoryTab } from './ProviderDirectory.js';
 export { describeDetail } from './ProviderDirectory.js';
 import { Badge } from '../primitives/Badge.js';
 import { Switch } from '../primitives/Switch.js';
@@ -205,14 +205,14 @@ export function AgentBindingGrid({
                   </div>
                 ) : <span className="sr-only">{status}</span>}
               </div>
-              {failed && access ? <Button variant="ghost" size="sm" density={density} disabled={disabled} onClick={access.retry}>
+              {failed && access ? <Button variant={density === 'mobile' ? 'outline' : 'ghost'} size="sm" density={density} disabled={disabled} onClick={access.retry}>
                 {t('settings.retry')}
               </Button> : !subscription ? (
                 <Switch density={density} aria-label={label}
                   aria-expanded={isAttachTarget || undefined} aria-controls={isAttachTarget ? stripId : undefined}
                   checked={checked} disabled={disabled || failed} onCheckedChange={next => change(agent,next)} />
               ) : access && checked && (agent.models ?? view.models).length ? (
-                <Button density={density} variant="ghost" size="sm" disabled={disabled}
+                <Button density={density} variant={density === 'mobile' ? 'outline' : 'ghost'} size="sm" disabled={disabled}
                   data-testid={`provider-select-${agent.profile}`} aria-label={t('directory.setFor',{bot:agent.displayName})}
                   onClick={() => access.select(agent)}>{t('flow.models')}</Button>
               ) : access && !checked && canLogin ? (
@@ -317,6 +317,7 @@ export function ProviderRow({
   bots,
   attachFlow,
   modelsOpensDialog = false,
+  hideInlineEdit = false,
   rowDensity,
   onToggleAgent,
   onRequestSwitchDefault,
@@ -337,6 +338,7 @@ export function ProviderRow({
   bots: readonly SettingsBotRow[];
   attachFlow: ProviderAttachFlow | null;
   modelsOpensDialog?: boolean;
+  hideInlineEdit?: boolean;
   rowDensity?: FluxDensity;
   onToggleAgent: (profile: string, nextChecked: boolean, apiKey?: string) => Promise<ToggleProviderAgentResult>;
   onRequestSwitchDefault: (agent: ProviderView['agents'][number]) => void;
@@ -355,7 +357,109 @@ export function ProviderRow({
     ? new URL(view.detail).origin : describeDetail(view);
   const hasActive = view.agents.some((agent) => agent.state === 'active');
   const usable = view.availability === 'active' || view.availability === 'ready';
+  const badge = resolveProviderAvailabilityBadge(view.availability);
   const summary = view.models.slice(0,2).map(id => presentModel(id,view.name).name).join(' · ');
+
+  if (density === 'mobile') {
+    const canManageLogout = isSubscription && (view.logoutProfiles?.length !== 0 || Boolean(view.manualHint));
+    return (
+      <Surface level="flat" padding="none" bordered={false} specular={false}
+        className="flux-provider-row flex flex-col gap-4" data-density="mobile" data-provider-key={view.key}>
+        <div className="provider-surface-card flex min-w-0 items-center gap-3 px-4 py-3">
+          <ProviderMark view={view} showDot={false} />
+          <div className="min-w-0 flex-1">
+            <span className="sr-only">{view.name}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <strong className="text-section font-semibold">{t(isSubscription ? 'directory.subscriptions' : 'directory.custom')}</strong>
+              <Badge variant={badge.variant} size="status">{badge.label}</Badge>
+            </div>
+            {detail && <div className="mt-1 truncate text-aux text-muted-foreground">{detail}</div>}
+          </div>
+          {!isSubscription && !hideInlineEdit && (
+            <Button density="mobile" type="button" variant="ghost" size="icon-sm"
+              data-testid={`provider-row-edit-${view.id}`} aria-label={t('settings.providerEdit')}
+              disabled={busy || pending} onClick={onEdit}><Pencil size={18} aria-hidden /></Button>
+          )}
+        </div>
+
+        <AgentBindingGrid access={access}
+          density="mobile"
+          view={view}
+          bots={bots}
+          busy={busy || pending}
+          attachFlow={attachFlow}
+          onToggle={onToggleAgent}
+          onRequestSwitchDefault={onRequestSwitchDefault}
+          onDirectAttach={onDirectAttach}
+          onRetryAttachKey={onRetryAttachKey}
+          onEditAttachKey={onEditAttachKey}
+          onCancelAttach={onCancelAttach}
+        />
+
+        <div className="provider-group">
+          <button type="button" className="provider-line hover:bg-card-hover" data-density="mobile" data-testid={`provider-row-models-${view.id}`}
+            aria-label={t('settings.providerModelsExpand')} aria-haspopup={modelsOpensDialog ? 'dialog' : undefined} disabled={busy || pending || !summary} onClick={onViewModels}>
+            <Layers size={20} aria-hidden className="shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1">
+              <strong className="block font-semibold">{t('directory.available')}</strong>
+              <span className="mt-1 block truncate text-aux text-muted-foreground">{summary || t('settings.providerNoModels')}</span>
+            </span>
+            <span className="shrink-0 text-aux tabular-nums text-muted-foreground">{view.models.length}</span>
+            <ChevronRight size={16} aria-hidden className="shrink-0 text-muted-foreground" />
+          </button>
+        </div>
+
+        <p className="px-1 text-aux text-muted-foreground">{t(!isSubscription ? 'settings.providerCustomHint'
+          : view.agents.some(a => a.subscription?.inherited) ? 'settings.providerInheritedHint' : 'directory.hint')}</p>
+
+        {isSubscription ? (
+          canManageLogout ? (
+            <div className="provider-group">
+              <button
+                type="button"
+                className="provider-line hover:bg-card-hover"
+                data-density="mobile"
+                data-testid={`provider-row-logout-${view.id}`}
+                disabled={busy || pending}
+                onClick={onLogout}
+              >
+                <User size={18} aria-hidden className="shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 font-semibold">{t('directory.manage')}</span>
+                <ChevronRight size={16} aria-hidden className="shrink-0 text-muted-foreground" />
+              </button>
+            </div>
+          ) : (
+            <p className="px-1 text-aux text-muted-foreground">{view.manualHint || t('directory.owner')}</p>
+          )
+        ) : (
+          <div className="flex flex-col gap-2">
+            <Button
+              density="mobile"
+              variant="destructive"
+              size="action"
+              fullWidth
+              type="button"
+              data-testid={`provider-row-delete-${view.id}`}
+              disabled={busy || pending || hasActive}
+              onClick={onDelete}
+            >
+              <Trash2 size={16} aria-hidden />{t('settings.providerDelete')}
+            </Button>
+            {hasActive && <p className="px-1 text-caption text-muted-foreground">{t('settings.providerDeleteBlockedShort')}</p>}
+          </div>
+        )}
+        {view.manualHint && !isSubscription ? (
+          <p className="px-1 text-caption text-muted-foreground">{view.manualHint}</p>
+        ) : null}
+        {error ? (
+          <p className="px-1 text-caption text-destructive" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </Surface>
+    );
+  }
+
   return (
     <Surface level="flat" padding="none" bordered={false} specular={false}
       className="flux-provider-row flex flex-col gap-6" data-density={density} data-provider-key={view.key}>
@@ -474,6 +578,7 @@ interface ProviderNav {
   onBack: () => void;
   backDisabled?: boolean;
   searchable?: boolean;
+  rightAction?: React.ReactNode;
 }
 
 export function ProvidersAdminPanel({
@@ -491,6 +596,7 @@ export function ProvidersAdminPanel({
   modelQuery?: string;
   mobileShell?: {
     onNestedNavChange: (nav: ProviderNav | null) => void;
+    onHeaderActionChange?: (action: React.ReactNode) => void;
   };
 }): React.ReactElement {
   const isMobileShell = Boolean(mobileShell);
@@ -604,6 +710,43 @@ export function ProvidersAdminPanel({
 
   const nestedNavCallbackRef = React.useRef(mobileShell?.onNestedNavChange ?? onHeaderChange);
   nestedNavCallbackRef.current = mobileShell?.onNestedNavChange ?? onHeaderChange;
+  const headerActionRef = React.useRef(mobileShell?.onHeaderActionChange);
+  headerActionRef.current = mobileShell?.onHeaderActionChange;
+  const openAddRef = React.useRef<() => void>(() => {});
+  const openEditRef = React.useRef<(view: ProviderView) => void>(() => {});
+  const managedRef = React.useRef<ProviderView | undefined>(managed);
+  managedRef.current = managed;
+
+  const managedFlow = activeFlow?.providerKey === managed?.key ? activeFlow : null;
+  const managedPending = Boolean(
+    managed && (
+      (deleteState.pending && deleteState.id === managed.id) ||
+      (logoutState.pending && logoutState.id === managed.id) ||
+      (managedFlow ? isAttachFlowBusy(managedFlow) : false)
+    ),
+  );
+
+  React.useLayoutEffect(() => {
+    const notifyHeader = headerActionRef.current;
+    if (!notifyHeader) return;
+    if (isMobileShell && !managed && !dialogOpen && !modelsTarget && !switchTarget) {
+      notifyHeader(
+        <Button
+          density="mobile"
+          variant="ghost"
+          size="icon-sm"
+          type="button"
+          data-testid="provider-add-btn"
+          aria-label={t('mobile.botHub.addProvider')}
+          onClick={() => openAddRef.current()}
+        >
+          <Plus size={20} aria-hidden />
+        </Button>,
+      );
+      return;
+    }
+    notifyHeader(null);
+  }, [isMobileShell, managed?.key, dialogOpen, modelsTarget, switchTarget, snapshot.locale]);
 
   React.useLayoutEffect(() => {
     const notify = nestedNavCallbackRef.current;
@@ -635,16 +778,35 @@ export function ProvidersAdminPanel({
         notify({ title: t('directory.manage'), onBack: closeManage });
         return;
       }
-      notify({ title: managed.name, onBack: () => { setManagedKey(null); setNavDir('pop'); } });
+      const editAction = isMobileShell && managed.kind !== 'subscription' ? (
+        <Button
+          density="mobile"
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          data-testid={`provider-row-edit-${managed.id}`}
+          aria-label={t('settings.providerEdit')}
+          disabled={snapshot.providerAdminBusy || managedPending}
+          onClick={() => { if (managedRef.current) openEditRef.current(managedRef.current); }}
+        >
+          <Pencil size={18} aria-hidden />
+        </Button>
+      ) : undefined;
+      notify({
+        title: managed.name,
+        rightAction: editAction,
+        onBack: () => { setManagedKey(null); setNavDir('pop'); },
+      });
       return;
     }
     notify(null);
-  }, [stepTitle, chooseFor, managing, closeManage, modelBusy, loginTarget, managed?.key, managed?.name, dialogOpen, editing, modelsTarget, switchTarget, switchBusy, isMobileShell, closeAddEdit, closeModels, closeSwitchDefault]);
+  }, [stepTitle, chooseFor, managing, closeManage, modelBusy, loginTarget, managed?.key, managed?.id, managed?.name, managed?.kind, managedPending, snapshot.providerAdminBusy, snapshot.locale, dialogOpen, editing, modelsTarget, switchTarget, switchBusy, isMobileShell, closeAddEdit, closeModels, closeSwitchDefault]);
 
   React.useEffect(() => {
     return () => {
       switchBusyRef.current = false;
       nestedNavCallbackRef.current?.(null);
+      headerActionRef.current?.(null);
     };
   }, []);
 
@@ -802,6 +964,8 @@ export function ProvidersAdminPanel({
     setEditing({ row, profiles: enabledProfiles });
     setDialogOpen(true);
   };
+  openAddRef.current = openAdd;
+  openEditRef.current = openEdit;
   const openModels = (view: ProviderView): void => {
     setNavDir('push');
     setDialogOpen(false);
@@ -957,21 +1121,11 @@ export function ProvidersAdminPanel({
   return (
     <div ref={content} className={cn('flux-providers text-foreground', navDir === 'pop' && 'hf-nav-pop')} data-density={density}>
       <section className={cn('flex min-w-0 flex-col', isMobileShell ? 'gap-3' : 'gap-4')}>
-        {managed ? <>
-          {backButton(() => setManagedKey(null))}
-          {isMobileShell && <span className="truncate text-aux text-muted-foreground">{selectedGateway?.name}</span>}
-        </> : <>
-          {isMobileShell && <div className="flex items-center justify-between gap-2" data-testid="mobile-provider-heading">
-            {(snapshot.gateways?.length ?? 0) > 1 && selectedGateway ? (
-              <div className="min-w-0" data-testid="settings-gateway-scope-bar">
-                <GatewaySwitcher density="mobile" variant="toolbar" gateways={snapshot.gateways}
-                  selectedGatewayId={gatewayId} onSelectGateway={actions.onSelectSettingsGateway} />
-              </div>
-            ) : <span className="truncate text-aux text-muted-foreground">{selectedGateway?.name}</span>}
-            {add}
-          </div>}
+        {managed ? (
+          backButton(() => setManagedKey(null))
+        ) : !isMobileShell ? (
           <DirectoryTools views={views ?? []} density={density} action={add} tab={tab} setTab={setTab} query={query} setQuery={setQuery} />
-        </>}
+        ) : null}
         {failures.length > 0 ? (
           <div className="mb-2 flex flex-col gap-1">
             {failures.map((failure) => (
@@ -1024,7 +1178,9 @@ export function ProvidersAdminPanel({
                     error={error}
                     bots={bots}
                     attachFlow={rowAttachFlow}
-                    modelsOpensDialog={false} rowDensity={density}
+                    modelsOpensDialog={false}
+                    hideInlineEdit={isMobileShell}
+                    rowDensity={density}
                     onToggleAgent={(profile, nextChecked, apiKey) => {
                       clearRowError(view.key);
                       return actions.onToggleProviderAgent(view.id, profile, nextChecked, apiKey);

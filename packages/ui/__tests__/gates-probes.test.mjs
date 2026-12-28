@@ -126,15 +126,15 @@ test('3. theme/no-raw-monospace 探针：裸写 font-family: monospace 拦截', 
 test('4. typo/no-literal-font-size 探针：字面量字号检测与白名单', () => {
   const rule = getRule('typo-font-size');
 
-  // 变异 1：普通组件内裸写 font-size: 10.5px
+  // 变异 1：普通组件内裸写 font-size: 10.5px（阻断级，走基线棘轮）
   const literalCtx = {
     rawLines: ['<span style="font-size: 10.5px;">test</span>'],
     codeLines: ['<span style="font-size: 10.5px;">test</span>'],
     warnings: [],
   };
-  rule.check('packages/ui/src/components/TestComp/TestComp.ts', literalCtx);
-  assert.equal(literalCtx.warnings.length, 1);
-  assert.match(literalCtx.warnings[0].message, /10.5px/);
+  const hits = rule.check('packages/ui/src/components/TestComp/TestComp.ts', literalCtx);
+  assert.equal(hits.length, 1);
+  assert.match(hits[0].message, /10.5px/);
 
   // 正向 1：使用变量 var(--fs-body)
   const varCtx = {
@@ -142,8 +142,7 @@ test('4. typo/no-literal-font-size 探针：字面量字号检测与白名单', 
     codeLines: ['font-size: var(--fs-body);'],
     warnings: [],
   };
-  rule.check('packages/ui/src/components/TestComp/TestComp.ts', varCtx);
-  assert.equal(varCtx.warnings.length, 0);
+  assert.equal(rule.check('packages/ui/src/components/TestComp/TestComp.ts', varCtx).length, 0);
 
   // 正向 2：tokens 目录白名单豁免
   const tokensCtx = {
@@ -151,8 +150,7 @@ test('4. typo/no-literal-font-size 探针：字面量字号检测与白名单', 
     codeLines: ['font-size: 16px;'],
     warnings: [],
   };
-  rule.check('packages/ui/src/tokens/typography.ts', tokensCtx);
-  assert.equal(tokensCtx.warnings.length, 0, 'tokens/ 目录必须豁免');
+  assert.equal(rule.check('packages/ui/src/tokens/typography.ts', tokensCtx).length, 0, 'tokens/ 目录必须豁免');
 });
 
 test('5. theme/ghost-token 探针：幽灵 CSS 变量引用检测', () => {

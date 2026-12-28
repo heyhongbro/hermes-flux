@@ -38,11 +38,11 @@ import { BotSelector, type BotSelectorOption } from '../patterns/BotSelector.js'
 import { EmptyState } from '../patterns/EmptyState.js';
 import { FilterTabs } from '../patterns/FilterTabs.js';
 import { GatewayOptionContent, GatewaySwitcher, GatewayTriggerContent } from '../patterns/GatewaySwitcher.js';
-import { ModalShell } from '../patterns/ModalShell.js';
 import { RightInspectorShell } from '../patterns/RightInspectorShell.js';
 import { SearchField } from '../patterns/SearchField.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
 import { KanbanCreateModal, type KanbanCreateMode } from './KanbanCreateModal.js';
+import { KanbanMobileFilterSheet } from './KanbanMobileFilterSheet.js';
 import { KanbanOrchestrationModal } from './KanbanOrchestrationModal.js';
 import { KanbanTaskCard, statusLabelKey } from './KanbanTaskCard.js';
 import { KanbanTaskDetailView } from './KanbanTaskDetail.js';
@@ -59,6 +59,14 @@ export interface KanbanWorkspaceProps {
   readonly mobile?: boolean;
   readonly overlay?: KanbanMobileOverlayState;
   readonly onChangeOverlay?: (next: KanbanMobileOverlayState) => void;
+}
+
+const RAW_HOST_RE = /^(?:https?:\/\/|localhost(?::\d+)?$|(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?$)/i;
+
+function friendlyGatewayName(name?: string): string | undefined {
+  const clean = name?.trim();
+  if (!clean || RAW_HOST_RE.test(clean)) return undefined;
+  return clean;
 }
 
 function todoSummary(review: number, blocked: number, active: number): string {
@@ -245,11 +253,13 @@ export function KanbanWorkspace({
         (b) => (!gatewayId || b.gatewayId === gatewayId) && (!boardSlug || b.slug === boardSlug),
       );
       const resolvedGwId = gatewayId || board?.gatewayId;
-      const gwName = resolvedGwId ? gatewayById.get(resolvedGwId)?.name : undefined;
+      const gwName =
+        isMultiDevice && resolvedGwId ? friendlyGatewayName(gatewayById.get(resolvedGwId)?.name) : undefined;
       const profileMap = new Map<string, { displayName: string; avatar?: string; subtitle?: string }>();
       for (const p of s.profiles) {
         if (resolvedGwId && p.gatewayId && p.gatewayId !== resolvedGwId) continue;
-        const pGwName = p.gatewayId ? gatewayById.get(p.gatewayId)?.name : gwName;
+        const pGwName =
+          isMultiDevice && p.gatewayId ? friendlyGatewayName(gatewayById.get(p.gatewayId)?.name) : gwName;
         profileMap.set(p.id, {
           displayName: p.displayName || p.id,
           avatar: p.avatar,
@@ -278,11 +288,15 @@ export function KanbanWorkspace({
         });
       }
       if (out.length === 0 && s.gatewayConnected) {
-        out.push({ id: 'default', displayName: 'default', ...(gwName ? { subtitle: gwName } : {}) });
+        out.push({
+          id: 'default',
+          displayName: t('kanban.defaultOrchestratorName'),
+          ...(gwName ? { subtitle: gwName } : {}),
+        });
       }
       return out;
     },
-    [s.boards, s.profiles, s.gatewayConnected, gatewayById],
+    [s.boards, s.profiles, s.gatewayConnected, gatewayById, isMultiDevice],
   );
 
   const filterBotOptions = React.useMemo<BotSelectorOption[]>(() => {
@@ -292,7 +306,7 @@ export function KanbanWorkspace({
       const key = `${p.gatewayId ?? ''}:${p.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const gwName = p.gatewayId ? gatewayById.get(p.gatewayId)?.name : undefined;
+      const gwName = isMultiDevice && p.gatewayId ? friendlyGatewayName(gatewayById.get(p.gatewayId)?.name) : undefined;
       out.push({
         key,
         id: p.id,
@@ -302,7 +316,7 @@ export function KanbanWorkspace({
       });
     }
     return out;
-  }, [s.profiles, gatewayById]);
+  }, [s.profiles, gatewayById, isMultiDevice]);
 
   const pickDefaultAssignee = (opts: readonly BotSelectorOption[]): string =>
     opts.find((opt) => opt.id === 'default')?.id ?? opts[0]?.id ?? '';
@@ -506,7 +520,7 @@ export function KanbanWorkspace({
   const offlineBanner =
     offlineGateways.length > 0 ? (
       <div className="kanban-offline-banner" role="status" data-testid="kanban-offline-banner">
-        <span>{t('kanban.offlineBanner', { names: offlineGateways.map((g) => g.name).join('、') })}</span>
+        <span>{t('kanban.offlineBanner', { names: offlineGateways.map((g) => g.name).join(t('kanban.listSeparator')) })}</span>
         {a.onConnectGateway && offlineGateways[0] ? (
           <Button
             density={density}
@@ -608,15 +622,18 @@ export function KanbanWorkspace({
         );
       })}
       {s.bucket === 'active' && counts.todo > 0 ? (
-        <button
+        <Button
           type="button"
-          className="kanban-hint-row"
+          density={density}
+          variant="outline"
+          fullWidth
+          className="kanban-hint-row justify-between"
           data-testid="kanban-todo-hint-row"
           onClick={() => a.onSelectBucket('todo')}
         >
           <span>{t('kanban.todoHintRow', { summary: todoSummary(counts.review, counts.blocked, counts.active) })}</span>
           <ChevronRight size={14} aria-hidden="true" />
-        </button>
+        </Button>
       ) : null}
     </div>
   );
@@ -943,7 +960,7 @@ export function KanbanWorkspace({
                   { value: 'board', label: t('kanban.viewBoard'), testId: 'kanban-view-board-btn' },
                 ]}
               />
-              {s.viewMode === 'board' && boardGroups.some((g) => g.options.length > 0) ? (
+              {s.viewMode === 'board' && (isMultiDevice || s.boards.length > 1) && boardGroups.some((g) => g.options.length > 0) ? (
                 <Select
                   variant="field"
                   size="sm"
@@ -957,13 +974,13 @@ export function KanbanWorkspace({
                   groups={boardGroups}
                   renderValue={(val) => {
                     const parsed = parseKanbanBoardKey(val);
-                    const gw = parsed ? gatewayById.get(parsed.gatewayId) : undefined;
+                    const gw = isMultiDevice && parsed ? gatewayById.get(parsed.gatewayId) : undefined;
                     const board = parsed ? s.boards.find((b) => b.gatewayId === parsed.gatewayId && b.slug === parsed.boardSlug) : undefined;
                     return gw ? <GatewayTriggerContent gateway={gw} extraLabel={board?.name} /> : <span className="truncate">{board?.name ?? val}</span>;
                   }}
                   renderOption={(opt) => {
                     const parsed = parseKanbanBoardKey(opt.value);
-                    const gw = parsed ? gatewayById.get(parsed.gatewayId) : undefined;
+                    const gw = isMultiDevice && parsed ? gatewayById.get(parsed.gatewayId) : undefined;
                     const board = parsed ? s.boards.find((b) => b.gatewayId === parsed.gatewayId && b.slug === parsed.boardSlug) : undefined;
                     return gw ? <GatewayOptionContent gateway={gw} mobile={false} extraLabel={board?.name} showHost={false} /> : <span className="truncate">{opt.label}</span>;
                   }}
@@ -972,10 +989,24 @@ export function KanbanWorkspace({
             </div>
             <div className="flex items-center gap-3">
               {s.viewMode === 'board' ? (
-                <label className="kanban-switch-label">
-                  <Switch data-testid="kanban-hide-empty-cols-switch" checked={hideEmptyCols} onCheckedChange={setHideEmptyCols} />
-                  <span>{t('kanban.hideEmptyCols')}</span>
-                </label>
+                <>
+                  <label className="kanban-switch-label">
+                    <Switch data-testid="kanban-hide-empty-cols-switch" checked={hideEmptyCols} onCheckedChange={setHideEmptyCols} />
+                    <span>{t('kanban.hideEmptyCols')}</span>
+                  </label>
+                  {hideEmptyCols && hiddenColCount > 0 ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="shrink-0 whitespace-nowrap"
+                      data-testid="kanban-expand-empty-cols-btn"
+                      onClick={() => setHideEmptyCols(false)}
+                    >
+                      + {t('kanban.expandEmptyCols', { count: hiddenColCount })}
+                    </Button>
+                  ) : null}
+                </>
               ) : null}
               <Button
                 type="button"
@@ -1052,7 +1083,7 @@ export function KanbanWorkspace({
                     <section key={col} className="kanban-board-col" data-testid={`kanban-col-${col}`}>
                       <div className="kanban-board-col-head">
                         <span className="kanban-board-col-title">{t(statusLabelKey(col))}</span>
-                        <span className="kanban-board-col-count">{countText}</span>
+                        <span className="kanban-board-col-count tabular-nums">{countText}</span>
                       </div>
                       <div className="kanban-board-col-body">
                         {colTasks.length > 0 ? (
@@ -1080,17 +1111,6 @@ export function KanbanWorkspace({
                     </section>
                   );
                 })}
-                {hideEmptyCols && hiddenColCount > 0 ? (
-                  <button
-                    type="button"
-                    className="kanban-expand-cols-card"
-                    data-testid="kanban-expand-empty-cols-btn"
-                    onClick={() => setHideEmptyCols(false)}
-                  >
-                    <strong>+ {t('kanban.expandEmptyCols', { count: hiddenColCount })}</strong>
-                    <span>{t('kanban.expandEmptyColsHint')}</span>
-                  </button>
-                ) : null}
               </div>
               {selectedTask ? (
                 <aside className="kanban-fs-drawer" data-testid="kanban-fs-drawer">
@@ -1147,78 +1167,28 @@ export function KanbanWorkspace({
 
   // Mobile Workspace
   const offlineSelected = selectedTask ? isTaskOffline(selectedTask) : false;
+  const mobileBacklogCanDecompose = Boolean(
+    selectedTask &&
+      selectedTask.status === 'backlog' &&
+      a.onDecomposeTask &&
+      s.capabilitiesByGateway?.[selectedTask.gatewayId]?.decompose !== 'unsupported',
+  );
   const mobileLayer =
     overlay?.kind === 'filters' ? (
-      <ModalShell
+      <KanbanMobileFilterSheet
         open
-        onOpenChange={(open) => !open && onChangeOverlay?.(null)}
-        mobileSheet
-        portal={false}
-        hideHeader
-        showClose={false}
-        maxHeight="none"
-        scrollableBody={false}
-        title={t('kanban.filtersBtn')}
-        srDescription={t('kanban.filtersBtn')}
-        bodyClassName="flex flex-col gap-4 p-4"
-      >
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-section font-semibold text-foreground">{t('kanban.filtersBtn')}</span>
-          {hasFilters ? (
-            <Button type="button" variant="ghost" size="xs" density="mobile" onClick={clearFilters}>
-              {t('kanban.reset')}
-            </Button>
-          ) : null}
-        </div>
-        {isMultiDevice ? (
-          <div className="kanban-field">
-            <span className="kanban-field-label">{t('kanban.deviceLabel')}</span>
-            <GatewaySwitcher
-              variant="sheet"
-              triggerVariant="field"
-              density="mobile"
-              fit="full"
-              sheetPortal={false}
-              includeAll
-              showHost={false}
-              allLabel={t('kanban.allDevices')}
-              gateways={gateways}
-              selectedGatewayId={s.gatewayFilter}
-              onSelectGateway={a.onSelectGatewayFilter}
-              data-testid="mobile-kanban-device-filter"
-            />
-          </div>
-        ) : null}
-        <div className="kanban-field">
-          <span className="kanban-field-label">{t('kanban.agentLabel')}</span>
-          <BotSelector
-            mode="filter"
-            variant="list"
-            density="mobile"
-            includeAll
-            allLabel={t('kanban.allAgents')}
-            profiles={filterBotOptions}
-            value={botFilter}
-            onChange={setBotFilter}
-            stripTestId="mobile-kanban-filter-bot-list"
-            className="max-h-56 overflow-y-auto rounded-panel border border-border-subtle bg-card"
-          />
-        </div>
-        <Button
-          density="mobile"
-          variant="outline"
-          size="action"
-          fullWidth
-          data-testid="mobile-kanban-open-orch-btn"
-          onClick={() => openOrchestration(parsedActiveBoard?.gatewayId)}
-        >
-          <Settings2 size={14} aria-hidden="true" />
-          {t('kanban.orchestrationSettings')}
-        </Button>
-        <Button density="mobile" variant="default" size="action" fullWidth onClick={() => onChangeOverlay?.(null)}>
-          {t('kanban.done')}
-        </Button>
-      </ModalShell>
+        isMultiDevice={isMultiDevice}
+        hasFilters={hasFilters}
+        gateways={gateways}
+        gatewayFilter={s.gatewayFilter}
+        botFilter={botFilter}
+        filterBotOptions={filterBotOptions}
+        onSelectGatewayFilter={a.onSelectGatewayFilter}
+        onChangeBotFilter={setBotFilter}
+        onClearFilters={clearFilters}
+        onOpenOrchestration={() => openOrchestration(parsedActiveBoard?.gatewayId)}
+        onClose={() => onChangeOverlay?.(null)}
+      />
     ) : overlay?.kind === 'orchestration' ? (
       <KanbanOrchestrationModal
         open
@@ -1384,17 +1354,52 @@ export function KanbanWorkspace({
           </footer>
         ) : selectedTask.status === 'backlog' ? (
           <footer className="kanban-mobile-foot" data-testid="mobile-kanban-footer">
-            <Button
-              density="mobile"
-              variant="default"
-              size="action"
-              fullWidth
-              data-testid="mobile-kanban-start-btn"
-              disabled={busy || offlineSelected || pendingSet.has(kanbanTaskKey(selectedTask))}
-              onClick={() => void a.onStartTask(selectedTask)}
-            >
-              {t('kanban.actionStart')}
-            </Button>
+            {mobileBacklogCanDecompose ? (
+              <>
+                <Button
+                  density="mobile"
+                  variant="outline"
+                  size="action"
+                  className="flex-1"
+                  data-testid="mobile-kanban-start-btn"
+                  disabled={busy || offlineSelected || pendingSet.has(kanbanTaskKey(selectedTask))}
+                  onClick={() => void a.onStartTask(selectedTask)}
+                >
+                  {t('kanban.actionStart')}
+                </Button>
+                <Button
+                  density="mobile"
+                  variant="default"
+                  size="action"
+                  className="flex-1"
+                  data-testid="mobile-kanban-decompose-btn"
+                  disabled={
+                    busy ||
+                    offlineSelected ||
+                    pendingSet.has(kanbanTaskKey(selectedTask)) ||
+                    decomposingSet.has(kanbanTaskKey(selectedTask))
+                  }
+                  onClick={() => void a.onDecomposeTask?.(selectedTask)}
+                >
+                  <Sparkles size={13} aria-hidden="true" />
+                  {decomposingSet.has(kanbanTaskKey(selectedTask))
+                    ? t('kanban.decomposingHint')
+                    : t('kanban.decomposeBtn')}
+                </Button>
+              </>
+            ) : (
+              <Button
+                density="mobile"
+                variant="default"
+                size="action"
+                fullWidth
+                data-testid="mobile-kanban-start-btn"
+                disabled={busy || offlineSelected || pendingSet.has(kanbanTaskKey(selectedTask))}
+                onClick={() => void a.onStartTask(selectedTask)}
+              >
+                {t('kanban.actionStart')}
+              </Button>
+            )}
           </footer>
         ) : selectedTask.status === 'done' ? (
           <footer className="kanban-mobile-foot" data-testid="mobile-kanban-footer">

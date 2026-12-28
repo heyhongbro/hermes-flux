@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Settings2, Sparkles, MessageSquarePlus } from 'lucide-react';
+import { MessageSquarePlus, Settings2, Sparkles, SquareCheckBig } from 'lucide-react';
 import {
   parseKanbanBoardKey,
   type KanbanBoardMeta,
@@ -21,6 +21,7 @@ import {
   type GatewaySwitcherItem,
 } from '../patterns/GatewaySwitcher.js';
 import { ModalShell } from '../patterns/ModalShell.js';
+import { OptionSwitcher } from '../patterns/OptionSwitcher.js';
 import { SegmentedControl } from '../patterns/SegmentedControl.js';
 
 export type KanbanCreateMode = 'direct' | 'decompose';
@@ -85,6 +86,10 @@ export function KanbanCreateModal({
   onSubmit,
 }: KanbanCreateModalProps): React.ReactElement | null {
   const [coldStartBusy, setColdStartBusy] = React.useState(false);
+  const titleInputId = React.useId();
+  const bodyInputId = React.useId();
+  const boardFieldId = React.useId();
+  const assigneeFieldId = React.useId();
 
   const parsedBoard = parseKanbanBoardKey(boardKey);
   const targetGwId = parsedBoard?.gatewayId;
@@ -145,10 +150,11 @@ export function KanbanCreateModal({
       open
       onOpenChange={onOpenChange}
       mobileSheet={mobile}
+      showClose={!mobile}
       portal={false}
-      size={mobile ? 'flow' : 'md'}
+      size={mobile ? 'flow' : 'lg'}
       maxHeight={mobile ? 'lg' : undefined}
-      contentClassName={mobile ? undefined : 'kanban-dialog'}
+      data-testid="kanban-create-modal"
       title={t('kanban.createTitle')}
       srDescription={t('kanban.createTitle')}
       footer={
@@ -203,6 +209,8 @@ export function KanbanCreateModal({
 
         <SegmentedControl<KanbanCreateMode>
           ariaLabel={t('kanban.createTitle')}
+          density={density}
+          fullWidth
           value={mode}
           onChange={onChangeMode}
           options={[
@@ -220,8 +228,9 @@ export function KanbanCreateModal({
         />
 
         <div className="kanban-field">
-          <span className="kanban-field-label">{t('kanban.createTitleLabel')}</span>
+          <label htmlFor={titleInputId} className="kanban-field-label">{t('kanban.createTitleLabel')}</label>
           <Input
+            id={titleInputId}
             density={density}
             value={title}
             placeholder={t('kanban.createTitlePlaceholder')}
@@ -231,8 +240,9 @@ export function KanbanCreateModal({
         </div>
 
         <div className="kanban-field">
-          <span className="kanban-field-label">{t('kanban.createBodyLabel')}</span>
+          <label htmlFor={bodyInputId} className="kanban-field-label">{t('kanban.createBodyLabel')}</label>
           <Textarea
+            id={bodyInputId}
             size="sm"
             value={body}
             placeholder={t('kanban.createBodyPlaceholder')}
@@ -243,55 +253,84 @@ export function KanbanCreateModal({
 
         {boardGroups.some((g) => g.options.length > 0) && (isMultiDevice || boards.length > 1) ? (
           <div className="kanban-field">
-            <span className="kanban-field-label">{t('kanban.targetBoardLabel')}</span>
-            <Select
-              density={density}
-              presentation={mobile ? 'sheet' : undefined}
-              sheetPortal={mobile ? false : undefined}
-              size={mobile ? undefined : 'sm'}
-              data-testid={mobile ? 'mobile-kanban-create-board-select' : 'kanban-create-board-select'}
-              value={boardKey}
-              onChange={onChangeBoardKey}
-              ariaLabel={t('kanban.targetBoardLabel')}
-              contentClassName={mobile ? undefined : 'w-72'}
-              groups={[...boardGroups]}
-              renderValue={(val) => {
-                const parsed = parseKanbanBoardKey(val);
-                const gw = parsed ? gatewayById.get(parsed.gatewayId) : undefined;
-                const board = parsed
-                  ? boards.find((b) => b.gatewayId === parsed.gatewayId && b.slug === parsed.boardSlug)
-                  : undefined;
-                return gw ? (
-                  <GatewayTriggerContent gateway={gw} extraLabel={board?.name} />
-                ) : (
-                  <span className="truncate">{board?.name ?? val}</span>
-                );
-              }}
-              renderOption={(opt) => {
-                const parsed = parseKanbanBoardKey(opt.value);
-                const gw = parsed ? gatewayById.get(parsed.gatewayId) : undefined;
-                const board = parsed
-                  ? boards.find((b) => b.gatewayId === parsed.gatewayId && b.slug === parsed.boardSlug)
-                  : undefined;
-                return gw ? (
-                  <GatewayOptionContent gateway={gw} mobile={mobile} extraLabel={board?.name} showHost={false} />
-                ) : (
-                  <span className="truncate">{opt.label}</span>
-                );
-              }}
-            />
+            <label htmlFor={boardFieldId} className="kanban-field-label">{t('kanban.targetBoardLabel')}</label>
+            {mobile ? (
+              <OptionSwitcher
+                id={boardFieldId}
+                variant="card"
+                leadingStyle="tile"
+                elevated={false}
+                ariaLabel={t('kanban.targetBoardLabel')}
+                data-testid="mobile-kanban-create-board-select"
+                value={boardKey}
+                onChange={onChangeBoardKey}
+                className="max-h-44 overflow-y-auto"
+                options={boardGroups.flatMap((group) =>
+                  group.options.map((opt) => {
+                    const parsed = parseKanbanBoardKey(opt.value);
+                    const gw = isMultiDevice && parsed ? gatewayById.get(parsed.gatewayId) : undefined;
+                    const board = parsed
+                      ? boards.find((b) => b.gatewayId === parsed.gatewayId && b.slug === parsed.boardSlug)
+                      : undefined;
+                    return {
+                      value: opt.value,
+                      label: board?.name ?? opt.label,
+                      description: gw ? gw.name : undefined,
+                      leading: <SquareCheckBig size={16} />,
+                    };
+                  }),
+                )}
+              />
+            ) : (
+              <Select
+                id={boardFieldId}
+                density="desktop"
+                size="sm"
+                data-testid="kanban-create-board-select"
+                value={boardKey}
+                onChange={onChangeBoardKey}
+                ariaLabel={t('kanban.targetBoardLabel')}
+                contentClassName="w-72"
+                groups={[...boardGroups]}
+                renderValue={(val) => {
+                  const parsed = parseKanbanBoardKey(val);
+                  const gw = isMultiDevice && parsed ? gatewayById.get(parsed.gatewayId) : undefined;
+                  const board = parsed
+                    ? boards.find((b) => b.gatewayId === parsed.gatewayId && b.slug === parsed.boardSlug)
+                    : undefined;
+                  return gw ? (
+                    <GatewayTriggerContent gateway={gw} extraLabel={board?.name} />
+                  ) : (
+                    <span className="truncate">{board?.name ?? val}</span>
+                  );
+                }}
+                renderOption={(opt) => {
+                  const parsed = parseKanbanBoardKey(opt.value);
+                  const gw = isMultiDevice && parsed ? gatewayById.get(parsed.gatewayId) : undefined;
+                  const board = parsed
+                    ? boards.find((b) => b.gatewayId === parsed.gatewayId && b.slug === parsed.boardSlug)
+                    : undefined;
+                  return gw ? (
+                    <GatewayOptionContent gateway={gw} mobile={false} extraLabel={board?.name} showHost={false} />
+                  ) : (
+                    <span className="truncate">{opt.label}</span>
+                  );
+                }}
+              />
+            )}
           </div>
         ) : null}
 
         {mode === 'direct' ? (
           assigneeOptions.length > 0 ? (
             <div className="kanban-field">
-              <span className="kanban-field-label">{t('kanban.agentLabel')}</span>
+              <label htmlFor={assigneeFieldId} className="kanban-field-label">{t('kanban.agentLabel')}</label>
               {mobile ? (
                 <BotSelector
+                  id={assigneeFieldId}
                   mode="single"
                   variant="list"
-                  listStyle="divided"
+                  listStyle="card"
                   density="mobile"
                   includeAll={false}
                   ariaLabel={t('kanban.agentLabel')}
@@ -299,10 +338,11 @@ export function KanbanCreateModal({
                   value={assignee}
                   onChange={onChangeAssignee}
                   stripTestId="mobile-kanban-create-assignee-list"
-                  className="max-h-48 overflow-y-auto rounded-panel border border-border-subtle bg-card"
+                  className="max-h-48 overflow-y-auto"
                 />
               ) : (
                 <BotSelector
+                  id={assigneeFieldId}
                   mode="single"
                   variant="select"
                   density="desktop"

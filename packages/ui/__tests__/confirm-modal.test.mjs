@@ -130,9 +130,21 @@ test('ConfirmModal renders closed, normal, danger, and escaped input variants', 
   );
   assert.ok(dangerInputHtml.includes('btn-tint-destructive'));
   assert.ok(dangerInputHtml.includes(t('ctx.delete')));
-  assert.match(dangerInputHtml, /<input[^>]*min-h-11/);
+  assert.match(dangerInputHtml, /<input[^>]*\bh-9\b/);
+  assert.doesNotMatch(dangerInputHtml, /<input[^>]*\bmin-h-11\b/);
   assert.match(dangerInputHtml, /aria-label="A &lt; B"/);
   assert.doesNotMatch(dangerInputHtml, /<script>/);
+
+  const mobileInputHtml = renderToStaticMarkup(
+    React.createElement(ConfirmModal, {
+      density: 'mobile',
+      isOpen: true,
+      title: 'Rename',
+      message: 'Confirm?',
+      inputDefaultValue: 'demo',
+    }),
+  );
+  assert.match(mobileInputHtml, /<input[^>]*\bmin-h-11\b/);
 });
 
 test('ConfirmModal handles buttons, backdrop click, card click, Enter & IME composition guard', () => {

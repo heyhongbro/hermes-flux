@@ -3,7 +3,9 @@ import type { ProviderView } from '@hermes-flux/core';
 import { ChevronRight, Search } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { presentModel } from '../../lib/modelPresentation.js';
+import { cn } from '../../lib/utils.js';
 import type { FluxDensity } from '../../tokens/flux.js';
+import { Badge } from '../primitives/Badge.js';
 import { Input } from '../primitives/Input.js';
 import { Tooltip } from '../primitives/Tooltip.js';
 import { FilterTabs } from '../patterns/FilterTabs.js';
@@ -64,11 +66,33 @@ function isEndpointLocation(text: string): boolean {
 }
 
 
-export function ProviderMark({ view }: { view: Pick<ProviderView,'id'|'name'> & Partial<Pick<ProviderView,'availability'>> }): React.ReactElement {
+export function resolveProviderAvailabilityBadge(availability: ProviderView['availability']): {
+  variant: 'success' | 'info' | 'destructive' | 'secondary';
+  label: string;
+} {
+  if (availability === 'active') {
+    return { variant: 'success', label: t('settings.providerAvailabilityActive') };
+  }
+  if (availability === 'ready') {
+    return { variant: 'info', label: t('settings.providerAvailabilityReady') };
+  }
+  if (availability === 'error') {
+    return { variant: 'destructive', label: t('settings.providerAvailabilityError') };
+  }
+  return { variant: 'secondary', label: t('settings.providerAvailabilityNotConfigured') };
+}
+
+export function ProviderMark({
+  view,
+  showDot = true,
+}: {
+  view: Pick<ProviderView, 'id' | 'name'> & Partial<Pick<ProviderView, 'availability'>>;
+  showDot?: boolean;
+}): React.ReactElement {
   return <span className="flux-resource-icon">
     <ProviderVendorIcon providerSlug={view.id} providerName={view.name} size={20}
       suppressBadge={!/^[\p{L}\p{N}]/u.test(view.name.trim())} />
-    {view.availability && <AvailabilityDot availability={view.availability} />}
+    {showDot && view.availability && <AvailabilityDot availability={view.availability} />}
   </span>;
 }
 
@@ -89,20 +113,20 @@ export function DirectoryTools({ views, density, tab, setTab, query, setQuery, a
   query: string;
   setQuery: (query: string) => void;
   action: React.ReactNode;
-}): React.ReactElement {
-  const mobile = density === 'mobile';
+}): React.ReactElement | null {
+  if (density === 'mobile') return null;
   return <>
-    <FilterTabs<DirectoryTab> className={mobile ? undefined : 'h-10'} value={tab} onChange={setTab} ariaLabel={t('settings.sectionProviders')}
-      density={density} align={mobile ? 'equal' : 'start'} hairline trailing={mobile ? undefined : action}
+    <FilterTabs<DirectoryTab> className="h-10" value={tab} onChange={setTab} ariaLabel={t('settings.sectionProviders')}
+      density={density} align="start" hairline trailing={action}
       options={[
         { id: 'providers', label: t('directory.providers'), count: views.length, testId: 'directory-providers' },
         { id: 'models', label: t('directory.models'), count: views.reduce((n,v) => n + v.models.length, 0), testId: 'directory-models' },
       ]} />
-    {!mobile && <div className="relative flex items-center">
+    <div className="relative flex items-center">
       <Search size={16} aria-hidden className="pointer-events-none absolute left-3 text-muted-foreground" />
       <Input type="search" density={density} className="pl-9" value={query} onChange={event => setQuery(event.target.value)}
         data-testid="provider-search-input" aria-label={t('flow.providerSearch')} placeholder={t('flow.providerSearch')} />
-    </div>}
+    </div>
   </>;
 }
 
@@ -121,6 +145,80 @@ export function ProviderDirectory({ views, density, tab, query, open }: {
     if (!match && !models.length) return [];
     return [{view, models, match}];
   });
+  if (density === 'mobile') {
+    const mobileGroups = (['subscription', 'custom'] as const).map((kind) => ({
+      key: kind,
+      title: t(kind === 'subscription' ? 'directory.subscriptions' : 'directory.custom'),
+      items: results.filter(({ view }) => view.kind === kind),
+    }));
+    if (!mobileGroups.some((g) => g.items.length)) {
+      return <EmptyState size="compact" title={t(needle ? 'flow.noMatch' : 'settings.providersEmpty')} />;
+    }
+    return (
+      <div className="flex flex-col gap-5">
+        {mobileGroups.map((group) => !group.items.length ? null : (
+          <section key={group.key} className="flex min-w-0 flex-col gap-2">
+            <SettingsSectionHeading density="mobile" title={group.title} meta={group.items.length} />
+            <div className="flex flex-col gap-2">
+              {group.items.map(({ view, models, match }) => {
+                const badge = resolveProviderAvailabilityBadge(view.availability);
+                const isError = view.availability === 'error';
+                const errorDetail = isError ? view.agents.find((a) => a.state === 'error')?.detail?.trim() : undefined;
+                const matchedText = needle && !match && models.length > 0
+                  ? [
+                      models
+                        .slice(0, 2)
+                        .map((id) => {
+                          const displayName = presentModel(id, view.name).name;
+                          return displayName.toLowerCase().includes(needle) ? displayName : id;
+                        })
+                        .join(' · '),
+                      view.models.length > 1 ? t('settings.providerModels', { count: view.models.length }) : '',
+                    ].filter(Boolean).join(' · ')
+                  : '';
+                const subtitle = matchedText
+                  || (isError ? errorDetail || scopeLabel(view) : '')
+                  || [
+                    view.models.length > 0 ? t('settings.providerModels', { count: view.models.length }) : describeDetail(view),
+                    scopeLabel(view),
+                  ].filter(Boolean).join(' · ');
+                return (
+                  <button
+                    key={view.key}
+                    type="button"
+                    className="provider-card"
+                    data-density="mobile"
+                    data-provider-key={view.key}
+                    data-testid={`provider-manage-${view.id}`}
+                    onClick={() => open(view)}
+                  >
+                    <ProviderMark view={view} showDot={false} />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <strong className="min-w-0 truncate text-section font-semibold text-foreground">{view.name}</strong>
+                        <Badge variant={badge.variant} size="status" className="shrink-0">
+                          {badge.label}
+                        </Badge>
+                      </span>
+                      <span
+                        className={cn(
+                          'mt-1 block truncate text-aux tabular-nums',
+                          isError && !matchedText ? 'text-destructive' : 'text-muted-foreground',
+                        )}
+                      >
+                        {subtitle}
+                      </span>
+                    </span>
+                    <ChevronRight size={16} aria-hidden className="shrink-0 text-muted-foreground" />
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+      </div>
+    );
+  }
   const groups = tab === 'providers'
     ? (['subscription','custom'] as const).map(kind => ({
       key: kind, title: t(kind === 'subscription' ? 'directory.subscriptions' : 'directory.custom'),
@@ -134,7 +232,7 @@ export function ProviderDirectory({ views, density, tab, query, open }: {
       rows: models.map(id => ({ view, id, title: presentModel(id,view.name).name, subtitle: id })),
     }));
   if (!groups.some(g => g.rows.length)) return <EmptyState size="compact" title={t(needle ? 'flow.noMatch' : 'settings.providerNoModels')} />;
-  return <div className={density === 'mobile' ? 'flex flex-col gap-5' : 'mt-1 flex flex-col gap-8'}>
+  return <div className="mt-1 flex flex-col gap-8">
     {groups.map(group => !group.rows.length ? null : (
       <section key={group.key} className="flex min-w-0 flex-col gap-2">
         <SettingsSectionHeading density={density} title={group.title} meta={group.rows.length} />

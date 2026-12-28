@@ -232,11 +232,11 @@ test('TC-L2-PRV-01 · SwitchDefaultProviderDialog page 模式全分支、嵌套�
     }),
   );
 
-  // 预置滚动偏移并点击 active bot 头像进入 SwitchDefaultProviderDialog 全屏页
+  // 预置滚动偏移并验证移动端纯卡片契约后进入 SwitchDefaultProviderDialog 全屏页
   const scrollBox = findAll(pageView.tree, (n) => String(n.props?.className ?? '').includes('m-settings-page__scroll'))[0];
   scrollBox.props.ref.current.scrollTop = 180;
-  assert.ok(findByTestId(pageView.tree, 'mobile-provider-heading'));
-  assert.ok(findByTestId(pageView.tree, 'directory-models'));
+  assert.equal(findByTestId(pageView.tree, 'mobile-provider-heading'), null);
+  assert.equal(findByTestId(pageView.tree, 'directory-models'), null);
   toggleAgentCheckbox(pageView, 'default');
   pageView.rerender();
 

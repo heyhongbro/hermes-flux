@@ -9,12 +9,25 @@
   animation: kanbanPulseDot 1.6s ease-in-out infinite;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .kanban-pulse {
+    animation: none;
+  }
+
+  .kanban-card {
+    transition: none;
+  }
+}
+
 .kanban-shell .kanban-body,
 .kanban-shell .kanban-fs-body {
   display: flex;
   flex-direction: column;
   min-height: 0;
   flex: 1 1 0%;
+}
+
+.kanban-shell .kanban-fs-body {
   background: var(--panel);
 }
 
@@ -144,8 +157,7 @@
   border-radius: var(--radius-panel);
   border: 1px solid var(--border-subtle);
   background: var(--card);
-  box-shadow: var(--shadow-card);
-  transition: background 120ms ease, border-color 120ms ease;
+  transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease;
 }
 
 .kanban-card:hover {
@@ -199,13 +211,14 @@
 .kanban-badge-dot {
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: 50%;
   background: currentColor;
   flex-shrink: 0;
 }
 
 .kanban-card-time {
   font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
   white-space: nowrap;
   flex-shrink: 0;
@@ -249,14 +262,14 @@
 
 .kanban-progress-track {
   height: 4px;
-  border-radius: 999px;
+  border-radius: 9999px;
   background: var(--border-subtle);
   overflow: hidden;
 }
 
 .kanban-progress-fill {
   height: 100%;
-  border-radius: 999px;
+  border-radius: 9999px;
   background: var(--info);
 }
 
@@ -277,13 +290,16 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
 }
 
 .kanban-owner {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 1 1 0%;
   min-width: 0;
+  overflow: hidden;
   font-size: var(--fs-caption);
   color: var(--muted-foreground);
 }
@@ -292,28 +308,15 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .kanban-hint-row {
   width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 12px;
-  border-radius: var(--radius-card);
-  border: 1px dashed var(--border);
-  background: transparent;
-  color: var(--secondary-foreground);
+  border-style: dashed;
   font-size: var(--fs-aux);
-  cursor: pointer;
-}
-
-.kanban-hint-row:hover {
-  background: var(--card-hover);
-  color: var(--foreground);
 }
 
 .kanban-detail {
@@ -658,22 +661,7 @@
 
 .kanban-log-toggle {
   width: 100%;
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
-  border-radius: var(--radius-card);
-  border: 1px solid var(--border-subtle);
-  background: var(--card);
-  color: var(--secondary-foreground);
-  font-size: var(--fs-aux);
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.kanban-log-toggle:hover {
-  background: var(--card-hover);
-  color: var(--foreground);
 }
 
 .kanban-log-box {
@@ -753,25 +741,31 @@
   min-height: 0;
   display: flex;
   align-items: flex-start;
-  gap: 16px;
-  padding: 16px;
+  gap: 12px;
+  padding: 12px;
   overflow-x: auto;
   overflow-y: auto;
   background: var(--background);
 }
 
 .kanban-board-col {
-  width: 288px;
-  min-width: 280px;
+  flex: 1 1 220px;
+  min-width: 220px;
+  max-width: 320px;
   display: flex;
   flex-direction: column;
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-window);
   border: 1px solid var(--border-subtle);
   background: var(--sidebar);
 }
 
 .kanban-board-cols.is-few .kanban-board-col {
-  flex: 0 1 328px;
+  flex: 0 1 320px;
+}
+
+.kanban-board-col .kanban-card {
+  border-radius: var(--radius-card);
+  padding: 12px;
 }
 
 .kanban-board-col-head {
@@ -791,14 +785,15 @@
 
 .kanban-board-col-count {
   font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
 
 .kanban-board-col-body {
-  padding: 12px;
+  padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
 .kanban-empty-col {
@@ -1054,7 +1049,7 @@
 .kanban-child-dot {
   width: 8px;
   height: 8px;
-  border-radius: 999px;
+  border-radius: 50%;
   background: var(--muted-foreground);
   flex-shrink: 0;
 }

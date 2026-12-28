@@ -244,10 +244,12 @@ function CompactMoreActionsMenu({
           data-testid="msg-more-actions-menu"
         >
           {showKanbanAction ? (
-            <button
+            <Button
               type="button"
               role="menuitem"
-              className="msg-action-btn conv-footer__menu-item"
+              variant="ghost"
+              size="sm"
+              className="msg-action-btn conv-footer__menu-item justify-start"
               data-action="send-to-kanban"
               data-msg-id={message.id}
               data-row-id={message.rowId ?? ''}
@@ -259,7 +261,7 @@ function CompactMoreActionsMenu({
             >
               {KANBAN_ICON_15}
               <span>{t('kanban.sendToKanban')}</span>
-            </button>
+            </Button>
           ) : null}
           {showMutatingActions ? (
             <>
