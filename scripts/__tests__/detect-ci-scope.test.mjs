@@ -114,4 +114,26 @@ test('门禁自身与 CI 编排文件改动必须触发对应全量 E2E 范围',
   assert.equal(nightlyRes.e2e_macos, true);
   assert.equal(nightlyRes.e2e_android, true);
   assert.equal(nightlyRes.e2e_ios, true);
+
+  // 非视觉 renderer / ui/lib / mobile bridge 改动不应触发 ui_preview（杜绝 0 截图死锁）
+  for (const nonVisualFile of [
+    'packages/desktop/src/renderer/services/kanbanService.ts',
+    'packages/desktop/src/renderer/cache/DesktopCacheStore.ts',
+    'packages/ui/src/lib/utils.ts',
+    'packages/mobile/src/capacitor-bridge.ts',
+  ]) {
+    const res = classifyWorkflowScopes([nonVisualFile], { eventName: 'pull_request' });
+    assert.equal(res.ui_preview, false, `Expected ui_preview=false for nonVisual ${nonVisualFile}`);
+  }
+
+  // scene-map 与 verify-ui-preview-coverage 自触发 ui_preview
+  for (const previewSelfFile of [
+    'scripts/preview/scene-map.mjs',
+    'scripts/gates/verify-ui-preview-coverage.mjs',
+    'packages/desktop/src/renderer/index.html',
+    'packages/desktop/src/renderer/styles.css',
+  ]) {
+    const res = classifyWorkflowScopes([previewSelfFile], { eventName: 'pull_request' });
+    assert.equal(res.ui_preview, true, `Expected ui_preview=true for ${previewSelfFile}`);
+  }
 });

@@ -10,6 +10,9 @@
 
 import crypto from 'node:crypto';
 import http from 'node:http';
+import { createSeededKanbanHandler } from './seeded-kanban-routes.mjs';
+
+export const PREVIEW_FIXED_NOW_MS = 1_760_000_000_000;
 import {
   bytesToHex,
   decodeTunnelFrame,
@@ -411,8 +414,8 @@ function buildSeededFixtureData(tag, baseTsSec) {
       state: 'active',
       model: 'gpt-4o-mini',
       provider: 'openai',
-      next_run_at: new Date(Date.now() + 18 * 60_000).toISOString(),
-      last_run_at: new Date(Date.now() - 24 * 3600_000).toISOString(),
+      next_run_at: new Date((baseTsSec + 18 * 60) * 1000).toISOString(),
+      last_run_at: new Date((baseTsSec - 24 * 3600) * 1000).toISOString(),
       last_status: 'ok',
     },
     {
@@ -438,7 +441,7 @@ function buildSeededFixtureData(tag, baseTsSec) {
       state: 'error',
       last_status: 'error',
       last_error: 'POP ap-east-1 handshake timeout (408)',
-      next_run_at: new Date(Date.now() + 12 * 60_000).toISOString(),
+      next_run_at: new Date((baseTsSec + 12 * 60) * 1000).toISOString(),
       model: 'claude-sonnet-4-5',
       provider: 'anthropic',
     },
@@ -493,16 +496,37 @@ async function createSeededGatewayNode(opts = {}) {
   const username = opts.username ?? 'preview';
   const password = opts.password ?? 'preview-pass-123';
   const avatarBase64 = opts.avatarBase64 ?? SAMPLE_PNG_GOLD_B64;
-  const fixedNowSec = 1_760_000_000;
+  const fixedNowMs = Number.isFinite(opts.fixedNowMs) ? opts.fixedNowMs : PREVIEW_FIXED_NOW_MS;
+  const fixedNowSec = Math.floor(fixedNowMs / 1000);
+  let virtualTick = 0;
+  const nextFixedMs = () => fixedNowMs + (++virtualTick) * 1000;
   let activeModel = opts.initialModel ?? 'gpt-4o-mini';
   let activeProvider = opts.initialProvider ?? 'openai';
+  const defaultKanbanHandler = createSeededKanbanHandler({ tag, fixedNowSec });
+  const extraHttpHandlers = [
+    ...(Array.isArray(opts.extraHttpHandlers) ? opts.extraHttpHandlers : []),
+    defaultKanbanHandler,
+  ];
+  const extraRpcHandlers = opts.extraRpcHandlers && typeof opts.extraRpcHandlers === 'object' ? opts.extraRpcHandlers : {};
 
   const validCookies = new Set();
   const activeTickets = new Map();
   const wsSockets = new Set();
   const activeTurnTimers = new Map();
-  const { sessions, archivedSessions, messagesBySession, cronJobs, cronBlueprints, projects } =
+  let { sessions, archivedSessions, messagesBySession, cronJobs, cronBlueprints, projects } =
     buildSeededFixtureData(tag, fixedNowSec);
+
+  function resetNodeState() {
+    for (const p of activeTurnTimers.values()) clearTimeout(p.timer);
+    activeTurnTimers.clear();
+    validCookies.clear();
+    activeTickets.clear();
+    virtualTick = 0;
+    activeModel = opts.initialModel ?? 'gpt-4o-mini';
+    activeProvider = opts.initialProvider ?? 'openai';
+    ({ sessions, archivedSessions, messagesBySession, cronJobs, cronBlueprints, projects } =
+      buildSeededFixtureData(tag, fixedNowSec));
+  }
 
   function hasValidCookie(req) {
     const raw = String(req.headers.cookie || '');
@@ -797,6 +821,11 @@ async function createSeededGatewayNode(opts = {}) {
       });
     }
 
+    for (const handler of extraHttpHandlers) {
+      const handled = await handler(req, res, urlObj, { sendJson, readJsonReqBody, hasValidCookie, fixedNowMs, fixedNowSec });
+      if (handled) return;
+    }
+
     return sendJson(res, 404, { error: 'not found' });
   });
 
@@ -903,13 +932,14 @@ async function createSeededGatewayNode(opts = {}) {
             break;
           case 'session.create': {
             const newId = `${tag}-sess-${sessions.length + 1}`;
+            const nowMs = nextFixedMs();
             const created = {
               id: newId,
               title: params.title || 'New Preview Chat',
               botName: params.profile || 'default',
               profile: params.profile || 'default',
-              timestamp: Math.floor(Date.now() / 1000),
-              last_active: new Date().toISOString(),
+              timestamp: Math.floor(nowMs / 1000),
+              last_active: new Date(nowMs).toISOString(),
               preview: '',
               archived: false,
             };
@@ -984,7 +1014,7 @@ async function createSeededGatewayNode(opts = {}) {
                 target.enabled = action === 'resume';
                 target.state = target.enabled ? 'active' : 'paused';
                 if (!target.enabled) {
-                  target.paused_at = new Date().toISOString();
+                  target.paused_at = new Date(nextFixedMs()).toISOString();
                   target.paused_reason = 'Paused in preview';
                 } else {
                   delete target.paused_at;
@@ -1009,7 +1039,7 @@ async function createSeededGatewayNode(opts = {}) {
                 prompt: String(params.prompt || ''),
                 enabled: true,
                 state: 'active',
-                next_run_at: new Date(Date.now() + 3600_000).toISOString(),
+                next_run_at: new Date(nextFixedMs() + 3600_000).toISOString(),
               };
               cronJobs.unshift(created);
               replyOk({ success: true, job: created });
@@ -1027,9 +1057,10 @@ async function createSeededGatewayNode(opts = {}) {
             const existing = messagesBySession.get(sid) || [];
             const userRowId = existing.length + 1;
             const asstRowId = existing.length + 2;
-            const turnId = `turn_preview_${Date.now()}`;
+            const turnNowMs = nextFixedMs();
+            const turnId = `turn_preview_${turnNowMs}`;
             const finalReply = `Preview Echo: ${promptText}`;
-            existing.push({ row_id: userRowId, role: 'user', content: promptText, timestamp: Date.now() / 1000 });
+            existing.push({ row_id: userRowId, role: 'user', content: promptText, timestamp: turnNowMs / 1000 });
             messagesBySession.set(sid, existing);
             replyOk({ status: 'streaming', session_id: sid, user_row_id: userRowId });
 
@@ -1049,7 +1080,7 @@ async function createSeededGatewayNode(opts = {}) {
                 row_id: asstRowId,
                 role: 'assistant',
                 content: finalReply,
-                timestamp: Date.now() / 1000,
+                timestamp: nextFixedMs() / 1000,
               });
               sendNotification('event', {
                 session_id: sid,
@@ -1085,7 +1116,11 @@ async function createSeededGatewayNode(opts = {}) {
             break;
           }
           default:
-            replyOk({});
+            if (typeof extraRpcHandlers[method] === 'function') {
+              replyOk(extraRpcHandlers[method](params, { fixedNowMs, fixedNowSec }));
+            } else {
+              replyOk({});
+            }
             break;
         }
       }
@@ -1104,6 +1139,7 @@ async function createSeededGatewayNode(opts = {}) {
     username,
     password,
     getSessions: () => sessions.map((s) => ({ ...s })),
+    resetState: resetNodeState,
     close: async () => {
       for (const p of activeTurnTimers.values()) clearTimeout(p.timer);
       activeTurnTimers.clear();
@@ -1649,6 +1685,11 @@ async function createSeededControlPlane(opts = {}) {
     port,
     password,
     onlineInstanceId,
+    resetState: () => {
+      users.clear();
+      sessions.clear();
+      authorizedClients.clear();
+    },
     close: async () => {
       await Promise.allSettled([
         pop.close(),
@@ -1677,12 +1718,16 @@ async function createSeededControlPlane(opts = {}) {
  * }>}
  */
 export async function startSeededPreviewHarness(opts = {}) {
+  const fixedNowMs = Number.isFinite(opts.fixedNowMs) ? opts.fixedNowMs : PREVIEW_FIXED_NOW_MS;
   const primary = await createSeededGatewayNode({
     tag: 'Primary',
     installId: 'install_preview_primary',
     username: opts.username ?? 'preview',
     password: opts.password ?? 'preview-pass-123',
     avatarBase64: SAMPLE_PNG_GOLD_B64,
+    fixedNowMs,
+    extraHttpHandlers: opts.extraHttpHandlers,
+    extraRpcHandlers: opts.extraRpcHandlers,
   });
 
   let secondary = null;
@@ -1694,6 +1739,9 @@ export async function startSeededPreviewHarness(opts = {}) {
       username: opts.username ?? 'preview',
       password: opts.password ?? 'preview-pass-123',
       avatarBase64: SAMPLE_PNG_CYAN_B64,
+      fixedNowMs,
+      extraHttpHandlers: opts.extraHttpHandlers,
+      extraRpcHandlers: opts.extraRpcHandlers,
     });
     controlPlane = await createSeededControlPlane({
       password: opts.cloudPassword ?? 'cloud-preview-pass',
@@ -1718,6 +1766,11 @@ export async function startSeededPreviewHarness(opts = {}) {
     cloudEmail: 'preview@hermesflux.test',
     cloudPassword: controlPlane.password,
     sessions: primary.getSessions(),
+    resetState: () => {
+      primary.resetState();
+      secondary.resetState();
+      controlPlane.resetState();
+    },
     close: async () => {
       await Promise.allSettled([
         primary.close(),

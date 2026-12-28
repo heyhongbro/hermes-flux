@@ -163,23 +163,34 @@ function joinUrl(base, rel) {
   return `${String(base || '').replace(/\/+$/, '')}/${String(rel || '').replace(/^\/+/, '')}`;
 }
 
+const MAX_INLINE_COMMENT_IMAGES = 6;
+
+function normalizeSceneShots(scene) {
+  if (Array.isArray(scene?.shots) && scene.shots.length > 0) {
+    return scene.shots
+      .filter((s) => s && typeof s.file === 'string' && s.file.trim())
+      .map((s) => ({
+        id: String(s.id || s.file),
+        label: String(s.label || s.id || s.file),
+        level: String(s.level || 'L1'),
+        locale: String(s.locale || 'zh-CN'),
+        file: String(s.file),
+      }));
+  }
+  return Object.entries(scene?.screenshots || {})
+    .filter(([, fileName]) => typeof fileName === 'string' && fileName.trim())
+    .map(([locale, fileName]) => ({
+      id: locale,
+      label: locale,
+      level: 'L1',
+      locale,
+      file: fileName,
+    }));
+}
+
 /**
  * 构建幂等 Sticky PR Comment Markdown（禁止使用 `<video>` 标签）。
- *
- * @param {{
- *   sha: string,
- *   runUrl: string,
- *   scenes?: Array<{
- *     id: string,
- *     title: string,
- *     viewport?: { width: number, height: number },
- *     screenshots?: Record<string, string>,
- *     video?: string | null,
- *     gif?: string | null,
- *   }>,
- *   assetsBaseUrl?: string,
- *   skippedUploadReason?: string,
- * }} opts
+ * 顶部展示 UI 覆盖矩阵表，主改动域置顶展开（内嵌图硬上限 <= 6 张保底 <65KB），连带改动域折叠进 <details>。
  */
 export function buildStickyCommentMarkdown({
   sha,
@@ -196,6 +207,31 @@ export function buildStickyCommentMarkdown({
     '',
   ];
 
+  const normalizedScenes = scenes.map((s) => ({
+    ...s,
+    role: s.role === 'collateral' ? 'collateral' : 'primary',
+    resolvedShots: normalizeSceneShots(s),
+  }));
+
+  if (normalizedScenes.length > 0) {
+    lines.push('| Scene | Role | Viewport | Shots | Media |');
+    lines.push('| :--- | :--- | :--- | :--- | :--- |');
+    for (const s of normalizedScenes) {
+      const vp = s.viewport ? `${s.viewport.width}x${s.viewport.height}` : '-';
+      const shotCount = `${s.resolvedShots.length} PNG`;
+      const mediaTags = [
+        ...s.resolvedShots.map((sh) => `\`${sh.file}\``),
+        ...(s.gif ? [`\`${s.gif}\``] : []),
+        ...(s.video ? [`\`${s.video}\``] : []),
+      ];
+      const mediaSummary = mediaTags.length <= 3
+        ? mediaTags.join(', ')
+        : `${mediaTags.slice(0, 3).join(', ')} (+${mediaTags.length - 3})`;
+      lines.push(`| **${s.title}** | \`${s.role}\` | \`${vp}\` | ${shotCount} | ${mediaSummary || '-'} |`);
+    }
+    lines.push('');
+  }
+
   const hasRemoteAssets = Boolean(assetsBaseUrl && !skippedUploadReason);
   if (!hasRemoteAssets) {
     const reason = skippedUploadReason || 'Cloudflare R2 credentials are not configured for this repository.';
@@ -204,60 +240,93 @@ export function buildStickyCommentMarkdown({
       lines.push(`> Download rendered PNG/MP4/GIF artifacts from the [GitHub Actions Run](${runUrl}).`);
     }
     lines.push('');
-    if (scenes.length > 0) {
-      lines.push('| Scene | Viewport | Artifacts |');
-      lines.push('| :--- | :--- | :--- |');
-      for (const s of scenes) {
-        const vp = s.viewport ? `${s.viewport.width}x${s.viewport.height}` : '-';
-        const fileList = [
-          ...Object.values(s.screenshots || {}),
-          ...(s.gif ? [s.gif] : []),
-          ...(s.video ? [s.video] : []),
-        ]
-          .filter(Boolean)
-          .map((f) => `\`${f}\``)
-          .join(', ');
-        lines.push(`| **${s.title}** | \`${vp}\` | ${fileList || '-'} |`);
-      }
-      lines.push('');
-    }
     lines.push(STICKY_MARKER_END);
     return lines.join('\n');
   }
 
-  for (const scene of scenes) {
-    const vp = scene.viewport ? ` \`${scene.viewport.width}x${scene.viewport.height}\`` : '';
-    lines.push(`#### ${scene.title}${vp}`);
-    lines.push('');
+  const primaryScenes = normalizedScenes.filter((s) => s.role === 'primary');
+  const collateralScenes = normalizedScenes.filter((s) => s.role === 'collateral');
+  let inlineImagesUsed = 0;
+  let omittedImagesCount = 0;
 
-    const shots = Object.entries(scene.screenshots || {});
+  const renderSceneBody = (scene, targetLines) => {
+    const vp = scene.viewport ? ` \`${scene.viewport.width}x${scene.viewport.height}\`` : '';
+    targetLines.push(`#### ${scene.title}${vp}`);
+    targetLines.push('');
+
+    const shots = scene.resolvedShots;
     const videoTargetUrl = scene.video ? (playerUrl || joinUrl(assetsBaseUrl, scene.video)) : '';
+    let skipFirstShot = false;
 
     if (scene.gif && scene.video) {
-      const gifUrl = joinUrl(assetsBaseUrl, scene.gif);
-      lines.push(`[![${scene.title} walkthrough](${gifUrl})](${videoTargetUrl})`);
-      lines.push('');
-      lines.push(playerUrl ? `[Watch full MP4 in Player](${playerUrl})` : `[Watch full MP4](${videoTargetUrl})`);
-      lines.push('');
-    } else if (scene.video) {
-      const posterFile = shots[0]?.[1];
-      if (playerUrl && posterFile) {
-        const posterUrl = joinUrl(assetsBaseUrl, posterFile);
-        lines.push(`[![${scene.title} preview](${posterUrl})](${playerUrl})`);
-        lines.push('');
+      if (inlineImagesUsed < MAX_INLINE_COMMENT_IMAGES) {
+        inlineImagesUsed += 1;
+        const gifUrl = joinUrl(assetsBaseUrl, scene.gif);
+        targetLines.push(`[![${scene.title} walkthrough](${gifUrl})](${videoTargetUrl})`);
+        targetLines.push('');
+      } else {
+        omittedImagesCount += 1;
       }
-      lines.push(playerUrl ? `[Watch full MP4 in Player](${playerUrl})` : `[Watch full MP4](${videoTargetUrl})`);
-      lines.push('');
+      targetLines.push(playerUrl ? `[Watch full MP4 in Player](${playerUrl})` : `[Watch full MP4](${videoTargetUrl})`);
+      targetLines.push('');
+    } else if (scene.video) {
+      const posterFile = shots[0]?.file;
+      if (playerUrl && posterFile) {
+        if (inlineImagesUsed < MAX_INLINE_COMMENT_IMAGES) {
+          inlineImagesUsed += 1;
+          skipFirstShot = true;
+          const posterUrl = joinUrl(assetsBaseUrl, posterFile);
+          targetLines.push(`[![${scene.title} preview](${posterUrl})](${playerUrl})`);
+          targetLines.push('');
+        } else {
+          omittedImagesCount += 1;
+        }
+      }
+      targetLines.push(playerUrl ? `[Watch full MP4 in Player](${playerUrl})` : `[Watch full MP4](${videoTargetUrl})`);
+      targetLines.push('');
     }
 
-    if (shots.length > 0) {
-      for (const [locale, fileName] of shots) {
-        const imgUrl = joinUrl(assetsBaseUrl, fileName);
-        lines.push(`**${locale}**`);
-        lines.push(`![${scene.title} (${locale})](${imgUrl})`);
-        lines.push('');
+    for (let i = 0; i < shots.length; i += 1) {
+      if (i === 0 && skipFirstShot) continue;
+      const shot = shots[i];
+      const imgUrl = joinUrl(assetsBaseUrl, shot.file);
+      const caption = shot.label && shot.label !== shot.locale
+        ? `${shot.level} · ${shot.label} (${shot.locale})`
+        : shot.locale;
+      if (inlineImagesUsed < MAX_INLINE_COMMENT_IMAGES) {
+        inlineImagesUsed += 1;
+        targetLines.push(`**${caption}**`);
+        targetLines.push(`![${scene.title} (${shot.locale})](${imgUrl})`);
+        targetLines.push('');
+      } else {
+        omittedImagesCount += 1;
+        targetLines.push(`- [${caption}: \`${shot.file}\`](${playerUrl || imgUrl})`);
       }
     }
+    if (omittedImagesCount > 0 && targetLines[targetLines.length - 1] !== '') {
+      targetLines.push('');
+    }
+  };
+
+  for (const scene of primaryScenes) {
+    renderSceneBody(scene, lines);
+  }
+
+  if (collateralScenes.length > 0) {
+    lines.push(`<details><summary>Collateral UI scenes (${collateralScenes.length})</summary>`);
+    lines.push('');
+    for (const scene of collateralScenes) {
+      renderSceneBody(scene, lines);
+    }
+    lines.push('</details>');
+    lines.push('');
+  }
+
+  if (omittedImagesCount > 0) {
+    lines.push(
+      `> Showing ${inlineImagesUsed} inline preview image(s) (comment budget <= ${MAX_INLINE_COMMENT_IMAGES}); ${omittedImagesCount} additional shot(s) available in the Interactive Preview Player.`,
+    );
+    lines.push('');
   }
 
   if (playerUrl) {
@@ -444,16 +513,22 @@ export function buildPlayerHtml({
 
   const sections = scenes.map((scene) => {
     const title = escapeHtml(scene.title || scene.id || 'Scene');
+    const roleTag = scene.role === 'collateral' ? ' · collateral' : '';
     const vp = scene.viewport ? ` · ${escapeHtml(scene.viewport.width)}×${escapeHtml(scene.viewport.height)}` : '';
-    const shots = Object.entries(scene.screenshots || {});
-    const poster = shots[0]?.[1] ? escapeHtml(shots[0][1]) : '';
+    const shots = normalizeSceneShots(scene);
+    const poster = shots[0]?.file ? escapeHtml(shots[0].file) : '';
     const videoBlock = scene.video
       ? `<figure><video src="${escapeHtml(scene.video)}" controls autoplay muted playsinline${poster ? ` poster="${poster}"` : ''}></video><figcaption>${title}${vp} — video walkthrough (Space to pause)</figcaption></figure>`
       : '';
     const shotBlocks = shots
-      .map(([locale, fileName]) => `<figure><img src="${escapeHtml(fileName)}" alt="${title} (${escapeHtml(locale)})"><figcaption>${title} · ${escapeHtml(locale)}</figcaption></figure>`)
+      .map((shot) => {
+        const caption = shot.label && shot.label !== shot.locale
+          ? `${title} · ${escapeHtml(shot.level)} · ${escapeHtml(shot.label)} (${escapeHtml(shot.locale)})`
+          : `${title} · ${escapeHtml(shot.locale)}`;
+        return `<figure><img src="${escapeHtml(shot.file)}" alt="${title} (${escapeHtml(shot.locale)})"><figcaption>${caption}</figcaption></figure>`;
+      })
       .join('\n');
-    return `<section><h2>${title}<span class="vp">${vp}</span></h2>${videoBlock}${shotBlocks}</section>`;
+    return `<section><h2>${title}<span class="vp">${vp}${roleTag}</span></h2>${videoBlock}${shotBlocks}</section>`;
   }).join('\n');
 
   return [
