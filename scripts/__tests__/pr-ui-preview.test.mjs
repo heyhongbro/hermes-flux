@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { CURSOR_OVERLAY_SCRIPT } from '../preview/cursor-overlay.mjs';
 import { assertSceneGeometry, buildBrowserFrozenClockScript } from '../preview/scene-helpers.mjs';
 import { createSeededKanbanHandler } from '../preview/seeded-kanban-routes.mjs';
+import { evaluateRelayLocalization } from '../preview/scenes/relay.mjs';
 import { startSeededPreviewHarness } from '../preview/seeded-preview-harness.mjs';
 import {
   PREVIEW_FIXED_NOW_MS,
@@ -768,4 +769,40 @@ test('cross-scene isolation: live.resetState() clears Cloud Relay login, secrets
     await live.close();
     await harness.close();
   }
+});
+
+test('evaluateRelayLocalization validates zh-CN (with Relay badge) and en-US strictly and reports exact missing fields', () => {
+  const zhOk = evaluateRelayLocalization({
+    locale: 'zh-CN',
+    settingsText: 'preview@hermesflux.test已同步 2 个网关 · 1 个中继在线 Studio Gateway 已连接 · Relay 管理',
+    badgeText: 'Relay',
+  });
+  assert.equal(zhOk.ok, true);
+  assert.deepEqual(zhOk.missing, []);
+
+  const enOk = evaluateRelayLocalization({
+    locale: 'en-US',
+    settingsText: '2 synced Gateways · Studio Gateway Connected · Relay Manage',
+    badgeText: 'Relay',
+  });
+  assert.equal(enOk.ok, true);
+  assert.deepEqual(enOk.missing, []);
+
+  // Transient connecting state in zh-CN must report missing conn("已连接") explicitly
+  const zhTransientConnecting = evaluateRelayLocalization({
+    locale: 'zh-CN',
+    settingsText: '已同步 2 个网关 Studio Gateway 连接中 管理',
+    badgeText: 'Relay',
+  });
+  assert.equal(zhTransientConnecting.ok, false);
+  assert.deepEqual(zhTransientConnecting.missing, ['conn("已连接")']);
+
+  // Wrong locale (en-US rendered while zh-CN expected) must fail on all 3 localized strings
+  const zhWrongLocale = evaluateRelayLocalization({
+    locale: 'zh-CN',
+    settingsText: '2 synced Gateways Connected Manage',
+    badgeText: 'Relay',
+  });
+  assert.equal(zhWrongLocale.ok, false);
+  assert.deepEqual(zhWrongLocale.missing, ['conn("已连接")', 'summary("已同步")', 'manage("管理")']);
 });
