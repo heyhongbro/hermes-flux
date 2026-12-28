@@ -54,13 +54,14 @@ git config core.hooksPath .githooks
 | `arch/layer-direction` | `core` must not depend on `ui`/`desktop`/`electron`; `ui` must not depend on `desktop`/`electron` |
 | `arch/type-escape` | Forbids `as any`, `as unknown as`, `: any`, `<any>` |
 | `arch/no-bare-transport` | UI and renderer layers must not call bare `fetch`, `new WebSocket`, or `XMLHttpRequest` |
+| `arch/no-cross-feature-settings-import` | Forbids importing `settings/` internals from any feature directory under `packages/ui/src/components-react/*` except `settings/` and `gallery/` (`mobile/` keeps explicit settings panel bridging while blocking migrated shared controls) |
 
-### Gate 4a · Theme Consistency
+### Gate 4a · Theme & Typography Consistency
 
-- Scan targets: `packages/ui/src/components/**`, `packages/desktop/src/renderer/**`, `packages/ui/src/i18n/**`
-- Blocked: Any hue-bearing literal color (hex / rgb / hsl)
+- Scan targets: `packages/ui/src/components/**`, `packages/ui/src/components-react/**`, `packages/desktop/src/renderer/**`, `packages/ui/src/i18n/**`, plus auto-discovered CSS targets (`packages/ui/src/styles/*.css` and `packages/desktop/src/renderer/styles.css`) for `cssAware` rules
+- Blocked (`theme/no-hardcoded-color`, `cssAware`): Any hue-bearing literal color (hex / rgb / hsl) outside `packages/ui/src/tokens/**` and the `AUTO-GENERATED SKIN TABLE` block in `styles.css`
+- Blocked (`typo/no-literal-font-size`, `cssAware`): Literal `font-size: <N>px` declarations (use `--fs-*` / semantic `text-*` tokens)
 - Allowed: Neutral scrim colors (`rgba(0,0,0,x)`, `rgba(255,255,255,x)`, `#000`, `#fff`) used solely for neutral darkening/lightening overlays across all themes
-- Exempt: `packages/ui/src/tokens/**` (authoritative token definitions)
 
 ### Gate 4b · Internationalization (i18n)
 
@@ -76,6 +77,24 @@ git config core.hooksPath .githooks
 | `perf/smooth-scroll` | `scroll-behavior: smooth` (conflicts with scroll anchor compensation) |
 | `perf/estimated-height` | `content-visibility` / `contain-intrinsic-size` (breaks pin-to-bottom tracking) |
 | `perf/intl-in-hot-path` | `toLocaleTimeString` / `Intl.*` in render hot paths |
+
+### Gate 4e · Visual & Component Contract (`scripts/gates/rules/visual.mjs`)
+
+Scoped to `packages/ui/src/components-react/**` and auto-discovered CSS stylesheets (`packages/ui/src/styles/*.css` + `packages/desktop/src/renderer/styles.css`), enforcing [Flux Design System 2.0](../DESIGN.md) & `@hermes-flux/ui` shared component exports:
+
+| Rule | Enforcement |
+|---|---|
+| `visual/no-raw-palette` | Blocks Tailwind raw color palettes (`bg-zinc-*`, `text-gray-*`, etc.); requires semantic color tokens |
+| `visual/no-legacy-radius` / `visual/no-literal-radius-px` (`cssAware`) | Blocks Tailwind `rounded-sm/md/lg/xl` and CSS literal `border-radius: <N>px` (allows `0`/`9999px`/`50%` and `var(--radius-*)`) |
+| `visual/no-shadow-scale` | Blocks `shadow-sm/md/lg/xl/inner`; requires `shadow-card|window|dock|none` |
+| `visual/no-raw-font-scale` / `visual/no-raw-font-family` / `visual/no-raw-font-family-decl` (`cssAware`) | Requires semantic `text-hero..micro`, `font-ui`/`font-code`, and `var(--font-*)` in CSS |
+| `visual/token-fallback-drift` (`cssAware`) | Ensures `var(--token, Npx)` fallbacks match `:root` truth values |
+| `visual/no-arbitrary-value` / `visual/fractional-spacing` | Blocks arbitrary `[...]` values (exempting Radix `data-[...]`/`aria-[...]`) and off-grid fractional spacing |
+| `visual/no-raw-button` / `visual/no-raw-input` / `visual/no-raw-select` / `visual/no-raw-textarea` / `visual/no-raw-switch` | Blocks raw native interactive controls outside `primitives/` (use `primitives/Button`, `Input`, `Select`, `Textarea`, `Switch`) |
+| `visual/no-raw-dialog-or-menu` | Blocks hand-rolled `fixed inset-0` overlays, bare `role="dialog"`/`role="menu"`, and direct `<DialogContent>` outside `Dialog.tsx`/`Menu.tsx`/`Select.tsx`/`ModalShell.tsx` |
+| `visual/no-primitive-css-override` (`cssAware`) / `visual/no-primitive-color-override` | Blocks overriding primitive colors or internals via CSS selectors, `className`, or inline `style` |
+
+Companion unit tests (`packages/ui/__tests__/primitives-consumption.test.mjs` and `ui-consumption-ratchet.test.mjs`) also guard against zombie primitives/patterns with zero production consumers.
 
 ---
 

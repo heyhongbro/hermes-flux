@@ -342,6 +342,35 @@ scenario('ci', 'CI 规则自证样本必须双向判定正确（坏样本命中�
   };
 });
 
+/* ============================ Gate 4e 增量棘轮 ============================ */
+
+scenario('visual-ratchet', 'DS 2.0 增量门禁规则双向判定正确（坏样本必拦、合法样本放行）', async () => {
+  const { RULES } = await import('../gates/rules.mjs');
+  const { stripComments } = await import('../gates/lib/scanner.mjs');
+  const check = (ruleId, file, src) => {
+    const rule = RULES.find((r) => r.id === ruleId || (ruleId.startsWith('arch/') && r.id === 'arch'));
+    const all = rule.check(file, { ...stripComments(src), warnings: [] });
+    return ruleId.startsWith('arch/') ? all.filter((v) => v.ruleId === ruleId) : all;
+  };
+  const sampleTsx = 'packages/ui/src/components-react/onboarding/Sample.tsx';
+  const sampleCss = 'packages/ui/src/styles/workspace.css';
+
+  const checks = [
+    ['visual/no-literal-radius-px', check('visual/no-literal-radius-px', sampleCss, '.x { border-radius: 6px; }').length === 1 && check('visual/no-literal-radius-px', sampleCss, '.x { border-radius: var(--radius-card); border-radius: 9999px; border-radius: 50%; border-radius: 0; }').length === 0],
+    ['visual/no-raw-button', check('visual/no-raw-button', sampleTsx, '<button type="button">x</button>').length === 1 && check('visual/no-raw-button', 'packages/ui/src/components-react/primitives/Button.tsx', '<button type="button">x</button>').length === 0],
+    ['visual/no-raw-textarea', check('visual/no-raw-textarea', sampleTsx, '<textarea />').length === 1 && check('visual/no-raw-textarea', 'packages/ui/src/components-react/primitives/Textarea.tsx', '<textarea />').length === 0],
+    ['visual/no-raw-dialog-or-menu', check('visual/no-raw-dialog-or-menu', sampleTsx, '<DialogContent className="fixed inset-0" role="dialog" />').length === 1 && check('visual/no-raw-dialog-or-menu', 'packages/ui/src/components-react/patterns/ModalShell.tsx', '<DialogContent />').length === 0],
+    ['theme/css', check('theme', sampleCss, '.x { color: #38BDF8; }').length === 1 && check('theme', sampleCss, '.x { color: var(--info); }').length === 0],
+    ['typo/css', check('typo-font-size', sampleCss, '.x { font-size: 13px; }').length === 1 && check('typo-font-size', sampleCss, '.x { font-size: var(--fs-body); }').length === 0],
+    ['arch/settings-import', check('arch/no-cross-feature-settings-import', sampleTsx, "import { X } from '../settings/X.js';").length === 1 && check('arch/no-cross-feature-settings-import', 'packages/ui/src/components-react/gallery/Gallery.tsx', "import { X } from '../settings/X.js';").length === 0],
+  ];
+  const failed = checks.filter(([, ok]) => !ok).map(([name]) => name);
+  return {
+    ok: failed.length === 0,
+    detail: failed.length === 0 ? `${checks.length} 项 DS 2.0 规则双向判定全部通过` : `判定异常: ${failed.join(', ')}`,
+  };
+});
+
 /* ============================ 主流程 ============================ */
 
 async function main() {

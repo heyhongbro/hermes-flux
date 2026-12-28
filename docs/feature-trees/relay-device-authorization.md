@@ -1,7 +1,7 @@
 # 功能树：Relay `UNAUTHORIZED_CLIENT` 识别、吊销设备身份自动轮换与重授权闭环（穷尽叶子清单）
 
 > 关联测试设计：[`docs/testing/relay-device-authorization-spec.md`](../testing/relay-device-authorization-spec.md)。
-> 关联视觉规范：[`docs/design-system/README.md`](../design-system/README.md)。
+> 关联视觉规范：[`DESIGN.md`](../../DESIGN.md)。
 > 仓库边界说明：本次代码修复限定在 `hermes-flux` 仓库内；`hermes-flux-relay-plugin` 与 `flux-cloud-platform` 侧的核查结论见第五节（只读基线审计，不在本分支跨仓改动）。
 
 ---

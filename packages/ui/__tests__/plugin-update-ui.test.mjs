@@ -479,7 +479,7 @@ test('Multi-surface reminders (GatewaySettingsPanel, RailBrandFooter, GatewayHea
   const desktopCss = fs.readFileSync(path.join(REPO_ROOT, 'packages/desktop/src/renderer/styles.css'), 'utf8');
   assert.match(desktopCss, /\.flux-floating-toast\s*\{[^}]*box-sizing:\s*border-box/);
   const modalShellSrc = fs.readFileSync(path.join(REPO_ROOT, 'packages/ui/src/components-react/patterns/ModalShell.tsx'), 'utf8');
-  assert.match(modalShellSrc, /gap-3\">\{footer\}<\/div>/);
+  assert.match(modalShellSrc, /gap-3['",][^>]*>\{footer\}<\/div>/);
   const tbWarnTree = TitlebarFn({
     platform: 'linux',
     isMaximized: false,

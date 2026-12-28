@@ -29,7 +29,7 @@ export const FOLDERS_UI_META_KEY = 'hermes-flux-folders' as const;
 /** default Profile ui_meta 键名：群聊已完成（普通会话直接走原生 session.archive） */
 export const DONE_ROOMS_UI_META_KEY = 'hermes-flux-done-rooms' as const;
 
-/** 允许的文件夹语义色（对齐 docs/design-system/README.md；缺省为中性无色） */
+/** 允许的文件夹语义色（对齐 DESIGN.md；缺省为中性无色） */
 export type FolderColorToken = 'primary' | 'success' | 'warning' | 'destructive';
 
 export interface FluxFolderItem {

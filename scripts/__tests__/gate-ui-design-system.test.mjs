@@ -100,10 +100,26 @@ test('visual/no-raw-input：全局拦截文本/搜索 <input>，豁免含换行�
   assert.deepEqual(hits.map((h) => h.line), [1, 7]);
 });
 
-test('arch/no-cross-feature-settings-import：拦截非设置域跨模块引用 settings/，允许 mobile 设置桥接但禁止其引用已迁移共享控件', () => {
+test('arch/no-cross-feature-settings-import：泛化拦截除 settings/gallery/mobile 外全部业务域引用 settings/，允许 mobile 桥接但禁已迁移控件', () => {
   assert.equal(
     runRule('arch/no-cross-feature-settings-import', `import { SegmentedControl } from '../settings/SegmentedControl.js';`, TSX_AUTOMATION).length,
     1,
+  );
+  assert.equal(
+    runRule('arch/no-cross-feature-settings-import', `import { Foo } from '../settings/Foo.js';`, 'packages/ui/src/components-react/onboarding/Sample.tsx').length,
+    1,
+  );
+  assert.equal(
+    runRule('arch/no-cross-feature-settings-import', `import { Foo } from '../settings/Foo.js';`, 'packages/ui/src/components-react/interactive/Sample.tsx').length,
+    1,
+  );
+  assert.equal(
+    runRule('arch/no-cross-feature-settings-import', `import { Foo } from '../settings/Foo.js';`, 'packages/ui/src/components-react/gallery/Gallery.tsx').length,
+    0,
+  );
+  assert.equal(
+    runRule('arch/no-cross-feature-settings-import', `import { Foo } from './Foo.js';`, 'packages/ui/src/components-react/settings/Bar.tsx').length,
+    0,
   );
   assert.equal(
     runRule('arch/no-cross-feature-settings-import', `import { SettingsGatewayScopeBar } from '../settings/SettingsGatewayScopeBar.js';`, TSX_MOBILE).length,
@@ -113,6 +129,25 @@ test('arch/no-cross-feature-settings-import：拦截非设置域跨模块引用 
     runRule('arch/no-cross-feature-settings-import', `import { GatewaySettingsPanel } from '../settings/GatewaySettingsPanel.js';`, TSX_MOBILE).length,
     0,
   );
+});
+
+test('CSS 样式表扫描：theme 与 typo-font-size 声明 cssAware 并拦死色值与字面量字号（自动生成皮肤表豁免）', () => {
+  const themeRule = RULES.find((r) => r.id === 'theme');
+  const typoRule = RULES.find((r) => r.id === 'typo-font-size');
+  assert.equal(themeRule?.cssAware, true);
+  assert.equal(typoRule?.cssAware, true);
+
+  assert.equal(runRule('theme', `.x { color: #38BDF8; }`, 'packages/ui/src/styles/workspace.css').length, 1);
+  assert.equal(
+    runRule(
+      'theme',
+      '/* ═══ AUTO-GENERATED SKIN TABLE ═══ */\n[data-theme="obsidian-gold"] { --info: #adb4ff; }\n/* ═══ END AUTO-GENERATED SKIN TABLE ═══ */\n.x { color: var(--info); }',
+      'packages/desktop/src/renderer/styles.css',
+    ).length,
+    0,
+  );
+  assert.equal(runRule('typo-font-size', `.x { font-size: 13px; }`, 'packages/ui/src/styles/workspace.css').length, 1);
+  assert.equal(runRule('typo-font-size', `.x { font-size: var(--fs-body); }`, 'packages/ui/src/styles/workspace.css').length, 0);
 });
 
 test('parseUnifiedDiffAddedLines：准确解析 git diff -U0 新增行号', () => {

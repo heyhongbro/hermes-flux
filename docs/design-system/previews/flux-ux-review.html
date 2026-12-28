@@ -62,7 +62,7 @@
 <tr><td>状态与文案</td><td>调度启用、当次执行和最近结果共用“运行中”。同一对象在不同功能里使用不同中文名称。</td><td>为每个状态定义来源字段、展示文案、优先级、可执行动作，中英词条按业务概念管理。示例用例覆盖启用但上次失败、已暂停、正在执行、筛选无结果。</td></tr>
 <tr><td>可读性与焦点</td><td>桌面代码复制依赖悬停，手机任务错误以 11px 小字、截断和红色组合呈现。状态识别和操作发现容易受影响。</td><td>五套主题检查正文、错误、次要文字与实际背景的对比度，建议普通文本目标 4.5∶1。键盘可见焦点与悬停提供同等信息。错误可展开查看原因和下一步。</td></tr>
 </tbody></table>
-<p><code>基准文档　docs/design-system/README.md §§2–5<br>检查入口　scripts/preview/record-pr-preview.mjs:777–820, 828–940 · primitives/Dialog.tsx:130–150 · scripts/gates/rules/visual.mjs</code></p>
+<p><code>基准文档　DESIGN.md §§1–7<br>检查入口　scripts/preview/record-pr-preview.mjs:777–820, 828–940 · primitives/Dialog.tsx:130–150 · scripts/gates/rules/visual.mjs</code></p>
 <h3>推荐实施顺序</h3>
 <ol><li><b>先修行为。</b> 给任务行子按钮补键盘回归用例，分开调度和执行状态。修正移动网关密度和代码遮挡。</li><li><b>再调布局。</b> 约束对话最小可用空间，移动顶栏增加返回和对象名，清理第三行工具条，统一中文术语。</li><li><b>同步补检查。</b> 每次修复先让对应检查能复现失败。组件事件与状态用 L2，真实布局、跨容器焦点和点击命中用浏览器覆盖。新设备和系统键盘场景补真机验证。</li></ol>
 </section>

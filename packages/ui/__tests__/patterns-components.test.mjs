@@ -249,7 +249,8 @@ test('GatewaySwitcher, GatewayScopeGuard & BotSelector handle single, filter, mu
     }),
   );
   assert.match(barHtml, /data-testid="settings-gateway-scope-bar"/);
-  assert.match(barHtml, /https:\/\/gw2\.local/);
+  assert.doesNotMatch(barHtml, /https:\/\/gw2\.local/);
+  assert.doesNotMatch(barHtml, /\btitle="/);
   assert.equal(barHtml.includes('>gw2.local<'), false);
 
   const toolbarHtml = renderToStaticMarkup(

@@ -1,7 +1,7 @@
 # 功能树：移动端 Bot 配置子页 & 模型提供商页全屏化改造（穷尽叶子清单 · 双审修订版）
 
 > 关联测试设计：[`docs/testing/mobile-bot-and-provider-pages-spec.md`](../testing/mobile-bot-and-provider-pages-spec.md)。
-> 设计规范：[`docs/design-system/README.md`](../design-system/README.md)。
+> 设计规范：[`DESIGN.md`](../../DESIGN.md)。
 > 审阅状态：已通过阶段 3 双独立只读子 Agent 审查（覆盖穷尽性 & 反假绿真中间件），全部补充叶子节点与门禁约束已闭环修订。
 > 覆盖状态口径：表内状态将在 Stage 4/5/7 完成后依次由 `🟡 待实现` 更新为 `✅ 已测`。
 

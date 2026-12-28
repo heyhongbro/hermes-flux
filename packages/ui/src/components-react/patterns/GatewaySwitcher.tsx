@@ -3,9 +3,8 @@ import { isRelayDeviceIdentityError, isRelayGatewayDisabledError, isRelayQuotaEx
 import { KeyRound, Power, RefreshCw, Server, Settings2 } from 'lucide-react';
 import { t, type I18nKey } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
-import { SegmentedControl } from './SegmentedControl.js';
 import { Button } from '../primitives/Button.js';
-import { Select, type SelectOption } from '../primitives/Select.js';
+import { OptionSwitcher, type OptionSwitcherItem } from './OptionSwitcher.js';
 
 export type GatewayStatusKind = 'connected' | 'connecting' | 'offline' | 'disabled' | 'auth_error';
 
@@ -170,38 +169,41 @@ export function GatewaySwitcher({
   const selected = gateways.find(g => g.id === selectedGatewayId) ?? (strictSelection ? undefined : gateways[0]);
   if (gateways.length === 1 && selected) return null;
   const byId = new Map<string, GatewaySwitcherItem>(gateways.map((gw) => [gw.id, gw]));
-  const options: SelectOption[] = gateways.map((gw) => ({
+  const options: OptionSwitcherItem[] = gateways.map((gw) => ({
     value: gw.id,
     label: gw.name,
+    textLabel: gw.name,
   }));
   const isPill = variant === 'pill';
   const isSheet = variant === 'sheet' || isPill || density === 'mobile';
+  const useSegments =
+    variant === 'segments' && Boolean(selected) && gateways.length === 2 && gateways.every((g) => g.name.length <= 8);
+  const resolvedVariant = useSegments ? 'segments' : variant === 'segments' ? 'toolbar' : variant;
 
-  if (variant === 'segments' && selected && gateways.length === 2 && gateways.every(g => g.name.length <= 8)) {
-    return <SegmentedControl density={density} fullWidth={density === 'mobile'} ariaLabel={t('settings.gatewayScopeLabel')}
-      value={selected.id} options={options} disabled={!onSelectGateway}
-      onChange={id => onSelectGateway?.(id)} />;
-  }
-
-  const selectControl = (
-    <Select
+  return (
+    <OptionSwitcher
       id={strictSelection ? uid : 'settings-gateway-scope-select'}
       data-testid={dataTestId}
-      variant={isPill ? 'pill' : 'ghost'}
-      size={isPill ? 'default' : isSheet && variant !== 'toolbar' ? 'sm' : 'xs'}
+      barTestId="settings-gateway-scope-bar"
+      barIcon={<Server size={14} />}
+      barLabel={t('settings.gatewayScopeLabel')}
+      variant={resolvedVariant}
       density={density}
+      className={className}
+      selectClassName={selectClassName}
+      contentClassName="w-64"
+      ariaLabel={t('settings.gatewayScopeLabel')}
+      value={selected?.id ?? ''}
+      disabled={!onSelectGateway}
+      options={options}
+      triggerVariant={isPill ? 'pill' : 'ghost'}
+      triggerSize={isPill ? 'default' : isSheet && variant !== 'toolbar' ? 'sm' : 'xs'}
       touchHalo={isPill}
       sheetPortal={variant !== 'bar'}
       sheetDividerInset={isSheet}
       indicator={isPill ? 'chevron' : 'chevrons'}
       align="end"
       presentation={isSheet ? 'sheet' : 'menu'}
-      className={cn(isPill ? 'w-auto min-w-0 max-w-full gap-2 px-4' : 'w-auto min-w-0 max-w-44 gap-2 px-2', selectClassName)}
-      contentClassName="w-64"
-      ariaLabel={t('settings.gatewayScopeLabel')}
-      value={selected?.id ?? ''}
-      disabled={!onSelectGateway}
-      groups={[{ label: t('settings.gatewayScopeLabel'), options }]}
       onChange={(nextId) => onSelectGateway?.(nextId)}
       renderValue={(val) => {
         const gw = byId.get(val) ?? selected;
@@ -209,34 +211,13 @@ export function GatewaySwitcher({
       }}
       renderOption={(option, state) => {
         const gw = byId.get(option.value);
-        return gw ? <GatewayOptionContent gateway={gw} mobile={isSheet} selected={Boolean(state?.selected)} /> : <span>{option.label}</span>;
+        return gw ? (
+          <GatewayOptionContent gateway={gw} mobile={isSheet} selected={Boolean(state?.selected)} />
+        ) : (
+          <span>{option.label}</span>
+        );
       }}
     />
-  );
-
-  if (variant === 'toolbar' || variant === 'segments' || variant === 'pill') {
-    return selectControl;
-  }
-
-  return (
-    <div
-      data-testid="settings-gateway-scope-bar"
-      title={selected?.url}
-      className={cn(
-        'm-settings-scope-bar flex items-center justify-between gap-3 border-b border-border-subtle py-2',
-        className,
-      )}
-    >
-      <div className="flex min-w-0 items-center gap-2">
-        <Server size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className="truncate text-caption font-medium text-muted-foreground">
-          {t('settings.gatewayScopeLabel')}
-        </span>
-      </div>
-      <div className="flex min-w-0 shrink-0 items-center">
-        {selectControl}
-      </div>
-    </div>
   );
 }
 

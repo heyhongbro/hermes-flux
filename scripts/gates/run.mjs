@@ -111,20 +111,28 @@ function resolveTargets() {
 }
 
 /**
- * 样式表专项目标（显式清单，禁止宽 glob）。
- * 只服务声明了 cssAware 的规则，避免换肤/i18n 规则对遗留样式表全面报红。
+ * 样式表专项目标（自动发现全部 packages/ui/src/styles/*.css + packages/desktop/src/renderer/styles.css）。
+ * 只服务声明了 cssAware 的规则，存量违规走 .baseline.json 棘轮冻结、新增一律阻断。
  */
-const CSS_SCAN_TARGETS = [
-  'packages/ui/src/styles/conversation.css',
-  'packages/ui/src/styles/status-pod.css',
-  'packages/ui/src/styles/automation.css',
-  'packages/ui/src/styles/mobile-shell.css',
-  'packages/ui/src/styles/constellation.css',
-  'packages/desktop/src/renderer/styles.css',
-];
+function listCssTargets() {
+  const out = [];
+  const stylesDir = path.join(REPO_ROOT, 'packages/ui/src/styles');
+  if (fs.existsSync(stylesDir)) {
+    for (const entry of fs.readdirSync(stylesDir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith('.css')) {
+        out.push(`packages/ui/src/styles/${entry.name}`);
+      }
+    }
+  }
+  const desktopCss = 'packages/desktop/src/renderer/styles.css';
+  if (fs.existsSync(path.join(REPO_ROOT, desktopCss))) {
+    out.push(desktopCss);
+  }
+  return out.sort();
+}
 
 function resolveCssTargets() {
-  const existing = CSS_SCAN_TARGETS.filter((rel) => fs.existsSync(path.join(REPO_ROOT, rel)));
+  const existing = listCssTargets();
   if (!flags.changed && !flags.staged) return existing;
   const changed = new Set(changedFiles({ stagedOnly: flags.staged }));
   // 与源码集合同一条规则：空集回退全量，避免样式表检查被静默跳过。
@@ -454,7 +462,7 @@ if (flags.updateBaseline || flags.updateBaselineDry) {
     const ctx = makeScanCtx(file, {});
     for (const rule of RULES) all.push(...rule.check(file, ctx));
   }
-  const cssTargets = CSS_SCAN_TARGETS.filter((rel) => fs.existsSync(path.join(REPO_ROOT, rel)));
+  const cssTargets = listCssTargets();
   for (const file of cssTargets) {
     const ctx = makeScanCtx(file, {});
     for (const rule of RULES) {
