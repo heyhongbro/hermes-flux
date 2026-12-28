@@ -51,6 +51,11 @@ function JobRow({
   const issue = job.lastDeliveryError || job.lastError || job.lastFireError;
   const props = { snapshot: s, actions: a, density, job };
   const status = running ? 'live' : !job.enabled ? 'paused' : issue ? 'error' : 'active';
+  const scheduleSuffix = !job.enabled
+    ? tr('statusPaused')
+    : job.overdue
+      ? tr('lateShort')
+      : formatRelativeFireLabel(job.nextRunAt);
   const text =
     job.lastStatus === 'delivery_failed'
       ? 'statusDeliveryFailed'
@@ -76,13 +81,7 @@ function JobRow({
           <>
             {issue && <span>{tr(text)} · </span>}
             {formatScheduleHuman(job.schedule)}
-            {!issue &&
-              ' · ' +
-                (!job.enabled
-                  ? tr('statusPaused')
-                  : job.overdue
-                    ? tr('lateShort')
-                    : formatRelativeFireLabel(job.nextRunAt))}
+            {!issue && scheduleSuffix ? ' · ' + scheduleSuffix : null}
           </>
         )}
       </div>
@@ -178,6 +177,7 @@ export function AutomationWorkspace({
       onChange={changeTab}
       ariaLabel={tr('wbTitle')}
       align={mobile ? 'equal' : 'start'}
+      hairline={mobile}
       trailing={
         mobile ? undefined : (
           <small>

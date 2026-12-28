@@ -1689,8 +1689,27 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     )[0]?.props.onClick();
     assert.ok(log.some(([k]) => k === 'onActionArchive'));
     s2.rerender();
-    findSheetOpt('delete')?.props.onClick(); // 删除会话 (session)
+    findSheetOpt('delete')?.props.onClick(); // 打开删除会话二次确认
+    s2.rerender();
+    assert.equal(log.some(([k]) => k === 'onActionDelete'), false, '未点击二次确认前不得直接删除会话');
+    assert.ok(
+      findAll(s2.tree, (n) => n.props?.['data-testid'] === 'mobile-action-confirm-delete-session').length > 0,
+      '必须进入删除会话二次确认卡片',
+    );
+    findAll(
+      s2.tree,
+      (n) => n.type === 'button' && n.props?.['data-testid'] === 'mobile-action-confirm-delete-session-cancel',
+    )[0]?.props.onClick(); // 取消删除回到主菜单
+    s2.rerender();
+    assert.equal(log.some(([k]) => k === 'onActionDelete'), false, '取消删除不得调用 onActionDelete');
+    findSheetOpt('delete')?.props.onClick(); // 再次打开确认
+    s2.rerender();
+    findAll(
+      s2.tree,
+      (n) => n.type === 'button' && n.props?.['data-testid'] === 'mobile-action-confirm-delete-session-btn',
+    )[0]?.props.onClick(); // 确认删除
     assert.ok(log.some(([k]) => k === 'onActionDelete'));
+    s2.rerender();
     findSheetOpt('rename')?.props.onClick(); // 进入重命名模式
     s2.rerender();
     const renameBoxEmpty = findAll(s2.tree, (n) => n.props?.className === 'm-action-sheet__rename')[0];

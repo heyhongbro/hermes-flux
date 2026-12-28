@@ -1947,6 +1947,110 @@
   font-size: var(--fs-aux);
 }
 
+.hf-dialog-sheet.m-bottom-sheet.m-action-sheet > .hf-dialog-sheet-handle + div {
+  padding: 4px 2px 6px;
+  align-items: center;
+  gap: 8px;
+}
+
+.hf-dialog-sheet.m-bottom-sheet.m-action-sheet > .hf-dialog-sheet-handle + div > div:first-child {
+  align-items: center;
+  gap: 4px;
+}
+
+.hf-dialog-sheet.m-bottom-sheet.m-action-sheet > .hf-dialog-sheet-handle + div > div:first-child > div:first-child:has(button) {
+  margin-inline-start: -10px;
+}
+
+.hf-dialog-sheet.m-bottom-sheet.m-action-sheet > .hf-dialog-sheet-handle + div > span:last-child {
+  margin-inline-end: -10px;
+}
+
+.m-action-sheet__groups {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 0 4px;
+}
+
+.m-action-sheet .m-menu-card {
+  flex: none;
+}
+
+.m-action-sheet .m-menu-card .m-sheet-option {
+  position: relative;
+  min-height: 48px;
+  padding: 12px 14px;
+  border-radius: 0;
+  gap: 12px;
+}
+
+.m-action-sheet .m-menu-card .m-sheet-option + .m-sheet-option::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 42px;
+  right: 14px;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.m-action-sheet .m-menu-card .m-sheet-option:hover,
+.m-action-sheet .m-menu-card .m-sheet-option:active {
+  background: var(--card-hover);
+}
+
+.m-action-sheet .m-menu-card .m-sheet-option > svg:first-child {
+  color: var(--secondary-foreground);
+  flex-shrink: 0;
+}
+
+.m-action-sheet .m-menu-card .m-sheet-option.m-sheet-option--danger > svg:first-child {
+  color: var(--destructive);
+}
+
+.m-sheet-option__chevron {
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+
+.m-action-sheet .m-action-sheet__rename {
+  padding: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-window);
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+}
+
+.m-action-sheet .m-action-sheet__rename .m-matte-input {
+  background: var(--background);
+}
+
+.m-action-sheet__confirm-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.m-action-sheet__warn-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--destructive) 12%, transparent);
+  color: var(--destructive);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.m-action-sheet .m-action-sheet__protected {
+  border-radius: var(--radius-window);
+  padding: 12px 14px;
+  box-shadow: var(--shadow-card);
+}
+
 .m-subagent-sheet__body {
   overflow-y: auto;
   display: flex;
