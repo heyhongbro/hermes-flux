@@ -19,7 +19,7 @@
  */
 
 import * as React from 'react';
-import { ArrowUp, Check, ChevronsUpDown, Cpu, Plus, Search, Shield, Square, Star, X } from 'lucide-react';
+import { ArrowUp, ChevronsUpDown, Cpu, Plus, Search, Shield, Square, Star, X } from 'lucide-react';
 import { t, type I18nKey } from '../../i18n/index.js';
 import type {
   ComposerBadgeItem,
@@ -223,8 +223,6 @@ export function MobileModelPickerSheet({
         ) : null}
         {item.unavailable ? (
           <span className="m-sheet-option__badge">{t('dock.modelLockedBadge')}</span>
-        ) : item.active ? (
-          <Check size={16} className="m-sheet-option__check" />
         ) : null}
       </button>
     );
@@ -238,6 +236,8 @@ export function MobileModelPickerSheet({
       }}
       portal
       mobileSheet
+      hideHeader
+      showClose={false}
       maxHeight="none"
       title={t('mobile.stage.modelPickerTitle')}
       srDescription={t('mobile.stage.modelPickerTitle')}
@@ -245,7 +245,7 @@ export function MobileModelPickerSheet({
       overlayClassName="m-sheet-overlay--model"
       contentDataAttrs={{ 'data-sheet-kind': 'model' }}
       data-testid="mobile-model-picker-sheet"
-      contentClassName="m-bottom-sheet m-no-swipe"
+      contentClassName="m-bottom-sheet m-model-sheet m-no-swipe"
       bodyClassName="flex min-h-0 flex-1 flex-col gap-2 p-0"
       scrollableBody={false}
     >
@@ -302,7 +302,7 @@ export function MobileModelPickerSheet({
                 const bucketItems = visibleItems.filter((it) => (it.provider || '') === bucket.id);
                 if (bucketItems.length === 0) return null;
                 return (
-                  <React.Fragment key={bucket.id}>
+                  <section key={bucket.id} className="m-model-group" data-provider-group={bucket.id}>
                     <div className="m-sheet-group-head">
                       <ProviderVendorIcon
                         providerSlug={bucket.id}
@@ -312,12 +312,18 @@ export function MobileModelPickerSheet({
                       <span className="truncate">{bucket.label}</span>
                       <span className="m-sheet-group-count">{bucketItems.length}</span>
                     </div>
-                    {bucketItems.map((item) => renderOption(item, false))}
-                  </React.Fragment>
+                    <div className="m-menu-card">
+                      {bucketItems.map((item) => renderOption(item, false))}
+                    </div>
+                  </section>
                 );
               })
-            : visibleItems.map((item) =>
-                renderOption(item, isSearching || activeSource === 'recent' || activeSource === 'fav'),
+            : (
+                <div className="m-menu-card">
+                  {visibleItems.map((item) =>
+                    renderOption(item, isSearching || activeSource === 'recent' || activeSource === 'fav'),
+                  )}
+                </div>
               )}
         </div>
       )}

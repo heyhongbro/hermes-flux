@@ -738,7 +738,9 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         </div>
       ) : null}
 
-      {activeSheet ? (
+      {activeSheet ? (() => {
+        const isActionSheetMainMenu = sheetStep === 'menu' && !renameMode;
+        return (
         <ModalShell
           open
           onOpenChange={(next) => {
@@ -746,9 +748,11 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
           }}
           portal
           mobileSheet
+          hideHeader={isActionSheetMainMenu}
+          showClose={false}
           maxHeight="none"
           leading={
-            sheetStep !== 'menu' && !renameMode ? (
+            !isActionSheetMainMenu ? (
               <Button
                 type="button"
                 variant="ghost"
@@ -756,8 +760,12 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
                 density="mobile"
                 aria-label={t('mobile.settings.backAria')}
                 onClick={() => {
-                  setSheetStep('menu');
-                  setPendingMoveTarget(null);
+                  if (renameMode) {
+                    setRenameMode(false);
+                  } else {
+                    setSheetStep('menu');
+                    setPendingMoveTarget(null);
+                  }
                 }}
               >
                 <ChevronLeft size={18} />
@@ -765,17 +773,19 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
             ) : undefined
           }
           title={
-            sheetStep === 'confirm-done'
-              ? t('mobile.actionSheet.confirmDoneTitle')
-              : sheetStep === 'confirm-delete-session'
-                ? t('ctx.deleteSessionTitle')
-                : sheetStep === 'move-folder'
-                  ? t('mobile.actionSheet.moveFolderTitle')
-                  : sheetStep === 'new-folder'
-                    ? t('mobile.actionSheet.newFolder')
-                    : sheetStep === 'confirm-delete-folder'
-                      ? t('ctx.confirmDeleteFolderTitle')
-                      : activeSheet.title
+            renameMode
+              ? t('mobile.actionSheet.rename')
+              : sheetStep === 'confirm-done'
+                ? t('mobile.actionSheet.confirmDoneTitle')
+                : sheetStep === 'confirm-delete-session'
+                  ? t('ctx.deleteSessionTitle')
+                  : sheetStep === 'move-folder'
+                    ? t('mobile.actionSheet.moveFolderTitle')
+                    : sheetStep === 'new-folder'
+                      ? t('mobile.actionSheet.newFolder')
+                      : sheetStep === 'confirm-delete-folder'
+                        ? t('ctx.confirmDeleteFolderTitle')
+                        : activeSheet.title
           }
           srDescription={t('mobile.actionSheet.title')}
           closeAriaLabel={t('mobile.common.close')}
@@ -1236,7 +1246,8 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
               </div>
             )}
         </ModalShell>
-      ) : null}
+        );
+      })() : null}
       {snapshot.relayLimitModal?.open ? (
         <RelayClientLimitModal {...snapshot.relayLimitModal} mobileSheet portal />
       ) : null}
