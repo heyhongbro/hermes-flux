@@ -1,20 +1,21 @@
 # Flux Design System 2.0
 
-> 桌面、移动与浏览器预览的单一设计规范；具体数值真值以代码（[skins.ts](../../packages/ui/src/tokens/skins.ts)、[flux.ts](../../packages/ui/src/tokens/flux.ts)、[tailwind-entry.css](../../packages/ui/src/tailwind-entry.css)）为准，组件速查见 [components.md](./components.md)，历史视觉稿见 [previews/README.md](./previews/README.md)。
+> 桌面、移动与浏览器预览的单一设计规范；具体数值与组件清单真值直接以代码包导出为准：[skins.ts](../../packages/ui/src/tokens/skins.ts)、[flux.ts](../../packages/ui/src/tokens/flux.ts)、[tailwind-entry.css](../../packages/ui/src/tailwind-entry.css)、[primitives/index.ts](../../packages/ui/src/components-react/primitives/index.ts)（基础原语）、[patterns/index.ts](../../packages/ui/src/components-react/patterns/index.ts)（跨页模式）与 [Button.tsx](../../packages/ui/src/components-react/primitives/Button.tsx)（Button 变体与密度类型）。历史视觉稿见 [previews/README.md](./previews/README.md)。
 
 ## 0. 裁决顺序
 
 遇到规范与视觉稿或旧实现冲突时，按以下优先级裁决：
 
 1. **用户明确要求**
-2. **Design 2.0 核心原则与公共组件契约**（本文与 [components.md](./components.md)）
+2. **Design 2.0 核心原则与公共组件契约**（本文与 `@hermes-flux/ui` 公共导出）
 3. **页面视觉稿**（仅作布局、信息架构与流程参考）
 
 偏离公共约定须在提交或评审说明中留痕理由；缺少明确依据时复用最接近的现有模式。
 
 ## 1. Reuse, Never Reinvent
 
-- **唯一组件入口**：交互控件一律复用 `packages/ui/src/components-react/primitives/`，跨页结构一律复用 `patterns/`（详见 [components.md](./components.md)）。
+- **唯一组件入口**：交互控件一律复用 [primitives/index.ts](../../packages/ui/src/components-react/primitives/index.ts)（基础原语），跨页结构一律复用 [patterns/index.ts](../../packages/ui/src/components-react/patterns/index.ts)（跨页模式）。
+- **按钮语义**：每个操作区通常仅一个 `default` 主动作；常规工具与对话框次操作用 `outline`（`bg-card` + 描边）；高危最终确认用 `destructive`；完整变体与尺寸密度类型见 [Button.tsx](../../packages/ui/src/components-react/primitives/Button.tsx)（禁止业务页覆写颜色）。
 - **禁止裸写原生控件**：业务组件禁止裸写 `<button>`、文本/搜索 `<input>`、`<select>`、`<textarea>` 及手写 `role="switch|dialog|menu"`。
 - **单向与按文件导入**：`components-react/` 内部一律按文件导入（`../primitives/<Name>.js`，禁止 barrel）；禁止跨业务域偷引 `settings/` 内部实现。
 - **扩公共、不复制**：缺少小变体或密度态时只扩展公共组件，不在业务页复制私有变体，并禁止留存仅被 `Gallery.tsx` 或测试引用的僵尸组件。
@@ -48,4 +49,4 @@
 ## 6. Gate Over Reminder
 
 - **静态门禁兜底**：非组件标签、Token 越界、样式表硬编码色值/字号/圆角、跨业务域偷引 `settings/` 与僵尸组件由自动化门禁拦截（见 [quality-gates.md](../quality-gates.md)）；提交前至少跑通 `npm run build:ui`、`node --test packages/ui/__tests__/flux-cutover.test.mjs`、`npm run gates`。
-- **视觉与双视角盲审**：视觉改动须运行 `npm run verify:flux-gallery`（共享组件改动叠加 `npm run verify:gallery`），覆盖窄屏、深浅主题、长文案与异常态；代码 Review 通过后、交付用户前，由独立只读子 Agent 对照本文与 [components.md](./components.md) 执行**代码 + 渲染双视角盲审**。
+- **视觉与双视角盲审**：视觉改动须运行 `npm run verify:flux-gallery`（共享组件改动叠加 `npm run verify:gallery`），覆盖窄屏、深浅主题、长文案与异常态；代码 Review 通过后、交付用户前，由独立只读子 Agent 对照本文与 `@hermes-flux/ui` 公共导出执行**代码 + 渲染双视角盲审**。

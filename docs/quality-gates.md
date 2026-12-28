@@ -80,7 +80,7 @@ git config core.hooksPath .githooks
 
 ### Gate 4e · Visual & Component Contract (`scripts/gates/rules/visual.mjs`)
 
-Scoped to `packages/ui/src/components-react/**` and auto-discovered CSS stylesheets (`packages/ui/src/styles/*.css` + `packages/desktop/src/renderer/styles.css`), enforcing [Flux Design System 2.0](design-system/README.md) & [components.md](design-system/components.md):
+Scoped to `packages/ui/src/components-react/**` and auto-discovered CSS stylesheets (`packages/ui/src/styles/*.css` + `packages/desktop/src/renderer/styles.css`), enforcing [Flux Design System 2.0](design-system/README.md) & `@hermes-flux/ui` shared component exports:
 
 | Rule | Enforcement |
 |---|---|
