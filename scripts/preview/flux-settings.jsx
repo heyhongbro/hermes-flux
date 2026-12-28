@@ -109,6 +109,15 @@ function GatewayDetail() {
 }
 function ProviderPreview() {
   const [selected, select] = React.useState('lab');
+  React.useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = theme;
+    root.dataset.appearance = fluxAppearance(theme);
+    root.dataset.fluxDensity = density;
+    for (const [name, value] of Object.entries(fluxSurface(theme, density, sizeScale))) {
+      root.style.setProperty(name, value);
+    }
+  }, []);
   const bots = ['Atlas','Pixel','Echo','Nova'].map(displayName => ({profile:displayName.toLowerCase(),displayName}));
   const data = [
     ['openai-codex','ChatGPT','Plus',1,['gpt-5.2','gpt-5.2-codex','gpt-5.1','gpt-5-mini']],

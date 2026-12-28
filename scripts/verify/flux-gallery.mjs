@@ -65,7 +65,11 @@ try {
       const option = menu.getByRole(touch?'button':'menuitemradio',{name:/Studio/}).first();
       if(touch) assert.ok((await option.boundingBox()).height>=44);
       assert.equal(await menu.evaluate(el=>getComputedStyle(el).getPropertyValue('--card').trim()),'#191a1e');
-      assert.equal(await menu.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(37, 38, 44)');
+      assert.equal(await menu.evaluate(el=>getComputedStyle(el).backgroundColor), touch ? 'rgb(15, 16, 18)' : 'rgb(37, 38, 44)');
+      if (touch) {
+        const card = menu.locator('[data-sheet-card="true"]').first();
+        assert.equal(await card.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(25, 26, 30)');
+      }
       await capture('picker');
       await hit(option);
       await menu.waitFor({state:'hidden'});
@@ -146,7 +150,11 @@ try {
       await hit(trigger);
       await menu.waitFor();
       assert.equal(await menu.evaluate(el=>getComputedStyle(el).getPropertyValue('--card').trim()),'#ffffff');
-      assert.equal(await menu.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
+      assert.equal(await menu.evaluate(el=>getComputedStyle(el).backgroundColor), touch ? 'rgb(242, 243, 245)' : 'rgb(255, 255, 255)');
+      if (touch) {
+        const card = menu.locator('[data-sheet-card="true"]').first();
+        assert.equal(await card.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
+      }
       await p.keyboard.press('Escape');
       await menu.waitFor({state:'hidden'});
       assert.deepEqual(errors,[]);

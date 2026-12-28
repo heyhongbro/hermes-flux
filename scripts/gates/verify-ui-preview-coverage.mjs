@@ -103,7 +103,15 @@ export function parseAddedLinesFromDiff(diffText) {
 }
 
 export function collectCoverageDiff(repoRoot, { mode, base }) {
-  const diffRange = mode === 'ci' ? [`${base}...HEAD`] : mode === 'staged' ? ['--cached'] : [base];
+  let diffRange;
+  if (mode === 'ci') {
+    diffRange = [`${base}...HEAD`];
+  } else if (mode === 'staged') {
+    const mergeHead = runGit(repoRoot, ['rev-parse', '--verify', '-q', 'MERGE_HEAD'], true);
+    diffRange = mergeHead.status === 0 && mergeHead.stdout.trim() ? ['--cached', 'MERGE_HEAD'] : ['--cached'];
+  } else {
+    diffRange = [base];
+  }
   const diffRes = runGit(repoRoot, ['diff', '--unified=0', '--diff-filter=ACMR', '--no-color', ...diffRange]);
   const changedLines = parseAddedLinesFromDiff(diffRes.stdout);
 

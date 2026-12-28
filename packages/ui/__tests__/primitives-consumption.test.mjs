@@ -236,6 +236,7 @@ const CONSUMPTION = {
       'components-react/settings/GatewayRelayAccessSubpage.tsx',
       'components-react/onboarding/GatewayOnboardingCloudSteps.tsx',
       'components-react/settings/ProvidersAdminPanel.tsx',
+      'components-react/settings/ProviderDirectory.tsx',
       'components-react/settings/SwitchDefaultProviderDialog.tsx',
       'components-react/settings/McpAddDialog.tsx',
       'components-react/settings/SkillDetailDialog.tsx',

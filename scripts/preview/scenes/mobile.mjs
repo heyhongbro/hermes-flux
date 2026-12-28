@@ -104,7 +104,7 @@ const mobileAutomationScene = {
       verify: async (p, loc) => {
         const isZh = loc.startsWith('zh');
         const bodyText = await p.evaluate(() => document.body?.innerText || '');
-        const expectedTab = isZh ? '定时任务' : 'Scheduled Jobs';
+        const expectedTab = isZh ? '定时任务' : 'Schedules';
         const expectedBlueprints = isZh ? '蓝图' : 'Blueprints';
         if (!bodyText.includes(expectedTab) || !bodyText.includes(expectedBlueprints)) {
           throw new Error(`[preview] Mobile automation localization check failed (${loc}).`);
