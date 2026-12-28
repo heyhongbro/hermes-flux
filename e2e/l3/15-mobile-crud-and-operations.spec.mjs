@@ -197,15 +197,15 @@ test.describe('L3 15 · Mobile (390x844) Providers OAuth, Multi-GW Projects, Aut
       await expect(autoScreen.getByTestId('cron-job-card-mob-paused-1')).toBeVisible({ timeout: 10_000 });
       await assertNoHorizontalOverflow(page);
 
-      // 2. Filter Sheet -> Active -> Inline Reset
-      await page.getByTestId('mobile-auto-filter-btn').click();
-      const filters = page.getByRole('dialog', {name: /^(Filters|筛选)$/});
-      await expect(filters).toBeVisible();
-      expect((await filters.boundingBox()).width).toBeLessThanOrEqual(page.viewportSize().width);
-      await page.getByTestId('automation-status-filter').click();
-      await page.getByRole('button', { name: /^(Active|运行中)$/ }).click();
-      await page.getByRole('button', { name: /^(Done|完成)$/ }).click();
+      // 2. Inline Search -> Filter Miss -> Done -> Inline Reset
+      await expect(page.getByTestId('mobile-auto-filter-btn')).toHaveCount(0);
+      await page.getByTestId('mobile-automation-search-btn').click();
+      const searchInput = page.getByTestId('automation-search-input');
+      await expect(searchInput).toBeVisible();
+      await searchInput.fill('NoSuchJobMatch');
       await expect(autoScreen.getByTestId('cron-job-card-mob-paused-1')).toHaveCount(0);
+      await page.getByTestId('mobile-automation-search-done').click();
+      await expect(page.getByTestId('mobile-automation-search-btn')).toHaveAttribute('data-active', 'true');
       await autoScreen.getByRole('button', { name: /Clear search and filters|清除搜索和筛选/ }).first().click();
       await expect(autoScreen.getByTestId('cron-job-card-mob-paused-1')).toBeVisible();
 

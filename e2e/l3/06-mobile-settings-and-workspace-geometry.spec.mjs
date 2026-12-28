@@ -257,10 +257,7 @@ test.describe('L3 06 · Mobile (390x844) Settings & Workspace Geometry', () => {
       await page.getByTestId('mobile-settings-back').click();
 
       // Verify Add Provider Subscription/Custom, Edit Provider, View Models, and Create Project render as full-screen subpages
-      await page
-        .getByTestId('mobile-settings-providers')
-        .getByTestId('provider-add-btn')
-        .click();
+      await page.getByTestId('provider-add-btn').click();
       await expect(page.getByTestId('provider-add-dialog')).toHaveAttribute('data-presentation', 'page', { timeout: 10_000 });
       await expect(page.locator('.m-settings-page [role="dialog"]')).toHaveCount(0);
       await page.getByTestId('provider-tab-subscription').click();

@@ -101,6 +101,7 @@ export interface MobileSubagentSheetState {
 export type MobileActionSheetStep =
   | 'menu'
   | 'confirm-done'
+  | 'confirm-delete-session'
   | 'move-folder'
   | 'new-folder'
   | 'rename-folder'

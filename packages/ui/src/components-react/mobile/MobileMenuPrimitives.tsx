@@ -98,6 +98,7 @@ export function MobileMenuRow({
 
 export interface MobileFloatingBackBarProps {
   title?: string;
+  centerContent?: React.ReactNode;
   onBack: () => void;
   backDisabled?: boolean;
   backAriaLabel: string;
@@ -107,6 +108,7 @@ export interface MobileFloatingBackBarProps {
 
 export function MobileFloatingBackBar({
   title,
+  centerContent,
   onBack,
   backDisabled = false,
   backAriaLabel,
@@ -130,7 +132,13 @@ export function MobileFloatingBackBar({
       >
         <ChevronLeft size={20} strokeWidth={2} />
       </Button>
-      {title ? <div className="m-float-back-bar__title">{title}</div> : <span className="m-float-back-bar__spacer" />}
+      {centerContent ? (
+        <div className="m-float-back-bar__center">{centerContent}</div>
+      ) : title ? (
+        <div className="m-float-back-bar__title">{title}</div>
+      ) : (
+        <span className="m-float-back-bar__spacer" />
+      )}
       {rightAction ? <div className="m-float-back-bar__right">{rightAction}</div> : <span className="m-float-back-bar__spacer-end" />}
     </header>
   );
