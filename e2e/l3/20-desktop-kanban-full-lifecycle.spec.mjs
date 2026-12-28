@@ -406,10 +406,12 @@ test.describe('L3 20 · Desktop Kanban Full 7-State Lifecycle, Multi-Gateway & F
       gw1.kanban.clearKanbanRequests();
       gw2.kanban.clearKanbanRequests();
       await ws.getByTestId('kanban-new-btn').click();
-      await page.getByTestId('kanban-create-title-input').fill('微调评估脚本');
-      await page.locator('.kanban-dialog button[aria-haspopup="menu"], .kanban-dialog [data-slot="select-trigger"], .kanban-dialog button').filter({ hasText: /主力看板|训练看板|Default/i }).first().click();
+      const createModal = page.getByTestId('kanban-create-modal');
+      await expect(createModal).toBeVisible();
+      await createModal.getByTestId('kanban-create-title-input').fill('微调评估脚本');
+      await createModal.getByTestId('kanban-create-board-select').click();
       await page.getByRole('menuitemradio', { name: /训练看板/i }).click();
-      await page.getByTestId('kanban-create-submit-btn').click();
+      await createModal.getByTestId('kanban-create-submit-btn').click();
 
       await expect.poll(() =>
         gw2.kanban.getKanbanRequests().some((r) => r.method === 'POST' && r.path === '/api/plugins/kanban/tasks' && r.board === 'train'),
@@ -421,9 +423,12 @@ test.describe('L3 20 · Desktop Kanban Full 7-State Lifecycle, Multi-Gateway & F
       await ws.locator('.kanban-card', { hasText: 'GW2 任务' }).getByTestId('kanban-card-open-btn').click();
       await guard.allowExpectedHttpErrors({ urlPattern: '/__gw/proxy', statuses: [500, 502] }, async () => {
         await detail.getByTestId('kanban-comment-input').fill('失败保留草稿');
-        const resPromise = page.waitForResponse((r) => r.url().includes('/__gw/proxy') && r.request().method() === 'POST');
+        const resPromise = page.waitForResponse(
+          (r) => r.url().includes('/__gw/proxy') && r.request().method() === 'POST' && r.status() >= 400,
+        );
         await detail.getByTestId('kanban-comment-send-btn').click();
         await resPromise;
+        await expect(page.getByRole('status').filter({ hasText: /500|Comment write failed/i })).toBeVisible();
         await expect.poll(() =>
           gw2.kanban.getKanbanRequests().some((r) => r.method === 'POST' && r.path === '/api/plugins/kanban/tasks/shared-1/comments'),
         ).toBe(true);
