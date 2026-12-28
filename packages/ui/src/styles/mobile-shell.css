@@ -351,6 +351,10 @@
   background: var(--background);
 }
 
+.m-settings-page > .m-float-back-bar .m-float-back-bar__right {
+  gap: 4px;
+}
+
 .m-float-back-bar__title {
   flex: 1;
   min-width: 0;
@@ -362,6 +366,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   pointer-events: none;
+}
+
+.m-float-back-bar__center {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
 }
 
 .m-float-back-bar__spacer {

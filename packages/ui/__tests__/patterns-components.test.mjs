@@ -23,6 +23,7 @@ import {
   handleModelSearchKeyDown,
   resolveGatewayStatusVisual,
   setLocale,
+  t,
 } from '../dist/index.js';
 import { createHookDriver, findAll, findByTestId } from './helpers/reactHookDriver.mjs';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../dist/components-react/primitives/Dialog.js';
@@ -264,6 +265,23 @@ test('GatewaySwitcher, GatewayScopeGuard & BotSelector handle single, filter, mu
   assert.match(toolbarHtml, /lucide-server/);
   assert.match(toolbarHtml, /lucide-chevrons-up-down/);
 
+  const pillHtml = renderToStaticMarkup(
+    React.createElement(GatewaySwitcher, {
+      gateways: GATEWAYS,
+      selectedGatewayId: 'gw-1',
+      variant: 'pill',
+      density: 'mobile',
+      onSelectGateway: () => {},
+    }),
+  );
+  assert.match(pillHtml, /rounded-full/);
+  assert.match(pillHtml, /bg-card/);
+  assert.match(pillHtml, /shadow-card/);
+  assert.match(pillHtml, /lucide-chevron-down/);
+  assert.match(pillHtml, /text-section/);
+  assert.equal(pillHtml.includes('lucide-server'), false);
+  assert.equal(pillHtml.includes('lucide-chevrons-up-down'), false);
+
   const sheetDriver = createHookDriver({}, { shallowComponents: [Dialog, DialogContent, DialogTitle, DialogDescription] });
   const sheet = sheetDriver.mount(() => React.createElement(GatewaySwitcher, {
     gateways: GATEWAYS, selectedGatewayId: 'gw-1', variant: 'bar', density: 'mobile', onSelectGateway() {},
@@ -281,8 +299,11 @@ test('GatewaySwitcher, GatewayScopeGuard & BotSelector handle single, filter, mu
   const rows = findAll(sheet.tree, node => node.props?.['data-card-option'] === 'true');
   assert.equal(rows.length, GATEWAYS.length);
   assert.deepEqual(rows.map(row => row.props['aria-pressed']), [true, false, false, false, false]);
-  assert.match(renderToStaticMarkup(rows[0]), /gw1\.local/);
-  assert.match(renderToStaticMarkup(rows[0]), /lucide-check/);
+  const firstRowHtml = renderToStaticMarkup(rows[0]);
+  assert.doesNotMatch(firstRowHtml, /gw1\.local/);
+  assert.ok(firstRowHtml.includes(GATEWAYS[0].name));
+  assert.ok(firstRowHtml.includes(t(resolveGatewayStatusVisual(GATEWAYS[0].status).labelKey)));
+  assert.match(firstRowHtml, /lucide-check/);
   assert.doesNotMatch(renderToStaticMarkup(rows[1]), /lucide-check/);
   assert.match(renderToStaticMarkup(React.createElement(MenuSelectionIndicator)), /size-3 text-primary/);
   sheet.unmount();

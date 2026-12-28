@@ -661,7 +661,13 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
   await flushMicrotasks();
   view.rerender();
 
-  assert.ok(findByTestId(view.tree, 'settings-gateway-scope-bar'));
+  const scopeBar = findByTestId(view.tree, 'settings-gateway-scope-bar');
+  assert.ok(scopeBar);
+  const centerBar = findAll(view.tree, (n) => n.props?.className === 'm-float-back-bar__center')[0];
+  assert.ok(centerBar && findByTestId(centerBar, 'settings-gateway-scope-bar'), '多网关切换器应位于单行顶栏居中');
+  const rightBar = findAll(view.tree, (n) => n.props?.className === 'm-float-back-bar__right')[0];
+  assert.ok(rightBar && findByTestId(rightBar, 'provider-search-open') && findByTestId(rightBar, 'provider-add-btn'), '搜索与添加按钮应并排位于顶栏右侧');
+  assert.equal(findByTestId(view.tree, 'directory-models'), null, '移动端不应渲染独立模型 Tab');
   assert.equal(findByTestId(view.tree, 'provider-search-input'), null);
   findByTestId(view.tree, 'provider-search-open').props.onClick();
   view.rerender();
@@ -676,8 +682,9 @@ test('MobileSettingsPage 模型与提供商 -> 添加/编辑/查看模型全部�
   // 1. 添加提供商 -> 全屏页面
   const addProvider = findByTestId(view.tree, 'provider-add-btn');
   assert.equal(addProvider.props['data-density'], 'mobile');
-  assert.match(addProvider.props.className, /\bh-8\b/);
-  assert.match(addProvider.props.className, /after:-inset-y-2/);
+  assert.equal(addProvider.props['data-variant'], 'ghost');
+  assert.match(addProvider.props.className, /\bmin-h-11\b/);
+  assert.match(addProvider.props.className, /\bmin-w-11\b/);
   addProvider.props.onClick();
   view.rerender();
   const addPage = findByTestId(view.tree, 'provider-add-dialog');
@@ -921,3 +928,69 @@ test('mobile project refresh and create are matching compact outline actions wit
   }
   setLocale('zh-CN');
 });
+
+test('mobile providers DS 2.0 uses standalone cards, single-row top bar, L2 permissions-first order, and single-gateway title', () => withDomGlobals(async () => {
+  setLocale('zh-CN');
+  const driver = createReducerHookDriver();
+  const view = driver.mount(() =>
+    React.createElement(MobileSettingsPage, {
+      open: true,
+      subpage: 'providers',
+      appearancePref: 'light',
+      snapshot: makeSnapshot(),
+      onClose: () => {},
+      onSelectSubpage: () => {},
+      onSetAppearancePreference: () => {},
+      settingsActions: makeActions(),
+    }),
+  );
+  await flushMicrotasks();
+  view.rerender();
+
+  assert.equal(findByTestId(view.tree, 'mobile-provider-heading'), null);
+  assert.equal(findByTestId(view.tree, 'directory-models'), null);
+  assert.equal(findByTestId(view.tree, 'directory-providers'), null);
+
+  const card = findByTestId(view.tree, 'provider-manage-fn');
+  assert.ok(card);
+  assert.equal(card.props.className, 'provider-card');
+  assert.equal(card.props['data-density'], 'mobile');
+
+  const centerBar = findAll(view.tree, (n) => n.props?.className === 'm-float-back-bar__center')[0];
+  assert.ok(centerBar && findByTestId(centerBar, 'settings-gateway-scope-bar'));
+
+  card.props.onClick();
+  view.rerender();
+  const detailRightBar = findAll(view.tree, (n) => n.props?.className === 'm-float-back-bar__right')[0];
+  assert.ok(detailRightBar && findByTestId(detailRightBar, 'provider-row-edit-fn'));
+  const scrollBox = findAll(view.tree, (n) => n.props?.className === 'm-settings-page__scroll')[0];
+  const ids = findAll(scrollBox, (n) => Boolean(n.props?.['data-testid'])).map((n) => n.props['data-testid']);
+  const accessIdx = ids.indexOf('provider-access');
+  const modelsIdx = ids.indexOf('provider-row-models-fn');
+  assert.ok(accessIdx >= 0 && modelsIdx >= 0 && accessIdx < modelsIdx, `BOT 访问权限应在可用模型之前 (access=${accessIdx}, models=${modelsIdx})`);
+  const delBtn = findByTestId(view.tree, 'provider-row-delete-fn');
+  assert.ok(delBtn);
+  assert.match(String(delBtn.props.className), /\bw-full\b/);
+  assert.match(String(delBtn.props.className), /\bmin-h-11\b/);
+  view.unmount();
+
+  const singleHtml = renderToStaticMarkup(
+    React.createElement(MobileSettingsPage, {
+      open: true,
+      subpage: 'providers',
+      appearancePref: 'light',
+      snapshot: makeSnapshot({
+        gateways: [{ id: 'gw-1', name: '本地 Mac', url: 'http://127.0.0.1:8765', enabled: true, status: 'connected' }],
+        selectedGatewayId: 'gw-1',
+      }),
+      onClose: () => {},
+      onSelectSubpage: () => {},
+      onSetAppearancePreference: () => {},
+      settingsActions: makeActions(),
+    }),
+  );
+  assert.equal(singleHtml.includes('settings-gateway-scope-bar'), false);
+  assert.ok(singleHtml.includes(`class="m-float-back-bar__title">${t('settings.sectionProviders')}</div>`));
+  assert.equal(singleHtml.includes('directory-models'), false);
+  assert.ok(singleHtml.includes('class="provider-card"'));
+}));

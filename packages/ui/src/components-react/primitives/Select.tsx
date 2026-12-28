@@ -145,15 +145,15 @@ export function Select({
           <DialogContent
             mobileSheet
             portal={sheetPortal}
-            className="gap-3 p-0"
+            className="min-h-64 content-start gap-4 p-0"
             onCloseAutoFocus={event => {
               event.preventDefault();
               triggerRef.current?.focus({ preventScroll: true });
             }}
           >
-            <DialogTitle className="px-4 text-section font-semibold text-foreground">{ariaLabel}</DialogTitle>
+            <DialogTitle className="px-5 pt-1 text-dialog font-semibold text-foreground">{ariaLabel}</DialogTitle>
             <DialogDescription className="sr-only">{ariaLabel}</DialogDescription>
-            <div className="mx-4 mb-4 flex max-h-72 min-w-0 flex-col gap-1 overflow-y-auto overscroll-contain">
+            <div className="mx-5 mb-8 flex max-h-96 min-w-0 flex-col gap-2 overflow-y-auto overscroll-contain">
               {groups.map((group, groupIndex) => (
                 <React.Fragment key={`${group.label}:${groupIndex}`}>
                   {group.label && group.label !== ariaLabel ? (
@@ -175,7 +175,7 @@ export function Select({
                           setSheetOpen(false);
                         }}
                         className={cn(
-                          'flex min-h-11 w-full shrink-0 cursor-pointer items-center gap-2 rounded-card border px-3 py-2 text-start text-body transition-colors disabled:opacity-50',
+                          'flex min-h-14 w-full shrink-0 cursor-pointer items-center gap-3 rounded-panel border px-4 py-3 text-start text-body transition-colors disabled:opacity-50',
                           selected
                             ? 'border-border-strong bg-card-active font-medium text-foreground'
                             : 'border-transparent bg-transparent text-foreground hover:bg-card-hover',
