@@ -4,7 +4,7 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../lib/utils.js';
 
 /**
- * 手机文字按钮默认行内显示。只有独占整行的操作传 fullWidth，详见 docs/design-system/README.md。
+ * 手机文字按钮默认行内显示。只有独占整行的操作传 fullWidth，详见 DESIGN.md。
  * outline 在两端均使用 card 底色，避免继承页面或工具栏的背景色。
  */
 const buttonVariants = cva('box-border inline-flex items-center justify-center gap-2 rounded-card border border-transparent text-body font-medium tracking-wide transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50', {

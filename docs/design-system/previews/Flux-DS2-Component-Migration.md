@@ -1,4 +1,4 @@
-> **[HISTORICAL ARCHIVE — SUPERSEDED BY 2-THEME DS 2.0]** 本文为早期 5 皮肤阶段提案，仅作历史参考；现行双皮肤规范见 [README.md](../README.md) 与 `@hermes-flux/ui` 公共组件导出。
+> **[HISTORICAL ARCHIVE — SUPERSEDED BY 2-THEME DS 2.0]** 本文为早期 5 皮肤阶段提案，仅作历史参考；现行双皮肤规范见 [DESIGN.md](../../../DESIGN.md) 与 `@hermes-flux/ui` 公共组件导出。
 
 # Flux Design System 2.0 · 组件复用与迁移提案
 

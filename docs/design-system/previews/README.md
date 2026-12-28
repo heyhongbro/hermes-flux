@@ -1,10 +1,10 @@
 # Flux Design System 2.0 视觉稿
 
-> **[历史视觉归档 · 非实时规范真值]** 本目录保留历史设计评审快照、文案样例与静态截图，可能包含已废弃的旧皮肤/旧控件口径。当前实时设计规范以 [README.md](../README.md) 为唯一真值，组件清单见 `packages/ui/src/components-react/{primitives,patterns}/index.ts`。
+> **[历史视觉归档 · 非实时规范真值]** 本目录保留历史设计评审快照、文案样例与静态截图，可能包含已废弃的旧皮肤/旧控件口径。当前实时设计规范以 [DESIGN.md](../../../DESIGN.md) 为唯一真值，组件清单见 `packages/ui/src/components-react/{primitives,patterns}/index.ts`。
 
 下载整个目录后，在浏览器打开 index.html。移动端对照页依赖 images 目录。
 
-[打开预览目录](index.html) · [静态截图](images/) · [当前设计规范](../README.md)
+[打开预览目录](index.html) · [静态截图](images/) · [当前设计规范](../../../DESIGN.md)
 
 ## 设计评审
 

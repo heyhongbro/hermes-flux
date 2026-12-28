@@ -4,7 +4,7 @@
 
 /**
  * 【设计意图 (Why)】
- *   设计系统（docs/design-system/README.md）把圆角、阴影、字阶、配色收敛成有限语义档位，
+ *   设计系统（DESIGN.md）把圆角、阴影、字阶、配色收敛成有限语义档位，
  *   但「组件该怎么写类名」此前没有任何门禁约束。AI 生成的组件天然会写 rounded-md /
  *   shadow-lg / text-sm / bg-zinc-800 —— 这几类写法在公开语料里出现频率最高，
  *   于是同一张卡片在不同组件里圆角 4/6/8/12px 混用，硬编码灰阶也无法随皮肤切换。
@@ -291,7 +291,7 @@ export const noRawPalette = makeClassTokenRule({
     `\\b(?:bg|text|border|ring|divide|outline|from|via|to|fill|stroke|shadow|accent|caret|decoration|placeholder)-(?:${PALETTE_FAMILY})\\b`,
   ),
   buildMessage: ({ token }) =>
-    `禁止原生调色板类 ${token}（硬编码色相，切皮肤后仍是同一块灰）：改用语义 Token 类 bg-card / bg-panel / bg-input / text-foreground / text-muted-foreground / border-border-subtle / text-primary，色板见 docs/design-system/README.md`,
+    `禁止原生调色板类 ${token}（硬编码色相，切皮肤后仍是同一块灰）：改用语义 Token 类 bg-card / bg-panel / bg-input / text-foreground / text-muted-foreground / border-border-subtle / text-primary，色板见 DESIGN.md`,
 });
 
 /** 旧圆角档 → 语义档（映射来自 packages/ui/src/tailwind-entry.css 的 --radius-* 桥接，像素值以 styles.css :root 为准） */
