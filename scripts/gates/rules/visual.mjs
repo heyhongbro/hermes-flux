@@ -1074,7 +1074,7 @@ export const noRawDialogOrMenu = {
     ctx.codeLines.forEach((line, i) => {
       const hitFixedBackdrop = /\bfixed\s+inset-0\b|\binset-0\s+fixed\b/.test(line);
       const hitRawRole = /\brole\s*=\s*(?:"(?:dialog|menu)"|'(?:dialog|menu)'|\{\s*['"](?:dialog|menu)['"]\s*\})/.test(line);
-      const hitDirectDialog = /<DialogContent(?:\s|>|\/)/.test(line);
+      const hitDirectDialog = /<DialogContent(?:\s|>|\/|$)/.test(line);
       if (!hitFixedBackdrop && !hitRawRole && !hitDirectDialog) return;
       if (hasInlineAllowance(ctx.rawLines, i, 'theme')) return;
       out.push({

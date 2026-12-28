@@ -371,6 +371,13 @@ test('visual/no-raw-dialog-or-menu：拦截 fixed inset-0、裸 role="dialog"/"m
   assertHits('visual/no-raw-dialog-or-menu', `<div role="dialog" aria-modal="true" />`, 1);
   assertHits('visual/no-raw-dialog-or-menu', `<div role={'menu'} />`, 1);
   assertHits('visual/no-raw-dialog-or-menu', `<DialogContent>hi</DialogContent>`, 1);
+  // Multiline JSX <DialogContent must match identically on both LF (Linux) and CRLF (Windows)
+  assertHits('visual/no-raw-dialog-or-menu', `<DialogContent\n  className="p-4"\n>\n  hi\n</DialogContent>`, 1);
+  assertHits('visual/no-raw-dialog-or-menu', `<DialogContent\r\n  className="p-4"\r\n>\r\n  hi\r\n</DialogContent>`, 1);
+  const crlfCtx = stripComments(`<DialogContent\r\n  className="p-4"\r\n/>`);
+  assert.equal(crlfCtx.codeLines.some((l) => l.includes('\r')), false, 'codeLines must strip trailing CR for LF/CRLF parity');
+  assert.equal(crlfCtx.rawLines.some((l) => l.includes('\r')), false, 'rawLines must strip trailing CR for LF/CRLF parity');
+  assertHits('visual/no-raw-dialog-or-menu', `<DialogContentWrapper>ok</DialogContentWrapper>`, 0);
   assertHits('visual/no-raw-dialog-or-menu', `<ModalShell open title="x">ok</ModalShell>`, 0);
   for (const exempt of [
     'packages/ui/src/components-react/primitives/Dialog.tsx',
