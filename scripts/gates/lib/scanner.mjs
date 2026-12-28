@@ -326,8 +326,8 @@ export function stripComments(src) {
   const stripped = buf.join('');
   return {
     stripped,
-    codeLines: stripped.split('\n'),
-    rawLines: src.split('\n'),
+    codeLines: stripped.split(/\r?\n/),
+    rawLines: src.split(/\r?\n/),
   };
 }
 

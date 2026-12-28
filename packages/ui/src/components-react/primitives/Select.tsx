@@ -6,6 +6,7 @@ import { cn } from '../../lib/utils.js';
 import { selectTriggerVariants } from '../patterns/selectTrigger.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './Dialog.js';
 import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from './Menu.js';
+import { OptionCardList, type OptionCardGroup } from './OptionCardList.js';
 
 export { selectTriggerVariants };
 
@@ -97,7 +98,23 @@ export function Select({
   const triggerRef = React.useRef<HTMLButtonElement>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const options = React.useMemo(() => groups.flatMap((group) => group.options), [groups]);
-  const current = options.find((option) => option.value === value) ?? null;
+  const optionByValue = React.useMemo(
+    () => new Map<string, SelectOption>(options.map((option) => [option.value, option])),
+    [options],
+  );
+  const cardGroups = React.useMemo<readonly OptionCardGroup[]>(
+    () =>
+      groups.map((group) => ({
+        label: group.label,
+        options: group.options.map((option) => ({
+          value: option.value,
+          label: option.label,
+          disabled: option.disabled,
+        })),
+      })),
+    [groups],
+  );
+  const current = optionByValue.get(value) ?? null;
   const useSheet = presentation === 'sheet' || (presentation === 'auto' && density === 'mobile');
   const iconSizeClass = density === 'mobile' || size === 'default' || !size ? 'size-4' : 'size-3';
   const triggerVariant = variant ?? 'field';
@@ -157,58 +174,28 @@ export function Select({
           >
             <DialogTitle className="sr-only">{ariaLabel}</DialogTitle>
             <DialogDescription className="sr-only">{ariaLabel}</DialogDescription>
-            <div className="mx-4 mb-5 flex max-h-96 min-w-0 flex-col gap-3 overflow-y-auto overscroll-contain">
-              {groups.map((group, groupIndex) => {
-                if (group.options.length === 0) return null;
-                return (
-                  <section key={`${group.label}:${groupIndex}`} className="flex min-w-0 flex-col gap-2">
-                    {group.label && group.label !== ariaLabel ? (
-                      <div className="px-2 text-aux font-medium text-muted-foreground" role="presentation">
-                        {group.label}
-                      </div>
-                    ) : null}
-                    <div
-                      data-sheet-card="true"
-                      className="flex min-w-0 flex-col gap-1 rounded-window border border-border-subtle bg-card p-1 shadow-card"
-                    >
-                      {group.options.map((option, optionIndex) => {
-                        const selected = option.value === value;
-                        const prevSelected = optionIndex > 0 && group.options[optionIndex - 1]?.value === value;
-                        return (
-                          <React.Fragment key={`${group.label}:${groupIndex}:${option.value}`}>
-                            {optionIndex > 0 && !selected && !prevSelected ? (
-                              <div
-                                aria-hidden="true"
-                                className={cn('h-px bg-border-subtle', sheetDividerInset ? 'ml-14 mr-3' : 'mx-3')}
-                              />
-                            ) : null}
-                            <button
-                              type="button"
-                              data-card-option="true"
-                              data-active={selected ? 'true' : 'false'}
-                              aria-pressed={selected}
-                              disabled={option.disabled}
-                              onClick={() => {
-                                if (option.value !== value) onChange(option.value);
-                                setSheetOpen(false);
-                              }}
-                              className={cn(
-                                'flex min-h-13 w-full shrink-0 cursor-pointer items-center gap-3 rounded-panel border px-3 py-2 text-start text-body transition-colors disabled:opacity-50',
-                                selected
-                                  ? 'border-primary-border bg-primary-subtle font-semibold text-info'
-                                  : 'border-transparent bg-transparent text-foreground hover:bg-card-hover',
-                              )}
-                            >
-                              <span className="flex min-w-0 flex-1 items-center gap-3">
-                                {renderOption ? renderOption(option, { selected }) : <span className="min-w-0 flex-1 truncate">{option.label}</span>}
-                              </span>
-                            </button>
-                          </React.Fragment>
-                        );
-                      })}
-                    </div>
-                  </section>
-                );
+            <div className="mx-4 mb-5 max-h-96 overflow-y-auto overscroll-contain">
+              {OptionCardList({
+                elevated: true,
+                value,
+                groups: cardGroups,
+                ariaLabel,
+                dividerInset: sheetDividerInset,
+                disabled,
+                onChange: (next) => {
+                  if (next !== value) onChange(next);
+                  setSheetOpen(false);
+                },
+                renderItem: renderOption
+                  ? (item, state) => {
+                      const opt = optionByValue.get(item.value) ?? {
+                        value: item.value,
+                        label: String(item.label),
+                        disabled: item.disabled,
+                      };
+                      return renderOption(opt, state);
+                    }
+                  : undefined,
               })}
             </div>
           </DialogContent>

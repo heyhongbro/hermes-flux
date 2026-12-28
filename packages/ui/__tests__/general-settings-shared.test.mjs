@@ -174,3 +174,29 @@ test('desktop general separates groups and adjacent rows without adding padding 
     assert.match(mobile, /data-general-settings="mobile" class="flex flex-col gap-6 px-2 pt-2"/);
   }
 });
+
+test('LanguagePicker close control uses Button primitive with >=44px mobile touch target', async () => {
+  const { Button } = await import('../dist/components-react/primitives/Button.js');
+  const { Dialog, DialogContent, DialogDescription, DialogTitle } = await import('../dist/components-react/primitives/Dialog.js');
+  for (const density of ['mobile', 'desktop']) {
+    const driver = createHookDriver({}, { shallowComponents: [Button, Dialog, DialogContent, DialogDescription, DialogTitle] });
+    const view = driver.mount(() =>
+      React.createElement(LanguagePicker, {
+        value: 'zh',
+        onChange: () => {},
+        ariaLabel: 'Language',
+        density,
+        dialogPortal: false,
+      }),
+    );
+    const trigger = findAll(view.tree, (n) => n.type === 'button' && n.props['data-atom'] === 'select')[0];
+    assert.ok(trigger, `${density} trigger missing`);
+    trigger.props.onClick();
+    const closeBtns = findAll(view.tree, (n) => n.type === Button && n.props['aria-label'] === t('titlebar.close'));
+    assert.equal(closeBtns.length, 1, `${density} LanguagePicker close button must use primitives/Button`);
+    assert.equal(closeBtns[0].props.density, density);
+    assert.equal(closeBtns[0].props.variant, 'ghost');
+    assert.equal(closeBtns[0].props.size, density === 'mobile' ? 'icon' : 'icon-sm');
+    view.unmount();
+  }
+});

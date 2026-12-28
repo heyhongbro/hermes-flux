@@ -1154,7 +1154,7 @@
     --label-width: 84px;
   }
   .auto-ds .task-routing .task-skill {
-    font-size: 12px;
+    font-size: var(--fs-aux);
   }
   .auto-ds .task[data-scope='mobile'] .task-actions [data-testid='cron-detail-copy-btn'] span {
     display: none;

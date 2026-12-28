@@ -73,7 +73,7 @@ function assertWarnings(id, src, n, file = TSX) {
  * ================================================================== */
 
 test('visualRules 已全部装配进 RULES，且统一归属 Gate 4', () => {
-  assert.equal(visualRules.length, 14);
+  assert.equal(visualRules.length, 18);
   for (const rule of visualRules) {
     assert.ok(RULES.includes(rule), `${rule.id} 未进入 RULES 导出`);
     assert.equal(rule.gate, 'Gate 4', `${rule.id} 必须归属 Gate 4`);
@@ -95,6 +95,10 @@ test('visualRules 已全部装配进 RULES，且统一归属 Gate 4', () => {
     'visual/no-primitive-css-override',
     'visual/no-primitive-color-override',
     'visual/no-raw-input',
+    'visual/no-literal-radius-px',
+    'visual/no-raw-button',
+    'visual/no-raw-textarea',
+    'visual/no-raw-dialog-or-menu',
   ]);
 });
 
@@ -333,4 +337,54 @@ test('visual/fractional-spacing：小数间距直接阻断，4px 整数倍放行
   assertHits('visual/fractional-spacing', `<div className="gap-1 gap-2 p-4 px-3 size-8 top-0" />;`, 0);
   // 分数写法 w-1/2 不是小数档，不在本规则范围
   assertHits('visual/fractional-spacing', `<div className="w-1/2" />;`, 0);
+});
+
+/* ================================================================== *
+ * 7. 增量棘轮规则：字面量圆角 / 裸 button / 裸 textarea / 裸 dialog & menu
+ * ================================================================== */
+
+test('visual/no-literal-radius-px：样式表拦截字面量 border-radius px，放行 0/9999px/50%/var(--radius-*)', () => {
+  assertHits('visual/no-literal-radius-px', `.card { border-radius: 6px; }`, 1, CSS_UI);
+  assertHits('visual/no-literal-radius-px', `.sheet { border-radius: 12px 12px 0 0; }`, 1, CSS_UI);
+  assertHits('visual/no-literal-radius-px', `.corner { border-top-left-radius: 8px; }`, 1, CSS_UI);
+  assertHits(
+    'visual/no-literal-radius-px',
+    `.ok { border-radius: 0; border-radius: 0px; border-radius: 9999px; border-radius: 50%; border-radius: var(--radius-card); border-radius: var(--radius-card, 6px); }`,
+    0,
+    CSS_UI,
+  );
+  assertHits('visual/no-literal-radius-px', `/* gate-theme-allow: legacy */\n.x { border-radius: 6px; }`, 0, CSS_UI);
+});
+
+test('visual/no-raw-button 与 visual/no-raw-textarea：拦截非 primitives 目录裸元素，放行 primitives/', () => {
+  assertHits('visual/no-raw-button', `<button type="button">OK</button>`, 1);
+  assertHits('visual/no-raw-button', `<Button type="button">OK</Button>`, 0);
+  assertHits('visual/no-raw-button', `<button type="button">OK</button>`, 0, 'packages/ui/src/components-react/primitives/Button.tsx');
+
+  assertHits('visual/no-raw-textarea', `<textarea rows={3} />`, 1);
+  assertHits('visual/no-raw-textarea', `<Textarea rows={3} />`, 0);
+  assertHits('visual/no-raw-textarea', `<textarea rows={3} />`, 0, 'packages/ui/src/components-react/primitives/Textarea.tsx');
+});
+
+test('visual/no-raw-dialog-or-menu：拦截 fixed inset-0、裸 role="dialog"/"menu" 与非白名单 <DialogContent>', () => {
+  assertHits('visual/no-raw-dialog-or-menu', `<div className="fixed inset-0 bg-backdrop" />`, 1);
+  assertHits('visual/no-raw-dialog-or-menu', `<div role="dialog" aria-modal="true" />`, 1);
+  assertHits('visual/no-raw-dialog-or-menu', `<div role={'menu'} />`, 1);
+  assertHits('visual/no-raw-dialog-or-menu', `<DialogContent>hi</DialogContent>`, 1);
+  // Multiline JSX <DialogContent must match identically on both LF (Linux) and CRLF (Windows)
+  assertHits('visual/no-raw-dialog-or-menu', `<DialogContent\n  className="p-4"\n>\n  hi\n</DialogContent>`, 1);
+  assertHits('visual/no-raw-dialog-or-menu', `<DialogContent\r\n  className="p-4"\r\n>\r\n  hi\r\n</DialogContent>`, 1);
+  const crlfCtx = stripComments(`<DialogContent\r\n  className="p-4"\r\n/>`);
+  assert.equal(crlfCtx.codeLines.some((l) => l.includes('\r')), false, 'codeLines must strip trailing CR for LF/CRLF parity');
+  assert.equal(crlfCtx.rawLines.some((l) => l.includes('\r')), false, 'rawLines must strip trailing CR for LF/CRLF parity');
+  assertHits('visual/no-raw-dialog-or-menu', `<DialogContentWrapper>ok</DialogContentWrapper>`, 0);
+  assertHits('visual/no-raw-dialog-or-menu', `<ModalShell open title="x">ok</ModalShell>`, 0);
+  for (const exempt of [
+    'packages/ui/src/components-react/primitives/Dialog.tsx',
+    'packages/ui/src/components-react/primitives/Menu.tsx',
+    'packages/ui/src/components-react/primitives/Select.tsx',
+    'packages/ui/src/components-react/patterns/ModalShell.tsx',
+  ]) {
+    assertHits('visual/no-raw-dialog-or-menu', `<DialogContent className="fixed inset-0" role="dialog" />`, 0, exempt);
+  }
 });

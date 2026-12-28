@@ -3,6 +3,7 @@ import { Check } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
 import { renderBotAvatar } from '../../utils/botAvatar.js';
+import { OptionCardList, type OptionCardItem } from '../primitives/OptionCardList.js';
 import { Select, type SelectOption } from '../primitives/Select.js';
 
 export interface BotSelectorOption {
@@ -21,6 +22,7 @@ export interface BotSelectorOption {
 }
 
 export interface BotSelectorProps {
+  readonly id?: string;
   readonly profiles: readonly BotSelectorOption[];
   readonly value: string;
   readonly selectedValues?: readonly string[];
@@ -29,7 +31,7 @@ export interface BotSelectorProps {
   readonly onSelectOption?: (option: BotSelectorOption) => void;
   readonly mode?: 'filter' | 'single' | 'multi';
   readonly variant?: 'chips' | 'select' | 'list';
-  readonly listStyle?: 'divided' | 'cards' | 'filled';
+  readonly listStyle?: 'divided' | 'cards' | 'filled' | 'card';
   readonly listRole?: 'list' | 'listbox' | 'group';
   readonly avatarSize?: number;
   readonly density?: 'desktop' | 'mobile';
@@ -66,7 +68,7 @@ function BotMiniAvatar({
     <span
       className={cn(
         'inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full',
-        size >= 44 ? 'size-11' : size >= 36 ? 'size-9' : size >= 24 ? 'size-6' : 'size-4',
+        size >= 44 ? 'size-11' : size >= 36 ? 'size-9' : size >= 32 ? 'size-8' : size >= 24 ? 'size-6' : 'size-4',
       )}
       aria-hidden="true"
       dangerouslySetInnerHTML={{ __html: html }}
@@ -78,6 +80,7 @@ function BotMiniAvatar({
  * 全站唯一智能体选择器（统一替代定时任务筛选条、新建弹窗下拉、移动端克隆选择与群聊选角列表）。
  */
 export function BotSelector({
+  id,
   profiles,
   value,
   selectedValues = [],
@@ -113,6 +116,7 @@ export function BotSelector({
   if (variant === 'chips') {
     return (
       <div
+        id={id}
         role="group"
         aria-label={effectiveAriaLabel}
         data-testid={stripTestId}
@@ -177,6 +181,76 @@ export function BotSelector({
     );
   }
 
+  if (variant === 'list' && listStyle === 'card') {
+    const resolvedAvatarSize = avatarSize ?? 32;
+    const byId = new Map<string, BotSelectorOption>(profiles.map((p) => [p.id, p]));
+    const cardItems: OptionCardItem[] = [
+      ...(includeAll && mode !== 'multi'
+        ? [
+            {
+              value: 'all',
+              label: effectiveAllLabel,
+              trailing:
+                showCounts && allCount !== undefined ? (
+                  <span className="shrink-0 font-code text-micro text-muted-foreground">{allCount}</span>
+                ) : undefined,
+              testId: `${chipTestIdPrefix}-all`,
+            },
+          ]
+        : []),
+      ...profiles.map<OptionCardItem>((p) => {
+        const label = p.displayName || p.id;
+        return {
+          key: p.key ?? p.id,
+          value: p.id,
+          label: p.nameBadge ? (
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 truncate" title={label}>{label}</span>
+              {p.nameBadge}
+            </span>
+          ) : (
+            label
+          ),
+          description: p.subtitle,
+          leading: <BotMiniAvatar id={p.avatarId ?? p.id} label={label} avatar={p.avatar} size={resolvedAvatarSize} />,
+          trailing:
+            p.trailing ??
+            (showCounts && p.count !== undefined ? (
+              <span className="shrink-0 font-code text-micro text-muted-foreground">{p.count}</span>
+            ) : undefined),
+          disabled: p.disabled,
+          testId: `${chipTestIdPrefix}-${p.id}`,
+          dataAttributes: p.dataAttributes,
+        };
+      }),
+    ];
+    return (
+      <OptionCardList
+        id={id}
+        value={includeAll && !value ? 'all' : value}
+        groups={[{ options: cardItems }]}
+        ariaLabel={effectiveAriaLabel}
+        leadingStyle="avatar"
+        elevated={false}
+        disabled={disabled}
+        className={className}
+        data-testid={stripTestId}
+        onChange={(nextId) => {
+          if (nextId === 'all') {
+            onChange('all');
+            return;
+          }
+          const picked = byId.get(nextId);
+          if (picked && onSelectOption) {
+            onSelectOption(picked);
+            return;
+          }
+          onChange(nextId);
+        }}
+      />
+    );
+  }
+
   if (variant === 'list') {
     const selectedSet = new Set(selectedValues.map((v) => v.toLowerCase()));
     const filled = listStyle === 'filled';
@@ -192,6 +266,7 @@ export function BotSelector({
     );
     return (
       <div
+        id={id}
         role={listRole ?? (mode === 'multi' ? 'group' : 'listbox')}
         aria-label={effectiveAriaLabel}
         data-testid={stripTestId}
@@ -336,6 +411,7 @@ export function BotSelector({
 
   return (
     <Select
+      id={id}
       value={value}
       groups={[{ label: '', options }]}
       onChange={onChange}

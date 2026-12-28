@@ -164,17 +164,23 @@ test('存量债务进度报告器：纯判定与 Summary 输出校验', async (t
     }
   });
 
-  await t.test('CLI 默认全量执行 report-debt-progress.mjs 写入 GITHUB_STEP_SUMMARY 并报告零债务', () => {
+  await t.test('CLI 默认全量执行 report-debt-progress.mjs 写入 GITHUB_STEP_SUMMARY 并与基线一致', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flux-debt-summary-'));
     const summaryPath = path.join(tmpDir, 'summary.md');
     try {
+      const baseline = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/gates/.baseline.json'), 'utf8'));
+      const expectedFrozen = Object.values(baseline.entries ?? {}).reduce((sum, n) => sum + Number(n || 0), 0);
       const run = runReporterCli({ summaryFile: summaryPath });
       assert.equal(run.status, 0, `期望退出码 0，实测 ${run.status}\n${run.stdout}\n${run.stderr}`);
       assert.ok(fs.existsSync(summaryPath), '必须创建并写入 GITHUB_STEP_SUMMARY');
       const md = fs.readFileSync(summaryPath, 'utf8');
       assert.match(md, /新增阻断违规：0/);
-      assert.match(md, /存量冻结债务：0/);
-      assert.match(md, /0 条存量债务，已全部清偿/);
+      assert.match(md, new RegExp(`存量冻结债务：${expectedFrozen}`));
+      if (expectedFrozen === 0) {
+        assert.match(md, /0 条存量债务，已全部清偿/);
+      } else {
+        assert.match(md, /\|\s*Gate\s+\d+\s*\|/);
+      }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

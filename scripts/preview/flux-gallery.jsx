@@ -13,7 +13,7 @@ import { ListRow } from '../../packages/ui/src/components-react/primitives/ListR
 import { EmptyState } from '../../packages/ui/src/components-react/patterns/EmptyState.js';
 import { FilterTabs } from '../../packages/ui/src/components-react/patterns/FilterTabs.js';
 import { SegmentedControl } from '../../packages/ui/src/components-react/patterns/SegmentedControl.js';
-import { GatewayResources, GatewayScope } from '../../packages/ui/src/components-react/patterns/GatewayScope.js';
+import { GatewayScopeGuard, GatewaySwitcher } from '../../packages/ui/src/components-react/patterns/GatewaySwitcher.js';
 import { ConversationTrace } from '../../packages/ui/src/components-react/conversation/ConversationTrace.js';
 
 setLocale('zh');
@@ -50,29 +50,54 @@ function GatewayPage(){
   const [pair,choose]=useState('lab');
   const [menu,pick]=useState('lab');
   const [lost,setLost]=useState(false);
+  const byId=new Map(gateways.map(g=>[g.id,g]));
+  const selectedMenu=byId.get(menu);
+  const selectedPair=byId.get(pair);
+  const boundGateway=byId.get(current.gatewayId);
   return <div className="examples" data-testid="gateway-demo">
-    <Panel title="全部智能体" name="GatewayResources" id="aggregate" hint="跨网关平铺。点击同名 BOT，查看实际打开的资源。"
+    <Panel title="全部智能体" name="ListRow · 多源汇总" id="aggregate" hint="跨网关平铺。点击同名 BOT，查看实际打开的资源。"
       foot={<>当前资源 <code data-testid="resource-key">{current.gatewayId} / {current.id}</code></>}>
-      <GatewayResources gateways={gateways} resources={resources} onOpen={open}/>
+      <div>
+        {resources.map(row=>{
+          const gw=byId.get(row.gatewayId);
+          return <ListRow key={row.gatewayId+'/'+row.id} leading={row.icon}
+            trailing={<span className="flex items-center gap-1 text-aux text-muted-foreground"><Server size={14} aria-hidden="true"/>{gw?.name}</span>}
+            disabled={gw?.status!=='connected'} onClick={()=>open(row)}>{row.label}</ListRow>;
+        })}
+      </div>
     </Panel>
-    <Panel title="模型与提供方" name="GatewaySwitcher" hint="明确选择管理目标。切到 Studio 可查看离线状态。"
+    <Panel title="模型与提供方" name="GatewaySwitcher + GatewayScopeGuard" hint="明确选择管理目标。切到 Studio 可查看离线拦截。"
       foot={<><span>已保存 · {gateways.length} 个网关</span><Action id="stale" variant="ghost" action={()=>{pick(lost?'lab':'missing');setLost(!lost)}}>{lost?'恢复选择':'模拟失效'}</Action></>}>
-      <GatewayScope mode="selected" gateways={gateways} density={density} selectedGatewayId={menu}
-        onSelectGateway={id=>{pick(id);setLost(false)}} data-testid="scope-menu">
-        {gw=><><Target gateway={gw} id="menu-target"/><div className="record"><Box/>{gw.id==='lab'?'OpenAI  ·  3 个模型':'Anthropic  ·  2 个模型'}</div></>}
-      </GatewayScope>
+      <GatewaySwitcher gateways={gateways} selectedGatewayId={selectedMenu?.id} density={density} strictSelection
+        variant="toolbar" onSelectGateway={id=>{pick(id);setLost(false)}} data-testid="scope-menu"/>
+      {selectedMenu ? (
+        <GatewayScopeGuard gateways={gateways} selectedGatewayId={selectedMenu.id} includeSingle density={density}
+          onOpenGatewaySettings={()=>{}}>
+          <Target gateway={selectedMenu} id="menu-target"/>
+          <div className="record"><Box/>{selectedMenu.id==='lab'?'OpenAI  ·  3 个模型':'Anthropic  ·  2 个模型'}</div>
+        </GatewayScopeGuard>
+      ) : <EmptyState size="compact" title="请选择网关"/>}
     </Panel>
-    <Panel title="定时任务" name="GatewayScope" hint="两个常用网关快速切换，只更新当前面板。">
-      <GatewayScope mode="selected" gateways={gateways.slice(0,2)} density={density} selectedGatewayId={pair}
-        onSelectGateway={choose} presentation="segments">
-        {gw=><><Target gateway={gw} id="pair-target"/><div className="record"><Activity/>{gw.id==='lab'?'工作区质量检查':'项目日报'}<code>{gw.id==='lab'?'09:00':'18:00'}</code></div></>}
-      </GatewayScope>
+    <Panel title="定时任务" name="GatewaySwitcher · segments" hint="两个常用网关快速切换，只更新当前面板。">
+      <GatewaySwitcher gateways={gateways.slice(0,2)} selectedGatewayId={pair} density={density} strictSelection
+        variant="segments" onSelectGateway={choose}/>
+      {selectedPair ? (
+        <GatewayScopeGuard gateways={gateways.slice(0,2)} selectedGatewayId={selectedPair.id} includeSingle density={density}
+          onOpenGatewaySettings={()=>{}}>
+          <Target gateway={selectedPair} id="pair-target"/>
+          <div className="record"><Activity/>{selectedPair.id==='lab'?'工作区质量检查':'项目日报'}<code>{selectedPair.id==='lab'?'09:00':'18:00'}</code></div>
+        </GatewayScopeGuard>
+      ) : null}
     </Panel>
-    <Panel title="当前会话" name="GatewayScope · bound" hint="跟随会话绑定的网关。其他面板的切换不会改变这里。">
-      <GatewayScope mode="bound" gateways={gateways} density={density} selectedGatewayId={current.gatewayId}>
-        {gw=><><div className="record"><MessageSquare/>{current.label}</div>
-        <div className="record"><Cpu/>{gw.id==='lab'?'GPT-4o Mini':'Sonnet 4.5'}</div></>}
-      </GatewayScope>
+    <Panel title="当前会话" name="GatewayScopeGuard · bound" hint="跟随会话绑定的网关。其他面板的切换不会改变这里。">
+      <span className="flex items-center gap-1 text-aux text-muted-foreground"><Server size={14} aria-hidden="true"/>{boundGateway?.name}</span>
+      {boundGateway ? (
+        <GatewayScopeGuard gateways={gateways} selectedGatewayId={boundGateway.id} includeSingle density={density}
+          onOpenGatewaySettings={()=>{}}>
+          <div className="record"><MessageSquare/>{current.label}</div>
+          <div className="record"><Cpu/>{boundGateway.id==='lab'?'GPT-4o Mini':'Sonnet 4.5'}</div>
+        </GatewayScopeGuard>
+      ) : null}
     </Panel>
   </div>;
 }
