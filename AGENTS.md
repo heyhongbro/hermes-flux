@@ -34,6 +34,11 @@
 | **L** | Cross-package, FSM, or RPC contract | Tier M + `npm run verify:formal` and `npm run contract:verify` |
 
 - **Pre-commit & CI split**: `.githooks/pre-commit.mjs` runs tiered local checks (`docs` / `tests` / `scoped`; set `PRECOMMIT_FULL=1` only when full local pre-commit is explicitly required). Full `ubuntu-latest` + `windows-latest` matrices, perf budgets, real Docker Hermes Gateway E2E, and `Gate 5` Stryker mutation testing run on PR CI — do not run Stryker locally on Windows unless reproducing a failing CI domain (`npm run mutation:stryker -- --domain=<name>`).
+- **UI Preview & Pre-Delivery Blind Review (Mandatory after Code Review, before User Delivery)**:
+  - Whenever a change touches visual UI (`packages/ui/src/`, `packages/desktop/src/renderer/{index.html,styles.css}`, or preview scenes), **after code review passes and BEFORE delivering to the user (not only before opening a PR)**:
+    1. Run `npm run ui:preview -- --changed` (with `--design=<path.html>` whenever a standalone HTML design mockup exists so Playwright renders it to `design-ref-*.png`; never load multi-MB HTML mockups directly into context). This runs `verify-ui-preview-coverage.mjs`, builds `ui` + `desktop`, captures L1–L4 PNGs (plus `verify:flux-gallery` on `sharedUi` changes), and outputs `.preview-out/review-packet.json`.
+    2. Dispatch an **independent read-only subagent** following the `ui-design-review` skill to perform dual-perspective blind review (code diff + rendered PNGs): verify Design System 2.0 compliance, zero wheel reinvention / zero raw non-DS2 controls, L1–L4 & mobile/narrow screenshot completeness, and code-vs-rendered parity.
+    3. Fix any `FAIL` findings and re-run `npm run ui:preview -- --changed` until the blind review returns `PASS` before reporting completion to the user.
 
 ## 3. Release & Version Alignment Rules
 

@@ -69,3 +69,7 @@ packages/desktop/__tests__/cdp/.tmp/
 # Playwright L3 E2E reports and failure artifacts
 e2e/l3/.report/
 e2e/l3/test-results/
+
+# Local UI preview recordings and review packets
+.preview-out/
+preview-out/

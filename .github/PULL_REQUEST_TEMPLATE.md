@@ -14,6 +14,7 @@
 
 - [ ] `npm run gates:changed` (and `typecheck` / `build` / targeted tests as applicable)
 - [ ] `npm run coverage:new` (when executable TS lines changed)
+- [ ] **UI Review** *(when touching UI/styles/i18n)*: `npm run ui:preview -- --changed` green + independent read-only subagent blind review `PASS` (DS2 compliance, no wheel reinvention, L1–L4 screenshots & code-vs-render parity)
 - [ ] Relevant CI / E2E green
 
 ## Rule Proof (`dev-rules.md`)

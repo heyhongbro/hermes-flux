@@ -119,6 +119,10 @@ jobs:
       - name: Gate 0/4 · Static gates
         run: node scripts/gates/run.mjs
 
+      - name: Gate 0g · PR UI preview coverage guard
+        if: github.event_name == 'pull_request'
+        run: node scripts/gates/verify-ui-preview-coverage.mjs --ci
+
       - name: Report debt progress & promotable lessons
         run: node scripts/gates/report-debt-progress.mjs
 

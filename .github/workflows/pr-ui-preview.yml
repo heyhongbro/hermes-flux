@@ -66,11 +66,9 @@ jobs:
           if [ "$same_repo" = "true" ]; then
             if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
               should_run="true"
-            elif [ "$EVENT_ACTION" = "labeled" ]; then
-              if [ "$LABEL_NAME" = "ui-preview" ]; then
-                should_run="true"
-              fi
             elif [ "$UI_PREVIEW" = "true" ]; then
+              should_run="true"
+            elif [ "$EVENT_ACTION" = "labeled" ] && [ "$LABEL_NAME" = "ui-preview" ]; then
               should_run="true"
             fi
           fi
@@ -136,7 +134,8 @@ jobs:
         env:
           PR_HEAD_SHA: ${{ needs.detect.outputs.head_sha }}
           GITHUB_BASE_REF: ${{ github.base_ref }}
-        run: node scripts/preview/record-pr-preview.mjs --out=preview-out
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        run: node scripts/preview/record-pr-preview.mjs --no-build --out=preview-out
 
       - name: Upload PR UI preview artifact
         if: always()
@@ -188,3 +187,18 @@ jobs:
           CLOUDFLARE_R2_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
           CLOUDFLARE_R2_PUBLIC_BASE_URL: ${{ secrets.CLOUDFLARE_R2_PUBLIC_BASE_URL }}
         run: node scripts/preview/publish-pr-preview.mjs --out=preview-out
+
+  ui-preview-summary:
+    name: UI Preview Summary
+    needs: [detect, record, publish]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Summarize & enforce PR UI Preview status
+        env:
+          RES_DETECT: ${{ needs.detect.result }}
+          SHOULD_RUN: ${{ needs.detect.outputs.should_run }}
+          RES_RECORD: ${{ needs.record.result }}
+          RES_PUBLISH: ${{ needs.publish.result }}
+        run: node -e "const fs=require('fs');const e=process.env;const rows=[['detect',e.RES_DETECT],['should_run',e.SHOULD_RUN||'false'],['record',e.RES_RECORD],['publish',e.RES_PUBLISH]];const md=['## UI Preview Summary','','| Step | Result |','| --- | --- |',...rows.map(([k,v])=>'| '+k+' | '+v+' |'),''].join('\n');console.log(md);if(e.GITHUB_STEP_SUMMARY)fs.appendFileSync(e.GITHUB_STEP_SUMMARY,md+'\n');if(e.RES_DETECT==='skipped')process.exit(0);if(e.RES_DETECT!=='success')process.exit(1);if(e.SHOULD_RUN!=='true')process.exit(0);if(e.RES_RECORD!=='success')process.exit(1);"

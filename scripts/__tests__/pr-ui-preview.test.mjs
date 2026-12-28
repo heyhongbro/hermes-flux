@@ -6,7 +6,10 @@ import { fileURLToPath } from 'node:url';
 
 import { CURSOR_OVERLAY_SCRIPT } from '../preview/cursor-overlay.mjs';
 import {
+  PREVIEW_FIXED_NOW_MS,
+  buildReviewPacket,
   evaluateSceneGeometry,
+  parseGitNumstat,
   selectPreviewScenes,
   scanTextForSecrets,
 } from '../preview/record-pr-preview.mjs';
@@ -25,27 +28,47 @@ import { auditWorkflow } from '../gates/verify-ci-workflow.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../..');
 
-test('selectPreviewScenes maps onboarding/settings/mobile/relay/i18n, deduplicates, and defaults to chat', () => {
-  const defaultScenes = selectPreviewScenes([]);
-  assert.deepEqual(defaultScenes.map((s) => s.id), ['chat']);
-  assert.deepEqual(defaultScenes[0].viewport, { width: 1280, height: 800 });
-  assert.deepEqual(defaultScenes[0].locales, ['zh-CN', 'en-US']);
+test('selectPreviewScenes uses shared scene-map, removes redundant i18n/chat fallback, and ranks primary vs collateral', () => {
+  assert.deepEqual(selectPreviewScenes([]), []);
+  assert.deepEqual(selectPreviewScenes(['README.md', 'scripts/gates/run.mjs']), []);
+  assert.deepEqual(
+    selectPreviewScenes([
+      'packages/desktop/src/renderer/services/kanbanService.ts',
+      'packages/ui/src/lib/utils.ts',
+      'packages/mobile/src/capacitor-bridge.ts',
+    ]),
+    [],
+  );
 
-  const unknownFallback = selectPreviewScenes(['README.md', 'scripts/gates/run.mjs']);
-  assert.deepEqual(unknownFallback.map((s) => s.id), ['chat']);
+  const numstat = parseGitNumstat([
+    '120\t15\tpackages/ui/src/components-react/kanban/KanbanWorkspace.tsx',
+    '4\t1\tpackages/ui/src/i18n/messages/chrome.ts',
+  ].join('\n'));
+
+  const ranked = selectPreviewScenes(
+    [
+      'packages/ui/src/components-react/kanban/KanbanWorkspace.tsx',
+      'packages/ui/src/i18n/messages/chrome.ts',
+    ],
+    { numstatMap: numstat },
+  );
+  assert.deepEqual(ranked.map((s) => s.id), ['chat', 'kanban', 'mobile-kanban']);
+  assert.equal(ranked.find((s) => s.id === 'kanban')?.role, 'primary');
+  assert.equal(ranked.find((s) => s.id === 'mobile-kanban')?.role, 'primary');
+  assert.equal(ranked.find((s) => s.id === 'chat')?.role, 'collateral');
 
   const routed = selectPreviewScenes([
     'packages/ui/src/components-react/onboarding/OnboardingFlow.tsx',
-    'packages/desktop/src/renderer/services/settingsGatewayActions.ts',
     'packages/ui/src/components-react/settings/SettingsModal.tsx',
-    'packages/mobile/src/App.tsx',
-    'packages/core/src/relay/noiseTunnel.ts',
+    'packages/ui/src/components-react/mobile/MobileHomeScreen.tsx',
+    'packages/ui/src/i18n/messages/relayAccess.ts',
     'packages/ui/src/i18n/messages/chrome.ts',
   ]);
   assert.deepEqual(
     routed.map((s) => s.id),
-    ['onboarding', 'settings', 'relay', 'i18n', 'mobile'],
+    ['onboarding', 'chat', 'settings', 'relay', 'mobile'],
   );
+  assert.equal(routed.some((s) => s.id === 'i18n'), false);
 
   const mobileScene = routed.find((s) => s.id === 'mobile');
   assert.deepEqual(mobileScene.viewport, { width: 390, height: 844 });
@@ -57,8 +80,18 @@ test('selectPreviewScenes maps onboarding/settings/mobile/relay/i18n, deduplicat
   ]);
   assert.deepEqual(
     inspectorRouted.map((s) => s.id),
-    ['inspector', 'mobile', 'mobile-automation'],
+    ['inspector', 'mobile-automation'],
   );
+
+  const packet = buildReviewPacket({
+    sha: 'abc1234',
+    outDir: '.preview-out',
+    changedFiles: ['packages/ui/src/components-react/kanban/KanbanWorkspace.tsx'],
+    diffHints: { changedComponents: ['KanbanWorkspace.tsx'], addedTestIds: ['kanban-workspace'], touchedStatesOrTabs: [] },
+    scenes: [{ id: 'kanban', title: 'Kanban', role: 'primary', viewport: { width: 1280, height: 800 }, shots: [] }],
+  });
+  assert.equal(packet.generatedAt, new Date(PREVIEW_FIXED_NOW_MS).toISOString());
+  assert.deepEqual(packet.primaryScenes, ['kanban']);
 });
 
 test('evaluateSceneGeometry enforces 2-bar header, 348px non-overflow, and mobile 44px touch targets', () => {
@@ -280,8 +313,12 @@ test('signR2PutRequest generates deterministic AWS SigV4 signature and headers',
   assert.equal(req1.headers['Cache-Control'], 'public, max-age=604800, immutable');
 });
 
-test('CURSOR_OVERLAY_SCRIPT is syntactically valid and pr-ui-preview.yml passes CI workflow audit', () => {
+test('CURSOR_OVERLAY_SCRIPT is syntactically valid, publish-pr-preview is self-contained, and pr-ui-preview.yml passes CI audit', () => {
   assert.doesNotThrow(() => new Function(CURSOR_OVERLAY_SCRIPT));
+
+  // publish-pr-preview.mjs must keep zero relative imports for sparse-checkout
+  const publishSrc = fs.readFileSync(path.join(REPO_ROOT, 'scripts/preview/publish-pr-preview.mjs'), 'utf8');
+  assert.equal(/^\s*import\s+.*from\s+['"]\.\.?\//m.test(publishSrc), false);
 
   const workflowPath = path.join(REPO_ROOT, '.github/workflows/pr-ui-preview.yml');
   const workflowSrc = fs.readFileSync(workflowPath, 'utf8');
@@ -289,6 +326,10 @@ test('CURSOR_OVERLAY_SCRIPT is syntactically valid and pr-ui-preview.yml passes 
   assert.ok(workflowSrc.includes('npm ci --ignore-scripts'));
   assert.ok(workflowSrc.includes('fonts-noto-cjk'));
   assert.ok(workflowSrc.includes('timeout-minutes:'));
+  assert.ok(workflowSrc.includes('--no-build'));
+  assert.ok(workflowSrc.includes('ui-preview-summary:'));
+  // Ensure UI_PREVIEW == true takes precedence over labeled action (no bypass hole)
+  assert.ok(workflowSrc.indexOf('elif [ "$UI_PREVIEW" = "true" ]; then') < workflowSrc.indexOf('elif [ "$EVENT_ACTION" = "labeled" ]'));
 
   const audit = auditWorkflow(workflowSrc);
   assert.deepEqual(audit.failures, []);
@@ -365,15 +406,61 @@ test('buildPlayerHtml escapes untrusted text and buildStickyCommentMarkdown link
       {
         id: 'chat',
         title: 'Chat Main',
+        role: 'primary',
         viewport: { width: 1280, height: 800 },
-        screenshots: { 'zh-CN': 'chat-zh-CN.png' },
+        shots: [
+          { id: 'workspace', label: 'Workspace', level: 'L1', locale: 'zh-CN', file: 'chat-workspace-zh-CN.png' },
+          { id: 'workspace', label: 'Workspace', level: 'L1', locale: 'en-US', file: 'chat-workspace-en-US.png' },
+          { id: 'modal-1', label: 'Modal 1', level: 'L4', locale: 'zh-CN', file: 'chat-modal-1-zh-CN.png' },
+          { id: 'modal-2', label: 'Modal 2', level: 'L4', locale: 'zh-CN', file: 'chat-modal-2-zh-CN.png' },
+          { id: 'modal-3', label: 'Modal 3', level: 'L4', locale: 'zh-CN', file: 'chat-modal-3-zh-CN.png' },
+          { id: 'modal-4', label: 'Modal 4', level: 'L4', locale: 'zh-CN', file: 'chat-modal-4-zh-CN.png' },
+          { id: 'modal-5', label: 'Modal 5', level: 'L4', locale: 'zh-CN', file: 'chat-modal-5-zh-CN.png' },
+        ],
         video: 'chat.mp4',
+      },
+      {
+        id: 'mobile',
+        title: 'Mobile Home',
+        role: 'collateral',
+        viewport: { width: 390, height: 844 },
+        shots: [
+          { id: 'home', label: 'Home', level: 'L1', locale: 'zh-CN', file: 'mobile-home-zh-CN.png' },
+        ],
       },
     ],
   });
   assert.ok(md.includes('[Watch full MP4 in Player](https://heyhongbro.github.io/hermes-flux/pr-88/abcdef1/index.html)'));
-  assert.ok(md.includes('[![Chat Main preview](https://heyhongbro.github.io/hermes-flux/pr-88/abcdef1/chat-zh-CN.png)](https://heyhongbro.github.io/hermes-flux/pr-88/abcdef1/index.html)'));
+  assert.ok(md.includes('[![Chat Main preview](https://heyhongbro.github.io/hermes-flux/pr-88/abcdef1/chat-workspace-zh-CN.png)](https://heyhongbro.github.io/hermes-flux/pr-88/abcdef1/index.html)'));
+  assert.ok(md.includes('| Scene | Role | Viewport | Shots | Media |'));
+  assert.ok(md.includes('<details><summary>Collateral UI scenes (1)</summary>'));
+  // Hard cap: <= 6 standalone inline shot images (excluding the linked poster thumbnail)
+  const standaloneImgs = md.match(/^!\[/gm) || [];
+  assert.equal(standaloneImgs.length, 6);
   assert.equal(/<video\b/i.test(md), false);
+
+  // Player HTML must render ALL shots[] (no dropped extraFiles)
+  const playerAll = buildPlayerHtml({
+    targetType: 'pr',
+    targetNumber: 88,
+    sha: 'abcdef1234567890',
+    repoFull: 'heyhongbro/hermes-flux',
+    scenes: [
+      {
+        id: 'inspector',
+        title: 'Inspector',
+        viewport: { width: 1280, height: 800 },
+        shots: [
+          { id: 'artifacts', label: 'Artifacts', level: 'L2', locale: 'zh-CN', file: 'inspector-artifacts-zh-CN.png' },
+          { id: 'status', label: 'Status', level: 'L2', locale: 'zh-CN', file: 'inspector-status-zh-CN.png' },
+          { id: 'automation', label: 'Automation', level: 'L1', locale: 'zh-CN', file: 'inspector-automation-zh-CN.png' },
+        ],
+      },
+    ],
+  });
+  assert.ok(playerAll.includes('src="inspector-artifacts-zh-CN.png"'));
+  assert.ok(playerAll.includes('src="inspector-status-zh-CN.png"'));
+  assert.ok(playerAll.includes('src="inspector-automation-zh-CN.png"'));
 });
 
 test('issue-command-router.yml enforces maintainer allowlist and passes CI workflow audit', () => {

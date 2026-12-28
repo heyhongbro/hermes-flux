@@ -22,7 +22,7 @@
 | `ci-gates-and-unit.yml` | Gate 0–4, single-pass unit + LCOV, Windows OS suite, Tier-0/1 capped PR mutation, `CI Gate Summary` | `push` (`main`, `dev/**`), `pull_request` (`main`, `dev/**`), `workflow_dispatch` | `ubuntu-latest`, `windows-latest` |
 | `e2e-common.yml` | L3 Playwright Browser + Relay (`playwright-l3`), Real Upstream Hermes Gateway (`real-hermes-gateway-l3`) | `push` (`main`, `dev/**`), `pull_request` (`main`, `dev/**`), `workflow_dispatch` | `ubuntu-latest` |
 | `e2e-os-shells.yml` | Electron Desktop (`ubuntu-latest`, `windows-latest`), Electron macOS (`macos-latest`), Android Emulator WebView CDP, iOS Simulator locale E2E | `push` (`main`, `dev/**`), `pull_request` (`main`, `dev/**`, incl. `labeled`: `e2e-macos`/`e2e-ios`), `workflow_dispatch` | `ubuntu-latest`, `windows-latest`, `macos-latest` |
-| `pr-ui-preview.yml` | Scoped PR UI visual preview rendering & sticky comment posting (`ui_preview` or `ui-preview` label; publishes to `ui-previews` orphan branch for GitHub Pages when R2 is unset) | `pull_request` (`main`, `dev/**`, incl. `labeled`), `workflow_dispatch` | `ubuntu-latest` |
+| `pr-ui-preview.yml` | Scoped PR UI visual preview rendering, sticky comment posting (`ui_preview` from `scripts/preview/scene-map.mjs` or `ui-preview` label; publishes to `ui-previews` orphan branch for GitHub Pages when R2 is unset), and `UI Preview Summary` (`ui-preview-summary`) rollup check | `pull_request` (`main`, `dev/**`, incl. `labeled`), `workflow_dispatch` | `ubuntu-latest` |
 | `nightly.yml` | Full Stryker mutation (`mutation-tier2-sweep`), Nightly macOS/iOS E2E, downstream integration E2E dispatch, and live public `broker.hermesflux.com` smoke (`live-cloud-smoke`) | `push` (`main`), `pull_request` (`main` + `e2e-cloud` label), `schedule` (`0 19 * * *`), `workflow_dispatch` | `ubuntu-latest`, `macos-latest` |
 | `release-build.yml` | Tag version alignment check, signed Android/iOS/macOS/Windows/Linux artifacts, and atomic GitHub Release | `push` (tags `v*.*.*`), `workflow_dispatch` | `ubuntu-latest`, `windows-latest`, `macos-latest` |
 | `external-pr-policy.yml` | Enforce Issues-Only policy on external fork PRs (`pull_request_target` without checkout; allows collaborators & same-repo branches) | `pull_request_target` (`opened`, `reopened`) | `ubuntu-latest` |
@@ -68,5 +68,6 @@
 
 Configure branch protection on `main` (and `dev/**`) to require:
 
-- **`CI Gate Summary`** (`ci-gates-and-unit.yml`) — single rollup gate covering `scope`, `docs-gates`, `linux-gates-unit`, `windows-os-unit`, and `pr-mutation` (properly handles `docs_only` and `push` skips).
+- **`CI Gate Summary`** (`ci-gates-and-unit.yml`) — single rollup gate covering `scope`, `docs-gates`, `linux-gates-unit` (including PR `verify-ui-preview-coverage.mjs --ci`), `windows-os-unit`, and `pr-mutation` (properly handles `docs_only` and `push` skips).
 - **`L3 Headless Browser E2E (Desktop + Mobile + Relay)`** (`e2e-common.yml`) — required whenever `e2e_browser == 'true'` (GitHub treats skipped required checks as neutral/passing when path-gated via `scope`).
+- **`UI Preview Summary`** (`pr-ui-preview.yml`, job `ui-preview-summary`) — single rollup check for scoped PR UI visual previews (passes when `detect == skipped` or `should_run == false`, fails whenever `should_run == true` and `record != success`; prevents `labeled` trigger bypass).
