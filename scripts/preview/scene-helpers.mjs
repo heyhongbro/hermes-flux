@@ -63,9 +63,11 @@ export async function connectDirectInUi(page, liveUrl, harness, { mobile = false
 }
 
 export async function openSeededRichSession(page) {
-  const firstItem = page.locator('.session-item').first();
-  await firstItem.waitFor({ state: 'visible', timeout: 15_000 });
-  await smoothClick(page, firstItem);
+  const richItem = page.locator('.session-item', { hasText: '工作区架构与质量门禁分析' }).first();
+  const fallbackItem = page.locator('.session-item').first();
+  await fallbackItem.waitFor({ state: 'visible', timeout: 15_000 });
+  const target = (await richItem.count()) > 0 ? richItem : fallbackItem;
+  await smoothClick(page, target);
   await page.locator('#conversation-stream').waitFor({ state: 'visible', timeout: 15_000 });
 }
 

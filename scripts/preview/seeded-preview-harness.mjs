@@ -513,8 +513,20 @@ async function createSeededGatewayNode(opts = {}) {
   const activeTickets = new Map();
   const wsSockets = new Set();
   const activeTurnTimers = new Map();
-  const { sessions, archivedSessions, messagesBySession, cronJobs, cronBlueprints, projects } =
+  let { sessions, archivedSessions, messagesBySession, cronJobs, cronBlueprints, projects } =
     buildSeededFixtureData(tag, fixedNowSec);
+
+  function resetNodeState() {
+    for (const p of activeTurnTimers.values()) clearTimeout(p.timer);
+    activeTurnTimers.clear();
+    validCookies.clear();
+    activeTickets.clear();
+    virtualTick = 0;
+    activeModel = opts.initialModel ?? 'gpt-4o-mini';
+    activeProvider = opts.initialProvider ?? 'openai';
+    ({ sessions, archivedSessions, messagesBySession, cronJobs, cronBlueprints, projects } =
+      buildSeededFixtureData(tag, fixedNowSec));
+  }
 
   function hasValidCookie(req) {
     const raw = String(req.headers.cookie || '');
@@ -1127,6 +1139,7 @@ async function createSeededGatewayNode(opts = {}) {
     username,
     password,
     getSessions: () => sessions.map((s) => ({ ...s })),
+    resetState: resetNodeState,
     close: async () => {
       for (const p of activeTurnTimers.values()) clearTimeout(p.timer);
       activeTurnTimers.clear();
@@ -1672,6 +1685,11 @@ async function createSeededControlPlane(opts = {}) {
     port,
     password,
     onlineInstanceId,
+    resetState: () => {
+      users.clear();
+      sessions.clear();
+      authorizedClients.clear();
+    },
     close: async () => {
       await Promise.allSettled([
         pop.close(),
@@ -1748,6 +1766,11 @@ export async function startSeededPreviewHarness(opts = {}) {
     cloudEmail: 'preview@hermesflux.test',
     cloudPassword: controlPlane.password,
     sessions: primary.getSessions(),
+    resetState: () => {
+      primary.resetState();
+      secondary.resetState();
+      controlPlane.resetState();
+    },
     close: async () => {
       await Promise.allSettled([
         primary.close(),

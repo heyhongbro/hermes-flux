@@ -9,6 +9,7 @@
  */
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -373,9 +374,10 @@ async function renderDesignRefsToPng(browser, designFiles, outDir) {
   return rendered;
 }
 
-async function startBrowserLiveServer(controlPlaneUrl) {
+export async function startBrowserLiveServer(controlPlaneUrl) {
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
+  const resetToken = crypto.randomBytes(16).toString('hex');
   const child = spawn(process.execPath, [path.join(REPO_ROOT, 'scripts', 'start-browser-live.mjs')], {
     cwd: REPO_ROOT,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -385,6 +387,8 @@ async function startBrowserLiveServer(controlPlaneUrl) {
       FLUX_NO_OPEN_BROWSER: '1',
       FLUX_GATEWAY_URL: '',
       FLUX_E2E_SUPPRESS_TELEMETRY_PROMPT: '1',
+      FLUX_PREVIEW_ALLOW_STATE_RESET: '1',
+      FLUX_PREVIEW_RESET_TOKEN: resetToken,
       ...(controlPlaneUrl ? { FLUX_RELAY_CONTROL_PLANE_URL: controlPlaneUrl } : {}),
     },
   });
@@ -426,6 +430,15 @@ async function startBrowserLiveServer(controlPlaneUrl) {
   return {
     baseUrl,
     port,
+    resetState: async () => {
+      const res = await fetch(`${baseUrl}/__live/reset-state`, {
+        method: 'POST',
+        headers: { 'X-Flux-Preview-Reset-Token': resetToken },
+      });
+      if (!res.ok) {
+        throw new Error(`Failed to reset browser-live state: HTTP ${res.status}`);
+      }
+    },
     close: async () => {
       if (child.exitCode !== null) return;
       child.kill('SIGTERM');
@@ -651,6 +664,8 @@ async function runCli() {
     for (let idx = 0; idx < scenes.length; idx += 1) {
       const scene = scenes[idx];
       const recordThisVideo = videoSceneIds.has(scene.id);
+      await live.resetState();
+      harness.resetState?.();
       console.log(
         `[preview] Recording scene ${idx + 1}/${scenes.length}: ${scene.id} [${scene.role}] (${scene.viewport.width}x${scene.viewport.height}, video=${recordThisVideo})`,
       );

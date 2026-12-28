@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { CURSOR_OVERLAY_SCRIPT } from '../preview/cursor-overlay.mjs';
 import { assertSceneGeometry, buildBrowserFrozenClockScript } from '../preview/scene-helpers.mjs';
 import { createSeededKanbanHandler } from '../preview/seeded-kanban-routes.mjs';
+import { startSeededPreviewHarness } from '../preview/seeded-preview-harness.mjs';
 import {
   PREVIEW_FIXED_NOW_MS,
   buildReviewPacket,
@@ -15,6 +16,7 @@ import {
   parseGitNumstat,
   selectPreviewScenes,
   scanTextForSecrets,
+  startBrowserLiveServer,
 } from '../preview/record-pr-preview.mjs';
 import {
   STICKY_MARKER_BEGIN,
@@ -700,5 +702,70 @@ test('soft-geometry CLI flag, review-packet fields, evaluateSceneGeometry detail
     assert.ok(warnings.some((w) => w.includes('[soft-geometry]') && w.includes('mobile/list')));
   } finally {
     console.warn = origWarn;
+  }
+});
+
+test('cross-scene isolation: live.resetState() clears Cloud Relay login, secrets, and rejects unauthorized resets', async () => {
+  const harness = await startSeededPreviewHarness({ fixedNowMs: PREVIEW_FIXED_NOW_MS });
+  const live = await startBrowserLiveServer(harness.controlPlaneUrl);
+  try {
+    const html = await (await fetch(`${live.baseUrl}/`)).text();
+    const tokenMatch = /<meta name="flux-secret-token" content="([^"]+)"/.exec(html);
+    assert.ok(tokenMatch && tokenMatch[1], 'Expected flux-secret-token meta tag from browser-live');
+    const csrfHeaders = {
+      'Content-Type': 'application/json',
+      Origin: live.baseUrl,
+      'Sec-Fetch-Site': 'same-origin',
+      'X-Flux-Secret-Token': tokenMatch[1],
+    };
+
+    // Simulate Scene 5 (relay) signing into Cloud Relay and saving a gateway credential secret
+    const loginRes = await fetch(`${live.baseUrl}/__relay/login`, {
+      method: 'POST',
+      headers: csrfHeaders,
+      body: JSON.stringify({ email: harness.cloudEmail, password: harness.cloudPassword }),
+    });
+    assert.equal(loginRes.ok, true);
+    const loginData = await loginRes.json();
+    assert.equal(loginData.ok, true);
+
+    const setRes = await fetch(`${live.baseUrl}/__secret/set`, {
+      method: 'POST',
+      headers: csrfHeaders,
+      body: JSON.stringify({ key: 'gw:preview:password', value: harness.password }),
+    });
+    assert.equal(setRes.ok, true);
+
+    const statusBefore = await (await fetch(`${live.baseUrl}/__relay/status`, { headers: csrfHeaders })).json();
+    assert.equal(statusBefore.loggedIn, true);
+    assert.equal(statusBefore.user?.email, harness.cloudEmail);
+    const secretsBeforeRes = await fetch(`${live.baseUrl}/__secret/list`, { method: 'POST', headers: csrfHeaders, body: '{}' });
+    assert.equal(secretsBeforeRes.ok, true);
+    const secretsBefore = await secretsBeforeRes.json();
+    assert.ok(secretsBefore.keys.includes('gw:preview:password'));
+
+    // Unauthorized reset calls must be rejected (HTTP 403)
+    const noTokenRes = await fetch(`${live.baseUrl}/__live/reset-state`, { method: 'POST' });
+    assert.equal(noTokenRes.status, 403);
+    const badTokenRes = await fetch(`${live.baseUrl}/__live/reset-state`, {
+      method: 'POST',
+      headers: { 'X-Flux-Preview-Reset-Token': 'wrong-token' },
+    });
+    assert.equal(badTokenRes.status, 403);
+
+    // Authorized resetState() + harness.resetState() completely isolates the next scene (e.g. mobile)
+    await live.resetState();
+    harness.resetState();
+
+    const statusAfter = await (await fetch(`${live.baseUrl}/__relay/status`, { headers: csrfHeaders })).json();
+    assert.equal(statusAfter.loggedIn, false);
+    assert.equal(statusAfter.user ?? null, null);
+    const secretsAfterRes = await fetch(`${live.baseUrl}/__secret/list`, { method: 'POST', headers: csrfHeaders, body: '{}' });
+    assert.equal(secretsAfterRes.ok, true);
+    const secretsAfter = await secretsAfterRes.json();
+    assert.deepEqual(secretsAfter.keys, []);
+  } finally {
+    await live.close();
+    await harness.close();
   }
 });

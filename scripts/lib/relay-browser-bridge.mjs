@@ -372,5 +372,13 @@ export function createRelayBrowserBridge({ secretStore, serviceOverride } = {}) 
       const rt = await runtimePromise;
       rt.svc.disposeAll();
     },
+
+    async reset() {
+      if (!runtimePromise) return;
+      const pending = runtimePromise;
+      runtimePromise = null;
+      const rt = await pending;
+      rt.svc.disposeAll();
+    },
   };
 }
