@@ -765,7 +765,7 @@ test('status-bar-subagent-monitor: 全链路状态栏与子 Agent 监控物理�
   for (const item of statusGeom.desktopControlHeights) {
     assert.ok(item.h >= 28, `桌面端交互控件 ${item.sel} 高度必须 >= 28px，实测 ${item.h}`);
   }
-  assert.equal(statusGeom.railCount, 3, '右侧微轨必须保留文件、成果物与自动化三个入口按钮');
+  assert.equal(statusGeom.railCount, 4, '右侧微轨必须保留文件、成果物、自动化与看板四个入口按钮');
   assert.equal(statusGeom.railAnyActive, false, 'status 模式下文件图标严禁高亮');
   assert.equal(statusGeom.activeRows, 1);
   assert.equal(statusGeom.termRowsBefore, 2, '默认总共展示 3 行（1 进行中 + 2 已完成）');

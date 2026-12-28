@@ -629,9 +629,9 @@ test('3 & 5. 移动端紧凑页脚（时间+复制+...浮层）、全新回滚/F
   assert.equal(mobileAssistantDefaultHtml.includes('claude-sonnet-4'), false, '移动端紧凑页脚必须抑制 model-tag');
   assert.equal(mobileAssistantDefaultHtml.includes('model-tag'), false);
 
-  // 3.3 移动端 Bot 工位 / 群聊 / readOnly：只显示时间 + 复制，连 ... 按钮也不显示
-  for (const [mode, readOnly] of [['foreground', false], ['group', false], ['scratchpad', true]]) {
-    const restrictedHtml = renderToStaticMarkup(
+  // 3.3 移动端非只读会话（Bot 工位 / 群聊）通过 ... 暴露「转到看板」；readOnly 仅保留复制
+  for (const [mode, readOnly] of [['foreground', false], ['group', false]]) {
+    const kanbanEnabledHtml = renderToStaticMarkup(
       React.createElement(ConversationMessageFooter, {
         message: astMsg,
         mode,
@@ -640,9 +640,20 @@ test('3 & 5. 移动端紧凑页脚（时间+复制+...浮层）、全新回滚/F
         compactActions: true,
       }),
     );
-    assert.ok(restrictedHtml.includes('data-action="copy-msg"'));
-    assert.equal(restrictedHtml.includes('msg-more-actions-btn'), false, `mode=${mode} readOnly=${readOnly} 禁止渲染更多菜单`);
+    assert.ok(kanbanEnabledHtml.includes('data-action="copy-msg"'));
+    assert.ok(kanbanEnabledHtml.includes('msg-more-actions-btn'), `mode=${mode} readOnly=${readOnly} 须保留更多菜单承载转到看板`);
   }
+  const readOnlyHtml = renderToStaticMarkup(
+    React.createElement(ConversationMessageFooter, {
+      message: astMsg,
+      mode: 'scratchpad',
+      role: 'assistant',
+      readOnly: true,
+      compactActions: true,
+    }),
+  );
+  assert.ok(readOnlyHtml.includes('data-action="copy-msg"'));
+  assert.equal(readOnlyHtml.includes('msg-more-actions-btn'), false, 'mode=scratchpad readOnly=true 禁止渲染更多菜单');
 
   // 3.4 交互测试：点开 ... 浮层展现带新图标的回滚与 Fork 按钮，点击菜单项经微任务自动收起，点外侧/Esc 收起
   const prevDoc = globalThis.document;
@@ -677,12 +688,14 @@ test('3 & 5. 移动端紧凑页脚（时间+复制+...浮层）、全新回滚/F
     const menu = findAll(view.tree, (n) => n.props?.['data-testid'] === 'msg-more-actions-menu')[0];
     assert.ok(menu, '点击 ... 后必须展开操作浮层菜单');
     const menuItems = findAll(menu, (n) => n.type === 'button');
-    assert.equal(menuItems.length, 2);
-    assert.equal(menuItems[0].props['data-action'], 'rollback-msg');
+    assert.equal(menuItems.length, 3);
+    assert.equal(menuItems[0].props['data-action'], 'send-to-kanban');
     assert.equal(menuItems[0].props['data-msg-id'], 'a-1');
-    assert.equal(menuItems[0].props['data-row-id'], 78);
-    assert.equal(menuItems[1].props['data-action'], 'fork-msg');
+    assert.equal(menuItems[1].props['data-action'], 'rollback-msg');
     assert.equal(menuItems[1].props['data-msg-id'], 'a-1');
+    assert.equal(menuItems[1].props['data-row-id'], 78);
+    assert.equal(menuItems[2].props['data-action'], 'fork-msg');
+    assert.equal(menuItems[2].props['data-msg-id'], 'a-1');
 
     // 点击菜单项后需通过 queueMicrotask 自动关菜单（同步期未提前卸载以保障点击事件冒泡）
     menuItems[0].props.onClick();

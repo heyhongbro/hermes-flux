@@ -144,6 +144,18 @@ test('buildStrykerConfig: 隔离报告路径、保持 .stryker-tmp 与安全忽�
   assert.ok(!DEFAULT_IGNORE_PATTERNS.includes('packages/desktop/dist/renderer/tailwind.css'));
   assert.ok(!DEFAULT_IGNORE_PATTERNS.includes('packages/desktop/dist/renderer/conversation.css'));
   assert.ok(!DEFAULT_IGNORE_PATTERNS.includes('packages/desktop/dist/renderer/styles.css'));
+  assert.ok(DEFAULT_IGNORE_PATTERNS.includes('!packages/mobile/android/app/src/main/AndroidManifest.xml'));
+  assert.ok(
+    DEFAULT_IGNORE_PATTERNS.includes(
+      '!packages/mobile/android/app/src/main/java/com/hermesflux/app/GatewayWsProxyServer.java',
+    ),
+  );
+  assert.ok(
+    DEFAULT_IGNORE_PATTERNS.includes(
+      '!packages/mobile/android/app/src/main/java/com/hermesflux/app/MainActivity.java',
+    ),
+  );
+  assert.ok(DEFAULT_IGNORE_PATTERNS.includes('!packages/mobile/ios/App/App/Info.plist'));
   assert.ok(cfg.ignorePatterns.includes('!packages/ui/src/icons/brand/brandSpec.ts'));
 
   const cfgWithExcludes = buildStrykerConfig(

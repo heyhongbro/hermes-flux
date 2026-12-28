@@ -31,6 +31,7 @@ import * as statusPod from '../dist/i18n/messages/statusPod.js';
 import * as mobile from '../dist/i18n/messages/mobile.js';
 import * as interactive from '../dist/i18n/messages/interactive.js';
 import * as automation from '../dist/i18n/messages/automation.js';
+import * as kanban from '../dist/i18n/messages/kanban.js';
 
 const PARTS = [
   ['chrome', chrome.zhChrome, chrome.enChrome],
@@ -48,6 +49,7 @@ const PARTS = [
   ['mobile', mobile.zhMobile, mobile.enMobile],
   ['interactive', interactive.zhInteractive, interactive.enInteractive],
   ['automation', automation.zhAutomation, automation.enAutomation],
+  ['kanban', kanban.zhKanban, kanban.enKanban],
 ];
 
 test('字典分域：域间零重叠、并集等于 zhDict、en 逐域等集', async () => {

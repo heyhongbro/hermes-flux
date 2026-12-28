@@ -22,6 +22,7 @@
 | 移动端检查舱 A2、全站可复用 UI 套件与桌面 `.icon-btn` 修复 | [inspector-and-reusable-ui.md](./inspector-and-reusable-ui.md) | 官方 `@radix-ui/react-tabs` 原语（等分铺满 + 贴字宽滑线）、`CollectionFilterBar`、`BatchActionBar` 套件，移动端检查舱 A2 重设计、桌面 `ArtifactsPane` 与 `TurnDeliverables` 收口、桌面右栏 `.icon-btn` 白方块修复与防重复造轮子规约 | `ci-gates-and-unit.yml`, `e2e-common.yml` (`playwright-l3`), `verify:gallery` |
 | 桌面端 Bot Studio 重构 | [desktop-bot-studio.md](./desktop-bot-studio.md) | 桌面端 Bots 画廊总览（零二级左树、多网关作用域、克制信息输出）、极简返回顶栏、基本信息图标化 ID、单栏「记忆」星图/列表双视图与只读二级详情页、技能二级详情页 | `ci-gates-and-unit.yml`, `e2e-common.yml` (`playwright-l3`) |
 | Relay `UNAUTHORIZED_CLIENT` 与设备身份重授权闭环 | [relay-device-authorization.md](./relay-device-authorization.md) | Core 错误识别与终态防重连自旋、`overview.devices` + `instances[*].devices` 吊销自动轮换、Desktop/Mobile `reauthorizeThisDevice` `SESSION_DEVICE_MISMATCH` 会话平滑清理、Settings/Manage/Cloud/Onboarding UI 重授权入口 | `ci-gates-and-unit.yml`, `e2e-common.yml` (`playwright-l3`) |
+| 任务看板工作区（Kanban Workspace） | [kanban-workspace.md](./kanban-workspace.md) | 桌面右轨与移动 Hub 入口、多网关任务聚合与断线缓存、智能拆解与编排设置、实时执行舱、成果物预览与对话↔看板双向联动 | `ci-gates-and-unit.yml`, `e2e-common.yml` (`playwright-l3`, `blink-cdp-ui-suite`) |
 | 全量客户端按钮 CRUD 巡检清单 | [`../testing/client-e2e-crud-checklist.md`](../testing/client-e2e-crud-checklist.md) | 入职引导、设置 10 大分区、提供商 OAuth/自定义端点、定时任务与蓝图、左轨会话/文件夹/群聊 CRUD | `e2e-common.yml`, `e2e-os-shells.yml` |
 
 

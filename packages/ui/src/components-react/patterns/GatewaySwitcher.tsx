@@ -47,13 +47,28 @@ export interface GatewaySwitcherProps {
   /** toolbar=顶栏无框紧凑选择器；bar=带作用域标签与地址提示的横条；sheet=移动端底部抽屉模式；pill=移动端顶栏居中状态胶囊 */
   readonly variant?: 'toolbar' | 'bar' | 'sheet' | 'segments' | 'pill';
   readonly strictSelection?: boolean;
+  readonly includeAll?: boolean;
+  readonly allLabel?: string;
+  readonly triggerVariant?: 'field' | 'subtle' | 'ghost';
+  readonly size?: 'default' | 'sm' | 'xs';
+  readonly sheetPortal?: boolean;
+  readonly fit?: 'auto' | 'full';
+  readonly showHost?: boolean;
   readonly density?: 'desktop' | 'mobile';
   readonly className?: string;
   readonly selectClassName?: string;
   readonly 'data-testid'?: string;
 }
 
-function GatewayTriggerContent({ gateway, pill = false }: { gateway: GatewaySwitcherItem; pill?: boolean }): React.ReactElement {
+export function GatewayTriggerContent({
+  gateway,
+  pill = false,
+  extraLabel,
+}: {
+  gateway: GatewaySwitcherItem;
+  pill?: boolean;
+  extraLabel?: string;
+}): React.ReactElement {
   const meta = resolveGatewayStatusVisual(gateway.status);
   if (pill) {
     return (
@@ -89,13 +104,28 @@ function GatewayTriggerContent({ gateway, pill = false }: { gateway: GatewaySwit
           )}
         />
       </span>
-      <span className="truncate text-caption font-medium text-foreground">{gateway.name}</span>
+      <span className="truncate text-caption font-medium text-foreground">
+        {extraLabel ? `${gateway.name} · ${extraLabel}` : gateway.name}
+      </span>
     </span>
   );
 }
 
-function GatewayOptionContent({ gateway, mobile, selected = false }: { gateway: GatewaySwitcherItem; mobile: boolean; selected?: boolean }): React.ReactElement {
+export function GatewayOptionContent({
+  gateway,
+  mobile,
+  selected = false,
+  extraLabel,
+  showHost: _showHost = false,
+}: {
+  gateway: GatewaySwitcherItem;
+  mobile: boolean;
+  selected?: boolean;
+  extraLabel?: string;
+  showHost?: boolean;
+}): React.ReactElement {
   const meta = resolveGatewayStatusVisual(gateway.status);
+  const displayName = extraLabel ? `${gateway.name} · ${extraLabel}` : gateway.name;
   if (mobile) {
     return (
       <span className="flex min-w-0 flex-1 items-center gap-3">
@@ -117,7 +147,7 @@ function GatewayOptionContent({ gateway, mobile, selected = false }: { gateway: 
             selected ? 'font-semibold text-info' : 'font-medium text-foreground',
           )}
         >
-          {gateway.name}
+          {displayName}
         </span>
         <span
           data-gw-status="true"
@@ -143,7 +173,7 @@ function GatewayOptionContent({ gateway, mobile, selected = false }: { gateway: 
       <span className={cn('size-2 shrink-0 rounded-full', meta.dotClass,
         gateway.status === 'offline' && 'bg-muted-foreground',
         gateway.status === 'disabled' && 'bg-muted-foreground opacity-50')} aria-hidden="true" />
-      <span className="truncate text-aux font-medium text-foreground">{gateway.name}</span>
+      <span className="truncate text-aux font-medium text-foreground">{displayName}</span>
       <span className="shrink-0 font-code text-micro text-muted-foreground">{t(meta.labelKey)}</span>
     </span>
   );
@@ -159,6 +189,13 @@ export function GatewaySwitcher({
   onSelectGateway,
   variant = 'toolbar',
   strictSelection = false,
+  includeAll = false,
+  allLabel,
+  triggerVariant,
+  size,
+  sheetPortal,
+  fit,
+  showHost = false,
   density = 'desktop',
   className,
   selectClassName,
@@ -167,22 +204,27 @@ export function GatewaySwitcher({
   const uid = React.useId();
   if (!gateways?.length) return null;
   const selected = gateways.find(g => g.id === selectedGatewayId) ?? (strictSelection ? undefined : gateways[0]);
-  if (gateways.length === 1 && selected) return null;
+  if (gateways.length === 1 && (includeAll || selected)) return null;
   const byId = new Map<string, GatewaySwitcherItem>(gateways.map((gw) => [gw.id, gw]));
-  const options: OptionSwitcherItem[] = gateways.map((gw) => ({
-    value: gw.id,
-    label: gw.name,
-    textLabel: gw.name,
-  }));
+  const allText = allLabel ?? t('settings.gatewayScopeLabel');
+  const isAll = Boolean(includeAll && (!selectedGatewayId || selectedGatewayId === 'all'));
+  const options: OptionSwitcherItem[] = [
+    ...(includeAll ? [{ value: 'all', label: allText, textLabel: allText }] : []),
+    ...gateways.map((gw) => ({
+      value: gw.id,
+      label: gw.name,
+      textLabel: gw.name,
+    })),
+  ];
   const isPill = variant === 'pill';
   const isSheet = variant === 'sheet' || isPill || density === 'mobile';
   const useSegments =
-    variant === 'segments' && Boolean(selected) && gateways.length === 2 && gateways.every((g) => g.name.length <= 8);
+    !includeAll && variant === 'segments' && Boolean(selected) && gateways.length === 2 && gateways.every((g) => g.name.length <= 8);
   const resolvedVariant = useSegments ? 'segments' : variant === 'segments' ? 'toolbar' : variant;
 
   return (
     <OptionSwitcher
-      id={strictSelection ? uid : 'settings-gateway-scope-select'}
+      id={strictSelection || includeAll ? uid : 'settings-gateway-scope-select'}
       data-testid={dataTestId}
       barTestId="settings-gateway-scope-bar"
       barIcon={<Server size={14} />}
@@ -193,26 +235,45 @@ export function GatewaySwitcher({
       selectClassName={selectClassName}
       contentClassName="w-64"
       ariaLabel={t('settings.gatewayScopeLabel')}
-      value={selected?.id ?? ''}
+      value={isAll ? 'all' : (selected?.id ?? '')}
       disabled={!onSelectGateway}
       options={options}
-      triggerVariant={isPill ? 'pill' : 'ghost'}
-      triggerSize={isPill ? 'default' : isSheet && variant !== 'toolbar' ? 'sm' : 'xs'}
+      triggerVariant={triggerVariant ?? (isPill ? 'pill' : 'ghost')}
+      triggerSize={size ?? (isPill ? 'default' : isSheet && variant !== 'toolbar' ? 'sm' : 'xs')}
+      fit={fit}
       touchHalo={isPill}
-      sheetPortal={variant !== 'bar'}
+      sheetPortal={sheetPortal ?? variant !== 'bar'}
       sheetDividerInset={isSheet}
       indicator={isPill ? 'chevron' : 'chevrons'}
       align="end"
       presentation={isSheet ? 'sheet' : 'menu'}
       onChange={(nextId) => onSelectGateway?.(nextId)}
       renderValue={(val) => {
+        if (includeAll && val === 'all') {
+          return (
+            <span className="flex min-w-0 items-center gap-2">
+              <Server size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="truncate text-caption font-medium text-foreground">{allText}</span>
+            </span>
+          );
+        }
         const gw = byId.get(val) ?? selected;
         return gw ? <GatewayTriggerContent gateway={gw} pill={isPill} /> : <span>{t('flux.choose')}</span>;
       }}
       renderOption={(option, state) => {
+        if (includeAll && option.value === 'all') {
+          return (
+            <span className="flex min-w-0 items-center gap-2">
+              <Server size={14} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className={cn('truncate font-medium text-foreground', isSheet ? 'text-body' : 'text-aux')}>
+                {allText}
+              </span>
+            </span>
+          );
+        }
         const gw = byId.get(option.value);
         return gw ? (
-          <GatewayOptionContent gateway={gw} mobile={isSheet} selected={Boolean(state?.selected)} />
+          <GatewayOptionContent gateway={gw} mobile={isSheet} selected={Boolean(state?.selected)} showHost={showHost} />
         ) : (
           <span>{option.label}</span>
         );

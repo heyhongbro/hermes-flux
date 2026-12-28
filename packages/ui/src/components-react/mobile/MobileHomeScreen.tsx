@@ -18,7 +18,7 @@
 
 import * as React from 'react';
 import type { BackgroundWaitingSummary, GatewayConnectionPhase, LearningLoadState } from '@hermes-flux/core';
-import { Bot, CalendarClock, CheckCircle2, ChevronRight, Folder, MessagesSquare, Plus, Search, Settings, Users } from 'lucide-react';
+import { Bot, CalendarClock, CheckCircle2, ChevronRight, SquareCheckBig, Folder, MessagesSquare, Plus, Search, Settings, Users } from 'lucide-react';
 import { t } from '../../i18n/index.js';
 import { renderBotAvatar, renderGroupCollageAvatar } from '../../utils/botAvatar.js';
 import { ActivityIndicator } from '../primitives/ActivityIndicator.js';
@@ -41,6 +41,8 @@ import {
   type MobileAutomationOverlayState,
 } from '../automation/MobileAutomationScreen.js';
 import type { AutomationDashboardActions, AutomationDashboardSnapshot } from '../automation/types.js';
+import { KanbanWorkspace } from '../kanban/KanbanWorkspace.js';
+import type { KanbanMobileOverlayState, KanbanWorkspaceActions, KanbanWorkspaceSnapshot } from '../kanban/types.js';
 import type { MobileActionSheetState, MobileModelOption } from './types.js';
 
 export interface MobileHomeScreenProps {
@@ -83,6 +85,10 @@ export interface MobileHomeScreenProps {
   automationOverlay?: MobileAutomationOverlayState;
   onChangeAutomationOverlay?: (next: MobileAutomationOverlayState) => void;
   onOpenBotAutomation?: (botName: string, gatewayId?: string) => void;
+  kanbanSnapshot?: KanbanWorkspaceSnapshot;
+  kanbanActions?: KanbanWorkspaceActions;
+  kanbanOverlay?: KanbanMobileOverlayState;
+  onChangeKanbanOverlay?: (next: KanbanMobileOverlayState) => void;
   hubMenuOpen?: boolean;
   onChangeHubMenuOpen?: (open: boolean) => void;
 }
@@ -222,6 +228,10 @@ export function MobileHomeScreen({
   automationOverlay = null,
   onChangeAutomationOverlay,
   onOpenBotAutomation,
+  kanbanSnapshot,
+  kanbanActions,
+  kanbanOverlay = null,
+  onChangeKanbanOverlay,
   hubMenuOpen,
   onChangeHubMenuOpen,
 }: MobileHomeScreenProps): React.ReactElement {
@@ -293,6 +303,19 @@ export function MobileHomeScreen({
     () => automationJobs.filter((j) => j.enabled).length,
     [automationJobs],
   );
+  const kanbanTasks =
+    kanbanSnapshot?.tasksState.status === 'ready' ? kanbanSnapshot.tasksState.data : [];
+  const kanbanMeta = React.useMemo(() => {
+    const review = kanbanTasks.filter((item) => item.status === 'review').length;
+    const blocked = kanbanTasks.filter((item) => item.status === 'blocked').length;
+    const active = kanbanTasks.filter(
+      (item) => item.status === 'backlog' || item.status === 'ready' || item.status === 'running',
+    ).length;
+    if (review > 0 && blocked > 0) return t('kanban.summaryReviewBlocked', { review, blocked });
+    if (review > 0) return t('kanban.summaryReview', { count: review });
+    if (blocked > 0) return t('kanban.summaryBlocked', { count: blocked });
+    return t('kanban.summaryActive', { count: active });
+  }, [kanbanTasks]);
   const botsCount = settingsSnapshot?.botManagement?.roster?.length || allProfiles.length;
 
   React.useEffect(() => {
@@ -394,7 +417,7 @@ export function MobileHomeScreen({
 
   return (
     <section className="m-pane m-home" aria-label={t('mobile.section.sessions')}>
-      {homeTab === 'bots' ? null : homeTab === 'automation' ? fallbackAutomationSnapshot.aggregate ? null : (
+      {homeTab === 'bots' || homeTab === 'kanban' ? null : homeTab === 'automation' ? fallbackAutomationSnapshot.aggregate ? null : (
         <MobileFloatingBackBar
           title={t('automation.title')}
           backAriaLabel={t('automation.backToChatsAria')}
@@ -574,6 +597,27 @@ export function MobileHomeScreen({
               </span>
               <ChevronRight size={15} className="m-hub-menu-item__chevron" aria-hidden="true" />
             </button>
+
+            <Button
+              type="button"
+              role="menuitem"
+              variant="ghost"
+              density="mobile"
+              fullWidth
+              className="m-hub-menu-item justify-start"
+              data-testid="mobile-hub-menu-kanban"
+              onClick={() => {
+                setEffectiveHubMenuOpen(false);
+                onSelectHomeTab('kanban');
+              }}
+            >
+              <span className="m-hub-menu-item__icon" aria-hidden="true">
+                <SquareCheckBig size={18} strokeWidth={1.85} />
+              </span>
+              <span className="m-hub-menu-item__title">{t('kanban.navLabel')}</span>
+              <span className="m-hub-menu-item__meta">{kanbanMeta}</span>
+              <ChevronRight size={15} className="m-hub-menu-item__chevron" aria-hidden="true" />
+            </Button>
           </nav>
         </>
       ) : null}
@@ -597,6 +641,15 @@ export function MobileHomeScreen({
           botCronCount={activeBotCronCount}
           onHapticSelection={onHapticSelection}
           settingsActions={settingsActions}
+        />
+      ) : homeTab === 'kanban' && kanbanSnapshot && kanbanActions ? (
+        <KanbanWorkspace
+          key="kanban"
+          mobile
+          snapshot={kanbanSnapshot}
+          actions={{ ...kanbanActions, onClose: () => onSelectHomeTab('chats') }}
+          overlay={kanbanOverlay}
+          onChangeOverlay={onChangeKanbanOverlay}
         />
       ) : homeTab === 'automation' ? (
         <MobileAutomationScreen

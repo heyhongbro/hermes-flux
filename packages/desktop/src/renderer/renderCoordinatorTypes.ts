@@ -120,6 +120,7 @@ export interface RenderCoordinatorDeps {
   syncReactSettings: () => void;
   syncReactOnboarding?: (chrome?: DesktopOnboardingChromeCallbacks | null) => void;
   syncReactAutomation?: () => void;
+  syncReactKanban?: () => void;
   syncReactArtifacts?: () => void;
   syncReactInputDock?: (visible: boolean, options?: { hasDraft?: boolean; force?: boolean }) => boolean;
   ensureSettingsSectionData: (section: SettingsSectionId) => void;

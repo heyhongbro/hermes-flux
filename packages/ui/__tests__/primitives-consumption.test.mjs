@@ -65,6 +65,7 @@ const CONSUMPTION = {
       'components-react/status/SessionStatusPanel.tsx',
       'components-react/status/SubagentDetailView.tsx',
       'components-react/inspector/ArtifactsPane.tsx',
+      'components-react/inspector/InspectionPod.tsx',
       'components-react/settings/SettingsModal.tsx',
       'components-react/settings/UpdatePanel.tsx',
       'components-react/settings/GatewaySettingsPanel.tsx',
@@ -140,6 +141,12 @@ const CONSUMPTION = {
       'components-react/settings/GatewaySettingsDialogs.tsx',
       'components-react/settings/GatewayRelayAccessSubpage.tsx',
       'components-react/settings/MobileRoutePickerSheet.tsx',
+      'components-react/kanban/KanbanCreateModal.tsx',
+      'components-react/kanban/KanbanMobileFilterSheet.tsx',
+      'components-react/kanban/KanbanOrchestrationModal.tsx',
+      'components-react/kanban/KanbanTaskCard.tsx',
+      'components-react/kanban/KanbanTaskDetail.tsx',
+      'components-react/kanban/KanbanWorkspace.tsx',
     ],
   },
   Input: {
@@ -194,6 +201,9 @@ const CONSUMPTION = {
       'components-react/mobile/MobileSettingsPage.tsx',
       'components-react/mobile/MobileWorkspaceShell.tsx',
       'components-react/input-dock/InputDock.tsx',
+      'components-react/kanban/KanbanCreateModal.tsx',
+      'components-react/kanban/KanbanTaskDetail.tsx',
+      'components-react/kanban/KanbanWorkspace.tsx',
     ],
   },
   Select: {
@@ -214,13 +224,15 @@ const CONSUMPTION = {
       'components-react/automation/AutomationDashboard.tsx',
       'components-react/automation/BlueprintLaunchDialog.tsx',
       'components-react/patterns/CollectionFilterBar.tsx',
+      'components-react/kanban/KanbanCreateModal.tsx',
+      'components-react/kanban/KanbanWorkspace.tsx',
     ],
   },
   Tabs: {
     state: 'consumed',
     consumers: ['components-react/patterns/FilterTabs.tsx', 'components-react/settings/BotManagerView.tsx'],
   },
-  Textarea: { state: 'consumed', consumers: ['components-react/automation/TaskEditor.tsx', 'components-react/settings/BotWizardForm.tsx', 'components-react/learning/ConstellationNodeDetailDialog.tsx', 'components-react/settings/BotBasicInfoForm.tsx', 'components-react/settings/BotSoulEditorForm.tsx', 'components-react/settings/McpAddDialog.tsx', 'components-react/interactive/ClarifyCard.tsx', 'components-react/automation/BlueprintLaunchDialog.tsx', 'components-react/automation/CronJobCreateDialog.tsx'] },
+  Textarea: { state: 'consumed', consumers: ['components-react/automation/TaskEditor.tsx', 'components-react/settings/BotWizardForm.tsx', 'components-react/learning/ConstellationNodeDetailDialog.tsx', 'components-react/settings/BotBasicInfoForm.tsx', 'components-react/settings/BotSoulEditorForm.tsx', 'components-react/settings/McpAddDialog.tsx', 'components-react/interactive/ClarifyCard.tsx', 'components-react/automation/BlueprintLaunchDialog.tsx', 'components-react/automation/CronJobCreateDialog.tsx', 'components-react/kanban/KanbanCreateModal.tsx', 'components-react/kanban/KanbanOrchestrationModal.tsx', 'components-react/kanban/KanbanTaskDetail.tsx'] },
   Badge: {
     state: 'consumed',
     consumers: [
@@ -257,6 +269,10 @@ const CONSUMPTION = {
       'components-react/interactive/ConnectionPromptCard.tsx',
       'components-react/automation/BlueprintCard.tsx',
       'components-react/automation/CronJobDetailPanel.tsx',
+      'components-react/kanban/KanbanCreateModal.tsx',
+      'components-react/kanban/KanbanOrchestrationModal.tsx',
+      'components-react/kanban/KanbanTaskCard.tsx',
+      'components-react/kanban/KanbanTaskDetail.tsx',
     ],
   },
   Dialog: {
@@ -315,6 +331,7 @@ const CONSUMPTION = {
       'components-react/automation/CronJobCard.tsx',
       'components-react/automation/CronJobCreateDialog.tsx',
       'components-react/automation/CronJobDetailPanel.tsx',
+      'components-react/kanban/KanbanWorkspace.tsx',
     ],
   },
   /**
@@ -361,7 +378,7 @@ const CONSUMPTION = {
    * 设计意图 (Why)：首屏加载骨架是"加载 ≠ 空"的唯一视觉出口，消费者是左轨与会话区的首屏占位，
    *   不是演示页，因此登记为 consumed。
    */
-  Skeleton: { state: 'consumed', consumers: ['components-react/RailEntityRow.tsx', 'components-react/GroupedLeftRail.tsx', 'components-react/conversation/ConversationSkeleton.tsx', 'components-react/settings/BotManagerView.tsx', 'components-react/settings/BotCapabilityWorkbench.tsx', 'components-react/settings/BotDetailSubpage.tsx', 'components-react/settings/SkillDetailDialog.tsx', 'components-react/automation/AutomationDashboard.tsx'] },
+  Skeleton: { state: 'consumed', consumers: ['components-react/RailEntityRow.tsx', 'components-react/GroupedLeftRail.tsx', 'components-react/conversation/ConversationSkeleton.tsx', 'components-react/settings/BotManagerView.tsx', 'components-react/settings/BotCapabilityWorkbench.tsx', 'components-react/settings/BotDetailSubpage.tsx', 'components-react/settings/SkillDetailDialog.tsx', 'components-react/automation/AutomationDashboard.tsx', 'components-react/kanban/KanbanOrchestrationModal.tsx', 'components-react/kanban/KanbanWorkspace.tsx'] },
   /**
    * Tooltip 微组件。
    *
@@ -392,6 +409,8 @@ const CONSUMPTION = {
       'components-react/interactive/PromptCardFrame.tsx',
       'components-react/automation/AutomationDashboard.tsx',
       'components-react/automation/CronJobCard.tsx',
+      'components-react/kanban/KanbanTaskDetail.tsx',
+      'components-react/kanban/KanbanWorkspace.tsx',
     ],
   },
 };

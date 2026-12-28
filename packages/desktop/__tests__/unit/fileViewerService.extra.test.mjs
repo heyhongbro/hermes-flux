@@ -89,6 +89,37 @@ test('fileViewerService: 富文档 initialScopeRoot 计算与多网关 projectRo
   // Non-rich source file (.ts) must NOT compute initialPreview
   await svc.handleOpenFilePreview('/opt/data/proj-a/src/app.ts');
   assert.equal(state.openFiles.find((f) => f.path === '/opt/data/proj-a/src/app.ts')?.preview, undefined);
+
+  // Switch between kanban, automation, and preview right-rail tabs
+  state.rightPodMode = { kind: 'status' };
+  svc.toggleInspectorRailTab('kanban');
+  assert.equal(state.activeInspectorTab, 'kanban');
+  assert.equal(state.isKanbanOpen, true);
+  assert.equal(state.isAutomationOpen, false);
+  svc.toggleInspectorRailTab('automation');
+  assert.equal(state.activeInspectorTab, 'automation');
+  assert.equal(state.isAutomationOpen, true);
+  assert.equal(state.isKanbanOpen, false);
+  svc.toggleInspectorRailTab('kanban');
+  assert.equal(state.isKanbanOpen, true);
+  svc.toggleInspectorRailTab('preview');
+  assert.equal(state.isKanbanOpen, false);
+  assert.equal(state.isAutomationOpen, false);
+  // Same tab while files mode & open collapses inspector
+  state.rightPodMode = { kind: 'files' };
+  state.inspectorCollapsed = false;
+  svc.toggleInspectorRailTab('preview');
+  assert.equal(state.inspectorCollapsed, true);
+  // Re-open artifacts & kanban & automation while already in files mode
+  svc.toggleInspectorRailTab('artifacts');
+  assert.equal(state.activeInspectorTab, 'artifacts');
+  svc.toggleInspectorRailTab('kanban');
+  assert.equal(state.isKanbanOpen, true);
+  svc.toggleInspectorRailTab('automation');
+  assert.equal(state.isAutomationOpen, true);
+  assert.equal(state.isKanbanOpen, false);
+  svc.toggleInspectorRailTab('artifacts');
+  assert.equal(state.isAutomationOpen, false);
 });
 
 test('fileViewerService: 成果物面板事件委托（灯箱画像/空列表回退/跨网关 origin 透传）与传输封装', async () => {

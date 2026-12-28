@@ -12,6 +12,7 @@
 @import "tailwindcss/utilities" source(none);
 @import "./styles/constellation.css";
 @import "./styles/automation.css";
+@import "./styles/kanban.css";
 @import "./styles/trace.css";
 @import "./styles/appearance.css";
 @import "./styles/workspace.css";
@@ -242,6 +243,12 @@
 @utility badge-tint-cloud {
   background-color: color-mix(in srgb, var(--info) 12%, transparent);
   color: color-mix(in srgb, var(--info) 82%, var(--foreground));
+}
+
+@utility badge-tint-warning {
+  background-color: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: color-mix(in srgb, var(--warning) 82%, var(--foreground));
+  border-color: color-mix(in srgb, var(--warning) 24%, transparent);
 }
 
 /* 浅色皮肤下主操作按钮收敛为中性深灰，避免白底配刺眼绿按钮。 */
