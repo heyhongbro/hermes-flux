@@ -3,7 +3,7 @@
  * 公网线上 Cloud 真实连通性 E2E 探针（不稳定客户端 -> 稳定线上云服务/POP -> 稳定 Sidecar -> 稳定 Docker Gateway）。
  *
  * 【设计意图 (Why)】
- *   验证当前分支编译出的客户端能否真实登录公网 `https://cloud.hermesflux.com`、拉取线上 POP 节点、
+ *   验证当前分支编译出的客户端能否真实登录公网 `https://broker.hermesflux.com`、拉取线上 POP 节点、
  *   通过公网 Noise_IK 加密隧道打通本机稳定版 Sidecar 与 Docker `nousresearch/hermes-agent:stable`，
  *   完成真实对话回合并在 `finally` 中自动清理本次临时网关与设备（避免占用测试账号配额）。
  */
