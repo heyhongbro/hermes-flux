@@ -38,4 +38,12 @@ export const gatewayDetails: Record<keyof typeof enGatewayDetails, string> = {
   'capability.actionSwitchDirect': 'Passer en direct',
   'capability.actionDismiss': 'Fermer',
   'capability.draftPreservedHint': 'Vos saisies et brouillons sont conservés',
+  'capability.lowVersionBodyNoMin': 'Cette fonctionnalité est indisponible sur cette version du Gateway. Vérifiez les mises à jour puis réessayez.',
+  'capability.actionCopyUpgrade': 'Copier la commande de mise à jour',
+  'gateway.handshakeOriginRejectedTitle': 'Vérification Origin WebSocket refusée',
+  'gateway.handshakeOriginRejectedHint': 'Le Gateway a refusé l’en-tête Origin de la requête. Vérifiez le proxy inverse ou les origines autorisées avant de réessayer. Vos brouillons sont conservés.',
+  'gateway.handshakeLoopbackLaunchTitle': 'Identifiant de lancement loopback requis',
+  'gateway.handshakeLoopbackLaunchHint': 'Ce Gateway loopback ouvert requiert un Launch Link ou Session Token. La reconnexion automatique a été arrêtée sans envoyer de connexion par mot de passe. Vos brouillons sont conservés.',
+  'gateway.handshakeTicketRejectedTitle': 'Ticket de connexion Gateway expiré',
+  'gateway.handshakeTicketRejectedHint': 'Le renouvellement unique du ticket a été refusé. Reconnectez-vous à ce Gateway pour reprendre. Vos brouillons sont conservés.',
 };

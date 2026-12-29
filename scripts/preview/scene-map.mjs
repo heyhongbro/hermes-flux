@@ -108,6 +108,7 @@ export const PREVIEW_INFRA_FILES = new Set([
   'scripts/preview/record-pr-preview.mjs',
   'scripts/preview/publish-pr-preview.mjs',
   'scripts/preview/seeded-preview-harness.mjs',
+  'scripts/preview/seeded-compat-routes.mjs',
   'scripts/preview/cursor-overlay.mjs',
   'scripts/preview/scene-helpers.mjs',
   'scripts/gates/verify-ui-preview-coverage.mjs',

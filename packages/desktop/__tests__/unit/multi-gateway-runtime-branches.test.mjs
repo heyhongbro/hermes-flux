@@ -1225,3 +1225,85 @@ test('multiGatewayRuntime forwards verified statusMetadata, statusExtras, status
     runtime.dispose();
   }
 });
+
+test('multiGatewayRuntime handshake inspector and ticket refresher target activeEndpointUrl over stale config.url', async () => {
+  const seenProxyUrls = [];
+  const sockets = [];
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => ({
+      authenticateGateway: async (opts) => {
+        if (opts.url.includes('win.example.com')) {
+          return {
+            ok: true,
+            ticket: 'tk-win-1',
+            version: '1.1.2',
+            rawVersion: '1.1.2',
+            authRequired: true,
+            statusVerified: true,
+            latency: 5,
+          };
+        }
+        return { ok: false, message: 'unreachable' };
+      },
+      httpProxy: async (opts) => {
+        seenProxyUrls.push(`${opts.method}:${opts.baseUrl}${opts.path}`);
+        if (opts.path === '/api/status') {
+          if (!opts.baseUrl.includes('win.example.com')) throw new Error('wrong host');
+          return { auth_required: true, version: '1.1.2' };
+        }
+        if (opts.path === '/api/auth/ws-ticket') {
+          if (!opts.baseUrl.includes('win.example.com')) throw new Error('wrong host');
+          return { ticket: 'tk-win-refreshed' };
+        }
+        return {};
+      },
+    }),
+    resolvePassword: async () => 'secret',
+    socketFactory: (url) => {
+      const s = {
+        url,
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send() {},
+        close() {
+          this.readyState = 3;
+        },
+      };
+      sockets.push(s);
+      return s;
+    },
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+
+  try {
+    runtime.syncGateways([
+      {
+        id: 'gw-hs-win',
+        name: 'WinHost',
+        url: 'https://stale.example.com',
+        enabled: true,
+        routeKind: 'direct',
+        routePolicy: 'auto',
+        endpoints: [
+          { id: 'ep-stale', kind: 'public', url: 'https://stale.example.com', priority: 2, enabled: true },
+          { id: 'ep-win', kind: 'lan', url: 'https://win.example.com', priority: 1, enabled: true },
+        ],
+      },
+    ]);
+    assert.equal(await runtime.connectGateway('gw-hs-win'), true);
+    assert.equal(sockets.length, 1);
+    sockets[0].onclose?.({ code: 1006, reason: '' });
+    for (let i = 0; i < 20 && sockets.length < 2; i += 1) {
+      await Promise.resolve();
+    }
+    assert.ok(seenProxyUrls.includes('GET:https://win.example.com/api/status'));
+    assert.ok(seenProxyUrls.includes('POST:https://win.example.com/api/auth/ws-ticket'));
+    assert.equal(sockets.length, 2);
+  } finally {
+    runtime.dispose();
+  }
+});

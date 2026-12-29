@@ -38,4 +38,12 @@ export const gatewayDetails: Record<keyof typeof enGatewayDetails, string> = {
   'capability.actionSwitchDirect': 'Usa connessione diretta',
   'capability.actionDismiss': 'Chiudi',
   'capability.draftPreservedHint': 'I tuoi dati e bozze sono stati conservati',
+  'capability.lowVersionBodyNoMin': 'Questa funzione non è disponibile nella build corrente del Gateway. Verifica eventuali aggiornamenti e riprova.',
+  'capability.actionCopyUpgrade': 'Copia comando di aggiornamento',
+  'gateway.handshakeOriginRejectedTitle': 'Controllo Origin WebSocket rifiutato',
+  'gateway.handshakeOriginRejectedHint': 'Il Gateway ha rifiutato l’intestazione Origin della richiesta. Controlla il reverse proxy o le origini consentite prima di riprovare. Le tue bozze sono conservate.',
+  'gateway.handshakeLoopbackLaunchTitle': 'Credenziale di avvio loopback richiesta',
+  'gateway.handshakeLoopbackLaunchHint': 'Questo Gateway loopback senza password richiede un Launch Link o Session Token. Riconnessione automatica interrotta senza inviare login con password. Le tue bozze sono conservate.',
+  'gateway.handshakeTicketRejectedTitle': 'Ticket di connessione Gateway scaduto',
+  'gateway.handshakeTicketRejectedHint': 'Il rinnovo singolo del ticket è stato rifiutato. Accedi di nuovo a questo Gateway per riconnetterti. Le tue bozze sono conservate.',
 };

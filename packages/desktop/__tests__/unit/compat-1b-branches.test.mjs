@@ -5,8 +5,19 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createGatewayCapabilityStore } from '@hermes-flux/core';
 import { createAutomationRestClient } from '../../dist/renderer/automationRest.mjs';
 import { createSettingsExtensionsActions } from '../../dist/renderer/services/settingsExtensionsActions.mjs';
+import {
+  buildGatewayAuthAttemptResult,
+  createProductionHandshakeInspector,
+  createProductionWsTicketRefresher,
+} from '../../dist/renderer/gateway/multiGatewayAuthHelper.mjs';
+import {
+  createFencedProjectDirectoryWiring,
+  fetchVerifiedProfileStatus,
+} from '../../dist/renderer/services/gatewayProfileStatusHelper.mjs';
+import { createProjectDirectoryActions } from '../../dist/renderer/services/projectDirectoryActions.mjs';
 
 test('automationRest: toggleSkill & searchSkillsHub success paths and non-409/400 error passthrough', async () => {
   const seen = [];
@@ -92,4 +103,265 @@ test('settingsExtensionsActions: generic RPC errors pass through describeRpcErro
   assert.equal(i.ok, false);
   assert.equal(i.message, 'described:ECONNRESET');
   assert.equal(i.skillsError, undefined);
+});
+
+test('multiGatewayAuthHelper: covers buildGatewayAuthAttemptResult, handshake inspector & ticket refresher branches', async () => {
+  // Explicit null rawVersion preserved; fallback from probeRes when fullRes omits rawVersion
+  const withExplicitNull = buildGatewayAuthAttemptResult({
+    fullRes: { ok: true, rawVersion: null, version: undefined, latency: 12 },
+    probeRes: { ok: true, rawVersion: '1.1.2', version: '1.1.2' },
+    routeKind: 'direct',
+    targetUrl: 'https://gw.example',
+    authError: false,
+  });
+  assert.equal(withExplicitNull.rawVersion, null);
+
+  const fromProbeRaw = buildGatewayAuthAttemptResult({
+    fullRes: { ok: true, latency: undefined },
+    probeRes: { ok: true, rawVersion: '1.0.7', version: '1.0.7', authRequired: true },
+    routeKind: 'direct',
+    targetUrl: 'https://gw.example',
+    fallbackLatency: 45,
+    authError: false,
+  });
+  assert.equal(fromProbeRaw.rawVersion, '1.0.7');
+  assert.equal(fromProbeRaw.latency, 45);
+  assert.equal(fromProbeRaw.authRequired, true);
+
+  const emptyBoth = buildGatewayAuthAttemptResult({
+    fullRes: { ok: false, message: 'err' },
+    routeKind: 'relay',
+    targetUrl: 'https://inst.relay.hermes.internal',
+    authError: true,
+  });
+  assert.equal(emptyBoth.rawVersion, null);
+
+  const cfg = { id: 'gw-1', name: 'G', url: 'http://127.0.0.1:9119' };
+
+  // Inspector: empty baseUrl -> null
+  const noUrlInspector = createProductionHandshakeInspector({
+    getDesktopApi: () => ({}),
+    resolveEffectiveBaseUrl: () => '',
+  });
+  assert.equal(await noUrlInspector(cfg), null);
+
+  // Inspector: httpProxy returns string JSON, non-credible object, 403 Origin rejection, and plain error
+  const jsonStringInspector = createProductionHandshakeInspector({
+    getDesktopApi: () => ({
+      httpProxy: async () => JSON.stringify({ auth_required: false, private_launch: true, version: '1.1.2' }),
+    }),
+    resolveEffectiveBaseUrl: () => 'http://127.0.0.1:9119',
+  });
+  const sProbe = await jsonStringInspector(cfg);
+  assert.equal(sProbe?.ok, true);
+  assert.equal(sProbe?.authRequired, false);
+  assert.equal(sProbe?.privateLaunch, true);
+
+  const emptyObjInspector = createProductionHandshakeInspector({
+    getDesktopApi: () => ({ httpProxy: async () => ({ foo: 'bar' }) }),
+    resolveEffectiveBaseUrl: () => 'http://127.0.0.1:9119',
+  });
+  assert.equal(await emptyObjInspector(cfg), null);
+
+  const originRejectInspector = createProductionHandshakeInspector({
+    getDesktopApi: () => ({
+      httpProxy: async () => {
+        const err = new Error('Forbidden: invalid origin header');
+        err.status = 403;
+        throw err;
+      },
+    }),
+    resolveEffectiveBaseUrl: () => 'http://127.0.0.1:9119',
+  });
+  const originProbe = await originRejectInspector(cfg);
+  assert.equal(originProbe?.ok, false);
+  assert.equal(originProbe?.originRejected, true);
+  assert.equal(originProbe?.status, 403);
+
+  // Inspector: authenticateGateway probeOnly fallback (ok, not-ok, throw) + no bridge
+  const probeFallbackOk = createProductionHandshakeInspector({
+    getDesktopApi: () => ({
+      authenticateGateway: async () => ({ ok: true, authRequired: true, statusExtras: { privateLaunch: false } }),
+    }),
+    resolveEffectiveBaseUrl: () => 'https://gw.example',
+  });
+  assert.equal((await probeFallbackOk(cfg))?.authRequired, true);
+
+  const probeFallbackErr = createProductionHandshakeInspector({
+    getDesktopApi: () => ({
+      authenticateGateway: async () => ({ ok: false, message: 'Origin mismatch' }),
+    }),
+    resolveEffectiveBaseUrl: () => 'https://gw.example',
+  });
+  assert.equal((await probeFallbackErr(cfg))?.errorMessage, 'Origin mismatch');
+
+  const probeFallbackThrow = createProductionHandshakeInspector({
+    getDesktopApi: () => ({
+      authenticateGateway: async () => {
+        throw new Error('offline');
+      },
+    }),
+    resolveEffectiveBaseUrl: () => 'https://gw.example',
+  });
+  assert.equal(await probeFallbackThrow(cfg), null);
+
+  const noBridgeInspector = createProductionHandshakeInspector({
+    getDesktopApi: () => undefined,
+    resolveEffectiveBaseUrl: () => 'https://gw.example',
+  });
+  assert.equal(await noBridgeInspector(cfg), null);
+
+  // Ticket refresher: unavailable, string JSON ok, missing ticket, HTTP 403 error, plain string error
+  const noBridgeRefresher = createProductionWsTicketRefresher({
+    getDesktopApi: () => undefined,
+    resolveEffectiveBaseUrl: () => 'https://gw.example',
+  });
+  assert.equal((await noBridgeRefresher(cfg)).status, 401);
+
+  const okStringRefresher = createProductionWsTicketRefresher({
+    getDesktopApi: () => ({ httpProxy: async () => JSON.stringify({ ticket: 'tk-str' }) }),
+    resolveEffectiveBaseUrl: () => 'https://gw.example',
+  });
+  assert.equal((await okStringRefresher(cfg)).ticket, 'tk-str');
+
+  const missingTicketRefresher = createProductionWsTicketRefresher({
+    getDesktopApi: () => ({ httpProxy: async () => ({}) }),
+    resolveEffectiveBaseUrl: () => 'https://gw.example',
+  });
+  assert.equal((await missingTicketRefresher(cfg)).ok, false);
+
+  const err403Refresher = createProductionWsTicketRefresher({
+    getDesktopApi: () => ({
+      httpProxy: async () => {
+        throw new Error('HTTP 403 Forbidden');
+      },
+    }),
+    resolveEffectiveBaseUrl: () => 'https://gw.example',
+  });
+  assert.equal((await err403Refresher(cfg)).status, 403);
+});
+
+test('gatewayProfileStatusHelper & projectDirectoryActions: covers all error, fallback, fence, and recovery branches', async () => {
+  const store = createGatewayCapabilityStore();
+  const baseSlot = {
+    gatewayId: 'gw-1',
+    config: { id: 'gw-1', name: 'G', url: 'https://gw.example' },
+    capabilityStore: store,
+  };
+
+  // No capabilityStore
+  assert.equal(
+    (await fetchVerifiedProfileStatus({ ...baseSlot, capabilityStore: undefined }, 'work', { getEffectiveUrl: (u) => u })).ok,
+    false,
+  );
+  // No restProxy and no httpProxy
+  assert.equal(
+    (await fetchVerifiedProfileStatus(baseSlot, 'work', { getEffectiveUrl: (u) => u })).ok,
+    false,
+  );
+  // httpProxy throws
+  assert.equal(
+    (
+      await fetchVerifiedProfileStatus(baseSlot, 'work', {
+        getDesktopApi: () => ({ httpProxy: async () => { throw new Error('net'); } }),
+        getEffectiveUrl: (u) => u,
+      })
+    ).ok,
+    false,
+  );
+  // Invalid JSON string & non-credible payload
+  assert.equal(
+    (
+      await fetchVerifiedProfileStatus(baseSlot, 'work', {
+        getDesktopApi: () => ({ httpProxy: async () => '{bad-json' }),
+        getEffectiveUrl: (u) => u,
+      })
+    ).ok,
+    false,
+  );
+  assert.equal(
+    (
+      await fetchVerifiedProfileStatus(baseSlot, 'work', {
+        getDesktopApi: () => ({ httpProxy: async () => ({}) }),
+        getEffectiveUrl: (u) => u,
+      })
+    ).ok,
+    false,
+  );
+  // Stale fence dropped during in-flight fetch
+  const staleRes = await fetchVerifiedProfileStatus(
+    {
+      ...baseSlot,
+      restProxy: async () => {
+        store.recordGatewayRestartCompleted('gw-1');
+        return { version: '1.1.2', fs_rename: true };
+      },
+    },
+    'work',
+    { getEffectiveUrl: (u) => u },
+  );
+  assert.equal(staleRes.ok, false);
+
+  // createFencedProjectDirectoryWiring: refresh missing slot, reauth missing gwId, reauth ok & throw, ensure already supported
+  let rendered = 0;
+  const wiring = createFencedProjectDirectoryWiring({
+    getState: () => ({ gatewayUrl: 'https://gw.example', gatewayConnected: true, profileName: 'default' }),
+    resolveSelectedGatewayId: () => 'gw-1',
+    resolveTargetProfile: () => 'work',
+    getGatewaySlot: (id) =>
+      id === 'gw-1'
+        ? {
+            ...baseSlot,
+            restProxy: async () => ({ version: '1.1.2', fs_rename: true, config_unset: ['model'] }),
+          }
+        : undefined,
+    getGatewayClient: () => null,
+    getGatewayUrl: () => 'https://gw.example',
+    isGatewayConnected: () => true,
+    getDesktopApi: () => ({ httpProxy: async () => ({ path: '/srv', entries: [] }) }),
+    getEffectiveUrl: (u) => u,
+    connectGatewayInstance: async () => true,
+    renderSettingsSurface: () => { rendered += 1; },
+  });
+  assert.equal((await wiring.onRefreshProjectDirectoryCapability({ gatewayId: 'missing' })).ok, false);
+  assert.equal((await wiring.onRefreshProjectDirectoryCapability()).ok, true);
+  assert.ok(rendered >= 1);
+  assert.equal((await wiring.onReauthenticateProjectDirectoryGateway()).ok, true);
+  assert.equal((await wiring.onBrowseProjectDirectory('/srv')).ok, true);
+
+  const wiringErr = createFencedProjectDirectoryWiring({
+    getState: () => ({ gatewayUrl: 'https://gw.example', gatewayConnected: true, profileName: 'default' }),
+    resolveSelectedGatewayId: () => '',
+    resolveTargetProfile: () => 'default',
+    getGatewayClient: () => null,
+    getGatewayUrl: () => 'https://gw.example',
+    isGatewayConnected: () => true,
+    getEffectiveUrl: (u) => u,
+    connectGatewayInstance: async () => { throw new Error('reauth boom'); },
+  });
+  assert.equal((await wiringErr.onReauthenticateProjectDirectoryGateway()).ok, false);
+  assert.equal((await wiringErr.onReauthenticateProjectDirectoryGateway({ gatewayId: 'gw-x' })).ok, false);
+
+  // projectDirectoryActions direct slot fallback (without ensureProfileFsRenameCapability) + fallback callback
+  let callbackCalled = false;
+  const actionsDirect = createProjectDirectoryActions({
+    getState: () => ({ gatewayUrl: 'https://gw.example', gatewayConnected: true, profileName: 'default' }),
+    getSelectedGatewayId: () => 'gw-1',
+    getGatewaySlot: () => baseSlot,
+    getGatewayClient: () => null,
+    getDesktopApi: () => ({
+      httpProxy: async (req) => {
+        if (req.path === '/api/fs/rename') throw new Error('HTTP 501 {"code":"atomic_rename_unsupported"}');
+        return { path: '/srv', entries: [] };
+      },
+    }),
+    getEffectiveUrl: (u) => u,
+    onFsRenameCapabilityUpdate: () => { callbackCalled = true; },
+  });
+  store.applyStatusSnapshot('gw-1', { verified: true, rawVersion: '1.1.2', fsRename: true, profile: 'default' });
+  await actionsDirect.onBrowseProjectDirectory('/srv');
+  const ren = await actionsDirect.onRenameProjectDirectory('/srv/a', 'b');
+  assert.equal(ren.ok, false);
+  assert.equal(store.getProfileCapabilities('gw-1', 'default').fsRename, 'denied');
+  assert.equal(callbackCalled, false);
 });

@@ -38,4 +38,12 @@ export const gatewayDetails: Record<keyof typeof enGatewayDetails, string> = {
   'capability.actionSwitchDirect': 'Gebruik direkte verbinding',
   'capability.actionDismiss': 'Sluit',
   'capability.draftPreservedHint': 'Jou invoer en konsepte is behou',
+  'capability.lowVersionBodyNoMin': 'Hierdie kenmerk is nie beskikbaar in die huidige Gateway-bou nie. Kyk vir ’n Gateway-opdatering en probeer weer.',
+  'capability.actionCopyUpgrade': 'Kopieer opgraderingsbevel',
+  'gateway.handshakeOriginRejectedTitle': 'WebSocket Origin-kontrole afgekeur',
+  'gateway.handshakeOriginRejectedHint': 'Die Gateway het die versoek se Origin-opskrif afgekeur. Gaan jou omgekeerde instaanbediener of toegelate oorspronge na voordat jy weer probeer. Jou konsepte is behou.',
+  'gateway.handshakeLoopbackLaunchTitle': 'Loopback-aanvangsgeloofsbrief vereis',
+  'gateway.handshakeLoopbackLaunchHint': 'Hierdie oop loopback-Gateway vereis ’n Launch Link of Session Token. Outomatiese herverbinding is gestop sonder om wagwoordaanmelding te stuur. Jou konsepte is behou.',
+  'gateway.handshakeTicketRejectedTitle': 'Gateway-verbindingstiket het verval',
+  'gateway.handshakeTicketRejectedHint': 'Die eenmalige hernuwing van die verbindingstiket is afgekeur. Meld weer by hierdie Gateway aan om te herkoppel. Jou konsepte is behou.',
 };

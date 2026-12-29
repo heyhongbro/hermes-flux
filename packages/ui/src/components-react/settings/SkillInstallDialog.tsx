@@ -1,9 +1,11 @@
 import * as React from 'react';
 import { Check, Download, Search } from 'lucide-react';
-import type {
-  CapabilityFeedbackDescriptor,
-  ClassifiedSkillsError,
-  SkillHubSearchResult,
+import {
+  compareGatewaySemver,
+  sanitizeCapabilityNoticeText,
+  type CapabilityFeedbackDescriptor,
+  type ClassifiedSkillsError,
+  type SkillHubSearchResult,
 } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
@@ -34,6 +36,8 @@ export interface SkillInstallDialogProps {
   open: boolean;
   presentation?: 'dialog' | 'page';
   pageDensity?: 'desktop' | 'mobile';
+  gatewayId?: string;
+  gatewayVersion?: string | null;
   targetProfile: string;
   installedNames: ReadonlySet<string>;
   onClose: () => void;
@@ -54,22 +58,45 @@ export interface SkillInstallDialogProps {
 
 export function buildSkillsCapabilityNotice(
   skillsError?: ClassifiedSkillsError,
+  context?: { gatewayId?: string; currentVersion?: string | null },
 ): CapabilityFeedbackDescriptor | undefined {
   if (!skillsError || skillsError.kind === 'other') return undefined;
-  const isLow = skillsError.capabilityReason === 'low-gateway-version';
+  const gatewayId = context?.gatewayId?.trim() || 'default';
+  const currentVersion = context?.currentVersion?.trim() || null;
+  const safeMessage = sanitizeCapabilityNoticeText(skillsError.userMessage) || skillsError.userMessage;
+
+  if (skillsError.kind === 'method-unsupported') {
+    const cmp0216 = compareGatewaySemver(currentVersion, '0.21.6');
+    const isBelowMethodIntro = cmp0216 !== null && cmp0216 < 0;
+    return {
+      capabilityId: 'skillsManage',
+      gatewayId,
+      reason: isBelowMethodIntro ? 'low-gateway-version' : 'backend-disabled',
+      currentVersion,
+      minRequiredVersion: isBelowMethodIntro ? '0.21.6' : null,
+      upgradeHint: isBelowMethodIntro ? 'hermes update' : null,
+      titleKey: isBelowMethodIntro ? 'capability.lowVersionTitle' : 'capability.backendDisabledTitle',
+      bodyKey: isBelowMethodIntro ? 'capability.lowVersionBody' : 'capability.backendDisabledBody',
+      actionKind: 'none',
+      preserveDrafts: true,
+      detail: safeMessage,
+      message: safeMessage,
+    };
+  }
+
   return {
     capabilityId: 'skillsRevoked',
-    gatewayId: 'default',
-    reason: skillsError.capabilityReason ?? 'backend-disabled',
-    currentVersion: null,
-    minRequiredVersion: isLow ? '1.1.2' : null,
-    upgradeHint: isLow ? 'hermes update' : null,
-    titleKey: isLow ? 'capability.lowVersionTitle' : 'capability.backendDisabledTitle',
-    bodyKey: isLow ? 'capability.lowVersionBodyUnknownCurrent' : 'capability.backendDisabledBody',
+    gatewayId,
+    reason: 'backend-disabled',
+    currentVersion,
+    minRequiredVersion: null,
+    upgradeHint: null,
+    titleKey: 'capability.backendDisabledTitle',
+    bodyKey: 'capability.backendDisabledBody',
     actionKind: 'none',
     preserveDrafts: true,
-    detail: skillsError.userMessage,
-    message: skillsError.userMessage,
+    detail: safeMessage,
+    message: safeMessage,
   };
 }
 
@@ -77,6 +104,8 @@ export function SkillInstallDialog({
   open,
   presentation = 'dialog',
   pageDensity = 'mobile',
+  gatewayId,
+  gatewayVersion,
   targetProfile,
   installedNames,
   onClose,
@@ -120,7 +149,10 @@ export function SkillInstallDialog({
         const result = await onSearchSkills(targetProfile, nextQuery, nextPage);
         if (seq !== seqRef.current) return;
         if (!result.ok || !result.data) {
-          const notice = buildSkillsCapabilityNotice(result.skillsError);
+          const notice = buildSkillsCapabilityNotice(result.skillsError, {
+            gatewayId,
+            currentVersion: gatewayVersion,
+          });
           setState((prev) => ({
             ...prev,
             loading: false,
@@ -176,7 +208,10 @@ export function SkillInstallDialog({
       const result = await onInstallSkill(targetProfile, skillRef);
       if (installSeq !== installSeqRef.current) return;
       if (!result.ok) {
-        const notice = buildSkillsCapabilityNotice(result.skillsError);
+        const notice = buildSkillsCapabilityNotice(result.skillsError, {
+          gatewayId,
+          currentVersion: gatewayVersion,
+        });
         setState((prev) => ({
           ...prev,
           error: notice

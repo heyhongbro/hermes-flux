@@ -20,7 +20,9 @@ import {
   browseProjectDirectory,
   createProjectDirectory,
   renameProjectDirectory,
+  type CapabilityWriteFence,
   type FsRenameCapabilityState,
+  type GatewayRuntimeSlot,
   type HermesGatewayClient,
   type ProjectDirectorySource,
 } from '@hermes-flux/core';
@@ -30,12 +32,19 @@ import type { AppState } from '../state/appState.js';
 
 export interface ProjectDirectoryActionsDeps {
   readonly getState: () => AppState;
+  readonly getSelectedGatewayId?: () => string;
+  readonly getTargetProfile?: () => string;
+  readonly getGatewaySlot?: (gatewayId?: string) => GatewayRuntimeSlot | undefined;
   readonly getGatewayClient: () => HermesGatewayClient | null;
   readonly getGatewayUrl?: () => string;
   readonly isGatewayConnected?: () => boolean;
   readonly getDesktopApi?: () => HermesDesktopBridge | undefined;
   readonly getEffectiveUrl: (url: string) => string;
   readonly getFsRenameCapability?: (profile: string) => FsRenameCapabilityState;
+  readonly ensureProfileFsRenameCapability?: (
+    slot: GatewayRuntimeSlot,
+    profile: string,
+  ) => Promise<FsRenameCapabilityState>;
   readonly onFsRenameCapabilityUpdate?: (
     profile: string,
     nextState: FsRenameCapabilityState,
@@ -54,30 +63,43 @@ export function createProjectDirectoryActions(
     return deps.getEffectiveUrl(raw);
   };
 
-  function buildExecShell() {
+  const resolveProfile = (): string => {
+    const fromDeps = deps.getTargetProfile?.().trim();
+    if (fromDeps) return fromDeps;
+    return deps.getState().profileName?.trim() || 'default';
+  };
+
+  function buildExecShell(targetProfile: string) {
     const client = deps.getGatewayClient();
     const state = deps.getState();
     const connected = deps.isGatewayConnected ? deps.isGatewayConnected() : state.gatewayConnected;
     if (!client || !connected) return undefined;
-    return async (command: string, targetProfile?: string) =>
+    return async (command: string, overrideProfile?: string) =>
       await client.request<{ stdout?: string; stderr?: string; code?: number }>('shell.exec', {
         command,
-        profile: targetProfile || state.profileName || 'default',
+        profile: overrideProfile || targetProfile || 'default',
       });
   }
 
   return {
     onBrowseProjectDirectory: async (dirPath) => {
-      const state = deps.getState();
-      const targetProfile = state.profileName || 'default';
+      const targetProfile = resolveProfile();
+      const gwId = deps.getSelectedGatewayId?.() || '';
+      const slot = deps.getGatewaySlot?.(gwId || undefined);
+      let fsCap: FsRenameCapabilityState | undefined;
+      if (slot && deps.ensureProfileFsRenameCapability) {
+        fsCap = await deps.ensureProfileFsRenameCapability(slot, targetProfile);
+      } else if (slot?.capabilityStore) {
+        fsCap = slot.capabilityStore.getProfileCapabilities(slot.gatewayId, targetProfile).fsRename;
+      } else if (deps.getFsRenameCapability) {
+        fsCap = deps.getFsRenameCapability(targetProfile);
+      }
       return await browseProjectDirectory(dirPath, {
         platformBridge: deps.getDesktopApi?.(),
         gatewayUrl: resolveGatewayUrl(),
         profile: targetProfile,
-        ...(deps.getFsRenameCapability
-          ? { fsRenameCapability: deps.getFsRenameCapability(targetProfile) }
-          : {}),
-        execShell: buildExecShell(),
+        ...(fsCap !== undefined ? { fsRenameCapability: fsCap } : {}),
+        execShell: buildExecShell(targetProfile),
       });
     },
 
@@ -86,14 +108,14 @@ export function createProjectDirectoryActions(
       folderName,
       options?: { source?: ProjectDirectorySource; lockedRoot?: string | null },
     ) => {
-      const state = deps.getState();
+      const targetProfile = resolveProfile();
       return await createProjectDirectory(parentPath, folderName, {
         platformBridge: deps.getDesktopApi?.(),
         gatewayUrl: resolveGatewayUrl(),
-        profile: state.profileName || 'default',
+        profile: targetProfile,
         source: options?.source,
         lockedRoot: options?.lockedRoot,
-        execShell: buildExecShell(),
+        execShell: buildExecShell(targetProfile),
       });
     },
 
@@ -102,21 +124,45 @@ export function createProjectDirectoryActions(
       newName,
       options?: { source?: ProjectDirectorySource; lockedRoot?: string | null },
     ) => {
-      const state = deps.getState();
-      const targetProfile = state.profileName || 'default';
+      const targetProfile = resolveProfile();
+      const capturedGwId = deps.getSelectedGatewayId?.() || '';
+      const capturedSlot = deps.getGatewaySlot?.(capturedGwId || undefined);
+      let fsCap: FsRenameCapabilityState = 'unknown';
+      if (capturedSlot && deps.ensureProfileFsRenameCapability) {
+        fsCap = await deps.ensureProfileFsRenameCapability(capturedSlot, targetProfile);
+      } else if (capturedSlot?.capabilityStore) {
+        fsCap = capturedSlot.capabilityStore.getProfileCapabilities(
+          capturedSlot.gatewayId,
+          targetProfile,
+        ).fsRename;
+      } else if (deps.getFsRenameCapability) {
+        fsCap = deps.getFsRenameCapability(targetProfile);
+      }
+      // 派发 POST /api/fs/rename 前锁定目标 slot 与写围栏，严禁响应回来后再重查当前选中网关
+      const capturedFence: CapabilityWriteFence | null = capturedSlot?.capabilityStore
+        ? capturedSlot.capabilityStore.captureWriteFence(capturedSlot.gatewayId, targetProfile)
+        : null;
+
       return await renameProjectDirectory(dirPath, newName, {
         platformBridge: deps.getDesktopApi?.(),
         gatewayUrl: resolveGatewayUrl(),
         profile: targetProfile,
         source: options?.source,
         lockedRoot: options?.lockedRoot,
-        fsRenameCapability: deps.getFsRenameCapability
-          ? deps.getFsRenameCapability(targetProfile)
-          : 'unknown',
-        onFsRenameCapabilityUpdate: deps.onFsRenameCapabilityUpdate
-          ? (nextState, reason) => deps.onFsRenameCapabilityUpdate!(targetProfile, nextState, reason)
-          : undefined,
-        execShell: buildExecShell(),
+        fsRenameCapability: fsCap,
+        onFsRenameCapabilityUpdate: (nextState, reason) => {
+          if (capturedSlot?.capabilityStore && capturedFence) {
+            capturedSlot.capabilityStore.recordProbeResult(capturedFence, {
+              capability: 'fsRename',
+              ok: nextState === 'supported',
+              fsRenameState: nextState,
+              ...(reason ? { error: { status: 501, detail: reason } } : {}),
+            });
+            return;
+          }
+          deps.onFsRenameCapabilityUpdate?.(targetProfile, nextState, reason);
+        },
+        execShell: buildExecShell(targetProfile),
       });
     },
   };

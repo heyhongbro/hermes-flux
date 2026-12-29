@@ -38,4 +38,12 @@ export const gatewayDetails: Record<keyof typeof enGatewayDetails, string> = {
   'capability.actionSwitchDirect': 'Usar conexão direta',
   'capability.actionDismiss': 'Dispensar',
   'capability.draftPreservedHint': 'Sua entrada e rascunhos foram preservados',
+  'capability.lowVersionBodyNoMin': 'Este recurso não está disponível na versão atual do Gateway. Verifique se há atualizações e tente novamente.',
+  'capability.actionCopyUpgrade': 'Copiar comando de atualização',
+  'gateway.handshakeOriginRejectedTitle': 'Verificação de Origin WebSocket rejeitada',
+  'gateway.handshakeOriginRejectedHint': 'O Gateway rejeitou o cabeçalho Origin da solicitação. Verifique o proxy reverso ou as origens permitidas antes de tentar novamente. Seus rascunhos foram preservados.',
+  'gateway.handshakeLoopbackLaunchTitle': 'Credencial de inicialização loopback necessária',
+  'gateway.handshakeLoopbackLaunchHint': 'Este Gateway loopback aberto requer um Launch Link ou Session Token. A reconexão automática foi interrompida sem enviar login por senha. Seus rascunhos foram preservados.',
+  'gateway.handshakeTicketRejectedTitle': 'Ticket de conexão do Gateway expirado',
+  'gateway.handshakeTicketRejectedHint': 'A renovação única do ticket de conexão foi rejeitada. Faça login novamente neste Gateway para reconectar. Seus rascunhos foram preservados.',
 };

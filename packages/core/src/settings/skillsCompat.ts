@@ -13,7 +13,10 @@
 
 import { coreT } from '../i18n/coreMessages.js';
 import type { AppLang } from '../i18n/locales.js';
-import type { CapabilityUnavailableReason } from '../gateway/capabilityFeedback.js';
+import {
+  sanitizeCapabilityNoticeText,
+  type CapabilityUnavailableReason,
+} from '../gateway/capabilityFeedback.js';
 
 export type SkillsErrorChannel = 'rest' | 'rpc';
 
@@ -155,13 +158,14 @@ export function classifySkillsRestError(
   const isHubSearchPath = !targetPath || targetPath.includes('/skills/hub');
 
   if (status === 409 && isTogglePath) {
+    const safeReason = sanitizeCapabilityNoticeText(detail);
     return {
       channel: 'rest',
       kind: 'skill-revoked',
       status,
       detail,
-      userMessage: detail
-        ? coreT('skills.revokedWithReason', { reason: detail }, lang)
+      userMessage: safeReason
+        ? coreT('skills.revokedWithReason', { reason: safeReason }, lang)
         : coreT('skills.revokedGeneric', undefined, lang),
       capabilityReason: 'backend-disabled',
     };
@@ -214,18 +218,19 @@ export function classifySkillsRpcError(err: unknown, lang?: AppLang): Classified
       rpcCode,
       detail,
       userMessage: coreT('skills.rpcUnsupported', undefined, lang),
-      capabilityReason: 'low-gateway-version',
+      capabilityReason: 'backend-disabled',
     };
   }
 
   if (REVOKED_TEXT_RE.test(dataReason) || REVOKED_TEXT_RE.test(detail)) {
+    const safeReason = sanitizeCapabilityNoticeText(detail);
     return {
       channel: 'rpc',
       kind: 'skill-revoked',
       ...(rpcCode !== undefined ? { rpcCode } : {}),
       detail,
-      userMessage: detail
-        ? coreT('skills.revokedWithReason', { reason: detail }, lang)
+      userMessage: safeReason
+        ? coreT('skills.revokedWithReason', { reason: safeReason }, lang)
         : coreT('skills.revokedGeneric', undefined, lang),
       capabilityReason: 'backend-disabled',
     };

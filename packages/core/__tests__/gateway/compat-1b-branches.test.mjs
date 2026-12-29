@@ -79,7 +79,7 @@ test('capabilities: resolveTransportKind, compareGatewaySemver, guards, all reco
   assert.equal(isReadOnlyProbeMethodAllowed('custom.create'), false);
 
   const store = createGatewayCapabilityStore();
-  // Omitted version verified status -> legacy fsRename
+  // Omitted version verified status MUST stay unknown (never authorize legacy shell rename without positive semver < 1.0.7)
   store.applyStatusSnapshot('gw-nover', {
     rawVersion: null,
     authRequired: false,
@@ -92,7 +92,7 @@ test('capabilities: resolveTransportKind, compareGatewaySemver, guards, all reco
     clientInstanceId: 'c1',
     socketGeneration: 1,
   });
-  assert.equal(store.getProfileCapabilities('gw-nover').fsRename, 'legacy');
+  assert.equal(store.getProfileCapabilities('gw-nover').fsRename, 'unknown');
 
   // v1.1.2 verified without fs_rename key -> stays unknown (safety-first)
   store.applyStatusSnapshot('gw-miss', {
@@ -507,7 +507,7 @@ test('GatewayConnectionPool: addGateway initializes capability context and mid-s
   const initCap = pool.getCapabilityProfile('gw-init-cap');
   assert.equal(initCap.installId, 'inst-seeded');
   assert.equal(initCap.transportKind, 'direct-loopback');
-  assert.notEqual(initCap.clientInstanceId, 'init');
+  assert.match(initCap.clientInstanceId, /^cli-[1-9]\d*$/);
 
   await pool.connectGateway('gw-init-cap');
   assert.equal(created.length, 1);

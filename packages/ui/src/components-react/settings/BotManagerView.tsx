@@ -584,6 +584,12 @@ export function BotManagerView({
         botId={activeId}
         botName={headerBotName}
         botAvatar={headerBotAvatar}
+        gatewayId={snapshot.selectedGatewayId}
+        gatewayVersion={
+          snapshot.selectedGatewayCapabilityProfile?.rawVersion ??
+          snapshot.gateways?.find((g) => g.id === snapshot.selectedGatewayId)?.version ??
+          null
+        }
         gatewayName={headerGatewayName}
         isVisible={isCurrentTab}
         dirty={dirty}

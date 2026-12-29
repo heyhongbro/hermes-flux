@@ -38,4 +38,12 @@ export const gatewayDetails: Record<keyof typeof enGatewayDetails, string> = {
   'capability.actionSwitchDirect': 'Пряме підключення',
   'capability.actionDismiss': 'Закрити',
   'capability.draftPreservedHint': 'Ваш ввід і чернетки збережено',
+  'capability.lowVersionBodyNoMin': 'Ця функція недоступна в поточній збірці Gateway. Перевірте наявність оновлення та повторіть спробу.',
+  'capability.actionCopyUpgrade': 'Копіювати команду оновлення',
+  'gateway.handshakeOriginRejectedTitle': 'Перевірку Origin WebSocket відхилено',
+  'gateway.handshakeOriginRejectedHint': 'Gateway відхилив заголовок Origin запиту. Перевірте зворотний проксі або дозволені джерела перед повтором. Ваші чернетки збережено.',
+  'gateway.handshakeLoopbackLaunchTitle': 'Потрібні облікові дані запуску loopback',
+  'gateway.handshakeLoopbackLaunchHint': 'Цей локальний Gateway без пароля потребує Launch Link або Session Token. Автоповтор зупинено без надсилання пароля. Ваші чернетки збережено.',
+  'gateway.handshakeTicketRejectedTitle': 'Термін дії тікета підключення Gateway минув',
+  'gateway.handshakeTicketRejectedHint': 'Одноразове оновлення тікета підключення відхилено. Увійдіть у цей Gateway знову для відновлення зв’язку. Ваші чернетки збережено.',
 };

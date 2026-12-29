@@ -54,6 +54,8 @@ import type {
   GatewayPluginUpdateSummary,
   GatewayRelayInstallState,
   RelayGatewayQuotaLimitInfo,
+  GatewayCapabilityProfile,
+  WsHandshakeRejectionDecision,
 } from '@hermes-flux/core';
 import type { BotDetailTab } from './botPanelLogic.js';
 
@@ -341,6 +343,7 @@ export interface SettingsGatewayItem {
   relayOnline?: boolean;
   pluginUpdate?: GatewayPluginUpdateState;
   relayInstall?: GatewayRelayInstallState;
+  handshakeRejection?: WsHandshakeRejectionDecision;
 }
 
 export interface GatewayInstanceDraft {
@@ -576,6 +579,8 @@ export interface SettingsSnapshot {
   gateways?: readonly SettingsGatewayItem[];
   /** 当前在设置作用域中选中的网关实例 ID。 */
   selectedGatewayId?: string;
+  /** 当前选中网关的运行时能力画像（供目录重命名与低版本提示按真实网关/Profile 裁决）。 */
+  selectedGatewayCapabilityProfile?: GatewayCapabilityProfile;
   /** 云端中继账号及名下绑定网关快照。 */
   relayAccount?: RelayAccountSnapshot;
   theme: SkinId;
@@ -856,6 +861,16 @@ export interface SettingsActions {
     newName: string,
     options?: { source?: ProjectDirectorySource; lockedRoot?: string | null },
   ) => Promise<ProjectDirectoryMutationResult>;
+  /** 刷新指定网关与 Profile 的已核验 `/api/status?profile=<profile>` 能力态。 */
+  onRefreshProjectDirectoryCapability?: (options?: {
+    gatewayId?: string;
+    profile?: string;
+  }) => Promise<{ ok: boolean; capabilityProfile?: GatewayCapabilityProfile; message?: string }>;
+  /** 触发指定网关重新认证并刷新对应 Profile 状态。 */
+  onReauthenticateProjectDirectoryGateway?: (options?: {
+    gatewayId?: string;
+    profile?: string;
+  }) => Promise<{ ok: boolean; capabilityProfile?: GatewayCapabilityProfile; message?: string }>;
   /**
    * 切换 Agent 状态指示器的位置。
    *

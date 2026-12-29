@@ -9,6 +9,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   CapabilityNotice,
+  GatewayHandshakeNotice,
   getLocale,
   mapDirectoryErrorToCapabilityFeedback,
   setLocale,
@@ -51,7 +52,8 @@ test('CapabilityNotice: covers overrides, unknown currentVersion, fsRename bodyK
         feedback: { ...base, minRequiredVersion: null, upgradeHint: null },
       }),
     );
-    assert.ok(unknownCur.includes('hermes update'));
+    assert.ok(unknownCur.includes('not available on the current gateway build'));
+    assert.equal(unknownCur.includes('1.1.2'), false);
 
     const fsDenied = renderToStaticMarkup(
       React.createElement(CapabilityNotice, {
@@ -127,16 +129,34 @@ test('mapDirectoryErrorToCapabilityFeedback & buildSkillsCapabilityNotice cover 
     }),
     undefined,
   );
-  const lowRpc = buildSkillsCapabilityNotice({
-    channel: 'rpc',
-    kind: 'method-unsupported',
-    rpcCode: -32601,
-    detail: 'Method not found',
-    userMessage: 'Upgrade gateway',
-    capabilityReason: 'low-gateway-version',
-  });
+  const lowRpc = buildSkillsCapabilityNotice(
+    {
+      channel: 'rpc',
+      kind: 'method-unsupported',
+      rpcCode: -32601,
+      detail: 'Method not found',
+      userMessage: 'Upgrade gateway',
+      capabilityReason: 'backend-disabled',
+    },
+    { gatewayId: 'gw-old', currentVersion: '0.20.0' },
+  );
   assert.equal(lowRpc?.reason, 'low-gateway-version');
+  assert.equal(lowRpc?.minRequiredVersion, '0.21.6');
   assert.equal(lowRpc?.upgradeHint, 'hermes update');
+
+  const modernRpc = buildSkillsCapabilityNotice(
+    {
+      channel: 'rpc',
+      kind: 'method-unsupported',
+      rpcCode: -32601,
+      detail: 'Method not found',
+      userMessage: 'Skills RPC unavailable',
+      capabilityReason: 'backend-disabled',
+    },
+    { gatewayId: 'gw-107', currentVersion: '1.0.7' },
+  );
+  assert.equal(modernRpc?.reason, 'backend-disabled');
+  assert.equal(modernRpc?.minRequiredVersion, null);
 
   const revokedRpc = buildSkillsCapabilityNotice({
     channel: 'rpc',
@@ -146,4 +166,43 @@ test('mapDirectoryErrorToCapabilityFeedback & buildSkillsCapabilityNotice cover 
   });
   assert.equal(revokedRpc?.reason, 'backend-disabled');
   assert.equal(revokedRpc?.upgradeHint, null);
+
+  // GatewayHandshakeNotice: covers NONE (null), origin-rejected (ShieldAlert), and loopback/ticket (AlertTriangle)
+  const noneNotice = renderToStaticMarkup(
+    React.createElement(GatewayHandshakeNotice, {
+      gatewayId: 'gw-none',
+      decision: {
+        isHandshakeRejection: false,
+        cause: 'none',
+        shouldRetryOnce: false,
+        shouldRefreshWsTicket: false,
+        shouldStopAutoReconnect: false,
+        shouldPromptReLogin: false,
+        shouldPromptLaunchToken: false,
+        shouldNotSendPasswordLogin: false,
+        preserveDrafts: true,
+        diagnosticCode: 'NONE',
+      },
+    }),
+  );
+  assert.equal(noneNotice, '');
+
+  const loopbackNotice = renderToStaticMarkup(
+    React.createElement(GatewayHandshakeNotice, {
+      gatewayId: 'gw-loop',
+      decision: {
+        isHandshakeRejection: true,
+        cause: 'loopback-launch-credential-missing',
+        shouldRetryOnce: false,
+        shouldRefreshWsTicket: false,
+        shouldStopAutoReconnect: true,
+        shouldPromptReLogin: false,
+        shouldPromptLaunchToken: true,
+        shouldNotSendPasswordLogin: true,
+        preserveDrafts: true,
+        diagnosticCode: 'WS_LOOPBACK_LAUNCH_CREDENTIAL_REQUIRED',
+      },
+    }),
+  );
+  assert.ok(loopbackNotice.includes('gateway-handshake-notice-gw-loop'));
 });

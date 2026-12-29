@@ -38,4 +38,12 @@ export const gatewayDetails: Record<keyof typeof enGatewayDetails, string> = {
   'capability.actionSwitchDirect': 'Közvetlen kapcsolat',
   'capability.actionDismiss': 'Bezárás',
   'capability.draftPreservedHint': 'A beviteleid és piszkozataid megmaradtak',
+  'capability.lowVersionBodyNoMin': 'Ez a funkció nem érhető el a jelenlegi Gateway buildben. Ellenőrizze a Gateway frissítéseit, majd próbálja újra.',
+  'capability.actionCopyUpgrade': 'Frissítési parancs másolása',
+  'gateway.handshakeOriginRejectedTitle': 'WebSocket Origin ellenőrzés elutasítva',
+  'gateway.handshakeOriginRejectedHint': 'A Gateway elutasította a kérés Origin fejlécét. Ellenőrizze a fordított proxyt vagy az engedélyezett forrásokat újrapróbálkozás előtt. Piszkozatai megmaradtak.',
+  'gateway.handshakeLoopbackLaunchTitle': 'Loopback indítási hitelesítő adat szükséges',
+  'gateway.handshakeLoopbackLaunchHint': 'Ez a jelszó nélküli loopback Gateway Launch Link vagy Session Token használatát igényli. Az automatikus újracsatlakozás jelszavas bejelentkezés nélkül leállt. Piszkozatai megmaradtak.',
+  'gateway.handshakeTicketRejectedTitle': 'A Gateway csatlakozási jegy lejárt',
+  'gateway.handshakeTicketRejectedHint': 'A csatlakozási jegy egyszeri frissítése is elutasításra került. Jelentkezzen be újra ehhez a Gatewayhez az újracsatlakozáshoz. Piszkozatai megmaradtak.',
 };

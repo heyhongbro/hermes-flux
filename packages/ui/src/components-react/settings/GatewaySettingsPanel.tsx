@@ -42,6 +42,7 @@ import { GatewayManageSubpage } from './GatewayManageSubpage.js';
 import { GatewayDevicesSubpage } from './GatewayDevicesSubpage.js';
 import { GatewayRelayAccessSubpage } from './GatewayRelayAccessSubpage.js';
 import { GatewaySettingsDialogs } from './GatewaySettingsDialogs.js';
+import { GatewayHandshakeNotice } from './GatewayHandshakeNotice.js';
 import {
   isGatewayTestStale,
   resolveActiveRouteInfo,
@@ -1157,7 +1158,9 @@ export function GatewaySettingsPanel({
                             ) : null}
                           </div>
 
-                          {isEnabled && item.error && (item.status === 'offline' || item.status === 'auth_error') ? (
+                          {isEnabled && item.handshakeRejection && (item.status === 'offline' || item.status === 'auth_error') ? (
+                            <GatewayHandshakeNotice gatewayId={item.id} decision={item.handshakeRejection} compact className="mt-1" />
+                          ) : isEnabled && item.error && (item.status === 'offline' || item.status === 'auth_error') ? (
                             <span
                               className={cn(
                                 'truncate text-micro',

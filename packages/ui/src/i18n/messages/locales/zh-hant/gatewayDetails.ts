@@ -38,4 +38,12 @@ export const gatewayDetails: Record<keyof typeof enGatewayDetails, string> = {
   'capability.actionSwitchDirect': '切換直連',
   'capability.actionDismiss': '知道了',
   'capability.draftPreservedHint': '目前輸入與草稿已保留',
+  'capability.lowVersionBodyNoMin': '目前閘道暫不支援此功能，請檢查並升級閘道版本後重試。',
+  'capability.actionCopyUpgrade': '複製升級指令',
+  'gateway.handshakeOriginRejectedTitle': 'WebSocket Origin 驗證未通過',
+  'gateway.handshakeOriginRejectedHint': '閘道拒絕了目前請求的 Origin。請檢查反向代理或允許來源設定後重試，無需貼上憑證。目前輸入與草稿已保留。',
+  'gateway.handshakeLoopbackLaunchTitle': '本機回環連線缺少啟動憑證',
+  'gateway.handshakeLoopbackLaunchHint': '無門禁回環閘道需透過啟動連結（Launch Link）或工作階段權杖（Session Token）接入，已停止裸連且不會送出密碼。目前輸入與草稿已保留。',
+  'gateway.handshakeTicketRejectedTitle': '閘道連線票據已失效',
+  'gateway.handshakeTicketRejectedHint': '自動重新整理一次連線票據後仍被拒絕。請重新登入該閘道以恢復連線，目前輸入與草稿已保留。',
 };

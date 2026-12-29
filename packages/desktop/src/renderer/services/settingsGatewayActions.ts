@@ -229,6 +229,7 @@ export function buildSettingsGatewayItems(input: {
       ...(slotHealth?.protocolMode ? { protocolMode: slotHealth.protocolMode } : {}),
       ...(typeof latencyMs === 'number' ? { latencyMs } : {}),
       ...(effectiveError && status !== 'connected' ? { error: effectiveError } : {}),
+      ...(slotHealth?.handshakeRejection ? { handshakeRejection: slotHealth.handshakeRejection } : {}),
       ...(index === 0 ? { isDefault: true } : {}),
       hasStoredPassword: knownPassword,
       ...(resolvedInstallId ? { installId: resolvedInstallId } : {}),

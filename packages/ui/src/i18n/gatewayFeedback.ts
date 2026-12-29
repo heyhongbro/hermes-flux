@@ -1,5 +1,39 @@
-import { isRelayGatewayDisabledError, isRelayQuotaExceededError, isRouteConfigError } from '@hermes-flux/core';
+import {
+  isRelayGatewayDisabledError,
+  isRelayQuotaExceededError,
+  isRouteConfigError,
+  type WsHandshakeDiagnosticCode,
+  type WsHandshakeRejectionDecision,
+} from '@hermes-flux/core';
 import { t, zhDict, type I18nKey } from './index.js';
+
+export function formatWsHandshakeRejection(
+  codeOrDecision?: WsHandshakeRejectionDecision | WsHandshakeDiagnosticCode | string | null,
+): { title: string; hint: string } | null {
+  const code =
+    typeof codeOrDecision === 'string'
+      ? codeOrDecision
+      : codeOrDecision?.diagnosticCode;
+  switch (code) {
+    case 'WS_ORIGIN_REJECTED':
+      return {
+        title: t('gateway.handshakeOriginRejectedTitle'),
+        hint: t('gateway.handshakeOriginRejectedHint'),
+      };
+    case 'WS_LOOPBACK_LAUNCH_CREDENTIAL_REQUIRED':
+      return {
+        title: t('gateway.handshakeLoopbackLaunchTitle'),
+        hint: t('gateway.handshakeLoopbackLaunchHint'),
+      };
+    case 'WS_TICKET_REFRESH_REJECTED':
+      return {
+        title: t('gateway.handshakeTicketRejectedTitle'),
+        hint: t('gateway.handshakeTicketRejectedHint'),
+      };
+    default:
+      return null;
+  }
+}
 
 // Desktop IPC and Capacitor return the same human-readable messages. Match only
 // known bridge responses. Server diagnostics and user data must pass through.
@@ -28,6 +62,8 @@ const templates = feedbackKeys.map(key => {
 
 export function gatewayFeedback(message?: string | null): string {
   if (!message) return '';
+  const handshakeCopy = formatWsHandshakeRejection(message);
+  if (handshakeCopy) return `${handshakeCopy.title}: ${handshakeCopy.hint}`;
   if (isRouteConfigError(message)) return t('gateway.feedback.noRoute');
   if (isRelayGatewayDisabledError(message)) return t('conn.gatewayRelayPausedTitle');
   if (isRelayQuotaExceededError(message) === 'gateways') return t('conn.quotaMaxGatewaysTitle');

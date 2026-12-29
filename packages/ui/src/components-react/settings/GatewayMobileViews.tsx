@@ -35,6 +35,7 @@ import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Switch } from '../primitives/Switch.js';
 import { ModalShell } from '../patterns/ModalShell.js';
+import { GatewayHandshakeNotice } from './GatewayHandshakeNotice.js';
 import { MobileRoutePickerSheet, type MobileRouteSheetView } from './MobileRoutePickerSheet.js';
 import {
   resolveActiveRouteInfo,
@@ -196,7 +197,9 @@ export function MobileGatewayListCard({
                         </>
                       ) : null}
                     </div>
-                    {isEnabled && item.error && (item.status === 'offline' || item.status === 'auth_error') ? (
+                    {isEnabled && item.handshakeRejection && (item.status === 'offline' || item.status === 'auth_error') ? (
+                      <GatewayHandshakeNotice gatewayId={item.id} decision={item.handshakeRejection} compact className="mt-1" />
+                    ) : isEnabled && item.error && (item.status === 'offline' || item.status === 'auth_error') ? (
                       <span
                         className={cn(
                           'truncate text-micro',

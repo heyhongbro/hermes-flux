@@ -365,6 +365,7 @@ const CONSUMPTION = {
       'components-react/settings/SettingsModal.tsx',
       'components-react/settings/UpdatePanel.tsx',
       'components-react/settings/GatewaySettingsPanel.tsx',
+      'components-react/settings/GatewayHandshakeNotice.tsx',
       'components-react/settings/ProvidersAdminPanel.tsx',
       'components-react/settings/SwitchDefaultProviderDialog.tsx',
       'components-react/settings/AddProviderDialog.tsx',

@@ -481,6 +481,9 @@ export function MobileSettingsPage({
             variant="mobile"
             presentation="page"
             isConnected={isConnected}
+            gatewayId={snapshot.selectedGatewayId}
+            profileName={snapshot.scopedProfile || snapshot.gateway.profileName || 'default'}
+            capabilityProfile={snapshot.selectedGatewayCapabilityProfile}
             submitTestId="mobile-projects-add-submit"
             onBusyChange={handleCreateProjectBusyChange}
             onClose={handleCloseCreateProject}
@@ -488,6 +491,8 @@ export function MobileSettingsPage({
             onBrowseProjectDirectory={settingsActions.onBrowseProjectDirectory}
             onCreateProjectDirectory={settingsActions.onCreateProjectDirectory}
             onRenameProjectDirectory={settingsActions.onRenameProjectDirectory}
+            onRefreshCapabilityStatus={settingsActions.onRefreshProjectDirectoryCapability}
+            onReauthenticateGateway={settingsActions.onReauthenticateProjectDirectoryGateway}
           />
         </div>,
         { hideSwitcher: true },

@@ -38,4 +38,12 @@ export const gatewayDetails: Record<keyof typeof enGatewayDetails, string> = {
   'capability.actionSwitchDirect': 'Doğrudan bağlantı kullan',
   'capability.actionDismiss': 'Kapat',
   'capability.draftPreservedHint': 'Girdileriniz ve taslaklarınız korundu',
+  'capability.lowVersionBodyNoMin': 'Bu özellik mevcut Gateway sürümünde kullanılamıyor. Bir Gateway güncellemesi olup olmadığını kontrol edip tekrar deneyin.',
+  'capability.actionCopyUpgrade': 'Yükseltme komutunu kopyala',
+  'gateway.handshakeOriginRejectedTitle': 'WebSocket Origin denetimi reddedildi',
+  'gateway.handshakeOriginRejectedHint': 'Gateway, isteğin Origin başlığını reddetti. Yeniden denemeden önce ters proxy veya izin verilen kaynak ayarlarını kontrol edin. Taslaklarınız korundu.',
+  'gateway.handshakeLoopbackLaunchTitle': 'Loopback başlatma kimlik bilgisi gerekli',
+  'gateway.handshakeLoopbackLaunchHint': 'Bu parolasız loopback Gateway için Launch Link veya Session Token gereklidir. Parola girişi gönderilmeden otomatik yeniden bağlanma durduruldu. Taslaklarınız korundu.',
+  'gateway.handshakeTicketRejectedTitle': 'Gateway bağlantı bileti süresi doldu',
+  'gateway.handshakeTicketRejectedHint': 'Bağlantı bileti bir kez yenilendi ancak yine reddedildi. Yeniden bağlanmak için bu Gateway oturumunu tekrar açın. Taslaklarınız korundu.',
 };

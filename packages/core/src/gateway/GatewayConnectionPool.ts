@@ -183,9 +183,11 @@ export interface GatewayConnectionPoolOptions {
   readonly inspectHandshakeRejection?: (
     config: GatewayInstanceConfig,
     closeInfo?: RpcSocketCloseInfo,
+    context?: { activeEndpointUrl?: string; activeRouteKind?: GatewayRouteKind },
   ) => Promise<WsHandshakeStatusProbe | null>;
   readonly refreshWsTicket?: (
     config: GatewayInstanceConfig,
+    context?: { activeEndpointUrl?: string; activeRouteKind?: GatewayRouteKind },
   ) => Promise<{ ok: boolean; status?: number; ticket?: string; message?: string }>;
 }
 
@@ -212,7 +214,8 @@ interface SlotInternalRecord {
   epoch: number;
   clientInstanceId: string;
   handshakeRetryCount: number;
-  wasConnectedSinceConnect: boolean;
+  lastKnownAuthRequired?: boolean;
+  lastKnownPrivateLaunch?: boolean;
   unbindClient: () => void;
   coldStartTimer: ReturnType<typeof setTimeout> | null;
   coldStartAttempt: number;
@@ -338,7 +341,6 @@ export class GatewayConnectionPool {
       epoch: 0,
       clientInstanceId: `cli-${++this.clientInstanceSeq}`,
       handshakeRetryCount: 0,
-      wasConnectedSinceConnect: false,
       unbindClient: () => {},
       coldStartTimer: null,
       coldStartAttempt: 0,
@@ -366,11 +368,16 @@ export class GatewayConnectionPool {
     const prevOrigin = normalizeGatewayOriginUrl(prevConfig.url);
     const prevPolicy = prevConfig.routePolicy ?? 'auto';
     const prevEndpointsJson = JSON.stringify(prevConfig.endpoints ?? []);
+    const prevInstallId = record.slot.installId ?? prevConfig.installId;
     const wasEnabled = prevConfig.enabled !== false;
     record.slot.config = { ...prevConfig, ...patch };
     if (patch.installId !== undefined) {
       record.slot.installId = patch.installId;
     }
+    const installIdChanged =
+      patch.installId !== undefined &&
+      Boolean(prevInstallId) &&
+      patch.installId !== prevInstallId;
     const nextOrigin = normalizeGatewayOriginUrl(record.slot.config.url);
     const nextPolicy = record.slot.config.routePolicy ?? 'auto';
     const nextEndpointsJson = JSON.stringify(record.slot.config.endpoints ?? []);
@@ -399,13 +406,25 @@ export class GatewayConnectionPool {
       record.slot.phase = record.slot.config.url.trim() ? 'offline' : 'unconfigured';
       record.slot.handshakeRejection = undefined;
       record.handshakeRetryCount = 0;
-      record.wasConnectedSinceConnect = false;
       this.capabilityStore.invalidateGateway(gatewayId, 'transport-switch', {
         clientInstanceId: record.clientInstanceId,
         socketGeneration: 0,
         transportKind: resolveTransportKind(record.slot.config.url, record.slot.config.routeKind),
+        installId: record.slot.installId ?? null,
       });
       this.clearSlotTransientState(record.slot);
+    } else if (installIdChanged) {
+      this.capabilityStore.invalidateGateway(gatewayId, 'install-id-change', {
+        clientInstanceId: record.clientInstanceId,
+        socketGeneration: record.slot.client.getSocketGeneration(),
+        transportKind: resolveTransportKind(
+          record.slot.activeEndpointUrl || record.slot.config.url,
+          record.slot.activeRouteKind ?? record.slot.config.routeKind,
+        ),
+        installId: record.slot.installId ?? null,
+      });
+    } else if (patch.url !== undefined || patch.username !== undefined || patch.credentialRef !== undefined) {
+      record.slot.handshakeRejection = undefined;
     }
     this.emitHealth();
     return true;
@@ -473,7 +492,6 @@ export class GatewayConnectionPool {
     slot.authError = false;
     slot.handshakeRejection = undefined;
     record.handshakeRetryCount = 0;
-    record.wasConnectedSinceConnect = false;
     slot.reason = '';
     slot.quotaLimit = undefined;
     slot.gatewayQuotaLimit = undefined;
@@ -547,7 +565,7 @@ export class GatewayConnectionPool {
 
     this.rebindSlotClient(record, wsUrl, Boolean(wsUrlOverride));
     if (authResult) {
-      this.applyAuthCapabilities(record, authResult);
+      this.applyAuthCapabilities(record, authResult, slot.client.getSocketGeneration() + 1);
     }
     slot.client.connect();
     return true;
@@ -610,6 +628,8 @@ export class GatewayConnectionPool {
       record.inFlightAuthStartedAt = 0;
       slot.manualDisconnected = false;
       slot.authError = false;
+      slot.handshakeRejection = undefined;
+      record.handshakeRetryCount = 0;
       slot.reason = '';
       slot.quotaLimit = undefined;
       slot.gatewayQuotaLimit = undefined;
@@ -618,7 +638,11 @@ export class GatewayConnectionPool {
       await this.connectGateway(gatewayId);
       return slot.connected ? 'alive' : 'reconnecting';
     }
-    if (slot.config.enabled === false || slot.manualDisconnected) {
+    if (
+      slot.config.enabled === false ||
+      slot.manualDisconnected ||
+      slot.handshakeRejection?.shouldStopAutoReconnect
+    ) {
       return 'disconnected';
     }
     const fsmState = slot.client.getState();
@@ -684,6 +708,7 @@ export class GatewayConnectionPool {
         slot.config.enabled === false ||
         slot.manualDisconnected ||
         slot.authError ||
+        slot.handshakeRejection?.shouldStopAutoReconnect ||
         slot.sessionDisplaced ||
         Boolean(slot.gatewayQuotaLimit) ||
         !slot.config.url.trim()
@@ -931,7 +956,7 @@ export class GatewayConnectionPool {
         if (auth.installId) slot.installId = auth.installId;
         if (auth.activeRouteKind) slot.activeRouteKind = auth.activeRouteKind;
         if (auth.activeEndpointUrl !== undefined) slot.activeEndpointUrl = auth.activeEndpointUrl;
-        this.applyAuthCapabilities(rec, auth);
+        this.applyAuthCapabilities(rec, auth, slot.client.getSocketGeneration() + 1);
         const resolvedTimeouts = this.options.resolveSlotTimeouts?.(
           slot.config,
           slot.activeRouteKind ?? (slot.config.routeKind || 'direct'),
@@ -991,6 +1016,19 @@ export class GatewayConnectionPool {
         server_requests: true,
         desktop_local: false,
       },
+      shouldDeferReconnectOnClose: (closeInfo) => {
+        const rec = this.slots.get(gatewayId);
+        if (!rec || rec.slot.client !== client) return false;
+        const routeCtx = this.resolveSlotRouteFlags(rec.slot);
+        return isPotentialWsHandshakeRejection({
+          code: closeInfo?.code,
+          reason: closeInfo?.reason,
+          wasConnected: closeInfo?.wasConnected ?? false,
+          isRelayRoute: routeCtx.isRelayRoute,
+          isLoopbackRoute: routeCtx.isLoopbackRoute,
+          manualDisconnected: rec.slot.manualDisconnected,
+        });
+      },
       ...(shouldRefreshUrl ? { resolveUrl } : {}),
     });
     if (this.options.executeRestProxy) {
@@ -1042,13 +1080,40 @@ export class GatewayConnectionPool {
     return candidate;
   }
 
+  private resolveSlotRouteFlags(slot: GatewayRuntimeSlot): {
+    effectiveUrl: string;
+    effectiveRoute: GatewayRouteKind | undefined;
+    isRelayRoute: boolean;
+    isLoopbackRoute: boolean;
+  } {
+    const effectiveUrl = slot.activeEndpointUrl || slot.config.url;
+    const effectiveRoute = slot.activeRouteKind ?? slot.config.routeKind;
+    const isRelayRoute =
+      slot.activeRouteKind !== undefined
+        ? slot.activeRouteKind === 'relay' || isRelaySyntheticUrl(effectiveUrl)
+        : slot.config.routeKind === 'relay' || isRelaySyntheticUrl(effectiveUrl);
+    return {
+      effectiveUrl,
+      effectiveRoute,
+      isRelayRoute,
+      isLoopbackRoute: !isRelayRoute && isLoopbackGatewayUrl(effectiveUrl),
+    };
+  }
+
   private applyAuthCapabilities(
     record: SlotInternalRecord,
     auth: GatewayAuthAttemptResult,
+    targetSocketGeneration?: number,
   ): void {
     const { slot } = record;
-    const effectiveUrl = slot.activeEndpointUrl || slot.config.url;
-    const effectiveRoute = slot.activeRouteKind ?? slot.config.routeKind;
+    const { effectiveUrl, effectiveRoute } = this.resolveSlotRouteFlags(slot);
+    if (auth.authRequired !== undefined) {
+      record.lastKnownAuthRequired = auth.authRequired;
+    }
+    if (auth.statusExtras?.privateLaunch !== undefined || auth.statusExtras?.launchLink !== undefined) {
+      record.lastKnownPrivateLaunch =
+        auth.statusExtras.privateLaunch === true || auth.statusExtras.launchLink === true;
+    }
     this.capabilityStore.applyStatusSnapshot(slot.gatewayId, {
       rawVersion: auth.rawVersion !== undefined ? auth.rawVersion : auth.version ?? null,
       versionSource: auth.versionSource,
@@ -1065,7 +1130,7 @@ export class GatewayConnectionPool {
       authFlows: auth.statusExtras?.authFlows,
       transportKind: resolveTransportKind(effectiveUrl, effectiveRoute),
       clientInstanceId: record.clientInstanceId,
-      socketGeneration: slot.client.getSocketGeneration(),
+      socketGeneration: targetSocketGeneration ?? slot.client.getSocketGeneration(),
     });
   }
 
@@ -1075,17 +1140,14 @@ export class GatewayConnectionPool {
     closeInfo?: RpcSocketCloseInfo,
   ): Promise<void> {
     const { slot } = record;
-    const effectiveUrl = slot.activeEndpointUrl || slot.config.url;
-    const isRelayRoute =
-      slot.activeRouteKind === 'relay' ||
-      slot.config.routeKind === 'relay' ||
-      isRelaySyntheticUrl(effectiveUrl);
+    const { effectiveUrl, effectiveRoute, isRelayRoute, isLoopbackRoute } =
+      this.resolveSlotRouteFlags(slot);
     const closeCtx = {
       code: closeInfo?.code,
       reason: closeInfo?.reason,
-      wasConnected: record.wasConnectedSinceConnect,
+      wasConnected: closeInfo?.wasConnected ?? false,
       isRelayRoute,
-      isLoopbackRoute: !isRelayRoute && isLoopbackGatewayUrl(effectiveUrl),
+      isLoopbackRoute,
       manualDisconnected: slot.manualDisconnected,
     };
     if (!isPotentialWsHandshakeRejection(closeCtx)) return;
@@ -1093,7 +1155,10 @@ export class GatewayConnectionPool {
     let statusProbe: WsHandshakeStatusProbe | null = null;
     if (this.options.inspectHandshakeRejection) {
       try {
-        statusProbe = await this.options.inspectHandshakeRejection(slot.config, closeInfo);
+        statusProbe = await this.options.inspectHandshakeRejection(slot.config, closeInfo, {
+          activeEndpointUrl: effectiveUrl,
+          activeRouteKind: effectiveRoute,
+        });
       // gate-degrade: 握手拒连探针异常时回退使用已缓存的能力画像继续分流
       } catch {
         statusProbe = null;
@@ -1104,8 +1169,8 @@ export class GatewayConnectionPool {
       const cap = this.capabilityStore.getProfile(slot.gatewayId);
       statusProbe = {
         ok: true,
-        authRequired: cap.auth.required,
-        privateLaunch: cap.auth.supportsPrivateLaunchToken,
+        authRequired: record.lastKnownAuthRequired ?? cap.auth.required,
+        privateLaunch: record.lastKnownPrivateLaunch ?? cap.auth.supportsPrivateLaunchToken,
       };
     }
 
@@ -1114,26 +1179,45 @@ export class GatewayConnectionPool {
       statusProbe,
       priorRetryCount: record.handshakeRetryCount,
     });
-    if (!decision.isHandshakeRejection) return;
+    if (!decision.isHandshakeRejection) {
+      slot.client.resumeReconnectAfterClose();
+      return;
+    }
 
-    if (decision.shouldRetryOnce && decision.shouldRefreshWsTicket && this.options.refreshWsTicket) {
+    if (decision.shouldRetryOnce && decision.shouldRefreshWsTicket) {
       record.handshakeRetryCount += 1;
       let refreshStatus: number | null = null;
       let nextTicket: string | undefined;
-      try {
-        const refreshed = await this.options.refreshWsTicket(slot.config);
-        refreshStatus = refreshed.ok ? 200 : (refreshed.status ?? 401);
-        nextTicket = refreshed.ticket;
-      // gate-degrade: 票据刷新抛错按 401 处理并停止自动重连
-      } catch {
+      if (this.options.refreshWsTicket) {
+        try {
+          const refreshed = await this.options.refreshWsTicket(slot.config, {
+            activeEndpointUrl: effectiveUrl,
+            activeRouteKind: effectiveRoute,
+          });
+          refreshStatus = refreshed.ok ? 200 : (refreshed.status ?? 401);
+          nextTicket = refreshed.ticket;
+        // gate-degrade: 票据刷新抛错按 401 处理并停止自动重连
+        } catch {
+          refreshStatus = 401;
+        }
+      } else {
         refreshStatus = 401;
       }
       if (expectedEpoch !== record.epoch || slot.manualDisconnected) return;
       if (refreshStatus === 200 && nextTicket) {
+        const prevCap = this.capabilityStore.getProfile(slot.gatewayId);
         slot.ticket = nextTicket;
         const nextWsUrl = this.resolveSlotWsUrl(slot);
         if (nextWsUrl) {
           this.rebindSlotClient(record, nextWsUrl, false);
+          this.capabilityStore.invalidateGateway(slot.gatewayId, 'client-rebind', {
+            clientInstanceId: record.clientInstanceId,
+            socketGeneration: slot.client.getSocketGeneration() + 1,
+            transportKind: resolveTransportKind(effectiveUrl, effectiveRoute),
+            rawVersion: prevCap.rawVersion,
+            installId: prevCap.installId,
+            replayEpoch: prevCap.replayEpoch,
+          });
           slot.client.connect();
           return;
         }
@@ -1169,7 +1253,6 @@ export class GatewayConnectionPool {
     record.unbindClient();
     record.slot.client.disconnect();
     record.clientInstanceId = `cli-${++this.clientInstanceSeq}`;
-    record.wasConnectedSinceConnect = false;
     const nextClient = this.instantiateClient(record.slot.config, wsUrl, isManualOverride);
     record.slot.client = nextClient;
     this.bindClientToSlot(record, nextClient);
@@ -1181,7 +1264,8 @@ export class GatewayConnectionPool {
   ): void {
     // Why: rebindSlotClient / disconnectGateway / removeGateway 在 disconnect() 前同步调用 unbindClient()，结构上杜绝旧 client 迟到回调。
     const { slot } = record;
-    const unsubReady = client.onNotification('gateway.ready', (params: unknown) => {
+    const applyReadyNotification = (params: unknown): void => {
+      if (slot.client !== client) return;
       const ready = parseGatewayReadyParams(params);
       const prevAuthority = slot.sessionAuthority;
       slot.sessionAuthority = ready.sessionAuthority;
@@ -1202,9 +1286,18 @@ export class GatewayConnectionPool {
       if (prevAuthority !== slot.sessionAuthority) {
         this.emitHealth();
       }
-    });
+    };
+
+    const unsubReady = client.onNotification('gateway.ready', applyReadyNotification);
 
     const unsubEvent = client.onNotification('event', (params: unknown) => {
+      if (
+        params &&
+        typeof params === 'object' &&
+        (params as Record<string, unknown>).type === 'gateway.ready'
+      ) {
+        applyReadyNotification((params as Record<string, unknown>).payload);
+      }
       for (const listener of this.eventListeners) {
         listener(slot.gatewayId, params);
       }
@@ -1215,7 +1308,6 @@ export class GatewayConnectionPool {
       const isConnected = fsmState === 'CONNECTED';
       if (isConnected) {
         slot.hasConnectedOnce = true;
-        record.wasConnectedSinceConnect = true;
         record.handshakeRetryCount = 0;
         slot.handshakeRejection = undefined;
         record.coldStartAttempt = 0;
@@ -1276,6 +1368,16 @@ export class GatewayConnectionPool {
     });
 
     const unsubSocketClosed = client.onSocketClosed((closedGeneration, closeInfo) => {
+      const routeCtx = this.resolveSlotRouteFlags(slot);
+      const prevCap = this.capabilityStore.getProfile(slot.gatewayId);
+      this.capabilityStore.invalidateGateway(slot.gatewayId, 'ws-reconnect', {
+        clientInstanceId: record.clientInstanceId,
+        socketGeneration: closedGeneration,
+        transportKind: resolveTransportKind(routeCtx.effectiveUrl, routeCtx.effectiveRoute),
+        rawVersion: prevCap.rawVersion,
+        installId: prevCap.installId,
+        replayEpoch: prevCap.replayEpoch,
+      });
       if (closeInfo?.code === 4003 || isRelayDeviceIdentityError(closeInfo?.reason, closeInfo?.code)) {
         slot.connected = false;
         slot.authError = true;
@@ -1298,18 +1400,13 @@ export class GatewayConnectionPool {
         slot.phase = 'offline';
         this.emitHealth();
       } else {
-        const effectiveUrl = slot.activeEndpointUrl || slot.config.url;
-        const isRelayRoute =
-          slot.activeRouteKind === 'relay' ||
-          slot.config.routeKind === 'relay' ||
-          isRelaySyntheticUrl(effectiveUrl);
         if (
           isPotentialWsHandshakeRejection({
             code: closeInfo?.code,
             reason: closeInfo?.reason,
-            wasConnected: record.wasConnectedSinceConnect,
-            isRelayRoute,
-            isLoopbackRoute: !isRelayRoute && isLoopbackGatewayUrl(effectiveUrl),
+            wasConnected: closeInfo?.wasConnected ?? false,
+            isRelayRoute: routeCtx.isRelayRoute,
+            isLoopbackRoute: routeCtx.isLoopbackRoute,
             manualDisconnected: slot.manualDisconnected,
           })
         ) {

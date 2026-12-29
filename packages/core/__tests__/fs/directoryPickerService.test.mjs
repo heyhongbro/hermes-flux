@@ -312,4 +312,35 @@ test('createProjectDirectory / renameProjectDirectory: 远程 mkdir / shell.exec
     },
   });
   assert.ok(capturedCmd.includes('-o -L'));
+
+  // canRename matrix: fsRenameCapability vs execShell vs loopback renameDirectory
+  const remoteNoRename = await browseProjectDirectory('/opt/data/ws', {
+    gatewayUrl: 'https://hermes.example.com',
+    platformBridge: {
+      httpProxy: async () => ({ path: '/opt/data/ws', entries: [] }),
+      renameDirectory: async () => ({ ok: true, path: '/opt/data/ws/x' }),
+    },
+  });
+  assert.equal(remoteNoRename.ok, true);
+  assert.equal(remoteNoRename.canRename, false);
+
+  const remoteWithCap = await browseProjectDirectory('/opt/data/ws', {
+    gatewayUrl: 'https://hermes.example.com',
+    fsRenameCapability: 'supported',
+    platformBridge: {
+      httpProxy: async () => ({ path: '/opt/data/ws', entries: [] }),
+    },
+  });
+  assert.equal(remoteWithCap.ok, true);
+  assert.equal(remoteWithCap.canRename, true);
+
+  const loopbackWithRename = await browseProjectDirectory('/opt/data/ws', {
+    gatewayUrl: 'http://127.0.0.1:9119',
+    platformBridge: {
+      httpProxy: async () => ({ path: '/opt/data/ws', entries: [] }),
+      renameDirectory: async () => ({ ok: true, path: '/opt/data/ws/x' }),
+    },
+  });
+  assert.equal(loopbackWithRename.ok, true);
+  assert.equal(loopbackWithRename.canRename, true);
 });

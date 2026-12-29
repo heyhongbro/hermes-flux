@@ -38,4 +38,12 @@ export const gatewayDetails: Record<keyof typeof enGatewayDetails, string> = {
   'capability.actionSwitchDirect': 'Прямое подключение',
   'capability.actionDismiss': 'Закрыть',
   'capability.draftPreservedHint': 'Ваш ввод и черновики сохранены',
+  'capability.lowVersionBodyNoMin': 'Эта функция недоступна в текущей сборке Gateway. Проверьте наличие обновления и повторите попытку.',
+  'capability.actionCopyUpgrade': 'Скопировать команду обновления',
+  'gateway.handshakeOriginRejectedTitle': 'Проверка Origin для WebSocket отклонена',
+  'gateway.handshakeOriginRejectedHint': 'Gateway отклонил заголовок Origin запроса. Проверьте обратный прокси или список разрешенных источников перед повтором. Ваши черновики сохранены.',
+  'gateway.handshakeLoopbackLaunchTitle': 'Требуются данные запуска loopback',
+  'gateway.handshakeLoopbackLaunchHint': 'Для этого локального Gateway без пароля требуется Launch Link или Session Token. Автопереподключение остановлено без отправки пароля. Ваши черновики сохранены.',
+  'gateway.handshakeTicketRejectedTitle': 'Срок действия тикета подключения Gateway истек',
+  'gateway.handshakeTicketRejectedHint': 'Однократное обновление тикета подключения было отклонено. Войдите в этот Gateway снова для восстановления связи. Ваши черновики сохранены.',
 };

@@ -13,6 +13,7 @@
 
 import * as React from 'react';
 import { Plus } from 'lucide-react';
+import type { GatewayCapabilityProfile } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
@@ -26,12 +27,17 @@ export interface CreateProjectDialogProps {
   variant: 'desktop' | 'mobile';
   presentation?: 'dialog' | 'page';
   isConnected: boolean;
+  gatewayId?: string;
+  profileName?: string;
+  capabilityProfile?: GatewayCapabilityProfile;
   onClose: () => void;
   onBusyChange?: (busy: boolean) => void;
   onCreateProject: NonNullable<SettingsActions['onCreateProject']>;
   onBrowseProjectDirectory?: SettingsActions['onBrowseProjectDirectory'];
   onCreateProjectDirectory?: SettingsActions['onCreateProjectDirectory'];
   onRenameProjectDirectory?: SettingsActions['onRenameProjectDirectory'];
+  onRefreshCapabilityStatus?: SettingsActions['onRefreshProjectDirectoryCapability'];
+  onReauthenticateGateway?: SettingsActions['onReauthenticateProjectDirectoryGateway'];
   submitTestId?: string;
 }
 
@@ -40,12 +46,17 @@ export function CreateProjectDialog({
   variant,
   presentation = 'dialog',
   isConnected,
+  gatewayId,
+  profileName,
+  capabilityProfile,
   onClose,
   onBusyChange,
   onCreateProject,
   onBrowseProjectDirectory,
   onCreateProjectDirectory,
   onRenameProjectDirectory,
+  onRefreshCapabilityStatus,
+  onReauthenticateGateway,
   submitTestId = 'settings-project-add-btn',
 }: CreateProjectDialogProps): React.ReactElement | null {
   const [nameDraft, setNameDraft] = React.useState('');
@@ -142,9 +153,14 @@ export function CreateProjectDialog({
         value={pathDraft}
         disabled={creating}
         isConnected={isConnected}
+        gatewayId={gatewayId}
+        profileName={profileName}
+        capabilityProfile={capabilityProfile}
         onBrowse={onBrowseProjectDirectory}
         onCreateDirectory={onCreateProjectDirectory}
         onRenameDirectory={onRenameProjectDirectory}
+        onRefreshCapabilityStatus={onRefreshCapabilityStatus}
+        onReauthenticateGateway={onReauthenticateGateway}
         onSelectPath={(selectedPath, folderName) => {
           setPathDraft(selectedPath);
           setFormError(null);

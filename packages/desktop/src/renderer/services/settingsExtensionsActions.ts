@@ -118,12 +118,7 @@ export function createSettingsExtensionsActions(
         ]);
         return { ok: true };
       } catch (error) {
-        const skillsError = classifySkillsRpcError(error);
-        return {
-          ok: false,
-          message: skillsError.kind !== 'other' ? skillsError.userMessage : deps.describeRpcError(error),
-          ...(skillsError.kind !== 'other' ? { skillsError } : {}),
-        };
+        return { ok: false, message: deps.describeRpcError(error) };
       }
     },
 

@@ -1,6 +1,9 @@
 import * as React from 'react';
 import { AlertCircle, AlertTriangle, Info, ShieldAlert } from 'lucide-react';
-import type { CapabilityFeedbackDescriptor } from '@hermes-flux/core';
+import {
+  sanitizeCapabilityNoticeText,
+  type CapabilityFeedbackDescriptor,
+} from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
 import { Badge } from '../primitives/Badge.js';
@@ -47,11 +50,14 @@ function resolveTitle(feedback: CapabilityFeedbackDescriptor, titleOverride?: st
 }
 
 function resolveBody(feedback: CapabilityFeedbackDescriptor, bodyOverride?: string): string {
-  if (bodyOverride) return bodyOverride;
+  if (bodyOverride) return sanitizeCapabilityNoticeText(bodyOverride) || bodyOverride;
   switch (feedback.reason) {
     case 'low-gateway-version': {
-      const required = feedback.minRequiredVersion || '1.1.2';
+      const required = feedback.minRequiredVersion;
       const hint = feedback.upgradeHint || 'hermes update';
+      if (!required) {
+        return t('capability.lowVersionBodyNoMin');
+      }
       return feedback.currentVersion
         ? t('capability.lowVersionBody', {
             current: feedback.currentVersion,
@@ -70,7 +76,8 @@ function resolveBody(feedback: CapabilityFeedbackDescriptor, bodyOverride?: stri
       if (feedback.bodyKey === 'capability.fsRenamePendingBody') {
         return t('capability.fsRenamePendingBody');
       }
-      return feedback.detail || t('capability.backendDisabledBody');
+      const safeDetail = sanitizeCapabilityNoticeText(feedback.detail);
+      return safeDetail || t('capability.backendDisabledBody');
     }
     case 'relay-blocked':
       return t('capability.relayBlockedBody');
@@ -82,7 +89,7 @@ function resolveBody(feedback: CapabilityFeedbackDescriptor, bodyOverride?: stri
 function resolveActionLabel(actionKind: CapabilityFeedbackDescriptor['actionKind']): string | null {
   switch (actionKind) {
     case 'upgrade-guide':
-      return t('capability.actionRefresh');
+      return t('capability.actionCopyUpgrade');
     case 'retry':
       return t('capability.actionRetry');
     case 'reauthenticate':

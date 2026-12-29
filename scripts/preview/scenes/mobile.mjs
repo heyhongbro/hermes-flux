@@ -1,6 +1,7 @@
 import {
   connectDirectInUi,
   smoothClick,
+  smoothFill,
   waitForConnPillDetach,
   waitForStableLayout,
 } from '../scene-helpers.mjs';
@@ -76,6 +77,75 @@ const mobileWorkspaceScene = {
         }
       },
     });
+
+    // L3 Mobile (390x844): ProjectDirectoryPicker failed rename 501 CapabilityNotice + preserved draft
+    await page.goto(`${liveUrl}/?shell=mobile`, { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('mobile-settings-trigger').waitFor({ state: 'visible', timeout: 15_000 });
+    await smoothClick(page, page.getByTestId('mobile-settings-trigger'));
+    await smoothClick(page, page.getByTestId('mobile-settings-row-projects'));
+    await smoothClick(page, page.getByTestId('mobile-projects-open-create-btn'));
+    await page.getByTestId('create-project-dialog').waitFor({ state: 'visible', timeout: 10_000 });
+    const mobileRenameBtn = page.locator('[data-dir-rename="/workspace/reports"]').first();
+    await mobileRenameBtn.waitFor({ state: 'visible', timeout: 10_000 });
+    await smoothClick(page, mobileRenameBtn);
+    await smoothFill(page, page.getByTestId('dir-picker-rename-input'), 'reports-mobile');
+    await smoothClick(page, page.getByTestId('dir-picker-rename-confirm'));
+    await page.getByTestId('dir-picker-capability-notice').waitFor({ state: 'visible', timeout: 10_000 });
+    await capture({
+      shotId: 'project-rename-notice',
+      label: 'Mobile Project Rename 501 Capability Notice (390x844)',
+      level: 'L3',
+      bilingual: true,
+      testId: 'dir-picker-capability-notice',
+      verify: async (p, loc) => {
+        const draftVal = await p.getByTestId('dir-picker-rename-input').inputValue();
+        if (draftVal !== 'reports-mobile') {
+          throw new Error(`[preview] Mobile rename draft lost (${loc}): "${draftVal}"`);
+        }
+      },
+    });
+
+    // L2 Mobile (390x844): GatewaySettingsPanel localized WS handshake rejection diagnostic
+    if (harness.loopbackRejectUrl) {
+      await page.evaluate((rejectUrl) => {
+        const raw = localStorage.getItem('hermes_flux_gateways_v1');
+        const list = raw ? JSON.parse(raw) : [];
+        if (!list.some((g) => g.id === 'gw-loopback-reject')) {
+          list.push({
+            id: 'gw-loopback-reject',
+            name: 'Loopback Dev',
+            url: rejectUrl,
+            enabled: true,
+            routeKind: 'direct',
+          });
+          localStorage.setItem('hermes_flux_gateways_v1', JSON.stringify(list));
+        }
+      }, harness.loopbackRejectUrl);
+      await page.goto(`${liveUrl}/?shell=mobile`, { waitUntil: 'domcontentloaded' });
+      await page.getByTestId('mobile-settings-trigger').waitFor({ state: 'visible', timeout: 15_000 });
+      await smoothClick(page, page.getByTestId('mobile-settings-trigger'));
+      await smoothClick(page, page.getByTestId('mobile-settings-row-gateway'));
+      await page.getByTestId('gateway-handshake-notice-gw-loopback-reject').waitFor({ state: 'visible', timeout: 15_000 });
+      await capture({
+        shotId: 'handshake-diagnostic',
+        label: 'Mobile Gateway WS Handshake Rejection Notice (390x844)',
+        level: 'L2',
+        bilingual: true,
+        testId: 'gateway-handshake-notice-gw-loopback-reject',
+        verify: async (p, loc) => {
+          const txt = await p.getByTestId('gateway-handshake-notice-gw-loopback-reject').innerText();
+          if (/WS_[A-Z_]+/.test(txt)) {
+            throw new Error(`[preview] Mobile handshake notice leaked raw code (${loc}): ${txt}`);
+          }
+        },
+      });
+      await page.evaluate(() => {
+        const raw = localStorage.getItem('hermes_flux_gateways_v1');
+        if (!raw) return;
+        const list = JSON.parse(raw).filter((g) => g.id !== 'gw-loopback-reject');
+        localStorage.setItem('hermes_flux_gateways_v1', JSON.stringify(list));
+      });
+    }
   },
 };
 

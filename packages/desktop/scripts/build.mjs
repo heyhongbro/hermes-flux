@@ -413,6 +413,7 @@ async function buildAll() {
     nodeModuleTask('src/renderer/services/relaySessionLimitController.ts', 'dist/renderer/services/relaySessionLimitController.mjs'),
     nodeModuleTask('src/renderer/services/relaySessionOverlaySync.ts', 'dist/renderer/services/relaySessionOverlaySync.mjs'),
     nodeModuleTask('src/renderer/gateway/gatewayPurgeService.ts', 'dist/renderer/gateway/gatewayPurgeService.mjs'),
+    nodeModuleTask('src/renderer/gateway/multiGatewayAuthHelper.ts', 'dist/renderer/gateway/multiGatewayAuthHelper.mjs'),
     nodeModuleTask('src/renderer/gateway/multiGatewayRuntime.ts', 'dist/renderer/gateway/multiGatewayRuntime.mjs'),
     nodeModuleTask('src/renderer/gateway/relayGatewayAccessRuntime.ts', 'dist/renderer/gateway/relayGatewayAccessRuntime.mjs'),
     nodeModuleTask('src/renderer/gateway/multiGatewayCoordinator.ts', 'dist/renderer/gateway/multiGatewayCoordinator.mjs'),
@@ -453,6 +454,7 @@ async function buildAll() {
     ...[
       'projectOperationService',
       'projectDirectoryActions',
+      'gatewayProfileStatusHelper',
       'groupOperationService',
       'profileManagementService',
       'botWarmHistoryHelper',

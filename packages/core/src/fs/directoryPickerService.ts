@@ -67,6 +67,8 @@ export type ProjectDirectoryMutationResult =
       error: string;
       code?: ProjectDirectoryMutationCode;
       capabilityReason?: CapabilityUnavailableReason;
+      status?: number;
+      source?: 'gateway' | 'relay';
       detail?: string;
     };
 
@@ -593,31 +595,37 @@ export async function renameProjectDirectory(
       if (!obj) {
         return { ok: false, error: 'Gateway returned invalid /api/fs/rename response' };
       }
+      const codeStr = typeof obj.code === 'string' ? obj.code.trim() : '';
+      if (
+        codeStr === 'atomic_rename_unsupported' ||
+        codeStr === 'rename_backend_unsupported'
+      ) {
+        const errText =
+          (typeof obj.detail === 'string' && obj.detail.trim()) ||
+          (typeof obj.error === 'string' && obj.error.trim()) ||
+          codeStr;
+        options.onFsRenameCapabilityUpdate?.('denied', errText);
+        return {
+          ok: false,
+          error: 'FS_RENAME_UNSUPPORTED_BACKEND',
+          code: 'FS_RENAME_DENIED',
+          capabilityReason: 'backend-disabled',
+          status: 501,
+          source: 'gateway',
+          detail: errText,
+        };
+      }
       if (obj.ok === false || typeof obj.error === 'string' || typeof obj.detail === 'string') {
-        const codeStr = typeof obj.code === 'string' ? obj.code : '';
         const errText =
           (typeof obj.detail === 'string' && obj.detail.trim()) ||
           (typeof obj.error === 'string' && obj.error.trim()) ||
           'Failed to rename directory';
-        if (
-          codeStr === 'atomic_rename_unsupported' ||
-          codeStr === 'rename_backend_unsupported'
-        ) {
-          options.onFsRenameCapabilityUpdate?.('denied', errText);
-          return {
-            ok: false,
-            error: 'FS_RENAME_UNSUPPORTED_BACKEND',
-            code: 'FS_RENAME_DENIED',
-            capabilityReason: 'backend-disabled',
-            detail: errText,
-          };
-        }
         return { ok: false, error: errText, detail: errText };
       }
-      const returnedPath =
-        typeof obj.path === 'string' && obj.path.trim()
-          ? normalizeWorkspacePath(obj.path)
-          : targetPath;
+      if (obj.ok !== true || typeof obj.path !== 'string' || !obj.path.trim()) {
+        return { ok: false, error: 'Gateway returned invalid /api/fs/rename response' };
+      }
+      const returnedPath = normalizeWorkspacePath(obj.path);
       if (
         options.lockedRoot &&
         !isPathWithinDirectory(normalizePathForMatch(returnedPath), normalizePathForMatch(options.lockedRoot))
@@ -652,18 +660,16 @@ export async function renameProjectDirectory(
         }
       }
       const effectiveDetail = detail || rawMsg;
-      if (
-        status === 501 ||
-        errCode === 'atomic_rename_unsupported' ||
-        errCode === 'rename_backend_unsupported' ||
-        /atomic_rename_unsupported|rename_backend_unsupported/i.test(rawMsg)
-      ) {
-        options.onFsRenameCapabilityUpdate?.('denied', effectiveDetail);
+      const explicitRelay =
+        rec?.source === 'relay' ||
+        /relay sidecar|relay proxy|upstream redirect blocked/i.test(rawMsg);
+      if (explicitRelay || status === 502) {
         return {
           ok: false,
-          error: 'FS_RENAME_UNSUPPORTED_BACKEND',
-          code: 'FS_RENAME_DENIED',
-          capabilityReason: 'backend-disabled',
+          error: effectiveDetail,
+          capabilityReason: 'relay-blocked',
+          ...(status > 0 ? { status } : {}),
+          source: 'relay',
           detail: effectiveDetail,
         };
       }
@@ -672,11 +678,33 @@ export async function renameProjectDirectory(
           ok: false,
           error: effectiveDetail,
           capabilityReason: 'auth-or-unknown',
+          status,
+          source: 'gateway',
           detail: effectiveDetail,
         };
       }
+      if (status === 408 || status === 429 || status === 500 || status === 503 || status === 504) {
+        return { ok: false, error: effectiveDetail, status, detail: effectiveDetail };
+      }
       if (status === 409 || /TARGET_EXISTS|already exists/i.test(effectiveDetail)) {
-        return { ok: false, error: 'TARGET_EXISTS', detail: effectiveDetail };
+        return { ok: false, error: 'TARGET_EXISTS', status: status || 409, detail: effectiveDetail };
+      }
+      if (
+        status === 501 ||
+        errCode === 'atomic_rename_unsupported' ||
+        errCode === 'rename_backend_unsupported' ||
+        (status === 0 && /atomic_rename_unsupported|rename_backend_unsupported/i.test(rawMsg))
+      ) {
+        options.onFsRenameCapabilityUpdate?.('denied', effectiveDetail);
+        return {
+          ok: false,
+          error: 'FS_RENAME_UNSUPPORTED_BACKEND',
+          code: 'FS_RENAME_DENIED',
+          capabilityReason: 'backend-disabled',
+          status: status || 501,
+          source: 'gateway',
+          detail: effectiveDetail,
+        };
       }
       return { ok: false, error: effectiveDetail, detail: effectiveDetail };
     }
@@ -700,7 +728,7 @@ export async function renameProjectDirectory(
     };
   }
 
-  if (fsCap === 'unknown') {
+  if (fsCap !== 'legacy') {
     return {
       ok: false,
       error: 'FS_RENAME_CAPABILITY_UNKNOWN',

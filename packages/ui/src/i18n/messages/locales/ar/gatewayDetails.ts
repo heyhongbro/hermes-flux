@@ -38,4 +38,12 @@ export const gatewayDetails: Record<keyof typeof enGatewayDetails, string> = {
   'capability.actionSwitchDirect': 'استخدام الاتصال المباشر',
   'capability.actionDismiss': 'إغلاق',
   'capability.draftPreservedHint': 'تم الاحتفاظ بإدخالاتك ومسوداتك',
+  'capability.lowVersionBodyNoMin': 'هذه الميزة غير متوفرة في إصدار Gateway الحالي. تحقق من وجود تحديث ثم أعد المحاولة.',
+  'capability.actionCopyUpgrade': 'نسخ أمر الترقية',
+  'gateway.handshakeOriginRejectedTitle': 'تم رفض التحقق من Origin لـ WebSocket',
+  'gateway.handshakeOriginRejectedHint': 'رفضت البوابة ترويسة Origin للطلب. تحقق من الوكيل العكسي أو إعدادات المصادر المسموح بها قبل إعادة المحاولة. تم الاحتفاظ بمسوداتك.',
+  'gateway.handshakeLoopbackLaunchTitle': 'مطلوب بيانات تشغيل loopback',
+  'gateway.handshakeLoopbackLaunchHint': 'تتطلب بوابة loopback غير المحمية بكلمة مرور رابط تشغيل Launch Link أو Session Token. تم إيقاف إعادة الاتصال التلقائي دون إرسال تسجيل دخول بكلمة مرور. تم الاحتفاظ بمسوداتك.',
+  'gateway.handshakeTicketRejectedTitle': 'انتهت صلاحية تذكرة اتصال البوابة',
+  'gateway.handshakeTicketRejectedHint': 'تم تحديث تذكرة الاتصال مرة واحدة ولكن تم رفضها. سجّل الدخول إلى هذه البوابة مجددًا لإعادة الاتصال. تم الاحتفاظ بمسوداتك.',
 };

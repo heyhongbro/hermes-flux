@@ -31,15 +31,18 @@ import {
   X,
 } from 'lucide-react';
 import {
+  createGatewayCapabilityStore,
   extractParentDirectoryPath,
   isPathWithinDirectory,
   isProtectedRootDirectory,
   normalizePathForMatch,
   normalizeWorkspacePath,
+  resolveCapabilityFeedback,
   validateDirectoryName,
   type BrowseProjectDirectoryResult,
   type CapabilityFeedbackDescriptor,
   type CapabilityUnavailableReason,
+  type GatewayCapabilityProfile,
   type ProjectDirectoryEntry,
   type ProjectDirectoryMutationCode,
   type ProjectDirectorySource,
@@ -56,9 +59,14 @@ export interface ProjectDirectoryPickerProps {
   disabled?: boolean;
   isConnected?: boolean;
   variant?: 'desktop' | 'mobile';
+  gatewayId?: string;
+  profileName?: string;
+  capabilityProfile?: GatewayCapabilityProfile;
   onBrowse?: SettingsActions['onBrowseProjectDirectory'];
   onCreateDirectory?: SettingsActions['onCreateProjectDirectory'];
   onRenameDirectory?: SettingsActions['onRenameProjectDirectory'];
+  onRefreshCapabilityStatus?: SettingsActions['onRefreshProjectDirectoryCapability'];
+  onReauthenticateGateway?: SettingsActions['onReauthenticateProjectDirectoryGateway'];
   onSelectPath: (path: string, folderName: string) => void;
   onPathRenamed?: (oldPath: string, newPath: string) => void;
 }
@@ -90,65 +98,59 @@ export function mapDirectoryErrorToCapabilityFeedback(
   meta?: {
     code?: ProjectDirectoryMutationCode;
     capabilityReason?: CapabilityUnavailableReason;
+    status?: number;
+    source?: 'gateway' | 'relay';
     detail?: string;
     gatewayId?: string;
+    profileName?: string;
+    capabilityProfile?: GatewayCapabilityProfile;
   },
 ): CapabilityFeedbackDescriptor | null {
   const code = meta?.code;
-  const gwId = meta?.gatewayId || 'default';
-  if (code === 'FS_RENAME_DENIED' || rawError === 'FS_RENAME_UNSUPPORTED_BACKEND') {
-    return {
-      capabilityId: 'fsRename',
-      gatewayId: gwId,
-      reason: 'backend-disabled',
-      currentVersion: null,
-      minRequiredVersion: '1.0.7',
-      upgradeHint: null,
-      titleKey: 'capability.backendDisabledTitle',
-      bodyKey: 'capability.fsRenameDeniedBody',
-      actionKind: 'none',
-      preserveDrafts: true,
-      ...(meta?.detail ? { detail: meta.detail } : {}),
-      message: t('capability.fsRenameDeniedBody'),
-    };
-  }
-  if (code === 'FS_RENAME_PENDING' || rawError === 'FS_RENAME_PENDING') {
-    return {
-      capabilityId: 'fsRename',
-      gatewayId: gwId,
-      reason: 'backend-disabled',
-      currentVersion: null,
-      minRequiredVersion: '1.0.7',
-      upgradeHint: null,
-      titleKey: 'capability.backendDisabledTitle',
-      bodyKey: 'capability.fsRenamePendingBody',
-      actionKind: 'retry',
-      preserveDrafts: true,
-      ...(meta?.detail ? { detail: meta.detail } : {}),
-      message: t('capability.fsRenamePendingBody'),
-    };
-  }
-  if (
+  const hasCapabilitySignal =
+    code === 'FS_RENAME_DENIED' ||
+    code === 'FS_RENAME_PENDING' ||
     code === 'FS_RENAME_UNKNOWN' ||
+    rawError === 'FS_RENAME_UNSUPPORTED_BACKEND' ||
+    rawError === 'FS_RENAME_PENDING' ||
     rawError === 'FS_RENAME_CAPABILITY_UNKNOWN' ||
-    meta?.capabilityReason === 'auth-or-unknown'
-  ) {
-    return {
-      capabilityId: 'fsRename',
-      gatewayId: gwId,
-      reason: 'auth-or-unknown',
-      currentVersion: null,
-      minRequiredVersion: '1.0.7',
-      upgradeHint: null,
-      titleKey: 'capability.authUnknownTitle',
-      bodyKey: 'capability.authUnknownBody',
-      actionKind: 'reauthenticate',
-      preserveDrafts: true,
+    meta?.capabilityReason !== undefined ||
+    meta?.source === 'relay' ||
+    meta?.status === 401 ||
+    meta?.status === 403 ||
+    meta?.status === 501 ||
+    meta?.status === 502;
+  if (!hasCapabilitySignal) return null;
+
+  const gwId = meta?.gatewayId?.trim() || meta?.capabilityProfile?.gatewayId || 'default';
+  const profileName = meta?.profileName?.trim() || 'default';
+  const effectiveProfile =
+    meta?.capabilityProfile ?? createGatewayCapabilityStore().getProfile(gwId);
+
+  const normalizedCode =
+    code ??
+    (rawError === 'FS_RENAME_UNSUPPORTED_BACKEND'
+      ? 'FS_RENAME_DENIED'
+      : rawError === 'FS_RENAME_PENDING'
+        ? 'FS_RENAME_PENDING'
+        : rawError === 'FS_RENAME_CAPABILITY_UNKNOWN'
+          ? 'FS_RENAME_UNKNOWN'
+          : undefined);
+
+  const resolved = resolveCapabilityFeedback(effectiveProfile, 'fsRename', {
+    profileName,
+    error: {
+      ...(meta?.status !== undefined ? { status: meta.status } : {}),
+      ...(meta?.source ? { source: meta.source } : {}),
+      ...(normalizedCode ? { code: normalizedCode } : {}),
       ...(meta?.detail ? { detail: meta.detail } : {}),
-      message: t('capability.authUnknownBody'),
-    };
-  }
-  return null;
+      message: rawError,
+    },
+  });
+  return {
+    ...resolved,
+    gatewayId: gwId,
+  };
 }
 
 function mapDirectoryError(rawError: string): string {
@@ -211,13 +213,21 @@ export function ProjectDirectoryPicker({
   disabled = false,
   isConnected = true,
   variant = 'desktop',
+  gatewayId,
+  profileName,
+  capabilityProfile,
   onBrowse,
   onCreateDirectory,
   onRenameDirectory,
+  onRefreshCapabilityStatus,
+  onReauthenticateGateway,
   onSelectPath,
   onPathRenamed,
 }: ProjectDirectoryPickerProps): React.ReactElement | null {
   const isMobile = variant === 'mobile';
+  const effectiveGatewayId = gatewayId?.trim() || capabilityProfile?.gatewayId || 'default';
+  const effectiveProfileName = profileName?.trim() || 'default';
+  const scopeKey = `${effectiveGatewayId}::${effectiveProfileName}`;
   const [rootMeta, setRootMeta] = React.useState<RootDirectoryMeta | null>(null);
   const [childrenByPath, setChildrenByPath] = React.useState<Record<string, ProjectDirectoryEntry[]>>({});
   const [expandedPaths, setExpandedPaths] = React.useState<string[]>([]);
@@ -225,6 +235,9 @@ export function ProjectDirectoryPicker({
   const [filterText, setFilterText] = React.useState('');
   const [errorText, setErrorText] = React.useState<string | null>(null);
   const [capabilityFeedback, setCapabilityFeedback] = React.useState<CapabilityFeedbackDescriptor | null>(null);
+  const [liveCapabilityProfile, setLiveCapabilityProfile] = React.useState<GatewayCapabilityProfile | undefined>(
+    capabilityProfile,
+  );
   const [inlineMode, setInlineMode] = React.useState<InlineEditMode | null>(null);
   const [inlineDraft, setInlineDraft] = React.useState('');
   const [inlineBusy, setInlineBusy] = React.useState(false);
@@ -233,6 +246,43 @@ export function ProjectDirectoryPicker({
   const loadSeqRef = React.useRef(0);
   const valueRef = React.useRef(value);
   valueRef.current = value;
+  const scopeKeyRef = React.useRef(scopeKey);
+  const draftsByScopeRef = React.useRef<
+    Map<
+      string,
+      {
+        inlineMode: InlineEditMode | null;
+        inlineDraft: string;
+        capabilityFeedback: CapabilityFeedbackDescriptor | null;
+      }
+    >
+  >(new Map());
+
+  React.useEffect(() => {
+    setLiveCapabilityProfile(capabilityProfile);
+  }, [capabilityProfile]);
+
+  React.useEffect(() => {
+    draftsByScopeRef.current.set(scopeKeyRef.current, {
+      inlineMode,
+      inlineDraft,
+      capabilityFeedback,
+    });
+  }, [inlineMode, inlineDraft, capabilityFeedback]);
+
+  React.useEffect(() => {
+    if (scopeKeyRef.current === scopeKey) return;
+    scopeKeyRef.current = scopeKey;
+    const saved = draftsByScopeRef.current.get(scopeKey);
+    setRootMeta(null);
+    setChildrenByPath({});
+    setExpandedPaths([]);
+    setLoadingPaths([]);
+    setErrorText(null);
+    setInlineMode(saved?.inlineMode ?? null);
+    setInlineDraft(saved?.inlineDraft ?? '');
+    setCapabilityFeedback(saved?.capabilityFeedback ?? null);
+  }, [scopeKey]);
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -248,10 +298,8 @@ export function ProjectDirectoryPicker({
       setChildrenByPath({});
       setExpandedPaths([]);
       setLoadingPaths([]);
-      setInlineMode(null);
-      setInlineDraft('');
       setErrorText(null);
-      setCapabilityFeedback(null);
+      // 保留当前 (gatewayId, profile, path) 的重命名草稿与能力提示，断连恢复后无损续作
     }
     prevConnectedRef.current = isConnected;
   }, [isConnected]);
@@ -424,7 +472,12 @@ export function ProjectDirectoryPicker({
           const capFeedback = mapDirectoryErrorToCapabilityFeedback(res.error, {
             code: res.code,
             capabilityReason: res.capabilityReason,
+            status: res.status,
+            source: res.source,
             detail: res.detail,
+            gatewayId: effectiveGatewayId,
+            profileName: effectiveProfileName,
+            capabilityProfile: liveCapabilityProfile,
           });
           if (capFeedback) {
             setCapabilityFeedback(capFeedback);
@@ -762,13 +815,51 @@ export function ProjectDirectoryPicker({
           density={isMobile ? 'mobile' : 'desktop'}
           testId="dir-picker-capability-notice"
           onAction={
-            capabilityFeedback.actionKind === 'retry' ||
             capabilityFeedback.actionKind === 'reauthenticate'
               ? () => {
+                  const targetScope = scopeKey;
                   setCapabilityFeedback(null);
-                  void loadDirectory(rootPath || '', { expand: true });
+                  if (onReauthenticateGateway) {
+                    void Promise.resolve(
+                      onReauthenticateGateway({
+                        gatewayId: effectiveGatewayId,
+                        profile: effectiveProfileName,
+                      }),
+                    ).then((res) => {
+                      if (!mountedRef.current || scopeKeyRef.current !== targetScope) return;
+                      if (res && typeof res === 'object' && 'capabilityProfile' in res && res.capabilityProfile) {
+                        setLiveCapabilityProfile(res.capabilityProfile);
+                      }
+                    });
+                  } else if (onRefreshCapabilityStatus) {
+                    void onRefreshCapabilityStatus({
+                      gatewayId: effectiveGatewayId,
+                      profile: effectiveProfileName,
+                    });
+                  }
                 }
-              : undefined
+              : capabilityFeedback.actionKind === 'retry' ||
+                  capabilityFeedback.actionKind === 'refresh-status'
+                ? () => {
+                    const targetScope = scopeKey;
+                    setCapabilityFeedback(null);
+                    if (onRefreshCapabilityStatus) {
+                      void Promise.resolve(
+                        onRefreshCapabilityStatus({
+                          gatewayId: effectiveGatewayId,
+                          profile: effectiveProfileName,
+                        }),
+                      ).then((res) => {
+                        if (!mountedRef.current || scopeKeyRef.current !== targetScope) return;
+                        if (res && typeof res === 'object' && 'capabilityProfile' in res && res.capabilityProfile) {
+                          setLiveCapabilityProfile(res.capabilityProfile);
+                        }
+                      });
+                    } else {
+                      void loadDirectory(rootPath || '', { expand: true });
+                    }
+                  }
+                : undefined
           }
           onDismiss={() => setCapabilityFeedback(null)}
         />

@@ -114,14 +114,14 @@ test('RPC channel (skills.manage): classifySkillsRpcError parses JSON-RPC errors
   assert.equal(rpcDeprecated.deprecatedSource, 'skills.sh');
   assert.equal(rpcDeprecated.capabilityReason, 'backend-disabled');
 
-  // JSON-RPC -32601 -> method-unsupported (low-gateway-version)
+  // JSON-RPC -32601 -> method-unsupported (backend-disabled; skills.manage existed since 0.21.6, never claim v1.1.2+)
   const rpcUnsupported = core.classifySkillsRpcError(
     { code: -32601, message: 'Method not found: skills.manage' },
     'en',
   );
   assert.equal(rpcUnsupported.channel, 'rpc');
   assert.equal(rpcUnsupported.kind, 'method-unsupported');
-  assert.equal(rpcUnsupported.capabilityReason, 'low-gateway-version');
+  assert.equal(rpcUnsupported.capabilityReason, 'backend-disabled');
 
   // Pure numeric code 409 or 400 on RPC without revoked/deprecated semantics must NOT be treated as REST 409/400!
   const rpcGeneric400 = core.classifySkillsRpcError(

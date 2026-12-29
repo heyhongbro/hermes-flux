@@ -11,6 +11,11 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { createSeededKanbanHandler } from './seeded-kanban-routes.mjs';
+import {
+  handleCompatPreviewHttp,
+  handleCompatPreviewRpc,
+  startLoopbackRejectPreviewServer,
+} from './seeded-compat-routes.mjs';
 
 export const PREVIEW_FIXED_NOW_MS = 1_760_000_000_000;
 import {
@@ -562,14 +567,8 @@ async function createSeededGatewayNode(opts = {}) {
     const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
     const p = urlObj.pathname;
 
-    if (req.method === 'GET' && p === '/api/status') {
-      return sendJson(res, 200, {
-        overall: 'ok',
-        gateway_running: true,
-        auth_required: true,
-        install_id: installId,
-        version: '0.24.0-preview',
-      });
+    if (handleCompatPreviewHttp(req, res, p, urlObj, { sendJson, hasValidCookie, installId, fixedNowSec })) {
+      return;
     }
 
     if (req.method === 'POST' && p === '/auth/password-login') {
@@ -706,18 +705,6 @@ async function createSeededGatewayNode(opts = {}) {
       const buf = Buffer.from(SAMPLE_MD_DELIVERABLE, 'utf8');
       res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Content-Length': buf.length });
       return req.method === 'HEAD' ? res.end() : res.end(buf);
-    }
-
-    if (req.method === 'GET' && (p === '/api/files' || p === '/api/fs/list')) {
-      if (!hasValidCookie(req)) return sendJson(res, 401, { error: 'unauthorized' });
-      const targetPath = (urlObj.searchParams.get('path') || '').replace(/\\/g, '/').replace(/\/+$/, '');
-      const entries =
-        targetPath === '/workspace/reports'
-          ? [{ name: 'architecture-summary.html', path: '/workspace/reports/architecture-summary.html', isDirectory: false, modifiedAt: fixedNowSec * 1000 }]
-          : targetPath === '/workspace/charts'
-            ? [{ name: 'route-latency.png', path: '/workspace/charts/route-latency.png', isDirectory: false, modifiedAt: fixedNowSec * 1000 }]
-            : [];
-      return sendJson(res, 200, { path: targetPath || '/workspace', entries });
     }
 
     if (req.method === 'GET' && (p === '/api/fs/read-data-url' || p === '/api/files/read')) {
@@ -1116,6 +1103,7 @@ async function createSeededGatewayNode(opts = {}) {
             break;
           }
           default:
+            if (handleCompatPreviewRpc(method, params, sendRpc, id)) break;
             if (typeof extraRpcHandlers[method] === 'function') {
               replyOk(extraRpcHandlers[method](params, { fixedNowMs, fixedNowSec }));
             } else {
@@ -1732,6 +1720,7 @@ export async function startSeededPreviewHarness(opts = {}) {
 
   let secondary = null;
   let controlPlane = null;
+  let loopbackReject = null;
   try {
     secondary = await createSeededGatewayNode({
       tag: 'Secondary',
@@ -1747,9 +1736,11 @@ export async function startSeededPreviewHarness(opts = {}) {
       password: opts.cloudPassword ?? 'cloud-preview-pass',
       primaryGateway: primary,
     });
+    loopbackReject = await startLoopbackRejectPreviewServer();
   } catch (err) {
     await secondary?.close();
     await controlPlane?.close();
+    await loopbackReject?.close();
     await primary.close();
     throw err;
   }
@@ -1759,6 +1750,7 @@ export async function startSeededPreviewHarness(opts = {}) {
     port: primary.port,
     secondaryGatewayUrl: secondary.baseUrl,
     secondaryPort: secondary.port,
+    loopbackRejectUrl: loopbackReject.baseUrl,
     controlPlaneUrl: controlPlane.baseUrl,
     onlineRelayInstanceId: controlPlane.onlineInstanceId,
     username: primary.username,
@@ -1776,6 +1768,7 @@ export async function startSeededPreviewHarness(opts = {}) {
         primary.close(),
         secondary.close(),
         controlPlane.close(),
+        loopbackReject.close(),
       ]);
     },
   };

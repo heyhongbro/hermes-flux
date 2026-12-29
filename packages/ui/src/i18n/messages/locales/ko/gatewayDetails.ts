@@ -38,4 +38,12 @@ export const gatewayDetails: Record<keyof typeof enGatewayDetails, string> = {
   'capability.actionSwitchDirect': '직접 연결 사용',
   'capability.actionDismiss': '닫기',
   'capability.draftPreservedHint': '입력 내용과 초안이 보존됩니다',
+  'capability.lowVersionBodyNoMin': '현재 Gateway 빌드에서는 이 기능을 사용할 수 없습니다. Gateway 업데이트를 확인한 후 다시 시도하세요.',
+  'capability.actionCopyUpgrade': '업그레이드 명령 복사',
+  'gateway.handshakeOriginRejectedTitle': 'WebSocket Origin 확인이 거부되었습니다',
+  'gateway.handshakeOriginRejectedHint': 'Gateway가 요청의 Origin 헤더를 거부했습니다. 리버스 프록시 또는 허용된 Origin 설정을 확인한 후 다시 시도하세요. 임시 저장 내용은 유지됩니다.',
+  'gateway.handshakeLoopbackLaunchTitle': '루프백 실행 자격 증명이 필요합니다',
+  'gateway.handshakeLoopbackLaunchHint': '비인증 루프백 Gateway는 Launch Link 또는 Session Token이 필요합니다. 비밀번호 로그인을 보내지 않고 자동 재연결을 중지했습니다. 임시 저장 내용은 유지됩니다.',
+  'gateway.handshakeTicketRejectedTitle': 'Gateway 연결 티켓이 만료되었습니다',
+  'gateway.handshakeTicketRejectedHint': '연결 티켓을 한 번 새로 고쳤으나 거부되었습니다. 다시 연결하려면 이 Gateway에 다시 로그인하세요. 임시 저장 내용은 유지됩니다.',
 };

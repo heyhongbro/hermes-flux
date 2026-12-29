@@ -38,4 +38,12 @@ export const gatewayDetails: Record<keyof typeof enGatewayDetails, string> = {
   'capability.actionSwitchDirect': 'Direktverbindung nutzen',
   'capability.actionDismiss': 'Schließen',
   'capability.draftPreservedHint': 'Deine Eingaben und Entwürfe bleiben erhalten',
+  'capability.lowVersionBodyNoMin': 'Diese Funktion ist im aktuellen Gateway-Build nicht verfügbar. Prüfen Sie auf ein Gateway-Update und versuchen Sie es erneut.',
+  'capability.actionCopyUpgrade': 'Upgrade-Befehl kopieren',
+  'gateway.handshakeOriginRejectedTitle': 'WebSocket-Origin-Prüfung abgelehnt',
+  'gateway.handshakeOriginRejectedHint': 'Das Gateway hat den Origin-Header der Anfrage abgelehnt. Prüfen Sie Reverse-Proxy oder erlaubte Origins, bevor Sie es erneut versuchen. Ihre Entwürfe bleiben erhalten.',
+  'gateway.handshakeLoopbackLaunchTitle': 'Loopback-Startzugangsdaten erforderlich',
+  'gateway.handshakeLoopbackLaunchHint': 'Dieses ungeschützte Loopback-Gateway erfordert einen Launch Link oder Session Token. Automatische Wiederverbindung wurde ohne Passwort-Login gestoppt. Ihre Entwürfe bleiben erhalten.',
+  'gateway.handshakeTicketRejectedTitle': 'Gateway-Verbindungsticket abgelaufen',
+  'gateway.handshakeTicketRejectedHint': 'Das einmalige Aktualisieren des Verbindungstickets wurde abgelehnt. Melden Sie sich erneut bei diesem Gateway an. Ihre Entwürfe bleiben erhalten.',
 };

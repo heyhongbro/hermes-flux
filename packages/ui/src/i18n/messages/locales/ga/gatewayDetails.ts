@@ -38,4 +38,12 @@ export const gatewayDetails: Record<keyof typeof enGatewayDetails, string> = {
   'capability.actionSwitchDirect': 'Úsáid nasc díreach',
   'capability.actionDismiss': 'Dún',
   'capability.draftPreservedHint': 'Coinníodh d’ionchur agus do dhréachtaí',
+  'capability.lowVersionBodyNoMin': 'Níl an ghné seo ar fáil sa leagan reatha Gateway. Seiceáil le haghaidh nuashonrú agus bain triail eile as.',
+  'capability.actionCopyUpgrade': 'Cóipeáil ordú uasghrádaithe',
+  'gateway.handshakeOriginRejectedTitle': 'Diúltaíodh seiceáil Origin WebSocket',
+  'gateway.handshakeOriginRejectedHint': 'Dhiúltaigh an Gateway do cheanntásc Origin an iarratais. Seiceáil do sheachfhreastalaí droim ar ais nó na foinsí ceadaithe sula ndéanann tú iarracht arís. Coimeádtar do dhréachtaí.',
+  'gateway.handshakeLoopbackLaunchTitle': 'Dintiúr tosaithe loopback ag teastáil',
+  'gateway.handshakeLoopbackLaunchHint': 'Teastaíonn Launch Link nó Session Token ón Gateway loopback oscailte seo. Stopadh athcheangal uathoibríoch gan logáil isteach pasfhocail a sheoladh. Coimeádtar do dhréachtaí.',
+  'gateway.handshakeTicketRejectedTitle': 'Ticéad ceangail Gateway imithe in éag',
+  'gateway.handshakeTicketRejectedHint': 'Diúltaíodh d’athnuachan aon uaire an ticéid ceangail. Sínigh isteach sa Gateway seo arís chun athcheangal. Coimeádtar do dhréachtaí.',
 };

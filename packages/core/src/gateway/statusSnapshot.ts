@@ -62,6 +62,24 @@ function readConfigUnset(value: unknown): readonly string[] | undefined {
     .filter((entry) => entry.length > 0);
 }
 
+/** 校验 `/api/status` 响应是否包含至少一个可信状态字段（拒绝空对象 `{}` 或非状态 JSON）。 */
+export function isCredibleGatewayStatusPayload(raw: unknown): boolean {
+  const obj = asStatusRecord(raw);
+  return (
+    readTrimmedString(obj.version) !== undefined ||
+    readTrimmedString(obj.install_id) !== undefined ||
+    typeof obj.fs_rename === 'boolean' ||
+    typeof obj.fs_rename_pending === 'boolean' ||
+    Array.isArray(obj.config_unset) ||
+    typeof obj.profile_import === 'boolean' ||
+    typeof obj.private_launch === 'boolean' ||
+    typeof obj.launch_link === 'boolean' ||
+    readTrimmedString(obj.bound_host) !== undefined ||
+    Array.isArray(obj.auth_providers) ||
+    Array.isArray(obj.auth_flows)
+  );
+}
+
 export function parseGatewayStatusSnapshot(raw: unknown): ParsedGatewayStatus {
   const obj = asStatusRecord(raw);
   const authRequired = obj.auth_required === true;
@@ -189,14 +207,34 @@ export function toGatewayAuthStatusFields(
   status: ParsedGatewayStatus,
 ): Pick<
   GatewayAuthResult,
-  'version' | 'rawVersion' | 'versionSource' | 'installId' | 'statusVerified' | 'statusMetadata' | 'statusExtras'
+  | 'authRequired'
+  | 'version'
+  | 'rawVersion'
+  | 'versionSource'
+  | 'installId'
+  | 'statusVerified'
+  | 'statusMetadata'
+  | 'statusExtras'
 > {
+  const inferredUngatedVerified =
+    status.statusVerified === undefined &&
+    !status.authRequired &&
+    (status.rawVersion !== null ||
+      status.statusMetadata !== undefined ||
+      status.statusExtras !== undefined);
+  const statusVerified =
+    status.statusVerified !== undefined
+      ? status.statusVerified
+      : inferredUngatedVerified
+        ? true
+        : undefined;
   return {
+    authRequired: status.authRequired,
     version: status.version,
     rawVersion: status.rawVersion,
     versionSource: status.versionSource,
     ...(status.installId ? { installId: status.installId } : {}),
-    ...(status.statusVerified !== undefined ? { statusVerified: status.statusVerified } : {}),
+    ...(statusVerified !== undefined ? { statusVerified } : {}),
     ...(status.statusMetadata ? { statusMetadata: status.statusMetadata } : {}),
     ...(status.statusExtras ? { statusExtras: status.statusExtras } : {}),
   };
@@ -272,12 +310,13 @@ export async function refreshAuthenticatedGatewayStatus(options: {
         await safeCancelBody(res);
         return options.preLogin;
       }
-      return controller.signal.aborted
-        ? options.preLogin
-        : mergeGatewayStatusSnapshots(options.preLogin, {
-            ...parseGatewayStatusSnapshot(payload),
-            statusVerified: true,
-          });
+      if (controller.signal.aborted || !isCredibleGatewayStatusPayload(payload)) {
+        return options.preLogin;
+      }
+      return mergeGatewayStatusSnapshots(options.preLogin, {
+        ...parseGatewayStatusSnapshot(payload),
+        statusVerified: true,
+      });
       // gate-degrade: 登录后 /api/status 补拉异常时保留登录前快照，不使已成功登录失效
     } catch {
       return options.preLogin;

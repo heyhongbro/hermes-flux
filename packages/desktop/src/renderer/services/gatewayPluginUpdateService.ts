@@ -43,6 +43,7 @@ export interface GatewayPluginUpdateServiceDeps {
   readonly getClient: (gatewayId: string) => PluginUpdateRpcClient | null;
   readonly restProxy: (gatewayId: string, request: GatewayRestProxyRequest) => Promise<unknown>;
   readonly waitForGatewayReady: (gatewayId: string, timeoutMs: number) => Promise<boolean>;
+  readonly onGatewayRestartCompleted?: (gatewayId: string) => void;
   readonly onStateChange: () => void;
   readonly showToast?: (message: string, durationMs?: number, tone?: 'success' | 'info' | 'warning' | 'error') => void;
   readonly t: (key: I18nKey, params?: Record<string, string | number>) => string;
@@ -682,6 +683,7 @@ export function createGatewayPluginUpdateService(
         }
       }
       if (disposed) return undefined;
+      deps.onGatewayRestartCompleted?.(gatewayId);
       return finalizeUpdatedState(gatewayId, prev);
     }
 
@@ -728,6 +730,7 @@ export function createGatewayPluginUpdateService(
       }
 
       if (actionDone || (!actionStatusResponded && fluxConnected)) {
+        deps.onGatewayRestartCompleted?.(gatewayId);
         return finalizeUpdatedState(gatewayId, prev);
       }
       await sleepCancellable(pollIntervalMs);

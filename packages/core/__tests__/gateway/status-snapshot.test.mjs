@@ -114,6 +114,7 @@ test('mergeGatewayStatusSnapshots & toGatewayAuthStatusFields preserve pre-login
   });
 
   assert.deepEqual(toGatewayAuthStatusFields(merged), {
+    authRequired: true,
     version: '1.1.2',
     rawVersion: '1.1.2',
     versionSource: 'status',
@@ -159,6 +160,7 @@ test('mergeGatewayStatusSnapshots & toGatewayAuthStatusFields preserve pre-login
   assert.equal(fallbackOnly.versionSource, 'fallback');
   assert.equal(fallbackOnly.installId, 'inst-no-ver');
   assert.deepEqual(toGatewayAuthStatusFields(fallbackOnly), {
+    authRequired: true,
     version: undefined,
     rawVersion: null,
     versionSource: 'fallback',
@@ -215,6 +217,7 @@ test('refreshAuthenticatedGatewayStatus sends cookies/origin, merges verified st
     },
   ]);
   assert.equal(refreshed.installId, 'inst-refreshed');
+  assert.equal(refreshed.statusVerified, true);
   assert.deepEqual(refreshed.statusMetadata, { fsRename: true, configUnset: ['terminal'] });
 
   // 2. Non-OK response cancels body (even if cancel rejects) and preserves preLogin

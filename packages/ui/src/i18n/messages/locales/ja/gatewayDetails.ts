@@ -38,4 +38,12 @@ export const gatewayDetails: Record<keyof typeof enGatewayDetails, string> = {
   'capability.actionSwitchDirect': '直接接続を使う',
   'capability.actionDismiss': '閉じる',
   'capability.draftPreservedHint': '入力内容と下書きは保持されています',
+  'capability.lowVersionBodyNoMin': 'この機能は現在の Gateway ビルドでは利用できません。アップデートを確認して再試行してください。',
+  'capability.actionCopyUpgrade': '更新コマンドをコピー',
+  'gateway.handshakeOriginRejectedTitle': 'WebSocket Origin チェックが拒否されました',
+  'gateway.handshakeOriginRejectedHint': 'Gateway がリクエストの Origin ヘッダーを拒否しました。リバースプロキシまたは許可オリジン設定を確認して再試行してください。下書きは保持されます。',
+  'gateway.handshakeLoopbackLaunchTitle': 'ループバック起動認証情報が必要です',
+  'gateway.handshakeLoopbackLaunchHint': '認証不要ループバック Gateway には Launch Link または Session Token が必要です。パスワードログインは送信せず自動再接続を停止しました。下書きは保持されます。',
+  'gateway.handshakeTicketRejectedTitle': 'Gateway 接続チケットの有効期限が切れました',
+  'gateway.handshakeTicketRejectedHint': '接続チケットを1回更新しましたが拒否されました。再接続するにはこの Gateway に再ログインしてください。下書きは保持されます。',
 };

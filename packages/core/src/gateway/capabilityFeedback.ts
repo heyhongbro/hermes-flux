@@ -64,7 +64,25 @@ export interface ResolveCapabilityFeedbackContext {
 
 export const DEFAULT_GATEWAY_UPGRADE_HINT = 'hermes update';
 
-export const CAPABILITY_MIN_VERSIONS: Readonly<Record<CapabilityId, string>> = Object.freeze({
+const RAW_URL_RE = /\b(?:https?|wss?):\/\/\S+/gi;
+const RAW_FS_PATH_RE = /(?:[A-Za-z]:\\|\/(?:Users|home|opt|var|etc|tmp|srv|root|private|Volumes)\/)\S+/g;
+const RAW_HOST_RE = /\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::\d+)?(?:\/\S*)?\b/gi;
+
+/** 清洗能力提示可见文案中的原始 URL、主机名与本地/远端绝对路径（遵循 DESIGN.md:47）。 */
+export function sanitizeCapabilityNoticeText(raw: string | undefined): string {
+  if (!raw) return '';
+  const cleaned = raw
+    .replace(RAW_URL_RE, '')
+    .replace(RAW_FS_PATH_RE, '')
+    .replace(RAW_HOST_RE, (match) => (/^\d+(?:\.\d+)+$/.test(match) ? match : ''))
+    .replace(/\b(?:by|from|at|in|on|via)\s*(?=[,.;:!?)]|$)/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .trim();
+  return cleaned;
+}
+
+export const CAPABILITY_MIN_VERSIONS: Readonly<Record<CapabilityId, string | null>> = Object.freeze({
   inlineHeartbeat: '0.22.5',
   changeEvents: '0.22.5',
   foldedHello: '1.0.7',
@@ -83,12 +101,13 @@ export const CAPABILITY_MIN_VERSIONS: Readonly<Record<CapabilityId, string>> = O
   replayPaging: '1.1.2',
   fileVersionRollback: '1.1.2',
   pendingMemoryReview: '1.1.2',
+  skillsManage: '0.21.6',
   skillsRevoked: '1.1.2',
   profileImport: '1.1.2',
   pluginWs: '1.0.7',
-  automaticTurns: '1.1.2',
-  promptSendQueuedNext: '1.1.2',
-  groupWorkspace: '1.1.2',
+  automaticTurns: null,
+  promptSendQueuedNext: null,
+  groupWorkspace: null,
 });
 
 function readCapabilityState(
@@ -141,14 +160,15 @@ export function resolveCapabilityFeedback(
   const minRequiredVersion = CAPABILITY_MIN_VERSIONS[capabilityId] ?? null;
   const currentVersion = profile.rawVersion;
 
-  // 1. Relay Sidecar policy block (never blame gateway version)
+  // 1. Relay Sidecar policy block (highest precedence — never blame gateway version)
   const isRelayPolicyCapability =
     profile.transportKind === 'relay' &&
     ((capabilityId === 'nativePkce' && !profile.transport.relayAllowsNativeAuth) ||
       (capabilityId === 'pluginWs' && !profile.transport.relayAllowsPluginWs));
   const isRelayError =
-    profile.transportKind === 'relay' &&
-    (err?.source === 'relay' || err?.status === 502 || /relay sidecar|upstream redirect blocked/i.test(detail ?? ''));
+    err?.source === 'relay' ||
+    (profile.transportKind === 'relay' &&
+      (err?.status === 502 || /relay sidecar|relay proxy|upstream redirect blocked/i.test(detail ?? '')));
 
   if (isRelayPolicyCapability || isRelayError) {
     return {
@@ -167,11 +187,11 @@ export function resolveCapabilityFeedback(
     };
   }
 
-  // 2. Profile-scoped fsRename & auth/unverified state
+  // 2. Authentication / unverified errors take strict precedence over version checks
   const profileKey = context.profileName?.trim() || 'default';
   const profileCaps = profile.byProfile[profileKey];
 
-  if (err?.status === 401 || err?.code === 'FS_RENAME_UNKNOWN') {
+  if (err?.status === 401 || err?.status === 403 || err?.code === 'FS_RENAME_UNKNOWN') {
     return {
       capabilityId,
       gatewayId: profile.gatewayId,
@@ -252,6 +272,7 @@ export function resolveCapabilityFeedback(
       profileCaps.configUnsetPaths.length === 0);
 
   if (isBackendPolicyError) {
+    const safeDetail = sanitizeCapabilityNoticeText(detail);
     return {
       capabilityId,
       gatewayId: profile.gatewayId,
@@ -264,20 +285,24 @@ export function resolveCapabilityFeedback(
       actionKind: 'none',
       preserveDrafts: true,
       ...(detail ? { detail } : {}),
-      message: detail || coreT('capability.backendDisabledBody', undefined, lang),
+      message: safeDetail || coreT('capability.backendDisabledBody', undefined, lang),
     };
   }
 
-  // 4. Low gateway version (confirmed unsupported / -32601 / semver < minRequiredVersion / fsRename legacy)
+  // 4. Low gateway version: require substantiated released minRequiredVersion AND (current < min OR unknown current with explicit unsupported)
   const capState = readCapabilityState(profile, capabilityId);
   const versionCmp = compareGatewaySemver(currentVersion, minRequiredVersion);
+  const hasSubstantiatedMin = minRequiredVersion !== null;
+  const isGenuinelyLower = hasSubstantiatedMin && versionCmp !== null && versionCmp < 0;
+  const isAlreadyAtOrAboveMin = hasSubstantiatedMin && versionCmp !== null && versionCmp >= 0;
+  const isLegacyFsRename = capabilityId === 'fsRename' && profileCaps?.fsRename === 'legacy';
   const isLowVersion =
-    capState === 'unsupported' ||
-    err?.rpcCode === -32601 ||
-    (capabilityId === 'fsRename' && profileCaps?.fsRename === 'legacy') ||
-    (versionCmp !== null && versionCmp < 0);
+    hasSubstantiatedMin &&
+    (isLegacyFsRename ||
+      isGenuinelyLower ||
+      (!isAlreadyAtOrAboveMin && (capState === 'unsupported' || err?.rpcCode === -32601)));
 
-  if (isLowVersion) {
+  if (isLowVersion && minRequiredVersion) {
     const bodyKey: CoreMessageKey = currentVersion
       ? 'capability.lowVersionBody'
       : 'capability.lowVersionBodyUnknownCurrent';
@@ -286,7 +311,7 @@ export function resolveCapabilityFeedback(
           'capability.lowVersionBody',
           {
             current: currentVersion,
-            required: minRequiredVersion ?? '1.1.2',
+            required: minRequiredVersion,
             hint: DEFAULT_GATEWAY_UPGRADE_HINT,
           },
           lang,
@@ -294,7 +319,7 @@ export function resolveCapabilityFeedback(
       : coreT(
           'capability.lowVersionBodyUnknownCurrent',
           {
-            required: minRequiredVersion ?? '1.1.2',
+            required: minRequiredVersion,
             hint: DEFAULT_GATEWAY_UPGRADE_HINT,
           },
           lang,
@@ -312,6 +337,24 @@ export function resolveCapabilityFeedback(
       preserveDrafts: true,
       ...(detail ? { detail } : {}),
       message,
+    };
+  }
+
+  // Unsupported on current release or unreleased main-only feature -> backend-disabled (never invent a release version)
+  if (capState === 'unsupported' || err?.rpcCode === -32601) {
+    return {
+      capabilityId,
+      gatewayId: profile.gatewayId,
+      reason: 'backend-disabled',
+      currentVersion,
+      minRequiredVersion,
+      upgradeHint: null,
+      titleKey: 'capability.backendDisabledTitle',
+      bodyKey: 'capability.backendDisabledBody',
+      actionKind: 'none',
+      preserveDrafts: true,
+      ...(detail ? { detail } : {}),
+      message: coreT('capability.backendDisabledBody', undefined, lang),
     };
   }
 

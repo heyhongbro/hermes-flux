@@ -47,6 +47,7 @@ export type CapabilityId =
   | 'recheckDetachedHold'
   | 'nativePkce'
   | 'pluginWs'
+  | 'skillsManage'
   | 'skillsRevoked'
   | 'profileImport';
 
@@ -58,6 +59,7 @@ export type CapabilityInvalidationReason =
   | 'transport-switch'
   | 'replay-epoch-change'
   | 'client-rebind'
+  | 'auth-loss'
   | 'manual';
 
 export interface CapabilityWriteFence {
@@ -66,6 +68,7 @@ export interface CapabilityWriteFence {
   readonly socketGeneration: number;
   readonly profile: string;
   readonly transportKind: TransportKind;
+  readonly invalidationVersion: number;
 }
 
 export interface ProfileScopedCapabilities {
@@ -78,6 +81,7 @@ export interface GatewayCapabilityProfile {
   readonly gatewayId: string;
   readonly clientInstanceId: string;
   readonly socketGeneration: number;
+  readonly invalidationVersion: number;
   readonly transportKind: TransportKind;
   readonly rawVersion: string | null;
   readonly versionSource: GatewayVersionSource;
@@ -180,6 +184,8 @@ export interface CapabilityProbeUpdate {
   readonly error?: CapabilityProbeErrorInput;
   readonly fsRenameState?: FsRenameCapabilityState;
   readonly configUnsetPaths?: readonly string[] | null;
+  readonly probeMethod?: string;
+  readonly probeHttpMethod?: string;
 }
 
 export interface GatewayCapabilityStore {
@@ -199,7 +205,11 @@ export interface GatewayCapabilityStore {
       readonly replayEpoch?: string | null;
     },
   ): GatewayCapabilityProfile;
-  applyStatusSnapshot(gatewayId: string, snapshot: GatewayStatusCapabilityInput): GatewayCapabilityProfile;
+  applyStatusSnapshot(
+    gatewayId: string,
+    snapshot: GatewayStatusCapabilityInput,
+    fence?: CapabilityWriteFence,
+  ): GatewayCapabilityProfile;
   applyGatewayReady(
     gatewayId: string,
     ready: GatewayReadyCapabilityInput,
@@ -218,34 +228,115 @@ const DEFAULT_PROFILE_CAPABILITIES: ProfileScopedCapabilities = Object.freeze({
 
 const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)/i;
 
-const WRITE_RPC_METHODS = new Set([
-  'approval.save_rule',
-  'approval.respond',
-  'rollback.file_restore',
-  'prompt.submit',
-  'prompt.cancel',
-  'prompt.send_queued_next',
-  'prompt.replace_queued',
-  'prompt.steer',
-  'projects.create',
-  'projects.update',
-  'projects.delete',
-  'projects.set_agents',
-  'groups.create',
-  'groups.send',
-  'groups.workspace.set',
-  'profiles.configure',
-  'profiles.set_asset',
-  'skills.manage',
-  'skills.reload',
-  'plugins.manage',
-  'mcp.servers.add',
-  'mcp.servers.remove',
-  'shell.exec',
+const READ_ONLY_RPC_METHODS = new Set([
+  'ping',
+  'gateway.capabilities',
+  'client.hello',
+  'client.capabilities',
+  'agents.list',
+  'approval.pending',
+  'billing.state',
+  'billing.charge_status',
+  'bot_delivery.list',
+  'command.resolve',
+  'commands.catalog',
+  'complete.path',
+  'complete.slash',
+  'config.get',
+  'config.show',
+  'connectors.accounts',
+  'connectors.catalog',
+  'connectors.list',
+  'connectors.operation.status',
+  'connectors.policy.get',
+  'connectors.tools',
+  'cron.status',
+  'delegation.status',
+  'display.status',
+  'display.thumbnail',
+  'free_tier.status',
+  'groups.capabilities',
+  'groups.list',
+  'groups.list_all',
+  'groups.log',
+  'groups.replica_state',
+  'groups.state',
+  'handoff.state',
+  'i18n.catalog',
+  'i18n.languages',
+  'inbox.list',
+  'insights.get',
+  'learning.detail',
+  'learning.frames',
+  'machine.facts',
+  'mcp.catalog',
+  'mcp.servers.list',
+  'mcp.servers.status',
+  'model.options',
+  'onboarding.state',
+  'pet.cells',
+  'pet.gallery',
+  'pet.generate.status',
+  'pet.info',
+  'pet.info.meta',
+  'pet.thumb',
+  'plugins.catalog.lookup',
+  'plugins.list',
+  'process.list',
+  'profiles.describe',
+  'profiles.get_asset',
+  'profiles.list',
+  'project.facts',
+  'projects.discover_repos',
+  'projects.for_cwd',
+  'projects.get',
+  'projects.list',
+  'projects.project_sessions',
+  'projects.tree',
+  'prompt.history.list',
+  'prompt.receipt',
+  'provider.auth.status',
+  'rollback.diff',
+  'rollback.file_history',
+  'session.events.since',
+  'session.history',
+  'session.info',
+  'session.list',
+  'session.state',
+  'sessions.list',
+  'sessions.list_all',
+  'skin.get',
+  'skills.list',
+  'subagent.list',
+  'subagent.logs',
 ]);
 
-const WRITE_RPC_SUFFIX_RE =
-  /\.(?:create|update|delete|remove|set|save|restore|submit|cancel|send|manage|exec|reload|toggle|approve|discard|configure|write)$/i;
+const READ_ONLY_HTTP_ROUTES = new Set([
+  '/api/status',
+  '/api/skills',
+  '/api/skills/hub/search',
+  '/api/fs/list',
+  '/api/files',
+  '/api/actions/gateway-restart/status',
+  '/api/providers',
+  '/api/profiles',
+  '/api/version',
+  '/health',
+  '/status',
+]);
+
+const READ_ONLY_HTTP_ROUTE_PATTERNS = [
+  /^\/api\/cron\/jobs\/paused\/[a-z0-9_-]+$/i,
+] as const;
+
+const NON_CAPABILITY_HTTP_STATUSES = new Set([401, 403, 408, 429, 500, 502, 503, 504]);
+
+const PYDANTIC_UNKNOWN_FIELD_RE =
+  /extra inputs? are not permitted|extra_forbidden|unexpected keyword argument|unknown (?:field|parameter|argument|input)|unrecognized (?:field|parameter|argument)/i;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 /** 解析网关地址与路由类型对应的物理传输通道。 */
 export function resolveTransportKind(url: string, routeKind?: GatewayRouteKind): TransportKind {
@@ -277,8 +368,8 @@ export function compareGatewaySemver(
 
 /**
  * 负缓存准入守卫：
- * 仅允许确认端点/方法/字段未实现的错误写入负缓存；
- * 严格排除业务资源 404、Relay 403/502、鉴权 401/403、超时与 5xx。
+ * 非能力型 HTTP 失败（401/403/408/429/500/502/503/504、Relay 代理、超时、业务资源 404）
+ * 拥有最高排除优先级；仅在确认端点/方法/未知额外字段未实现时才允许写入负缓存。
  */
 export function isNegativeCacheEligibleError(error: CapabilityProbeErrorInput | undefined): boolean {
   if (!error) return false;
@@ -289,24 +380,21 @@ export function isNegativeCacheEligibleError(error: CapabilityProbeErrorInput | 
   if (/upstream redirect blocked|relay sidecar|relay proxy/i.test(text)) {
     return false;
   }
+  if (typeof error.status === 'number' && NON_CAPABILITY_HTTP_STATUSES.has(error.status)) {
+    return false;
+  }
   if (error.rpcCode === -32601) {
     return true;
   }
   if (error.rpcCode === 4000 || error.rpcCode === 4001) {
     if (!error.fieldName) return false;
-    const field = error.fieldName.trim().toLowerCase();
-    const lower = text.toLowerCase();
-    return (
-      field.length > 0 &&
-      lower.includes(field) &&
-      /(?:extra|unknown|unexpected|unrecognized|not permitted|forbid|invalid_params)/i.test(lower)
-    );
+    const field = error.fieldName.trim();
+    if (!field || !PYDANTIC_UNKNOWN_FIELD_RE.test(text)) return false;
+    const boundaryRe = new RegExp(`(?:^|[^a-z0-9_])${escapeRegExp(field)}(?:$|[^a-z0-9_])`, 'i');
+    return boundaryRe.test(text);
   }
   if (error.status === 501) {
     return true;
-  }
-  if (error.status === 401 || error.status === 403) {
-    return false;
   }
   if ((error.status === 404 || error.status === 405) && error.isCollectionRoute === true) {
     return true;
@@ -314,22 +402,23 @@ export function isNegativeCacheEligibleError(error: CapabilityProbeErrorInput | 
   return false;
 }
 
-/** 只读探测守卫：仅允许安全只读 HTTP GET/HEAD 与只读 RPC 方法，严禁对写方法发起探测。 */
+/** 只读探测守卫：基于显式正向白名单放行已知安全只读 RPC 与 GET/HEAD 路由，未知及写方法默认拒绝。 */
 export function isReadOnlyProbeMethodAllowed(methodOrPath: string, httpMethod?: string): boolean {
   const target = methodOrPath.trim();
   if (!target) return false;
   if (httpMethod !== undefined) {
     const verb = httpMethod.trim().toUpperCase();
-    return verb === 'GET' || verb === 'HEAD';
+    if (verb !== 'GET' && verb !== 'HEAD') return false;
+    const cleanPath = target.split('?')[0]?.trim().toLowerCase() ?? '';
+    return (
+      READ_ONLY_HTTP_ROUTES.has(cleanPath) ||
+      READ_ONLY_HTTP_ROUTE_PATTERNS.some((re) => re.test(cleanPath))
+    );
   }
   if (target.startsWith('/')) {
     return false;
   }
-  const lower = target.toLowerCase();
-  if (WRITE_RPC_METHODS.has(lower) || WRITE_RPC_SUFFIX_RE.test(lower)) {
-    return false;
-  }
-  return true;
+  return READ_ONLY_RPC_METHODS.has(target.toLowerCase());
 }
 
 function normalizeProfileKey(profile?: string): string {
@@ -342,6 +431,7 @@ function createEmptyCapabilityProfile(
   context?: {
     clientInstanceId?: string;
     socketGeneration?: number;
+    invalidationVersion?: number;
     transportKind?: TransportKind;
     rawVersion?: string | null;
     versionSource?: GatewayVersionSource;
@@ -355,6 +445,7 @@ function createEmptyCapabilityProfile(
     gatewayId,
     clientInstanceId: context?.clientInstanceId ?? 'init',
     socketGeneration: context?.socketGeneration ?? 0,
+    invalidationVersion: context?.invalidationVersion ?? 0,
     transportKind,
     rawVersion: context?.rawVersion ?? null,
     versionSource: context?.versionSource ?? 'fallback',
@@ -423,17 +514,18 @@ function resolveProfileFsRenameState(
   rawVersion: string | null,
   prev: FsRenameCapabilityState,
 ): FsRenameCapabilityState {
+  if (snapshot.verified === false) {
+    return 'unknown';
+  }
   if (snapshot.verified !== true) {
     return prev === 'unknown' ? 'unknown' : prev;
   }
   if (snapshot.fsRenamePending === true) return 'pending';
   if (snapshot.fsRename === true) return 'supported';
   if (snapshot.fsRename === false) return 'denied';
+  // 必须同时具备已核验状态与明确旧版语义版本号 (< 1.0.7，如 0.22.5) 才授权 legacy；缺版本或 'dev' 一律保持 unknown
   const cmp107 = compareGatewaySemver(rawVersion, '1.0.7');
   if (cmp107 !== null && cmp107 < 0) {
-    return 'legacy';
-  }
-  if (cmp107 === null && snapshot.configUnset === undefined) {
     return 'legacy';
   }
   return 'unknown';
@@ -505,11 +597,13 @@ function applyCapabilityStateToProfile(
 
 export function createGatewayCapabilityStore(): GatewayCapabilityStore {
   const profiles = new Map<string, GatewayCapabilityProfile>();
+  const invalidationVersions = new Map<string, number>();
 
   const ensure = (gatewayId: string): GatewayCapabilityProfile => {
     let existing = profiles.get(gatewayId);
     if (!existing) {
-      existing = createEmptyCapabilityProfile(gatewayId);
+      const invVer = invalidationVersions.get(gatewayId) ?? 0;
+      existing = createEmptyCapabilityProfile(gatewayId, { invalidationVersion: invVer });
       profiles.set(gatewayId, existing);
     }
     return existing;
@@ -521,9 +615,12 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
     nextContext,
   ) => {
     const prev = profiles.get(gatewayId);
+    const nextInvVer = (invalidationVersions.get(gatewayId) ?? prev?.invalidationVersion ?? 0) + 1;
+    invalidationVersions.set(gatewayId, nextInvVer);
     const fresh = createEmptyCapabilityProfile(gatewayId, {
       clientInstanceId: nextContext?.clientInstanceId ?? prev?.clientInstanceId ?? 'init',
       socketGeneration: nextContext?.socketGeneration ?? prev?.socketGeneration ?? 0,
+      invalidationVersion: nextInvVer,
       transportKind: nextContext?.transportKind ?? prev?.transportKind ?? 'direct-remote',
       rawVersion: nextContext?.rawVersion !== undefined ? nextContext.rawVersion : null,
       installId: nextContext?.installId !== undefined ? nextContext.installId : null,
@@ -537,6 +634,7 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
     const current = profiles.get(fence.gatewayId);
     if (!current) return false;
     return (
+      current.invalidationVersion === fence.invalidationVersion &&
       current.clientInstanceId === fence.clientInstanceId &&
       current.socketGeneration === fence.socketGeneration &&
       current.transportKind === fence.transportKind
@@ -560,13 +658,17 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
         socketGeneration: current.socketGeneration,
         profile: normalizeProfileKey(profile),
         transportKind: current.transportKind,
+        invalidationVersion: current.invalidationVersion,
       };
     },
 
     isFenceValid,
     invalidateGateway,
 
-    applyStatusSnapshot: (gatewayId, snapshot) => {
+    applyStatusSnapshot: (gatewayId, snapshot, fence) => {
+      if (fence && !isFenceValid(fence)) {
+        return ensure(gatewayId);
+      }
       let current = ensure(gatewayId);
       const nextTransport = snapshot.transportKind ?? current.transportKind;
       const nextClientInstanceId = snapshot.clientInstanceId ?? current.clientInstanceId;
@@ -586,8 +688,9 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
       const clientOrSocketChanged =
         current.clientInstanceId !== nextClientInstanceId ||
         current.socketGeneration !== nextSocketGen;
+      const explicitAuthLoss = snapshot.verified === false && current.statusVerified;
 
-      if (versionChanged || installChanged || transportChanged || clientOrSocketChanged) {
+      if (versionChanged || installChanged || transportChanged || clientOrSocketChanged || explicitAuthLoss) {
         current = invalidateGateway(
           gatewayId,
           versionChanged
@@ -596,7 +699,9 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
               ? 'install-id-change'
               : transportChanged
                 ? 'transport-switch'
-                : 'client-rebind',
+                : explicitAuthLoss
+                  ? 'auth-loss'
+                  : 'client-rebind',
           {
             clientInstanceId: nextClientInstanceId,
             socketGeneration: nextSocketGen,
@@ -611,15 +716,20 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
       const prevProfileCaps = current.byProfile[profileKey] ?? DEFAULT_PROFILE_CAPABILITIES;
       const fsRename = resolveProfileFsRenameState(snapshot, nextRawVersion, prevProfileCaps.fsRename);
       const configUnsetPaths =
-        snapshot.verified === true
-          ? snapshot.configUnset !== undefined
-            ? [...snapshot.configUnset]
-            : null
-          : prevProfileCaps.configUnsetPaths;
+        snapshot.verified === false
+          ? null
+          : snapshot.verified === true
+            ? snapshot.configUnset !== undefined
+              ? [...snapshot.configUnset]
+              : null
+            : prevProfileCaps.configUnsetPaths;
       const nextProfileCaps: ProfileScopedCapabilities = {
         fsRename,
         configUnsetPaths,
-        statusVerified: snapshot.verified === true || prevProfileCaps.statusVerified,
+        statusVerified:
+          snapshot.verified === false
+            ? false
+            : snapshot.verified === true || prevProfileCaps.statusVerified,
       };
 
       const authRequired =
@@ -631,9 +741,11 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
       const isRelay = nextTransport === 'relay';
 
       const nextProfileImport: CapabilityState =
-        snapshot.verified === true && snapshot.profileImport === true
-          ? 'supported'
-          : current.features.profileImport;
+        snapshot.verified === false
+          ? 'unknown'
+          : snapshot.verified === true && snapshot.profileImport === true
+            ? 'supported'
+            : current.features.profileImport;
 
       const updated: GatewayCapabilityProfile = {
         ...current,
@@ -643,7 +755,10 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
         rawVersion: nextRawVersion,
         versionSource: snapshot.versionSource ?? (nextRawVersion ? 'status' : current.versionSource),
         installId: nextInstallId,
-        statusVerified: snapshot.verified === true || current.statusVerified,
+        statusVerified:
+          snapshot.verified === false
+            ? false
+            : snapshot.verified === true || current.statusVerified,
         auth: {
           required: authRequired,
           supportsPasswordBasic:
@@ -765,6 +880,12 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
       if (!isFenceValid(fence)) {
         return false;
       }
+      if (
+        update.probeMethod &&
+        !isReadOnlyProbeMethodAllowed(update.probeMethod, update.probeHttpMethod)
+      ) {
+        return false;
+      }
       const current = ensure(fence.gatewayId);
       const profileKey = normalizeProfileKey(fence.profile);
 
@@ -828,6 +949,7 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
 
     removeGateway: (gatewayId) => {
       profiles.delete(gatewayId);
+      invalidationVersions.delete(gatewayId);
     },
   };
 }
