@@ -346,3 +346,151 @@ test('Mobile Round 7 invariants: entry authOpSeq guards login/logout, post-build
     assert.equal(f.db.has(sessionKey), false);
   }
 });
+
+test('Mobile Gate 5 mutation guards: cache-write staleness, quota online devices, and stale/detached client callbacks', async () => {
+  const cacheKey = 'relay:account-cache:v1';
+  const urlA = 'https://inst_a.relay.hermes.internal';
+  const inputA = { instanceId: idA, gwPubKeyHex: gwA };
+
+  // Line 413: held account-cache write during refreshInstances across replacement login -> returns stale & does not lock new session
+  {
+    const f = await setupMobileR6();
+    f.state.mode = 'partial';
+    const hCache = hold(f.store, 'setSecret', (k) => k === cacheKey);
+    const staleRefresh = f.svc.refreshInstances();
+    await hCache.ready;
+    f.state.mode = 'active';
+    assert.equal((await f.svc.login(creds)).ok, true);
+    hCache.release();
+    const res = await staleRefresh;
+    assert.equal(res.ok, false);
+    assert.equal(res.status, undefined);
+    f.reset();
+    assert.equal((await f.svc.connectInstance({ ...inputA, allowDisplacedReclaim: false })).ok, true);
+  }
+
+  // Line 414: view.onlineRelayDeviceIds clears cached quota fallback only when overview supplies activeClientSessions
+  {
+    const f = await setupMobileR6();
+    let activeSessions = undefined;
+    const origGetMe = f.accountClient.getMe.bind(f.accountClient);
+    f.accountClient.getMe = async () => {
+      const me = await origGetMe();
+      return activeSessions !== undefined ? { ...me, activeClientSessions: activeSessions } : me;
+    };
+    const origTicket = f.accountClient.assignClientTicket.bind(f.accountClient);
+    f.accountClient.assignClientTicket = async () => {
+      throw new RelayAccountError('quota', 403, 'QUOTA_MAX_CLIENTS', {
+        limit: 2,
+        activeSessions: [{ deviceId: 'dev-quota-1', label: 'Other', instanceId: idA, connectedAtMs: 1 }],
+      });
+    };
+    const quotaFail = await f.svc.connectInstance(inputA);
+    assert.equal(quotaFail.ok, false);
+    f.accountClient.assignClientTicket = origTicket;
+
+    // Without activeClientSessions in overview, cached quota fallback is preserved
+    const st1 = await f.svc.getStatus();
+    assert.deepEqual(st1.onlineRelayDeviceIds, ['dev-quota-1']);
+    assert.equal(st1.maxRelayClients, 2);
+
+    // With activeClientSessions in overview, cached quota fallback is cleared
+    activeSessions = [{ deviceId: 'dev-live-1', label: 'Live', instanceId: idA, connectedAtMs: 2 }];
+    const st2 = await f.svc.getStatus();
+    assert.deepEqual(st2.onlineRelayDeviceIds, ['dev-live-1']);
+
+    // Subsequent overview without activeClientSessions must NOT resurrect stale quota fallback
+    activeSessions = undefined;
+    const st3 = await f.svc.getStatus();
+    assert.equal(st3.onlineRelayDeviceIds, undefined);
+  }
+
+  // Lines 1078, 1079, 1090: stale onDisplaced/onTunnelInvalidated ignored; live onDisplaced marks lock even if client.isDisplaced()=false
+  {
+    const f = await setupMobileR6();
+    const callbacksByClient = new Map();
+    const popCalls = [];
+    let popSeq = 0;
+    const origTicket = f.accountClient.assignClientTicket.bind(f.accountClient);
+    f.accountClient.assignClientTicket = async (inp) => {
+      popSeq += 1;
+      popCalls.push(inp.excludePopIds ?? []);
+      const res = await origTicket(inp);
+      return { ...res, primaryPop: { ...res.primaryPop, popId: `pop_${popSeq}` } };
+    };
+    const origReg = f.bridge.registerSession.bind(f.bridge);
+    f.bridge.registerSession = (cfg) => {
+      const c = origReg(cfg);
+      callbacksByClient.set(c, cfg);
+      return c;
+    };
+
+    assert.equal((await f.svc.connectInstance(inputA)).ok, true);
+    const c1 = f.manager.getClient(idA);
+    assert.ok(c1);
+
+    // Replace session & connect c2 -> stale c1 callbacks must be ignored
+    assert.equal((await f.svc.login(creds)).ok, true);
+    assert.equal((await f.svc.connectInstance(inputA)).ok, true);
+    const c2 = f.manager.getClient(idA);
+    assert.ok(c2 && c2 !== c1);
+
+    callbacksByClient.get(c1).onDisplaced();
+    callbacksByClient.get(c1).onTunnelInvalidated();
+    assert.equal(f.manager.getClient(idA), c2, 'stale onTunnelInvalidated must not dispose replacement c2');
+    assert.equal((await f.svc.ensureConnected(urlA)).ok, true, 'stale onDisplaced must not lock replacement session');
+
+    // Verify c2 activePopMeta survived stale onTunnelInvalidated (forceRefreshPop passes excludePopIds=['pop_2'])
+    popCalls.length = 0;
+    assert.equal((await f.svc.ensureConnected(urlA, { forceRefreshPop: true })).ok, true);
+    assert.deepEqual(popCalls[0], ['pop_2']);
+
+    // Live c3 onDisplaced MUST set instanceLock even though mock client.isDisplaced() returns false!
+    const c3 = f.manager.getClient(idA);
+    callbacksByClient.get(c3).onDisplaced();
+    const blocked = await f.svc.ensureConnected(urlA);
+    assert.equal(blocked.ok, false);
+    assert.match(blocked.error ?? '', /displaced|another/i);
+  }
+
+  // Lines 1092 & 1197: onTunnelInvalidated and disconnectInstance clear tracked client so subsequent onRevoked is ignored
+  for (const mode of ['invalidate', 'disconnect']) {
+    const f = await setupMobileR6();
+    const cbs = [];
+    const customBridge = {
+      manager: {
+        getClient: () => undefined,
+        disposeSession: () => true,
+        disposeAll: () => {},
+      },
+      disposeAll: () => {},
+      openRpcSocket: () => { throw new Error('unused'); },
+      registerSession(cfg) {
+        cbs.push(cfg);
+        return {
+          isConnected: () => true,
+          isRevoked: () => false,
+          isDisplaced: () => false,
+          connect: async () => {},
+        };
+      },
+    };
+    const svc = createMobileRelayAccountService({
+      secretStore: f.store,
+      accountClient: f.accountClient,
+      relayBridge: customBridge,
+      platform: 'android',
+      deviceLabel: 'test',
+    });
+    assert.equal((await svc.connectInstance(inputA)).ok, true);
+    if (mode === 'invalidate') {
+      cbs[0].onTunnelInvalidated();
+    } else {
+      svc.disconnectInstance(idA);
+    }
+    // Because clearClient ran, old client is no longer current and its delayed onRevoked must NOT lock idA
+    cbs[0].onRevoked();
+    f.reset();
+    assert.equal((await svc.connectInstance({ ...inputA, allowDisplacedReclaim: false })).ok, true);
+  }
+});

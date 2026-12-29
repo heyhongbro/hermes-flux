@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  createRelayInstanceAccessLock,
   decodeTunnelFrame,
   encodeCanonicalPrologue,
   encodeTunnelFrame,
@@ -216,4 +217,41 @@ test('RISK-B2: ProtoReader.skipField must throw on truncated unknown length-deli
     /Truncated|bounds|length|overflow/i,
     'decodeTunnelFrame silently accepted truncated unknown length-delimited protobuf field without bounds check',
   );
+});
+
+test('RelayInstanceAccessLock.readAfterAuthTransition reads once when idle and re-reads after mid-read transition', async () => {
+  const lock = createRelayInstanceAccessLock();
+  let reads = 0;
+  const idleRes = await lock.readAfterAuthTransition(async () => {
+    reads += 1;
+    return 's1';
+  });
+  assert.equal(reads, 1);
+  assert.equal(idleRes.value, 's1');
+  assert.equal(idleRes.sessionEpoch, lock.getSessionEpoch());
+
+  // Transition starts while first read() is awaiting storage -> must wait and re-read with post-transition epoch
+  const gate = Promise.withResolvers();
+  const readStarted = Promise.withResolvers();
+  let seq = 0;
+  const pending = lock.readAfterAuthTransition(async () => {
+    seq += 1;
+    if (seq === 1) {
+      readStarted.resolve();
+      await gate.promise;
+      return 'stale-session';
+    }
+    return 'fresh-session';
+  });
+  await readStarted.promise;
+  const nextEpoch = lock.bumpSessionEpoch();
+  const endTransition = lock.beginAuthTransition(nextEpoch);
+  gate.resolve();
+  for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  assert.equal(lock.isAuthTransitionActive(), true);
+  endTransition();
+  const afterRes = await pending;
+  assert.equal(seq, 2);
+  assert.equal(afterRes.value, 'fresh-session');
+  assert.equal(afterRes.sessionEpoch, nextEpoch);
 });

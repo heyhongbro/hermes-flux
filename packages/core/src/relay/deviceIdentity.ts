@@ -445,6 +445,7 @@ export interface RelayInstanceAccessLock {
   beginAuthTransition(epoch?: number): () => void;
   isAuthTransitionActive(): boolean;
   waitForAuthTransition(): Promise<void>;
+  readAfterAuthTransition<T>(read: () => Promise<T>): Promise<{ value: T; sessionEpoch: number }>;
   captureContinuation(instanceId: string): RelayConnectContinuationSnapshot;
   validateContinuation(
     instanceId: string,
@@ -513,6 +514,13 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
     fn?.();
   };
   const norm = (id: string): string => id.trim().toLowerCase();
+  const isAuthTransitionActive = (): boolean =>
+    activeTransitionEpoch !== null && activeTransitionEpoch === sessionEpoch;
+  const waitForAuthTransition = async (): Promise<void> => {
+    while (activeTransitionPromise !== null && activeTransitionEpoch === sessionEpoch) {
+      await activeTransitionPromise;
+    }
+  };
   const bumpInstance = (key: string): void => {
     if (key) instanceEpochs.set(key, (instanceEpochs.get(key) ?? 0) + 1);
   };
@@ -647,13 +655,19 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
         }
       };
     },
-    isAuthTransitionActive(): boolean {
-      return activeTransitionEpoch !== null && activeTransitionEpoch === sessionEpoch;
-    },
-    async waitForAuthTransition(): Promise<void> {
-      while (activeTransitionPromise !== null && activeTransitionEpoch === sessionEpoch) {
-        await activeTransitionPromise;
+    isAuthTransitionActive,
+    waitForAuthTransition,
+    async readAfterAuthTransition<T>(
+      read: () => Promise<T>,
+    ): Promise<{ value: T; sessionEpoch: number }> {
+      await waitForAuthTransition();
+      const firstEpoch = sessionEpoch;
+      const firstValue = await read();
+      if (!isAuthTransitionActive()) {
+        return { value: firstValue, sessionEpoch: firstEpoch };
       }
+      await waitForAuthTransition();
+      return { value: await read(), sessionEpoch };
     },
     captureContinuation(instanceId: string): RelayConnectContinuationSnapshot {
       const key = norm(instanceId);

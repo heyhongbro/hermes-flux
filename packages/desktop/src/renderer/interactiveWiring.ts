@@ -55,14 +55,28 @@ export interface InteractiveWiringDeps {
   readonly mountTopPill?: typeof mountInteractiveTopPill;
 }
 
+function isOtherEditableFocus(activeEl: Element | null | undefined, target: HTMLElement): boolean {
+  if (!activeEl || activeEl === target) return false;
+  const el = activeEl as HTMLElement;
+  if (el.isConnected === false) return false;
+  if (el.isContentEditable) return true;
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+}
+
 /**
- * 延迟恢复桌面端输入框焦点（跳过受保护交互岛与密码输入）。
+ * 延迟恢复桌面端输入框焦点（跳过受保护交互岛、密码输入及其他已聚焦的可编辑控件）。
  */
 export function scheduleRestoreComposerFocus(): void {
   if (typeof document === 'undefined' || isProtectedIslandFocus(document.activeElement)) return;
   setTimeout(() => {
     const input = document.getElementById('dock-prompt-input') as HTMLTextAreaElement | null;
-    if (input && !isProtectedIslandFocus(document.activeElement) && document.activeElement !== input) {
+    if (
+      input &&
+      !isProtectedIslandFocus(document.activeElement) &&
+      !isOtherEditableFocus(document.activeElement, input) &&
+      document.activeElement !== input
+    ) {
       input.focus();
     }
   }, 30);

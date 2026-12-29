@@ -860,3 +860,76 @@ test('Desktop Round 7 invariants: entry authOpSeq guards login/logout, post-buil
     assert.equal(rendered.at(-1)?.busy, false);
   }
 });
+
+test('Desktop Gate 5 mutation guards: pruneAuthorizedKeysForInstance isolation and ensureConnected branches', async () => {
+  // Line 284: revoking idA prunes ONLY idA from authorizedDeviceKeys, keeping idB cached
+  {
+    const f = await setupDesktopFixture();
+    const inputB = { instanceId: idB, gwPubKeyHex: gwA };
+    assert.equal((await f.svc.connectInstance(inputA)).ok, true);
+    assert.equal((await f.svc.connectInstance(inputB)).ok, true);
+    assert.equal(f.counts.auth, 2);
+    f.state.mode = 'partial';
+    await f.svc.getStatus();
+    // Disconnect idB client and reconnect idB -> idB must still skip authorizeDevice (cached key survived)
+    f.manager.disposeSession(idB);
+    f.reset();
+    assert.equal((await f.svc.connectInstance(inputB)).ok, true);
+    assert.equal(f.counts.auth, 0, 'idB authorized key must survive idA revocation pruning');
+    assert.equal(f.counts.tickets, 1);
+  }
+
+  // Lines 1281, 1283, 1286: ensureConnected optional chaining, early lock short-circuit, connected shortcut & forceRefreshPop
+  {
+    const f = await setupDesktopFixture();
+    let sessionReads = 0;
+    const origGetSecret = f.store.getSecret.bind(f.store);
+    f.store.getSecret = async (k) => {
+      if (k === sessionKey) sessionReads += 1;
+      return origGetSecret(k);
+    };
+
+    // 1. Connected shortcut: ensureConnected without forceRefreshPop returns ok:true with 0 session reads and 0 tickets
+    assert.equal((await f.svc.connectInstance(inputA)).ok, true);
+    f.reset();
+    sessionReads = 0;
+    const alreadyOk = await f.svc.ensureConnected(urlA);
+    assert.equal(alreadyOk.ok, true);
+    assert.equal(sessionReads, 0, 'connected ensureConnected must short-circuit before connectInstance');
+    assert.equal(f.counts.tickets, 0);
+
+    // 2. forceRefreshPop: true bypasses connected shortcut and requests a fresh ticket
+    f.reset();
+    sessionReads = 0;
+    const forced = await f.svc.ensureConnected(urlA, { forceRefreshPop: true });
+    assert.equal(forced.ok, true);
+    assert.equal(f.counts.tickets, 1, 'forceRefreshPop must bypass connected shortcut');
+
+    // 3. Locked guard short-circuit: after 4003 revocation, ensureConnected returns ok:false with 0 session reads
+    f.state.mode = 'partial';
+    await f.svc.getStatus();
+    f.reset();
+    sessionReads = 0;
+    const blocked = await f.svc.ensureConnected(urlA);
+    assert.equal(blocked.ok, false);
+    assert.match(blocked.error ?? '', /revoked/i);
+    assert.equal(sessionReads, 0, 'ensureConnected lock guard must short-circuit before connectInstance');
+    assert.equal(f.counts.tickets, 0);
+  }
+
+  // Line 1281 optional chaining: bridge missing manager or manager missing getClient must not throw
+  for (const sparseBridge of [
+    { disposeAll() {}, registerSession: () => { throw new Error('unexpected'); } },
+    { manager: { disposeSession() {} }, disposeAll() {}, registerSession: () => { throw new Error('unexpected'); } },
+  ]) {
+    const f = await setupDesktopFixture();
+    await f.store.deleteSecret(sessionKey);
+    const svc = createDesktopRelayAccountService({
+      getSecretStore: () => f.store,
+      accountClient: f.accountClient,
+      relayBridge: sparseBridge,
+    });
+    const res = await svc.ensureConnected(urlA);
+    assert.equal(res.ok, false);
+  }
+});

@@ -542,13 +542,8 @@ export function createDesktopRelayAccountService(deps: {
     },
 
     async getStatus() {
-      let startEpoch = 0;
-      let session: StoredAccountSession | null = null;
-      do {
-        await instanceLock.waitForAuthTransition();
-        startEpoch = instanceLock.getSessionEpoch();
-        session = await readStoredSession();
-      } while (instanceLock.isAuthTransitionActive());
+      const { value: session, sessionEpoch: startEpoch } =
+        await instanceLock.readAfterAuthTransition(readStoredSession);
       return buildStatusFromSession(session, false, startEpoch);
     },
 
@@ -972,13 +967,8 @@ export function createDesktopRelayAccountService(deps: {
     },
 
     async refreshInstances() {
-      let startEpoch = 0;
-      let session: StoredAccountSession | null = null;
-      do {
-        await instanceLock.waitForAuthTransition();
-        startEpoch = instanceLock.getSessionEpoch();
-        session = await readStoredSession();
-      } while (instanceLock.isAuthTransitionActive());
+      const { value: session, sessionEpoch: startEpoch } =
+        await instanceLock.readAfterAuthTransition(readStoredSession);
       const { view: status, stale } = await buildStatusOutcomeFromSession(session, false, startEpoch);
       if (stale) return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
       return status.error ? { ok: false, status, error: status.error } : { ok: true, status };
@@ -1277,9 +1267,8 @@ export function createDesktopRelayAccountService(deps: {
     async ensureConnected(urlOrOrigin, opts) {
       const parsed = parseRelaySyntheticOrigin(urlOrOrigin);
       if (!parsed) return { ok: true };
-      const normId = parsed.instanceId.trim().toLowerCase();
       const existing = deps.relayBridge.manager?.getClient?.(parsed.instanceId);
-      const guard = instanceLock.checkAutoConnectAllowed(normId, existing);
+      const guard = instanceLock.checkAutoConnectAllowed(parsed.instanceId, existing);
       if (!guard.ok) {
         return { ok: false, error: guard.error };
       }

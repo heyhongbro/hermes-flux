@@ -1097,3 +1097,62 @@ test('cold Relay connect uses 8000ms prepare budget while warm reconnect uses 35
     t.mock.timers.reset();
   }
 });
+
+test('multiGatewayRuntime relayConnectInstance passes allowDisplacedReclaim:false only for passive/auto paths and omits it on manual reclaim', async () => {
+  const relayRequests = [];
+  const { socketFactory } = createFakeSocketEnv();
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => ({
+      async relayConnectInstance(req) {
+        relayRequests.push(req);
+        return { ok: true, gatewayUrl: buildRelaySyntheticOrigin(req.instanceId) };
+      },
+      async authenticateGateway() {
+        return { ok: true, ticket: 'tkt_reclaim', latency: 10 };
+      },
+      async proxyGatewayRest() {
+        return { ok: true, status: 200, body: '{}' };
+      },
+    }),
+    resolvePassword: async () => 'pw',
+    socketFactory,
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+
+  try {
+    runtime.syncGateways([
+      {
+        id: 'gw-reclaim-flag',
+        name: 'ReclaimFlag',
+        url: buildRelaySyntheticOrigin('inst_reclaim'),
+        enabled: true,
+        routeKind: 'relay',
+        routePolicy: 'relay-only',
+        relay: { instanceId: 'inst_reclaim', gwPubKey: '77'.repeat(32) },
+      },
+    ]);
+
+    // 1. Default/passive connectGateway(id) passes allowDisplacedReclaim: false explicitly
+    relayRequests.length = 0;
+    assert.equal(await runtime.connectGateway('gw-reclaim-flag'), true);
+    assert.equal(relayRequests.length, 1);
+    assert.equal(Object.prototype.hasOwnProperty.call(relayRequests[0], 'allowDisplacedReclaim'), true);
+    assert.equal(relayRequests[0].allowDisplacedReclaim, false);
+
+    // 2. Explicit manual reconnectGateway omits allowDisplacedReclaim
+    relayRequests.length = 0;
+    assert.equal(await runtime.reconnectGateway('gw-reclaim-flag'), true);
+    assert.equal(relayRequests.length, 1);
+    assert.equal(Object.prototype.hasOwnProperty.call(relayRequests[0], 'allowDisplacedReclaim'), false);
+    assert.equal(relayRequests[0].allowDisplacedReclaim, undefined);
+
+    // 3. Explicit manual connectGateway(id, undefined, { allowDisplacedReclaim: true }) omits allowDisplacedReclaim
+    relayRequests.length = 0;
+    assert.equal(await runtime.connectGateway('gw-reclaim-flag', undefined, { allowDisplacedReclaim: true }), true);
+    assert.equal(relayRequests.length, 1);
+    assert.equal(Object.prototype.hasOwnProperty.call(relayRequests[0], 'allowDisplacedReclaim'), false);
+  } finally {
+    runtime.dispose();
+  }
+});
