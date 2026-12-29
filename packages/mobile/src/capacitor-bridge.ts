@@ -25,7 +25,8 @@
  */
 
 import { Capacitor, CapacitorCookies, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
-import { createMobileOriginCookieGuard } from './mobileOriginCookieGuard.js';
+import { createBridgeOriginCookieGuard, createMobileOriginCookieGuard, executeDirectGatewayLogin, executeRelayGatewayLogin, mergeAbortSignals, normalizeCookieOrigin, TAINTED_ORIGINS_STORAGE_KEY, type CookieGuardStorageLike } from './mobileOriginCookieGuard.js';
+export { createMobileOriginCookieGuard, mergeAbortSignals, normalizeCookieOrigin, TAINTED_ORIGINS_STORAGE_KEY };
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Clipboard } from '@capacitor/clipboard';
 import { Browser } from '@capacitor/browser';
@@ -48,7 +49,6 @@ import { Haptics } from '@capacitor/haptics';
 import { Network } from '@capacitor/network';
 import {
   applyAllowedProxyHeaders,
-  buildGatewayAuthHttpFailureResult,
   classifyConnectionError,
   classifyRecoverableRelayTransportError,
   coreT,
@@ -56,11 +56,8 @@ import {
   detectPreviewBinaryMimeFromRequestPath,
   formatGatewayAuthSuccessMessage,
   parseGatewayStatusSnapshot,
-  parseWsTicketAuthResponse,
   refreshAuthenticatedGatewayStatus,
-  runWithDeadline,
   toGatewayAuthStatusFields,
-  verifyCompletedLoginResponse,
   type BinaryWsTransportFactory,
   type GatewayAuthResult,
   type RelayAccountClient,
@@ -263,6 +260,7 @@ export interface CapacitorBridgePluginOverrides {
   filesystem?: Pick<typeof Filesystem, 'readFile' | 'writeFile'>;
   share?: Pick<typeof Share, 'share'>;
   cookies?: Pick<typeof CapacitorCookies, 'clearCookies'>;
+  cookieGuardStorage?: CookieGuardStorageLike | null;
   apkUpdater?: ApkUpdaterPluginInterface;
   authTimeoutMs?: number;
   httpProxyTimeoutMs?: number;
@@ -310,21 +308,19 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
     nativeSecureStorage: overrides?.relayNativeSecureStorage,
   });
   const mobileRelayBridge = relayRuntime.mobileRelayBridge;
-  const originCookieGuard = createMobileOriginCookieGuard({
-    clearNativeCookies: async (origin) => {
-      if (overrides?.cookies) await overrides.cookies.clearCookies({ url: origin });
-      else if (checkPlugin('CapacitorCookies')) await CapacitorCookies.clearCookies({ url: origin });
-    },
-  });
+  const originCookieGuard = createBridgeOriginCookieGuard(
+    overrides,
+    checkPlugin('CapacitorCookies'),
+    CapacitorCookies,
+    authTimeoutMs,
+  );
 
   const fetchWithTimeout = async (url: string, init: RequestInit, timeoutMs = authTimeoutMs): Promise<Response> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      if (relayRuntime.isRelayUrl(url)) {
-        return await relayRuntime.fetchRelay(url, init, controller.signal);
-      }
-      return await fetch(url, originCookieGuard.applyFetchInit(url, { ...init, signal: controller.signal }));
+      if (relayRuntime.isRelayUrl(url)) return await relayRuntime.fetchRelay(url, init, controller.signal);
+      return await fetch(url, originCookieGuard.prepareNonLoginFetch(url, { ...init, signal: controller.signal }));
     } finally {
       clearTimeout(timer);
     }
@@ -498,7 +494,15 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         };
       }
       const start = Date.now();
+      const isRelayTarget = relayRuntime.isRelayUrl(baseUrl);
+      const authDeadlineAt = start + effectiveTimeoutMs;
+      const remainingAuthMs = () => Math.max(1, authDeadlineAt - Date.now());
       try {
+        if (!options.probeOnly && !isRelayTarget && originCookieGuard.hasNativeCookieCleaner && originCookieGuard.isTainted(baseUrl)) {
+          if (!(await originCookieGuard.prepareRetryOrigin(baseUrl, remainingAuthMs()))) {
+            return { ok: false, message: coreT('gateway.networkFailed', { error: 'Failed to clear rejected session cookie' }), latency: Date.now() - start };
+          }
+        }
         // 第一跳：探测 /api/status
         const statusRes = await fetchWithTimeout(
           `${baseUrl}/api/status`,
@@ -561,53 +565,32 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
           };
         }
 
-        const isRelayTarget = relayRuntime.isRelayUrl(baseUrl);
-        const clearFailedLoginSession = () =>
-          isRelayTarget
-            ? relayRuntime.bridgeMethods.clearGatewayCookie(baseUrl)
-            : originCookieGuard.clearOrigin(baseUrl);
         const fetchAuth = (url: string, init: RequestInit, signal: AbortSignal): Promise<Response> =>
           relayRuntime.isRelayUrl(url)
             ? relayRuntime.fetchRelay(url, init, signal)
-            : fetch(url, originCookieGuard.applyFetchInit(url, { ...init, signal }));
+            : fetch(url, originCookieGuard.prepareNonLoginFetch(url, { ...init, signal }));
 
-        // 第二跳：密码登录 (deadline 覆盖 headers + 响应体完整性校验，未验证通过前绝不提交或残留会话 Cookie)
-        let loginCommitted = false;
-        const loginFailed = await runWithDeadline(effectiveTimeoutMs, async (signal) => {
-          const loginUrl = `${baseUrl}/auth/password-login`;
-          const loginInit: RequestInit = {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json', Origin: baseUrl },
-            body: JSON.stringify({ username: options.username, password: options.password, provider: 'basic' }),
-          };
-          const loginRes = isRelayTarget
-            ? await relayRuntime.fetchRelay(loginUrl, loginInit, signal, { deferCookieCapture: true })
-            : await fetch(loginUrl, { ...loginInit, signal });
-          if (!loginRes.ok) {
-            return await buildGatewayAuthHttpFailureResult(loginRes, 'login', latency, undefined, { signal, timeoutMs: effectiveTimeoutMs });
-          }
-          const completed = await verifyCompletedLoginResponse(loginRes, latency, undefined, { signal, timeoutMs: effectiveTimeoutMs });
-          if (!completed.ok) return completed.result;
-          if (isRelayTarget) relayRuntime.commitRelayResponseCookies(loginUrl, loginRes);
-          else originCookieGuard.markClean(baseUrl);
-          loginCommitted = true;
-          return null;
-        }).finally(async () => {
-          if (!loginCommitted) await clearFailedLoginSession();
-        });
-        if (loginFailed) return loginFailed;
-
-        // 第三跳：获取 WS Ticket (deadline 覆盖 headers + 403/JSON 响应体消费，严禁吞掉超时或空票据)
-        const ticketOutcome = await runWithDeadline(effectiveTimeoutMs, async (signal) => {
-          const ticketRes = await fetchAuth(`${baseUrl}/api/auth/ws-ticket`, {
-            method: 'POST',
-            headers: { Accept: 'application/json', Origin: baseUrl },
-          }, signal);
-          return parseWsTicketAuthResponse(ticketRes, latency, undefined, {
-            signal,
-            timeoutMs: effectiveTimeoutMs,
-          });
-        });
+        // 第二/三跳：密码登录 + WS Ticket（直连经由 originCookieGuard 限时/代际围栏与清理）
+        const ticketOutcome = isRelayTarget
+          ? await executeRelayGatewayLogin({
+              baseUrl,
+              username: options.username,
+              password: options.password,
+              latency,
+              timeoutMs: effectiveTimeoutMs,
+              fetchRelay: relayRuntime.fetchRelay,
+              commitRelayResponseCookies: relayRuntime.commitRelayResponseCookies,
+              clearRelayCookie: relayRuntime.bridgeMethods.clearGatewayCookie,
+            })
+          : await executeDirectGatewayLogin({
+              guard: originCookieGuard,
+              baseUrl,
+              username: options.username,
+              password: options.password,
+              latency,
+              remainingAuthMs,
+              fetchAuth,
+            });
         if (!ticketOutcome.ok) return ticketOutcome.result;
         const ticket = ticketOutcome.ticket;
         const finalStatus = await refreshAuthenticatedGatewayStatus({

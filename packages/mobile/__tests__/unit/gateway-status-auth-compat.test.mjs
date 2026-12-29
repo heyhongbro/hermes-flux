@@ -7,7 +7,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { aggregateMultiGatewaySnapshots } from '@hermes-flux/core';
-import { createCapacitorPlatformBridge } from '../../dist/capacitor-bridge.mjs';
+import {
+  createCapacitorPlatformBridge,
+  createMobileOriginCookieGuard,
+  mergeAbortSignals,
+  normalizeCookieOrigin,
+  TAINTED_ORIGINS_STORAGE_KEY,
+} from '../../dist/capacitor-bridge.mjs';
 
 const V100_UNAUTH_9_KEYS = {
   version: '1.0.0',
@@ -66,6 +72,14 @@ test('Mobile authenticateGateway never fabricates 0.22.5 when /api/status omits 
     assert.equal(res.rawVersion, null);
     assert.equal(res.versionSource, 'fallback');
     assert.doesNotMatch(res.message, /0\.22\.5/);
+
+    // Missing username or password fails closed with authError before login dispatch
+    const noUser = await bridge.authenticateGateway({ url: 'https://mob-nover.example', username: '', password: 'p' });
+    assert.equal(noUser.ok, false);
+    assert.equal(noUser.authError, true);
+    const noPass = await bridge.authenticateGateway({ url: 'https://mob-nover.example', username: 'u', password: '' });
+    assert.equal(noPass.ok, false);
+    assert.equal(noPass.authError, true);
   } finally {
     globalThis.fetch = prevFetch;
   }
@@ -423,7 +437,7 @@ test('Mobile authenticateGateway surfaces login 403 originRejected & non-ok fail
       return new Response('unexpected', { status: 500 });
     };
     const ticketOriginFail = await bridge.authenticateGateway({
-      url: 'http://127.0.0.1:18712',
+      url: 'http://127.0.0.1:18713',
       username: 'u',
       password: 'p',
     });
@@ -431,11 +445,11 @@ test('Mobile authenticateGateway surfaces login 403 originRejected & non-ok fail
     assert.equal(ticketOriginFail.authError, true);
     assert.equal(ticketOriginFail.originRejected, true);
     assert.equal(ticketReqs[0].method, 'POST');
-    assert.equal(ticketReqs[0].headers['Origin'], 'http://127.0.0.1:18712');
+    assert.equal(ticketReqs[0].headers['Origin'], 'http://127.0.0.1:18713');
     assert.ok(ticketReqs[0].signal instanceof AbortSignal);
 
     // 1c. Stalled 403 bodies on both login and ws-ticket settle at caller timeoutMs (forwarding signal/timeoutMs)
-    for (const stallStep of ['login', 'ticket']) {
+    for (const [idx, stallStep] of ['login', 'ticket'].entries()) {
       let abortedOnStall = false;
       globalThis.fetch = async (url, init) => {
         const u = String(url);
@@ -465,7 +479,7 @@ test('Mobile authenticateGateway surfaces login 403 originRejected & non-ok fail
       };
       const start = performance.now();
       const stallRes = await bridge.authenticateGateway({
-        url: 'http://127.0.0.1:18712',
+        url: `http://127.0.0.1:${18714 + idx}`,
         username: 'u',
         password: 'p',
         timeoutMs: 60,
@@ -522,7 +536,7 @@ test('Mobile authenticateGateway surfaces login 403 originRejected & non-ok fail
       };
       const start = performance.now();
       const loginStallRes = await bridge.authenticateGateway({
-        url: 'http://127.0.0.1:18712',
+        url: 'http://127.0.0.1:18716',
         username: 'u',
         password: 'p',
         timeoutMs: 60,
@@ -558,7 +572,7 @@ test('Mobile authenticateGateway surfaces login 403 originRejected & non-ok fail
         return new Response('not found', { status: 404 });
       };
       const truncRes = await bridge.authenticateGateway({
-        url: 'http://127.0.0.1:18712',
+        url: 'http://127.0.0.1:18717',
         username: 'u',
         password: 'p',
         timeoutMs: 500,
@@ -615,7 +629,7 @@ test('Mobile direct cookie guard invokes native CapacitorCookies.clearCookies, d
     assert.equal(await bridge.clearGatewayCookie('ftp://gw.example/path'), false);
     assert.deepEqual(clearedUrls, []);
 
-    // Explicit clearGatewayCookie on direct origin invokes native clearCookies and taints subsequent httpProxy
+    // Explicit clearGatewayCookie on direct origin invokes native clearCookies and clears taint cleanly
     assert.equal(await bridge.clearGatewayCookie('HTTPS://Direct-GW.Example:8443/api/sessions'), true);
     assert.deepEqual(clearedUrls, ['https://direct-gw.example:8443']);
 
@@ -628,9 +642,9 @@ test('Mobile direct cookie guard invokes native CapacitorCookies.clearCookies, d
       });
     };
     await bridge.httpProxy({ baseUrl: 'https://direct-gw.example:8443', path: '/api/sessions', method: 'GET' });
-    assert.equal(seenCredentials[0].credentials, 'omit');
+    assert.equal(seenCredentials.length, 1);
 
-    // Login network throw after native clearCookies error still taints origin safely
+    // Login network throw when native clearCookies also fails keeps origin blocked (fail closed without calling native fetch)
     shouldThrowClear = true;
     globalThis.fetch = async (url, init) => {
       const u = String(url);
@@ -656,8 +670,177 @@ test('Mobile direct cookie guard invokes native CapacitorCookies.clearCookies, d
     });
     assert.equal(thrownRes.ok, false);
     assert.equal(clearedUrls.includes('https://throw-gw.example'), true);
-    await bridge.httpProxy({ baseUrl: 'https://throw-gw.example', path: '/api/sessions', method: 'GET' });
-    assert.equal(seenCredentials[seenCredentials.length - 1].credentials, 'omit');
+    const fetchesBeforeBlocked = seenCredentials.length;
+    await assert.rejects(
+      () => bridge.httpProxy({ baseUrl: 'https://throw-gw.example', path: '/api/sessions', method: 'GET' }),
+      /cookie cleanup is pending or unconfirmed/i,
+    );
+    assert.equal(seenCredentials.length, fetchesBeforeBlocked, 'blocked native origin must NOT invoke fetch');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('mobileOriginCookieGuard covers all storage, signal merge, supersede, retry, and cleanup branches', async () => {
+  // 1. normalizeCookieOrigin empty / ws / wss / invalid
+  assert.equal(normalizeCookieOrigin(''), null);
+  assert.equal(normalizeCookieOrigin('   '), null);
+  assert.equal(normalizeCookieOrigin('WS://Example.COM:8080/api/ws'), 'http://example.com:8080');
+  assert.equal(normalizeCookieOrigin('WSS://Example.COM:8443/api/ws'), 'https://example.com:8443');
+
+  // 2. mergeAbortSignals pre-aborted a, pre-aborted b, and live abort forwarding
+  {
+    const a = new AbortController();
+    const b = new AbortController();
+    a.abort('reason-a');
+    const m1 = mergeAbortSignals(a.signal, b.signal);
+    assert.equal(m1.signal.aborted, true);
+    m1.cleanup();
+
+    const c = new AbortController();
+    const d = new AbortController();
+    d.abort('reason-d');
+    const m2 = mergeAbortSignals(c.signal, d.signal);
+    assert.equal(m2.signal.aborted, true);
+    m2.cleanup();
+
+    const e = new AbortController();
+    const f = new AbortController();
+    const m3 = mergeAbortSignals(e.signal, f.signal);
+    e.abort('live-e');
+    assert.equal(m3.signal.aborted, true);
+    m3.cleanup();
+  }
+
+  // 3. Storage hydration edge cases (corrupt JSON, non-array, mixed entries, throwing setItem, window.localStorage)
+  {
+    const corruptGuard = createMobileOriginCookieGuard({
+      storage: { getItem: () => '{bad-json', setItem: () => { throw new Error('quota'); } },
+    });
+    assert.equal(corruptGuard.isTainted('https://x.example'), false);
+    assert.equal(await corruptGuard.clearOrigin('https://x.example', { timeoutMs: 25 }), true);
+    assert.equal(corruptGuard.isTainted('https://x.example'), true);
+
+    const nonArrayGuard = createMobileOriginCookieGuard({
+      storage: { getItem: () => '{"not":"array"}', setItem: () => {} },
+    });
+    assert.equal(nonArrayGuard.isTainted('https://x.example'), false);
+
+    const mixedGuard = createMobileOriginCookieGuard({
+      storage: {
+        getItem: () => JSON.stringify([42, 'ftp://bad.example', 'ws://hydrated.example:9000/ws']),
+        setItem: () => {},
+      },
+    });
+    assert.equal(mixedGuard.isTainted('http://hydrated.example:9000'), true);
+    assert.equal(await mixedGuard.prepareRetryOrigin('not-a-url', 50), false);
+    assert.equal(await mixedGuard.prepareRetryOrigin('http://clean.example', 50), true);
+    assert.equal(await mixedGuard.prepareRetryOrigin('http://hydrated.example:9000', 50), false);
+
+    // Exercise resolveDefaultStorage window.localStorage and getter-throw catch paths
+    const prevWindowDesc = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    try {
+      const mem = new Map([[TAINTED_ORIGINS_STORAGE_KEY, JSON.stringify(['https://win.example'])]]);
+      Object.defineProperty(globalThis, 'window', {
+        value: { localStorage: { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) } },
+        configurable: true,
+        writable: true,
+      });
+      const winGuard = createMobileOriginCookieGuard();
+      assert.equal(winGuard.isTainted('https://win.example'), true);
+
+      Object.defineProperty(globalThis, 'window', {
+        get() { throw new Error('sandbox denied'); },
+        configurable: true,
+      });
+      const deniedGuard = createMobileOriginCookieGuard();
+      assert.equal(deniedGuard.isTainted('https://win.example'), false);
+    } finally {
+      if (prevWindowDesc) Object.defineProperty(globalThis, 'window', prevWindowDesc);
+      else delete globalThis.window;
+    }
+  }
+
+  // 4. runLoginAttempt invalid origin, clearOrigin aborting active attempt, superseded cleanup & uncommitted finally
+  {
+    const nativeGuard = createMobileOriginCookieGuard({
+      hasNativeCookieCleaner: true,
+      clearNativeCookies: async () => {},
+      defaultClearTimeoutMs: 0,
+    });
+    const badOrigin = await nativeGuard.runLoginAttempt(
+      'ftp://bad.example',
+      50,
+      async () => 'ok',
+      (reason) => `blocked:${reason}`,
+    );
+    assert.match(badOrigin, /^blocked:/);
+
+    // Uncommitted executor without explicit cleanupFailedLogin triggers finally taint
+    await nativeGuard.runLoginAttempt(
+      'https://uncommitted.example',
+      50,
+      async () => 'done-without-commit',
+      () => 'blocked',
+    );
+    assert.equal(nativeGuard.isTainted('https://uncommitted.example'), true);
+
+    // Active login interrupted by clearOrigin: signal aborts, commitLogin & cleanupFailedLogin return false
+    let releaseExec = () => {};
+    let notifyEntered = () => {};
+    const entered = new Promise((r) => { notifyEntered = r; });
+    const inFlight = nativeGuard.runLoginAttempt(
+      'https://superseded.example',
+      500,
+      async (ctx) => {
+        notifyEntered();
+        await new Promise((r) => { releaseExec = r; });
+        const committed = ctx.commitLogin();
+        const cleaned = await ctx.cleanupFailedLogin(50);
+        return { aborted: ctx.signal.aborted, committed, cleaned };
+      },
+      () => ({ aborted: false, committed: false, cleaned: false }),
+    );
+    await entered;
+    assert.equal(nativeGuard.isPending('https://superseded.example'), true);
+    assert.equal(await nativeGuard.clearOrigin('https://superseded.example', { timeoutMs: 50 }), true);
+    releaseExec();
+    const res = await inFlight;
+    assert.deepEqual(res, { aborted: true, committed: false, cleaned: false });
+  }
+
+  // 5. executeDirectGatewayLogin superseded during login body & during ws-ticket
+  const prevFetch = globalThis.fetch;
+  try {
+    let releaseTicket = () => {};
+    let notifyTicketStarted = () => {};
+    const ticketStarted = new Promise((r) => { notifyTicketStarted = r; });
+    const bridge = createCapacitorPlatformBridge({
+      platform: 'android',
+      isPluginAvailable: () => false,
+      cookies: { async clearCookies() {} },
+    });
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith('/api/status')) {
+        return new Response(JSON.stringify({ auth_required: true, version: '1.1.2' }), { status: 200 });
+      }
+      if (u.endsWith('/auth/password-login')) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (u.endsWith('/api/auth/ws-ticket')) {
+        notifyTicketStarted();
+        await new Promise((r) => { releaseTicket = r; });
+        return new Response(JSON.stringify({ ticket: 'tk-stale' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return new Response('not found', { status: 404 });
+    };
+    const pendingAuth = bridge.authenticateGateway({ url: 'https://ticket-race.example', username: 'u', password: 'p' });
+    await ticketStarted;
+    await bridge.clearGatewayCookie('https://ticket-race.example');
+    releaseTicket();
+    const raced = await pendingAuth;
+    assert.equal(raced.ok, false);
   } finally {
     globalThis.fetch = prevFetch;
   }

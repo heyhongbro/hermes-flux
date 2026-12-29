@@ -126,9 +126,46 @@ function simulateCapacitorAndroidParseJson(rawText) {
 }
 
 function createAndroidCapacitorHttpFetch(origFetch) {
-  const { wrappedFetch, jar } = createPersistentHttpOnlyCookieFetch(origFetch);
+  const jar = new Map();
+  const storeSetCookies = (origin, headers) => {
+    const list = typeof headers.getSetCookie === 'function'
+      ? headers.getSetCookie()
+      : (headers.get('set-cookie') ? [headers.get('set-cookie')] : []);
+    if (list.length === 0) return;
+    let bucket = jar.get(origin);
+    if (!bucket) {
+      bucket = new Map();
+      jar.set(origin, bucket);
+    }
+    for (const raw of list) {
+      const pair = String(raw).split(';')[0]?.trim();
+      if (!pair) continue;
+      const eq = pair.indexOf('=');
+      if (eq <= 0) continue;
+      bucket.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
+    }
+  };
+  const buildCookieHeader = (origin) => {
+    const bucket = jar.get(origin);
+    if (!bucket || bucket.size === 0) return '';
+    return Array.from(bucket.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
+  };
   const androidFetch = async (input, init = {}) => {
-    const rawRes = await wrappedFetch(input, init);
+    const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const origin = new URL(urlStr).origin.toLowerCase();
+    const method = (init?.method || 'GET').toUpperCase();
+    // Match installed native-bridge.js:515-521: native POSTs drop credentials:'omit' and CapacitorCookieManager supplies cookies independently
+    const isNativeBridgePost = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && method !== 'TRACE';
+    const omitCredentials = !isNativeBridgePost && init?.credentials === 'omit';
+    const headers = new Headers(init?.headers ?? {});
+    if (!omitCredentials && !headers.has('cookie')) {
+      const cookie = buildCookieHeader(origin);
+      if (cookie) headers.set('cookie', cookie);
+    }
+    const rawRes = await origFetch(urlStr, { ...init, headers });
+    if (!omitCredentials) storeSetCookies(origin, rawRes.headers);
+    if (!isNativeBridgePost) return rawRes;
+
     const contentType = rawRes.headers.get('content-type') || '';
     const isJson = contentType.toLowerCase().startsWith('application/json');
     const rawText = rawRes.status === 204 ? '' : await rawRes.text();
@@ -141,9 +178,9 @@ function createAndroidCapacitorHttpFetch(origFetch) {
     } else {
       normalizedData = rawText;
     }
-    const headers = new Headers(rawRes.headers);
-    headers.delete('content-length');
-    return new Response(normalizedData, { status: rawRes.status, headers });
+    const respHeaders = new Headers(rawRes.headers);
+    respHeaders.delete('content-length');
+    return new Response(normalizedData, { status: rawRes.status, headers: respHeaders });
   };
   return { androidFetch, jar };
 }
@@ -408,42 +445,51 @@ test('R18-P2-1 (Mobile Direct): failed or truncated login with persistent HttpOn
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
   const origFetch = globalThis.fetch;
-  const { wrappedFetch } = createPersistentHttpOnlyCookieFetch(origFetch);
+  const { wrappedFetch, jar } = createPersistentHttpOnlyCookieFetch(origFetch);
   globalThis.fetch = wrappedFetch;
 
   try {
-    const bridge = createCapacitorPlatformBridge({
+    // 1. Browser (no native CapacitorCookies): truncated JSON 200 with HttpOnly cookie must reject AND not leak cookie to httpProxy
+    const browserBridge = createCapacitorPlatformBridge({
       platform: 'android',
       isPluginAvailable: () => false,
     });
-
-    // 1. Fresh origin: truncated JSON 200 with HttpOnly cookie must reject AND not leak cookie to httpProxy
     loginMode = 'truncated';
-    const fail1 = await bridge.authenticateGateway({ url: baseUrl, username: 'u', password: 'p' });
+    const fail1 = await browserBridge.authenticateGateway({ url: baseUrl, username: 'u', password: 'p' });
     assert.equal(fail1.ok, false, 'truncated JSON login must fail');
     assert.equal(ticketCalls, 0, 'failed login must not call ws-ticket');
 
-    const proxyAfterTruncated = await bridge.httpProxy({ baseUrl, path: '/api/sessions', method: 'GET' });
+    const proxyAfterTruncated = await browserBridge.httpProxy({ baseUrl, path: '/api/sessions', method: 'GET' });
     assert.equal(
       proxyAfterTruncated.cookie,
       '',
       `httpProxy must NOT forward rejected HttpOnly login cookie, got: ${proxyAfterTruncated.cookie}`,
     );
 
-    // 2. Valid login seeds a valid session cookie and httpProxy forwards it
+    // 2. Native CapacitorCookies cleaner clears rejected cookies, enabling valid login & recovery
+    const nativeBridge = createCapacitorPlatformBridge({
+      platform: 'android',
+      isPluginAvailable: () => false,
+      cookies: {
+        async clearCookies(opts) {
+          if (opts?.url) jar.delete(new URL(opts.url).origin.toLowerCase());
+        },
+      },
+    });
+    await nativeBridge.clearGatewayCookie(baseUrl);
     loginMode = 'valid-initial';
-    const okInitial = await bridge.authenticateGateway({ url: baseUrl, username: 'u', password: 'p' });
+    const okInitial = await nativeBridge.authenticateGateway({ url: baseUrl, username: 'u', password: 'p' });
     assert.equal(okInitial.ok, true);
     assert.equal(okInitial.ticket, 'tk_initial');
 
-    const proxySeeded = await bridge.httpProxy({ baseUrl, path: '/api/sessions', method: 'GET' });
+    const proxySeeded = await nativeBridge.httpProxy({ baseUrl, path: '/api/sessions', method: 'GET' });
     assert.match(proxySeeded.cookie, /hermes_session=prior_valid_direct/);
 
-    // 3. Subsequent failed re-login (HTTP 401 with poisoned Set-Cookie) must suppress both prior and poisoned cookies
+    // 3. Subsequent failed re-login (HTTP 401 with poisoned Set-Cookie) clears both prior and poisoned cookies
     loginMode = 'http-401';
-    const fail401 = await bridge.authenticateGateway({ url: baseUrl, username: 'u', password: 'wrong' });
+    const fail401 = await nativeBridge.authenticateGateway({ url: baseUrl, username: 'u', password: 'wrong' });
     assert.equal(fail401.ok, false);
-    const proxyAfter401 = await bridge.httpProxy({ baseUrl, path: '/api/sessions', method: 'GET' });
+    const proxyAfter401 = await nativeBridge.httpProxy({ baseUrl, path: '/api/sessions', method: 'GET' });
     assert.equal(
       proxyAfter401.cookie,
       '',
@@ -452,11 +498,11 @@ test('R18-P2-1 (Mobile Direct): failed or truncated login with persistent HttpOn
 
     // 4. Subsequent valid re-login recovers cookie forwarding cleanly
     loginMode = 'recovered';
-    const okRecovered = await bridge.authenticateGateway({ url: baseUrl, username: 'u', password: 'p' });
+    const okRecovered = await nativeBridge.authenticateGateway({ url: baseUrl, username: 'u', password: 'p' });
     assert.equal(okRecovered.ok, true);
     assert.equal(okRecovered.ticket, 'tk_recovered');
 
-    const proxyRecovered = await bridge.httpProxy({ baseUrl, path: '/api/sessions', method: 'GET' });
+    const proxyRecovered = await nativeBridge.httpProxy({ baseUrl, path: '/api/sessions', method: 'GET' });
     assert.match(proxyRecovered.cookie, /hermes_session=recovered_direct/);
   } finally {
     globalThis.fetch = origFetch;
@@ -720,13 +766,18 @@ test('R18-P2-2 (Mobile Android Adapter): CapacitorHttp parseJSON + native-bridge
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
   const origFetch = globalThis.fetch;
-  const { androidFetch } = createAndroidCapacitorHttpFetch(origFetch);
+  const { androidFetch, jar } = createAndroidCapacitorHttpFetch(origFetch);
   globalThis.fetch = androidFetch;
 
   try {
     const bridge = createCapacitorPlatformBridge({
       platform: 'android',
       isPluginAvailable: () => false,
+      cookies: {
+        async clearCookies(opts) {
+          if (opts?.url) jar.delete(new URL(opts.url).origin.toLowerCase());
+        },
+      },
     });
 
     // 1. Truncated JSON 200 wrapped by Android parseJSON + native-bridge JSON.stringify MUST fail!
