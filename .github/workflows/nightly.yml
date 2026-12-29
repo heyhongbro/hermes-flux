@@ -239,7 +239,7 @@ jobs:
           echo "Dispatched e2e-client-pr for ${TARGET_REPO}@${TARGET_SHA}."
 
   live-cloud-smoke:
-    name: Live Public Cloud E2E (Client -> cloud.hermesflux.com)
+    name: Live Public Cloud E2E (Client -> broker.hermesflux.com)
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'all' || inputs.mode == 'live-cloud'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -327,7 +327,7 @@ jobs:
 
       - name: Run Live Public Cloud E2E smoke
         env:
-          LIVE_CLOUD_URL: https://cloud.hermesflux.com
+          LIVE_CLOUD_URL: https://broker.hermesflux.com
           LIVE_CLOUD_EMAIL: ${{ secrets.LIVE_CLOUD_EMAIL }}
           LIVE_CLOUD_PASSWORD: ${{ secrets.LIVE_CLOUD_PASSWORD }}
           HERMES_PLUGIN_PYTHON: ${{ github.workspace }}/.ci-plugin-venv/bin/python
