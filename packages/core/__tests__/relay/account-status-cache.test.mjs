@@ -447,3 +447,69 @@ test('TC-RLY-U-06: core deviceIdentity helpers handle instances[*].devices revoc
   assert.equal(emptyThrow.ok, false);
   assert.equal(emptyThrow.error, 'Relay device authorization failed');
 });
+
+test('createRelayInstanceAccessLock enforces 4003 revoked and 4009 displaced lock transitions', async () => {
+  const core = await import('../../dist/index.js');
+  const lock = core.createRelayInstanceAccessLock();
+  assert.equal(lock.hasAnyRevoked(), false);
+  assert.deepEqual(lock.checkAutoConnectAllowed('inst_1'), { ok: true });
+
+  // Empty instanceId is ignored safely
+  lock.markRevoked('   ');
+  lock.markDisplaced('   ');
+  assert.equal(lock.hasAnyRevoked(), false);
+
+  // 4009 displaced blocks auto-connect and clears on clearDisplaced
+  lock.markDisplaced(' INST_1 ');
+  assert.equal(lock.isDisplaced('inst_1'), true);
+  assert.equal(lock.isRevoked('inst_1'), false);
+  assert.deepEqual(lock.checkAutoConnectAllowed('inst_1'), {
+    ok: false,
+    error: core.RELAY_SESSION_DISPLACED_ERROR,
+    code: 'SESSION_DISPLACED',
+    closeCode: 4009,
+    closeReason: 'SESSION_DISPLACED',
+  });
+  lock.clearDisplaced('inst_1');
+  assert.deepEqual(lock.checkAutoConnectAllowed('inst_1'), { ok: true });
+
+  // 4003 revoked supersedes 4009 displaced and survives client disposal
+  lock.markDisplaced('inst_1');
+  lock.markRevoked('inst_1');
+  assert.equal(lock.hasAnyRevoked(), true);
+  assert.equal(lock.isRevoked('inst_1'), true);
+  assert.equal(lock.isDisplaced('inst_1'), false);
+  assert.deepEqual(lock.revokedConnectResult(), {
+    ok: false,
+    error: core.RELAY_DEVICE_REVOKED_ERROR,
+    code: 'DEVICE_REVOKED',
+    status: 403,
+  });
+  assert.deepEqual(lock.checkAutoConnectAllowed('inst_1'), {
+    ok: false,
+    error: core.RELAY_DEVICE_REVOKED_ERROR,
+    code: 'DEVICE_REVOKED',
+    closeCode: 4003,
+    closeReason: 'DEVICE_REVOKED',
+  });
+
+  // Client state flags (isRevoked / isDisplaced) also latch into lock tracker
+  assert.equal(lock.isRevoked('inst_2', { isRevoked: () => true }), true);
+  assert.equal(lock.checkAutoConnectAllowed('inst_2', { isRevoked: () => true }).closeCode, 4003);
+  assert.equal(lock.isRevoked('inst_2'), true);
+  assert.equal(lock.isDisplaced('inst_3', { isDisplaced: () => true }), true);
+  assert.equal(lock.checkAutoConnectAllowed('inst_3', { isDisplaced: () => true }).closeCode, 4009);
+  assert.equal(lock.isDisplaced('inst_3'), true);
+  assert.equal(lock.checkAutoConnectAllowed('', { isRevoked: () => true }).closeCode, 4003);
+  assert.equal(lock.checkAutoConnectAllowed('', { isDisplaced: () => true }).closeCode, 4009);
+
+  // clearInstance removes one instance; clearAll disposes remaining tracked instances
+  lock.clearInstance('inst_2');
+  assert.equal(lock.isRevoked('inst_2'), false);
+  const disposed = [];
+  lock.clearAll((id) => disposed.push(id));
+  assert.deepEqual(disposed.sort(), ['inst_1', 'inst_3']);
+  assert.equal(lock.hasAnyRevoked(), false);
+  assert.deepEqual(lock.checkAutoConnectAllowed('inst_1'), { ok: true });
+  assert.deepEqual(lock.checkAutoConnectAllowed('inst_3'), { ok: true });
+});

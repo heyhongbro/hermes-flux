@@ -102,6 +102,132 @@ export function isStoredRelayIdentityRevokedInOverview(
   return matched.some((dev) => dev.revokedAtMs != null);
 }
 
+export const RELAY_DEVICE_REVOKED_ERROR = '4003 DEVICE_REVOKED: Relay device revoked';
+export const RELAY_SESSION_DISPLACED_ERROR =
+  '4009 SESSION_DISPLACED: Relay session displaced by newer device';
+
+export interface RelayTunnelLockStateLike {
+  isRevoked?(): boolean;
+  isDisplaced?(): boolean;
+}
+
+export type RelayAutoConnectGuardResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly error: string;
+      readonly code: 'DEVICE_REVOKED' | 'SESSION_DISPLACED';
+      readonly closeCode: 4003 | 4009;
+      readonly closeReason: 'DEVICE_REVOKED' | 'SESSION_DISPLACED';
+    };
+
+export interface RelayInstanceAccessLock {
+  markRevoked(instanceId: string): void;
+  markDisplaced(instanceId: string): void;
+  clearDisplaced(instanceId: string): void;
+  clearInstance(instanceId: string): void;
+  clearAll(disposeSession?: (instanceId: string) => void): void;
+  hasAnyRevoked(): boolean;
+  isRevoked(instanceId: string, client?: RelayTunnelLockStateLike | null): boolean;
+  isDisplaced(instanceId: string, client?: RelayTunnelLockStateLike | null): boolean;
+  revokedConnectResult(): {
+    readonly ok: false;
+    readonly error: string;
+    readonly code: 'DEVICE_REVOKED';
+    readonly status: 403;
+  };
+  checkAutoConnectAllowed(
+    instanceId: string,
+    client?: RelayTunnelLockStateLike | null,
+  ): RelayAutoConnectGuardResult;
+}
+
+export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
+  const revoked = new Set<string>();
+  const displaced = new Set<string>();
+  const norm = (id: string): string => id.trim().toLowerCase();
+
+  return {
+    markRevoked(instanceId: string): void {
+      const key = norm(instanceId);
+      if (!key) return;
+      revoked.add(key);
+      displaced.delete(key);
+    },
+    markDisplaced(instanceId: string): void {
+      const key = norm(instanceId);
+      if (!key) return;
+      displaced.add(key);
+    },
+    clearDisplaced(instanceId: string): void {
+      displaced.delete(norm(instanceId));
+    },
+    clearInstance(instanceId: string): void {
+      const key = norm(instanceId);
+      revoked.delete(key);
+      displaced.delete(key);
+    },
+    clearAll(disposeSession?: (instanceId: string) => void): void {
+      if (disposeSession) {
+        for (const id of new Set([...revoked, ...displaced])) {
+          disposeSession(id);
+        }
+      }
+      revoked.clear();
+      displaced.clear();
+    },
+    hasAnyRevoked(): boolean {
+      return revoked.size > 0;
+    },
+    isRevoked(instanceId: string, client?: RelayTunnelLockStateLike | null): boolean {
+      const key = norm(instanceId);
+      return revoked.has(key) || Boolean(client?.isRevoked?.());
+    },
+    isDisplaced(instanceId: string, client?: RelayTunnelLockStateLike | null): boolean {
+      const key = norm(instanceId);
+      return displaced.has(key) || Boolean(client?.isDisplaced?.());
+    },
+    revokedConnectResult() {
+      return {
+        ok: false as const,
+        error: RELAY_DEVICE_REVOKED_ERROR,
+        code: 'DEVICE_REVOKED' as const,
+        status: 403 as const,
+      };
+    },
+    checkAutoConnectAllowed(
+      instanceId: string,
+      client?: RelayTunnelLockStateLike | null,
+    ): RelayAutoConnectGuardResult {
+      const key = norm(instanceId);
+      if (revoked.has(key) || Boolean(client?.isRevoked?.())) {
+        if (key) {
+          revoked.add(key);
+          displaced.delete(key);
+        }
+        return {
+          ok: false,
+          error: RELAY_DEVICE_REVOKED_ERROR,
+          code: 'DEVICE_REVOKED',
+          closeCode: 4003,
+          closeReason: 'DEVICE_REVOKED',
+        };
+      }
+      if (displaced.has(key) || Boolean(client?.isDisplaced?.())) {
+        if (key) displaced.add(key);
+        return {
+          ok: false,
+          error: RELAY_SESSION_DISPLACED_ERROR,
+          code: 'SESSION_DISPLACED',
+          closeCode: 4009,
+          closeReason: 'SESSION_DISPLACED',
+        };
+      }
+      return { ok: true };
+    },
+  };
+}
+
 export function isSessionDeviceMismatchRelayError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err ?? '');
   return /\bSESSION_DEVICE_MISMATCH\b/i.test(msg);

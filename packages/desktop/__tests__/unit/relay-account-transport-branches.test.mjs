@@ -373,7 +373,7 @@ test('relayAccountService branches: pins, OTP challenge, route updates, upsertDi
   openSockets[0].onmessage({ data: 123 });
   openSockets[0].onclose(undefined);
   openSockets[1]._throwOnClose = true;
-  // Trigger onRevoked for inst_good -> closes remaining sockets for inst_good
+  // Trigger onRevoked for inst_good -> closes remaining sockets and locks inst_good until explicit recovery
   const sid3 = svc.openRpcSocket('relay://inst_good.relay.hermes.local', (ev) => events.push(ev));
   openSockets[2]._throwOnClose = true;
   registeredCallbacks?.onRevoked?.();
@@ -381,8 +381,10 @@ test('relayAccountService branches: pins, OTP challenge, route updates, upsertDi
   assert.ok(events.some((e) => e.kind === 'message' && e.data === '123'));
   assert.ok(events.some((e) => e.socketId === sid1 && e.kind === 'close'));
   assert.ok(sid2 > 0 && sid3 > 0);
+  assert.equal((await svc.connectInstance({ instanceId: 'inst_good' })).code, 'DEVICE_REVOKED');
 
-  // forceRefreshPop passes excludePopIds after an active pop was recorded
+  // Reauthorize unlocks inst_good; forceRefreshPop then passes excludePopIds after an active pop was recorded
+  assert.equal((await svc.reauthorizeThisDevice()).ok, true);
   svc.disconnectInstance('inst_good');
   await svc.connectInstance({ instanceId: 'inst_good' });
   const connRefresh = await svc.connectInstance({ instanceId: 'inst_good', forceRefreshPop: true });
@@ -719,4 +721,169 @@ test('TC-RLY-U-07: Desktop relayAccountService rotates revoked v2 from instances
   const non401 = await svc.createPreAuthKey();
   assert.equal(non401.ok, false);
   assert.equal(non401.status, undefined);
+});
+
+test('DesktopRelayAccountService prevents silent D1->D2 rotation in connectInstance, unlocks 4003 on fresh login/verifyOtp, and locks 4009 auto-reconnect while allowing manual reclaim', async () => {
+  const gwKp = await generateX25519KeyPairRaw();
+  const gwHex = bytesToHex(gwKp.publicKeyRaw);
+  const store = createMemorySecretStore();
+  let mode = 'active';
+  let revokedD1 = '';
+  let authFail500 = false;
+  const authCalls = [];
+  const assignCalls = [];
+  const clients = new Map();
+
+  const mockClient = {
+    async login() {
+      return {
+        sessionToken: 'tok_lock',
+        expiresAtMs: Date.now() + 3600_000,
+        user: { userId: 'u_lock', email: 'lock@test.com', displayName: null, policyId: 'pro', disabled: false, createdAtMs: 1 },
+      };
+    },
+    async verifyOtp() {
+      return this.login();
+    },
+    async logout() {
+      return { ok: true };
+    },
+    async getMe() {
+      const stored = JSON.parse((await store.getSecret('relay:client-identity:v2:u_lock')) || 'null');
+      const devEntry = (instId, revokedAtMs) => ({
+        deviceId: stored?.deviceId ?? 'missing',
+        userId: 'u_lock',
+        instanceId: instId,
+        clientPubKeyHex: stored?.pubKeyHex ?? '00'.repeat(32),
+        label: 'Test',
+        revokedAtMs,
+        revocationEpoch: revokedAtMs ? 1 : 0,
+      });
+      const isD1 = stored?.deviceId === revokedD1;
+      const inst1Devs = stored ? [devEntry('inst_1', isD1 && (mode === 'global-revoked' || mode === 'inst1-revoked') ? 9999 : null)] : [];
+      const inst2Devs = stored ? [devEntry('inst_2', isD1 && mode === 'global-revoked' ? 9999 : null)] : [];
+      return {
+        user: { userId: 'u_lock', email: 'lock@test.com', displayName: null, policyId: 'pro', disabled: false, createdAtMs: 1 },
+        instances: [
+          { instanceId: 'inst_1', gwPubKeyHex: gwHex, keyEpoch: 1, hasRelay: true, devices: inst1Devs },
+          { instanceId: 'inst_2', gwPubKeyHex: gwHex, keyEpoch: 1, hasRelay: true, devices: inst2Devs },
+        ],
+        devices: mode === 'global-revoked' ? [] : inst2Devs,
+      };
+    },
+    async authorizeDevice(input) {
+      if (authFail500) throw new RelayAccountError('HTTP 500: fail', 500, 'INTERNAL');
+      authCalls.push({ instanceId: input.instanceId, deviceId: input.deviceId });
+      return { ok: true, device: { deviceId: input.deviceId } };
+    },
+    async assignClientTicket(input) {
+      assignCalls.push({ instanceId: input.instanceId, deviceId: input.deviceId });
+      return { primaryPop: { popId: 'pop1', regionId: 'us', wsUrl: 'wss://pop1.example' }, popTicketB64: 'AQID' };
+    },
+  };
+
+  const makeBridge = () => ({
+    manager: {
+      getClient: (id) => clients.get(id.toLowerCase()),
+      openRpcSocketForUrl: () => ({ readyState: 1, onopen: null, onmessage: null, onerror: null, onclose: null, send() {}, close() {} }),
+      disposeSession: (id) => clients.delete(id.toLowerCase()),
+      clearPinnedGwKey: () => {},
+    },
+    registerSession(cfg) {
+      const key = cfg.instanceId.toLowerCase();
+      const c = {
+        cfg,
+        connected: false,
+        revoked: false,
+        displaced: false,
+        isConnected() { return this.connected && !this.revoked && !this.displaced; },
+        isRevoked() { return this.revoked; },
+        isDisplaced() { return this.displaced; },
+        async connect() { this.connected = true; },
+      };
+      clients.set(key, c);
+      return c;
+    },
+    disposeAll() {
+      clients.clear();
+    },
+  });
+
+  // 1) Cold-start connectInstance & openRpcSocket without gwPubKeyHex when D1 is revoked globally -> fails closed with 4003, zero rotation
+  const svc1 = createDesktopRelayAccountService({ relayBridge: makeBridge(), getSecretStore: () => store, accountClient: mockClient });
+  revokedD1 = (await svc1.login({ email: 'lock@test.com', password: 'pw' })).status.deviceId;
+  mode = 'global-revoked';
+  const svcColdRpc = createDesktopRelayAccountService({ relayBridge: makeBridge(), getSecretStore: () => store, accountClient: mockClient });
+  const coldRpcEvents = [];
+  await new Promise((resolve) => {
+    svcColdRpc.openRpcSocket('wss://inst_1.relay.hermes.internal/api/ws', (ev) => {
+      coldRpcEvents.push(ev);
+      if (ev.kind === 'close') resolve();
+    });
+  });
+  assert.ok(coldRpcEvents.some((e) => e.kind === 'close' && e.code === 4003 && e.reason === 'DEVICE_REVOKED'));
+  const svcCold = createDesktopRelayAccountService({ relayBridge: makeBridge(), getSecretStore: () => store, accountClient: mockClient });
+  const coldGlobal = await svcCold.connectInstance({ instanceId: 'inst_1' });
+  assert.equal(coldGlobal.ok, false);
+  assert.equal(coldGlobal.code, 'DEVICE_REVOKED');
+  assert.equal(coldGlobal.status, 403);
+  assert.equal(JSON.parse(await store.getSecret('relay:client-identity:v2:u_lock')).deviceId, revokedD1);
+  assert.equal(authCalls.length, 0);
+  assert.equal(assignCalls.length, 0);
+
+  // 2) Cold-start per-instance revocation (revoked on inst_1, active on inst_2) -> locks inst_1 only, inst_2 connects
+  mode = 'inst1-revoked';
+  const svcPartial = createDesktopRelayAccountService({ relayBridge: makeBridge(), getSecretStore: () => store, accountClient: mockClient });
+  const partial1 = await svcPartial.connectInstance({ instanceId: 'inst_1' });
+  assert.equal(partial1.ok, false);
+  assert.equal(partial1.code, 'DEVICE_REVOKED');
+  const partial2 = await svcPartial.connectInstance({ instanceId: 'inst_2' });
+  assert.equal(partial2.ok, true);
+  assert.equal(JSON.parse(await store.getSecret('relay:client-identity:v2:u_lock')).deviceId, revokedD1);
+
+  // 3) Failed reauthorizeThisDevice (500) does NOT unlock revoked instance; fresh login() cleanly disposes revoked client, rotates D1->D2, and unlocks
+  mode = 'global-revoked';
+  const c2 = clients.get('inst_2');
+  c2.revoked = true;
+  c2.connected = false;
+  c2.cfg.onRevoked();
+  authFail500 = true;
+  assert.equal((await svcPartial.reauthorizeThisDevice()).ok, false);
+  assert.equal((await svcPartial.connectInstance({ instanceId: 'inst_2' })).code, 'DEVICE_REVOKED');
+  authFail500 = false;
+  const freshLogin = await svcPartial.login({ email: 'lock@test.com', password: 'pw' });
+  assert.equal(freshLogin.ok, true);
+  const d2 = freshLogin.status.deviceId;
+  assert.notEqual(d2, revokedD1);
+  assert.equal((await svcPartial.connectInstance({ instanceId: 'inst_2' })).ok, true);
+
+  // 4) 4009 SESSION_DISPLACED locks ensureConnected & openRpcSocket, while explicit connectInstance (manual reclaim) succeeds
+  const c2Live = clients.get('inst_2');
+  const authBefore4009 = authCalls.length;
+  const assignBefore4009 = assignCalls.length;
+  c2Live.displaced = true;
+  c2Live.connected = false;
+  c2Live.cfg.onDisplaced();
+  const ensure4009 = await svcPartial.ensureConnected('https://inst_2.relay.hermes.internal/api/status');
+  assert.equal(ensure4009.ok, false);
+  assert.match(ensure4009.error || '', /4009 SESSION_DISPLACED/);
+  const rpc4009Events = [];
+  svcPartial.openRpcSocket('wss://inst_2.relay.hermes.internal/api/ws', (ev) => rpc4009Events.push(ev));
+  await new Promise((r) => queueMicrotask(r));
+  assert.ok(rpc4009Events.some((e) => e.kind === 'close' && e.code === 4009 && e.reason === 'SESSION_DISPLACED'));
+  assert.equal(authCalls.length, authBefore4009);
+  assert.equal(assignCalls.length, assignBefore4009);
+  // Manual reclaim via connectInstance succeeds and unlocks passive ensureConnected
+  assert.equal((await svcPartial.connectInstance({ instanceId: 'inst_2' })).ok, true);
+  assert.equal((await svcPartial.ensureConnected('https://inst_2.relay.hermes.internal/api/status')).ok, true);
+
+  // 5) verifyOtp also cleanly unlocks a revoked instance
+  const c2Rev = clients.get('inst_2');
+  c2Rev.revoked = true;
+  c2Rev.connected = false;
+  c2Rev.cfg.onRevoked();
+  assert.equal((await svcPartial.connectInstance({ instanceId: 'inst_2' })).code, 'DEVICE_REVOKED');
+  const otpRes = await svcPartial.verifyOtp({ email: 'lock@test.com', code: '123456' });
+  assert.equal(otpRes.ok, true);
+  assert.equal((await svcPartial.connectInstance({ instanceId: 'inst_2' })).ok, true);
 });

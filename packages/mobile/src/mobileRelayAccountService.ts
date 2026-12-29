@@ -9,11 +9,13 @@ import {
   bytesToHex,
   createGlobalBinaryWsTransport,
   createRelayAccountClient,
+  createRelayInstanceAccessLock,
   DEFAULT_RELAY_CONTROL_PLANE_URL,
   formatRelayFetchError,
   generateX25519KeyPairRaw,
   getRelayRawSetCookieHeaders,
   hexToBytes,
+  isStoredRelayIdentityRevokedInOverview,
   isValidStoredRelayIdentity,
   migrateLegacyControlPlaneUrl,
   normalizeControlPlaneUrl,
@@ -168,6 +170,7 @@ export interface MobileRelayAccountService {
     label?: string;
     forceRefreshPop?: boolean;
   }): Promise<RelayConnectResult>;
+  ensureConnected(urlOrOrigin: string, opts?: { forceRefreshPop?: boolean }): Promise<{ ok: boolean; error?: string }>;
   disconnectInstance(instanceId: string): boolean;
   reconnectActiveInstances(): Promise<void>;
   openRpcSocket(wsUrl: string, emitEvent: (ev: RelayRpcEventPayload) => void): Promise<number>;
@@ -185,76 +188,23 @@ export interface MobileRelayRuntime {
   ensureRelayConnected(urlOrOrigin: string, opts?: { forceRefreshPop?: boolean }): Promise<{ ok: boolean; error?: string }>;
   readonly bridgeMethods: {
     clearGatewayCookie(originOrUrl: string): Promise<boolean>;
-    relayGetCachedAccountStatus(): Promise<RelayAccountStatusView>;
-    relayGetAccountStatus(): Promise<RelayAccountStatusView>;
-    relayLogin(input: {
-      controlPlaneUrl?: string;
-      email: string;
-      password: string;
-    }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
-    relayRequestOtp(input: {
-      controlPlaneUrl?: string;
-      email: string;
-    }): Promise<{
-      ok: boolean;
-      expiresInSec?: number;
-      retryAfterSec?: number;
-      requestTag?: string;
-      error?: string;
-    }>;
-    relayVerifyOtp(input: {
-      controlPlaneUrl?: string;
-      email: string;
-      code: string;
-    }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
-    relayCreatePreAuthKey(input?: {
-      ttlSec?: number;
-      expectedInstallId?: string;
-    }): Promise<{
-      ok: boolean;
-      preAuthKey?: string;
-      expiresAtMs?: number;
-      ttlSec?: number;
-      error?: string;
-    }>;
-    relayRenameInstance(input: {
-      instanceId: string;
-      displayName: string | null;
-    }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
-    relayUpdateInstanceRoutes(input: {
-      instanceId: string;
-      endpoints: readonly Partial<GatewayEndpointConfig>[];
-      routePolicy?: GatewayRoutePolicy;
-    }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
-    relayUpsertDirectInstance(input: {
-      installId: string;
-      hostname?: string;
-      displayName?: string | null;
-      endpoints: readonly Partial<GatewayEndpointConfig>[];
-      routePolicy?: GatewayRoutePolicy;
-    }): Promise<{ ok: boolean; instanceId?: string; status?: RelayAccountStatusView; error?: string }>;
-    relayUnbindInstance(input: {
-      instanceId: string;
-    }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
-    relayRevokeDevice(input: {
-      deviceId: string;
-    }): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
-    relayDisconnectSession(input: {
-      deviceId: string;
-    }): Promise<RelayDisconnectSessionActionResult>;
-    relayUpdateGatewayAccess(input: {
-      admittedInstanceIds: readonly string[];
-    }): Promise<MobileUpdateGatewayAccessActionResult>;
-    relayReauthorizeDevice?(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
-    relayLogout(): Promise<{ ok: boolean }>;
-    relayRefreshInstances(): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }>;
-    relayConnectInstance(input: {
-      instanceId: string;
-      gwPubKeyHex?: string;
-      keyEpoch?: number;
-      label?: string;
-      forceRefreshPop?: boolean;
-    }): Promise<RelayConnectResult>;
+    relayGetCachedAccountStatus: MobileRelayAccountService['getCachedStatus'];
+    relayGetAccountStatus: MobileRelayAccountService['getStatus'];
+    relayLogin: MobileRelayAccountService['login'];
+    relayRequestOtp: MobileRelayAccountService['requestOtp'];
+    relayVerifyOtp: MobileRelayAccountService['verifyOtp'];
+    relayCreatePreAuthKey: MobileRelayAccountService['createPreAuthKey'];
+    relayRenameInstance: MobileRelayAccountService['renameInstance'];
+    relayUpdateInstanceRoutes: MobileRelayAccountService['updateInstanceRoutes'];
+    relayUpsertDirectInstance: MobileRelayAccountService['upsertDirectInstance'];
+    relayUnbindInstance: MobileRelayAccountService['unbindInstance'];
+    relayRevokeDevice: MobileRelayAccountService['revokeDevice'];
+    relayDisconnectSession: MobileRelayAccountService['disconnectSession'];
+    relayUpdateGatewayAccess: MobileRelayAccountService['updateGatewayAccess'];
+    relayReauthorizeDevice?: MobileRelayAccountService['reauthorizeThisDevice'];
+    relayLogout: MobileRelayAccountService['logout'];
+    relayRefreshInstances: MobileRelayAccountService['refreshInstances'];
+    relayConnectInstance: MobileRelayAccountService['connectInstance'];
     relayDisconnectInstance(instanceId: string): Promise<boolean>;
     relayIsTunnelConnected(instanceId: string): boolean;
     relayPingTunnel(
@@ -340,6 +290,7 @@ export function createMobileRelayAccountService(deps: {
   const rpcSocketInstances = new Map<number, string>();
   const activePopMeta = new Map<string, { popId: string; regionId: string }>();
   const connectingByInstance = new Map<string, Promise<RelayConnectResult>>();
+  const instanceLock = createRelayInstanceAccessLock();
   let lastQuotaOnlineDeviceIds: Set<string> | null = null;
   let lastQuotaMaxClients: number | undefined;
   let nextSocketId = 1;
@@ -413,6 +364,7 @@ export function createMobileRelayAccountService(deps: {
   }
 
   async function clearStoredSession(): Promise<void> {
+    instanceLock.clearAll();
     lastQuotaOnlineDeviceIds = null;
     lastQuotaMaxClients = undefined;
     await Promise.all([
@@ -540,7 +492,10 @@ export function createMobileRelayAccountService(deps: {
         sessionToken: session.sessionToken,
         ...(interactiveAuth ? { timeoutMs: INTERACTIVE_AUTH_ME_TIMEOUT_MS, maxRetries: 1 } : {}),
       });
-      const identity = await ensureClientIdentityForUser(session.userId, me);
+      const existingIdentity = await readIdentityIfPresentForUser(session.userId);
+      const identity = !interactiveAuth && instanceLock.hasAnyRevoked() && existingIdentity.deviceId
+        ? existingIdentity
+        : await ensureClientIdentityForUser(session.userId, me);
       const view = buildRelayAccountStatusFromOverview({
         controlPlaneUrl: session.controlPlaneUrl,
         identity,
@@ -606,6 +561,7 @@ export function createMobileRelayAccountService(deps: {
       const controlPlaneUrl = normalizeControlPlaneUrl(rawControlPlaneUrl);
       const loginRes = await authenticate(controlPlaneUrl);
       const session = await saveAccountSession(controlPlaneUrl, loginRes);
+      instanceLock.clearAll((id) => deps.relayBridge.manager?.disposeSession?.(id));
       const status = await buildStatusFromSession(session, true);
       return { ok: true, status };
     } catch (err) {
@@ -821,6 +777,7 @@ export function createMobileRelayAccountService(deps: {
           instanceId: input.instanceId,
         });
         service.disconnectInstance(input.instanceId);
+        instanceLock.clearInstance(input.instanceId);
         deps.relayBridge.manager?.clearPinnedGwKey?.(input.instanceId);
         await removePinnedGwKey(input.instanceId.trim().toLowerCase());
       });
@@ -991,7 +948,7 @@ export function createMobileRelayAccountService(deps: {
       deps.relayBridge.disposeAll();
       try {
         const me = await accountClient.getMe({ controlPlaneUrl: session.controlPlaneUrl, sessionToken: session.sessionToken });
-        return await authorizeRotatedRelayIdentity({
+        const res = await authorizeRotatedRelayIdentity({
           session,
           controlPlaneUrl: session.controlPlaneUrl,
           instances: me.instances,
@@ -1010,6 +967,8 @@ export function createMobileRelayAccountService(deps: {
             session: null, identity, cache: null, defaultControlPlaneUrl: session.controlPlaneUrl,
           }),
         });
+        if (res.ok) instanceLock.clearAll();
+        return res;
       } catch (err) {
         return handleAuthMutationError(err, session.controlPlaneUrl);
       }
@@ -1027,20 +986,22 @@ export function createMobileRelayAccountService(deps: {
         return { ok: false, error: 'Relay account not logged in' };
       }
       const normId = input.instanceId.trim().toLowerCase();
+      const existing = deps.relayBridge.manager?.getClient?.(normId);
+      if (instanceLock.isRevoked(normId, existing)) {
+        instanceLock.markRevoked(normId);
+        return instanceLock.revokedConnectResult();
+      }
       const prevPopId = input.forceRefreshPop ? activePopMeta.get(normId)?.popId : undefined;
       if (input.forceRefreshPop) {
         activePopMeta.delete(normId);
         deps.relayBridge.manager.disposeSession(input.instanceId);
-      } else {
-        const existing = deps.relayBridge.manager.getClient(normId);
-        if (existing?.isConnected()) {
-          return {
-            ok: true,
-            instanceId: input.instanceId,
-            gatewayUrl: buildRelaySyntheticOrigin(input.instanceId),
-            ...(activePopMeta.get(normId) ?? {}),
-          };
-        }
+      } else if (existing?.isConnected()) {
+        return {
+          ok: true,
+          instanceId: input.instanceId,
+          gatewayUrl: buildRelaySyntheticOrigin(input.instanceId),
+          ...(activePopMeta.get(normId) ?? {}),
+        };
       }
       const inflight = connectingByInstance.get(normId);
       if (inflight) {
@@ -1058,11 +1019,20 @@ export function createMobileRelayAccountService(deps: {
               controlPlaneUrl: session.controlPlaneUrl,
               sessionToken: session.sessionToken,
             });
-            identity = await ensureClientIdentityForUser(session.userId, meOverview);
+            if (!identity.deviceId) {
+              identity = await ensureClientIdentityForUser(session.userId, meOverview);
+            } else if (isStoredRelayIdentityRevokedInOverview(identity, meOverview)) {
+              instanceLock.markRevoked(normId);
+              return instanceLock.revokedConnectResult();
+            }
             if (!gwPubKeyHex) {
               const found = meOverview.instances.find((i) => i.instanceId.trim().toLowerCase() === normId);
               if (!found) {
                 return { ok: false, error: `Gateway instance not found: ${input.instanceId}`, code: 'RELAY_NOT_ENROLLED' };
+              }
+              if (isStoredRelayIdentityRevokedInOverview(identity, { instances: [found] })) {
+                instanceLock.markRevoked(normId);
+                return instanceLock.revokedConnectResult();
               }
               gwPubKeyHex = found.gwPubKeyHex;
               if (remoteKeyEpoch === undefined) remoteKeyEpoch = found.keyEpoch ?? 1;
@@ -1126,10 +1096,12 @@ export function createMobileRelayAccountService(deps: {
             gwPubKey: hexToBytes(normGwHex),
             transportFactory,
             onDisplaced: () => {
+              instanceLock.markDisplaced(normId);
               activePopMeta.delete(normId);
               closeRpcSocketsForInstance(normId, 4009, 'SESSION_DISPLACED');
             },
             onRevoked: () => {
+              instanceLock.markRevoked(normId);
               activePopMeta.delete(normId);
               closeRpcSocketsForInstance(normId, 4003, 'DEVICE_REVOKED');
             },
@@ -1148,6 +1120,7 @@ export function createMobileRelayAccountService(deps: {
             }
             throw connectErr;
           }
+          instanceLock.clearDisplaced(normId);
           await commitPinnedGwKey(normId, normGwHex, effectiveEpoch);
           activePopMeta.set(normId, {
             popId: assign.primaryPop.popId,
@@ -1193,6 +1166,17 @@ export function createMobileRelayAccountService(deps: {
       return task;
     },
 
+    async ensureConnected(urlOrOrigin, opts) {
+      const parsed = parseRelaySyntheticOrigin(urlOrOrigin);
+      if (!parsed) return { ok: true };
+      const existing = deps.relayBridge.manager?.getClient?.(parsed.instanceId);
+      const guard = instanceLock.checkAutoConnectAllowed(parsed.instanceId, existing);
+      if (!guard.ok) return { ok: false, error: guard.error };
+      if (!opts?.forceRefreshPop && existing?.isConnected()) return { ok: true };
+      const res = await service.connectInstance({ instanceId: parsed.instanceId, ...(opts?.forceRefreshPop ? { forceRefreshPop: true } : {}) });
+      return res.ok ? { ok: true } : { ok: false, error: res.error };
+    },
+
     disconnectInstance(instanceId) {
       const normId = instanceId.trim().toLowerCase();
       connectingByInstance.delete(normId);
@@ -1204,9 +1188,8 @@ export function createMobileRelayAccountService(deps: {
     async reconnectActiveInstances() {
       const instanceIds = Array.from(activePopMeta.keys());
       for (const normId of instanceIds) {
-        if (deps.relayBridge.manager.getClient(normId)?.isConnected()) {
-          continue;
-        }
+        const existing = deps.relayBridge.manager?.getClient?.(normId);
+        if (!instanceLock.checkAutoConnectAllowed(normId, existing).ok || existing?.isConnected()) continue;
         try {
           await service.connectInstance({ instanceId: normId });
         // gate-degrade: 单个实例恢复失败不阻断其余实例重连
@@ -1218,10 +1201,13 @@ export function createMobileRelayAccountService(deps: {
 
     async openRpcSocket(wsUrl, emitEvent) {
       const parsed = parseRelaySyntheticOrigin(wsUrl);
-      if (parsed && !deps.relayBridge.manager.getClient(parsed.instanceId)?.isConnected()) {
-        const res = await service.connectInstance({ instanceId: parsed.instanceId });
-        if (!res.ok) {
-          throw new Error(res.error || 'Relay tunnel connect failed');
+      if (parsed) {
+        const existing = deps.relayBridge.manager?.getClient?.(parsed.instanceId);
+        const guard = instanceLock.checkAutoConnectAllowed(parsed.instanceId, existing);
+        if (!guard.ok) throw new Error(guard.error);
+        if (!existing?.isConnected()) {
+          const res = await service.connectInstance({ instanceId: parsed.instanceId });
+          if (!res.ok) throw new Error(res.error || 'Relay tunnel connect failed');
         }
       }
       const socketId = nextSocketId;
@@ -1277,6 +1263,7 @@ export function createMobileRelayAccountService(deps: {
       closeAllRpcSockets();
       activePopMeta.clear();
       connectingByInstance.clear();
+      instanceLock.clearAll();
       deps.relayBridge.disposeAll();
       deps.onLogout?.();
     },
@@ -1409,20 +1396,7 @@ export function createMobileRelayRuntime(deps: {
       captureCookies(url, res);
       return res;
     },
-    async ensureRelayConnected(urlOrOrigin, opts) {
-      const parsedRelay = parseRelaySyntheticOrigin(urlOrOrigin);
-      if (!parsedRelay) {
-        return { ok: true };
-      }
-      if (!opts?.forceRefreshPop && mobileRelayBridge.manager.getClient(parsedRelay.instanceId)?.isConnected()) {
-        return { ok: true };
-      }
-      const res = await activeService.connectInstance({
-        instanceId: parsedRelay.instanceId,
-        ...(opts?.forceRefreshPop ? { forceRefreshPop: true } : {}),
-      });
-      return res.ok ? { ok: true } : { ok: false, error: res.error };
-    },
+    ensureRelayConnected: (urlOrOrigin, opts) => activeService.ensureConnected(urlOrOrigin, opts),
     bridgeMethods: {
       async clearGatewayCookie(originOrUrl) {
         const parsedRelay = parseRelaySyntheticOrigin(originOrUrl);
