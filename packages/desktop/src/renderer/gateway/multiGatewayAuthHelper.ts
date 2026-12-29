@@ -118,6 +118,7 @@ export function createProductionHandshakeInspector(deps: {
           return null;
         }
         const snap = parseGatewayStatusSnapshot(parsedObj);
+        const credible = isCredibleGatewayStatusPayload(parsedObj);
         return {
           ok: true,
           status: 200,
@@ -125,6 +126,25 @@ export function createProductionHandshakeInspector(deps: {
           privateLaunch: snap.statusExtras?.privateLaunch,
           launchLink: snap.statusExtras?.launchLink,
           boundHost: snap.statusExtras?.boundHost,
+          ...(credible
+            ? {
+                statusSnapshot: {
+                  rawVersion: snap.rawVersion,
+                  versionSource: snap.versionSource,
+                  installId: snap.installId ?? null,
+                  authRequired: snap.authRequired,
+                  verified: true,
+                  fsRename: snap.statusMetadata?.fsRename,
+                  fsRenamePending: snap.statusMetadata?.fsRenamePending,
+                  configUnset: snap.statusMetadata?.configUnset,
+                  profileImport: snap.statusExtras?.profileImport,
+                  privateLaunch: snap.statusExtras?.privateLaunch,
+                  launchLink: snap.statusExtras?.launchLink,
+                  authProviders: snap.statusExtras?.authProviders,
+                  authFlows: snap.statusExtras?.authFlows,
+                },
+              }
+            : {}),
         };
       } catch (err) {
         const status = extractHttpStatusFromError(err);

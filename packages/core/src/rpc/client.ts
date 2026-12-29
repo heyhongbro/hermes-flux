@@ -211,7 +211,7 @@ export class HermesGatewayClient {
   private serverRequestListeners = new Set<ServerRequestHandler>();
   private socketClosedListeners = new Set<(closedGeneration: number, closeInfo?: RpcSocketCloseInfo) => void>();
   private socketGeneration = 0;
-  private socketReachedConnected = false;
+  private socketReachedConnected?: boolean;
   private shouldDeferReconnectOnClose?: (closeInfo?: RpcSocketCloseInfo) => boolean;
   private clientCapabilities?: ClientCapabilitiesParams;
   private negotiatedCapabilities: ClientCapabilitiesResult | null = null;
@@ -960,7 +960,7 @@ export class HermesGatewayClient {
         const closeInfo: RpcSocketCloseInfo = {
           ...(closeEvent?.code !== undefined ? { code: closeEvent.code } : {}),
           ...(closeEvent?.reason !== undefined ? { reason: closeEvent.reason } : {}),
-          wasConnected: this.socketReachedConnected,
+          wasConnected: Boolean(this.socketReachedConnected),
         };
         this.bumpSocketGeneration(closeInfo);
         this.clearPendingRequests('WebSocket closed');

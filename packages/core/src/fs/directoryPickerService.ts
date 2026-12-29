@@ -683,30 +683,34 @@ export async function renameProjectDirectory(
           detail: effectiveDetail,
         };
       }
+      const isTimeoutOrNetwork =
+        rec?.timeout === true ||
+        /\b(?:timed?\s*out|timeout|aborted|ECONNREFUSED|ECONNRESET|ENOTFOUND|network\s+error|fetch\s+failed)\b/i.test(
+          rawMsg,
+        );
+      if (isTimeoutOrNetwork) {
+        return { ok: false, error: effectiveDetail, ...(status > 0 ? { status } : {}), detail: effectiveDetail };
+      }
       if (status === 408 || status === 429 || status === 500 || status === 503 || status === 504) {
         return { ok: false, error: effectiveDetail, status, detail: effectiveDetail };
       }
       if (status === 409 || /TARGET_EXISTS|already exists/i.test(effectiveDetail)) {
         return { ok: false, error: 'TARGET_EXISTS', status: status || 409, detail: effectiveDetail };
       }
-      if (
-        status === 501 ||
-        errCode === 'atomic_rename_unsupported' ||
-        errCode === 'rename_backend_unsupported' ||
-        (status === 0 && /atomic_rename_unsupported|rename_backend_unsupported/i.test(rawMsg))
-      ) {
+      // 仅对明确 HTTP 501 标记 fsRename 为 denied；严禁 404/507/其他非 501 状态或纯文本错误误判
+      if (status === 501) {
         options.onFsRenameCapabilityUpdate?.('denied', effectiveDetail);
         return {
           ok: false,
           error: 'FS_RENAME_UNSUPPORTED_BACKEND',
           code: 'FS_RENAME_DENIED',
           capabilityReason: 'backend-disabled',
-          status: status || 501,
+          status: 501,
           source: 'gateway',
           detail: effectiveDetail,
         };
       }
-      return { ok: false, error: effectiveDetail, detail: effectiveDetail };
+      return { ok: false, error: effectiveDetail, ...(status > 0 ? { status } : {}), detail: effectiveDetail };
     }
   }
 

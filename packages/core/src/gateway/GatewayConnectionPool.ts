@@ -64,6 +64,7 @@ import {
   resolveTransportKind,
   type GatewayCapabilityProfile,
   type GatewayCapabilityStore,
+  type GatewayStatusCapabilityInput,
 } from './capabilities.js';
 import {
   classifyWsHandshakeRejection,
@@ -216,6 +217,7 @@ interface SlotInternalRecord {
   handshakeRetryCount: number;
   lastKnownAuthRequired?: boolean;
   lastKnownPrivateLaunch?: boolean;
+  lastVerifiedStatusSnapshot?: GatewayStatusCapabilityInput;
   unbindClient: () => void;
   coldStartTimer: ReturnType<typeof setTimeout> | null;
   coldStartAttempt: number;
@@ -406,6 +408,7 @@ export class GatewayConnectionPool {
       record.slot.phase = record.slot.config.url.trim() ? 'offline' : 'unconfigured';
       record.slot.handshakeRejection = undefined;
       record.handshakeRetryCount = 0;
+      record.lastVerifiedStatusSnapshot = undefined;
       this.capabilityStore.invalidateGateway(gatewayId, 'transport-switch', {
         clientInstanceId: record.clientInstanceId,
         socketGeneration: 0,
@@ -414,6 +417,7 @@ export class GatewayConnectionPool {
       });
       this.clearSlotTransientState(record.slot);
     } else if (installIdChanged) {
+      record.lastVerifiedStatusSnapshot = undefined;
       this.capabilityStore.invalidateGateway(gatewayId, 'install-id-change', {
         clientInstanceId: record.clientInstanceId,
         socketGeneration: record.slot.client.getSocketGeneration(),
@@ -423,8 +427,21 @@ export class GatewayConnectionPool {
         ),
         installId: record.slot.installId ?? null,
       });
-    } else if (patch.url !== undefined || patch.username !== undefined || patch.credentialRef !== undefined) {
-      record.slot.handshakeRejection = undefined;
+    } else {
+      const usernameChanged =
+        patch.username !== undefined && (patch.username ?? '') !== (prevConfig.username ?? '');
+      const credentialRefChanged =
+        patch.credentialRef !== undefined &&
+        (patch.credentialRef ?? '') !== (prevConfig.credentialRef ?? '');
+      const enabledChanged =
+        patch.enabled !== undefined && (patch.enabled !== false) !== wasEnabled;
+      const relayChanged =
+        patch.relay !== undefined &&
+        JSON.stringify(patch.relay ?? null) !== JSON.stringify(prevConfig.relay ?? null);
+      if (usernameChanged || credentialRefChanged || enabledChanged || relayChanged) {
+        record.slot.handshakeRejection = undefined;
+        record.handshakeRetryCount = 0;
+      }
     }
     this.emitHealth();
     return true;
@@ -455,6 +472,8 @@ export class GatewayConnectionPool {
   }
 
   public recordGatewayRestartCompleted(gatewayId: GatewayInstanceId): void {
+    const rec = this.slots.get(gatewayId);
+    if (rec) rec.lastVerifiedStatusSnapshot = undefined;
     this.capabilityStore.recordGatewayRestartCompleted(gatewayId);
   }
 
@@ -595,6 +614,7 @@ export class GatewayConnectionPool {
     slot.sessionDisplaced = false;
     slot.sessionAuthority = false;
     slot.replayEpoch = null;
+    record.lastVerifiedStatusSnapshot = undefined;
     record.unbindClient();
     slot.client.disconnect();
     this.clearSlotTransientState(slot);
@@ -1114,7 +1134,7 @@ export class GatewayConnectionPool {
       record.lastKnownPrivateLaunch =
         auth.statusExtras.privateLaunch === true || auth.statusExtras.launchLink === true;
     }
-    this.capabilityStore.applyStatusSnapshot(slot.gatewayId, {
+    const statusSnapshot: GatewayStatusCapabilityInput = {
       rawVersion: auth.rawVersion !== undefined ? auth.rawVersion : auth.version ?? null,
       versionSource: auth.versionSource,
       installId: auth.installId ?? null,
@@ -1128,6 +1148,14 @@ export class GatewayConnectionPool {
       launchLink: auth.statusExtras?.launchLink,
       authProviders: auth.statusExtras?.authProviders,
       authFlows: auth.statusExtras?.authFlows,
+    };
+    if (auth.statusVerified === true) {
+      record.lastVerifiedStatusSnapshot = statusSnapshot;
+    } else if (auth.statusVerified === false) {
+      record.lastVerifiedStatusSnapshot = undefined;
+    }
+    this.capabilityStore.applyStatusSnapshot(slot.gatewayId, {
+      ...statusSnapshot,
       transportKind: resolveTransportKind(effectiveUrl, effectiveRoute),
       clientInstanceId: record.clientInstanceId,
       socketGeneration: targetSocketGeneration ?? slot.client.getSocketGeneration(),
@@ -1165,12 +1193,17 @@ export class GatewayConnectionPool {
       }
     }
     if (expectedEpoch !== record.epoch || slot.manualDisconnected) return;
-    if (!statusProbe) {
+    const inspectFailed = !statusProbe || (!statusProbe.ok && !statusProbe.originRejected);
+    if (inspectFailed) {
       const cap = this.capabilityStore.getProfile(slot.gatewayId);
       statusProbe = {
-        ok: true,
-        authRequired: record.lastKnownAuthRequired ?? cap.auth.required,
-        privateLaunch: record.lastKnownPrivateLaunch ?? cap.auth.supportsPrivateLaunchToken,
+        ...(statusProbe ?? { ok: false }),
+        authRequired:
+          statusProbe?.authRequired ?? record.lastKnownAuthRequired ?? cap.auth.required,
+        privateLaunch:
+          statusProbe?.privateLaunch ??
+          record.lastKnownPrivateLaunch ??
+          cap.auth.supportsPrivateLaunchToken,
       };
     }
 
@@ -1180,6 +1213,15 @@ export class GatewayConnectionPool {
       priorRetryCount: record.handshakeRetryCount,
     });
     if (!decision.isHandshakeRejection) {
+      if (inspectFailed && record.handshakeRetryCount >= 1) {
+        record.unbindClient();
+        slot.client.disconnect();
+        slot.connected = false;
+        slot.phase = 'offline';
+        this.emitHealth();
+        return;
+      }
+      if (inspectFailed) record.handshakeRetryCount += 1;
       slot.client.resumeReconnectAfterClose();
       return;
     }
@@ -1206,18 +1248,35 @@ export class GatewayConnectionPool {
       if (expectedEpoch !== record.epoch || slot.manualDisconnected) return;
       if (refreshStatus === 200 && nextTicket) {
         const prevCap = this.capabilityStore.getProfile(slot.gatewayId);
+        const hydrateSnapshot =
+          statusProbe?.statusSnapshot?.verified === true
+            ? statusProbe.statusSnapshot
+            : record.lastVerifiedStatusSnapshot;
+        if (statusProbe?.statusSnapshot?.verified === true) {
+          record.lastVerifiedStatusSnapshot = statusProbe.statusSnapshot;
+        }
         slot.ticket = nextTicket;
         const nextWsUrl = this.resolveSlotWsUrl(slot);
         if (nextWsUrl) {
           this.rebindSlotClient(record, nextWsUrl, false);
+          const nextSocketGen = slot.client.getSocketGeneration() + 1;
+          const transportKind = resolveTransportKind(effectiveUrl, effectiveRoute);
           this.capabilityStore.invalidateGateway(slot.gatewayId, 'client-rebind', {
             clientInstanceId: record.clientInstanceId,
-            socketGeneration: slot.client.getSocketGeneration() + 1,
-            transportKind: resolveTransportKind(effectiveUrl, effectiveRoute),
-            rawVersion: prevCap.rawVersion,
-            installId: prevCap.installId,
+            socketGeneration: nextSocketGen,
+            transportKind,
+            rawVersion: hydrateSnapshot?.rawVersion ?? prevCap.rawVersion,
+            installId: hydrateSnapshot?.installId ?? prevCap.installId,
             replayEpoch: prevCap.replayEpoch,
           });
+          if (hydrateSnapshot) {
+            this.capabilityStore.applyStatusSnapshot(slot.gatewayId, {
+              ...hydrateSnapshot,
+              transportKind,
+              clientInstanceId: record.clientInstanceId,
+              socketGeneration: nextSocketGen,
+            });
+          }
           slot.client.connect();
           return;
         }

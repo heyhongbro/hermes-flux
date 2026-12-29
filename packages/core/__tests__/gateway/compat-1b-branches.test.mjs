@@ -338,6 +338,10 @@ test('wsHandshakeRejection & GatewayConnectionPool: covers non-rejection, retry-
   await flush();
   assert.equal(pool.getSlot('gw-retry').phase, 'offline');
   assert.equal(pool.getSlot('gw-retry').handshakeRejection?.diagnosticCode, 'WS_TICKET_REFRESH_REJECTED');
+  assert.equal(
+    pool.getHealthSummary().slots.find((g) => g.gatewayId === 'gw-retry')?.handshakeRejection?.diagnosticCode,
+    'WS_TICKET_REFRESH_REJECTED',
+  );
   pool.recordGatewayRestartCompleted('gw-retry');
   assert.equal(pool.getCapabilityStore().getProfile('gw-retry').rawVersion, null);
   pool.disconnectAll();

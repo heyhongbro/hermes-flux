@@ -226,7 +226,7 @@ const DEFAULT_PROFILE_CAPABILITIES: ProfileScopedCapabilities = Object.freeze({
   statusVerified: false,
 });
 
-const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)/i;
+const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/i;
 
 const READ_ONLY_RPC_METHODS = new Set([
   'ping',
@@ -518,12 +518,21 @@ function resolveProfileFsRenameState(
     return 'unknown';
   }
   if (snapshot.verified !== true) {
+    if (
+      prev === 'legacy' &&
+      snapshot.rawVersion !== undefined &&
+      snapshot.fsRename === undefined &&
+      snapshot.fsRenamePending !== true &&
+      compareGatewaySemver(rawVersion, '1.0.7') === null
+    ) {
+      return 'unknown';
+    }
     return prev === 'unknown' ? 'unknown' : prev;
   }
   if (snapshot.fsRenamePending === true) return 'pending';
   if (snapshot.fsRename === true) return 'supported';
   if (snapshot.fsRename === false) return 'denied';
-  // 必须同时具备已核验状态与明确旧版语义版本号 (< 1.0.7，如 0.22.5) 才授权 legacy；缺版本或 'dev' 一律保持 unknown
+  // 必须同时具备已核验状态与明确旧版语义版本号 (< 1.0.7，如 0.22.5) 才授权 legacy；缺版本、'dev' 或非法 semver 一律保持 unknown
   const cmp107 = compareGatewaySemver(rawVersion, '1.0.7');
   if (cmp107 !== null && cmp107 < 0) {
     return 'legacy';
@@ -598,11 +607,13 @@ function applyCapabilityStateToProfile(
 export function createGatewayCapabilityStore(): GatewayCapabilityStore {
   const profiles = new Map<string, GatewayCapabilityProfile>();
   const invalidationVersions = new Map<string, number>();
+  let nextInvalidationVersion = 1;
 
   const ensure = (gatewayId: string): GatewayCapabilityProfile => {
     let existing = profiles.get(gatewayId);
     if (!existing) {
-      const invVer = invalidationVersions.get(gatewayId) ?? 0;
+      const invVer = invalidationVersions.get(gatewayId) ?? nextInvalidationVersion++;
+      invalidationVersions.set(gatewayId, invVer);
       existing = createEmptyCapabilityProfile(gatewayId, { invalidationVersion: invVer });
       profiles.set(gatewayId, existing);
     }
@@ -615,7 +626,7 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
     nextContext,
   ) => {
     const prev = profiles.get(gatewayId);
-    const nextInvVer = (invalidationVersions.get(gatewayId) ?? prev?.invalidationVersion ?? 0) + 1;
+    const nextInvVer = nextInvalidationVersion++;
     invalidationVersions.set(gatewayId, nextInvVer);
     const fresh = createEmptyCapabilityProfile(gatewayId, {
       clientInstanceId: nextContext?.clientInstanceId ?? prev?.clientInstanceId ?? 'init',
@@ -678,8 +689,10 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
       const nextInstallId =
         snapshot.installId !== undefined ? snapshot.installId : current.installId;
 
+      const versionCleared = Boolean(current.rawVersion && snapshot.rawVersion === null);
       const versionChanged = Boolean(
-        current.rawVersion && nextRawVersion && current.rawVersion !== nextRawVersion,
+        (current.rawVersion && nextRawVersion && current.rawVersion !== nextRawVersion) ||
+          versionCleared,
       );
       const installChanged = Boolean(
         current.installId && nextInstallId && current.installId !== nextInstallId,
@@ -948,6 +961,7 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
     },
 
     removeGateway: (gatewayId) => {
+      nextInvalidationVersion += 1;
       profiles.delete(gatewayId);
       invalidationVersions.delete(gatewayId);
     },

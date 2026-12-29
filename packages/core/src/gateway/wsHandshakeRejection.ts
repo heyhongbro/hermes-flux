@@ -12,6 +12,8 @@
  *     3. 无门禁 Loopback 缺少启动凭证 (`auth_required === false` + `private_launch`) -> 停裸连且不发密码登录，引导 Launch Link / Session Token。
  */
 
+import type { GatewayStatusCapabilityInput } from './capabilities.js';
+
 export type WsHandshakeRejectionCause =
   | 'gated-ticket-expired'
   | 'origin-rejected'
@@ -44,6 +46,7 @@ export interface WsHandshakeStatusProbe {
   readonly boundHost?: string;
   readonly originRejected?: boolean;
   readonly errorMessage?: string;
+  readonly statusSnapshot?: GatewayStatusCapabilityInput;
 }
 
 export interface WsHandshakeRejectionDecision {

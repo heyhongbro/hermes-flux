@@ -124,9 +124,46 @@ export function createProjectDirectoryActions(
       newName,
       options?: { source?: ProjectDirectorySource; lockedRoot?: string | null },
     ) => {
+      // 派发前锁定目标网关、Slot、URL、RPC Client 与写围栏，任何 await 后若已切走则直接中止，严禁把请求发往新网关
       const targetProfile = resolveProfile();
       const capturedGwId = deps.getSelectedGatewayId?.() || '';
       const capturedSlot = deps.getGatewaySlot?.(capturedGwId || undefined);
+      const capturedUrl = capturedSlot
+        ? deps.getEffectiveUrl(capturedSlot.activeEndpointUrl || capturedSlot.config.url)
+        : resolveGatewayUrl();
+      const capturedClient = capturedSlot ? capturedSlot.client : deps.getGatewayClient();
+      const capturedConnected = capturedSlot
+        ? capturedSlot.connected
+        : deps.isGatewayConnected
+          ? deps.isGatewayConnected()
+          : deps.getState().gatewayConnected;
+      const initialFence: CapabilityWriteFence | null = capturedSlot?.capabilityStore
+        ? capturedSlot.capabilityStore.captureWriteFence(capturedSlot.gatewayId, targetProfile)
+        : null;
+
+      const isStillActiveBinding = (): boolean => {
+        if (capturedGwId && deps.getSelectedGatewayId && deps.getSelectedGatewayId() !== capturedGwId) {
+          return false;
+        }
+        if (capturedSlot && deps.getGatewaySlot) {
+          const currentSlot = deps.getGatewaySlot(capturedGwId || capturedSlot.gatewayId);
+          if (currentSlot !== capturedSlot) return false;
+        }
+        if (capturedSlot && capturedSlot.client !== capturedClient) {
+          return false;
+        }
+        if (capturedSlot?.capabilityStore && initialFence) {
+          const curProf = capturedSlot.capabilityStore.getProfile(capturedSlot.gatewayId);
+          if (
+            curProf.clientInstanceId !== initialFence.clientInstanceId ||
+            curProf.socketGeneration !== initialFence.socketGeneration
+          ) {
+            return false;
+          }
+        }
+        return true;
+      };
+
       let fsCap: FsRenameCapabilityState = 'unknown';
       if (capturedSlot && deps.ensureProfileFsRenameCapability) {
         fsCap = await deps.ensureProfileFsRenameCapability(capturedSlot, targetProfile);
@@ -138,14 +175,78 @@ export function createProjectDirectoryActions(
       } else if (deps.getFsRenameCapability) {
         fsCap = deps.getFsRenameCapability(targetProfile);
       }
-      // 派发 POST /api/fs/rename 前锁定目标 slot 与写围栏，严禁响应回来后再重查当前选中网关
+
+      if (!isStillActiveBinding()) {
+        return { ok: false, error: 'GATEWAY_SWITCHED' };
+      }
+
       const capturedFence: CapabilityWriteFence | null = capturedSlot?.capabilityStore
         ? capturedSlot.capabilityStore.captureWriteFence(capturedSlot.gatewayId, targetProfile)
         : null;
+      const isFenceActive = (): boolean =>
+        isStillActiveBinding() &&
+        (!capturedSlot?.capabilityStore ||
+          !capturedFence ||
+          capturedSlot.capabilityStore.isFenceValid(capturedFence));
 
-      return await renameProjectDirectory(dirPath, newName, {
-        platformBridge: deps.getDesktopApi?.(),
-        gatewayUrl: resolveGatewayUrl(),
+      const rawDesktopApi = deps.getDesktopApi?.();
+      const boundPlatformBridge = rawDesktopApi?.httpProxy
+        ? {
+            ...rawDesktopApi,
+            httpProxy: async (req: Parameters<NonNullable<HermesDesktopBridge['httpProxy']>>[0]) => {
+              if (!isFenceActive()) {
+                throw new Error('GATEWAY_SWITCHED');
+              }
+              return await rawDesktopApi.httpProxy!({
+                ...req,
+                baseUrl: capturedUrl,
+                ...(capturedSlot?.ticket ? { ticket: capturedSlot.ticket } : {}),
+              });
+            },
+          }
+        : capturedSlot?.restProxy
+          ? {
+              ...(rawDesktopApi ?? {}),
+              httpProxy: async (req: {
+                baseUrl: string;
+                path: string;
+                method?: string;
+                params?: Record<string, string>;
+                body?: unknown;
+              }) => {
+                if (!isFenceActive()) {
+                  throw new Error('GATEWAY_SWITCHED');
+                }
+                return await capturedSlot.restProxy({
+                  path: req.path,
+                  method: req.method,
+                  params: req.params,
+                  body: req.body,
+                });
+              },
+            }
+          : rawDesktopApi;
+
+      const boundExecShell =
+        capturedClient && capturedConnected
+          ? async (command: string, overrideProfile?: string) => {
+              if (!isFenceActive()) {
+                throw new Error('GATEWAY_SWITCHED');
+              }
+              return await capturedClient.request<{
+                stdout?: string;
+                stderr?: string;
+                code?: number;
+              }>('shell.exec', {
+                command,
+                profile: overrideProfile || targetProfile || 'default',
+              });
+            }
+          : undefined;
+
+      const renameResult = await renameProjectDirectory(dirPath, newName, {
+        platformBridge: boundPlatformBridge,
+        gatewayUrl: capturedUrl,
         profile: targetProfile,
         source: options?.source,
         lockedRoot: options?.lockedRoot,
@@ -162,8 +263,13 @@ export function createProjectDirectoryActions(
           }
           deps.onFsRenameCapabilityUpdate?.(targetProfile, nextState, reason);
         },
-        execShell: buildExecShell(targetProfile),
+        execShell: boundExecShell,
       });
+
+      if (!isFenceActive()) {
+        return { ok: false, error: 'GATEWAY_SWITCHED' };
+      }
+      return renameResult;
     },
   };
 }

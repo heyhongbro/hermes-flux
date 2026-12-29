@@ -244,6 +244,7 @@ export function ProjectDirectoryPicker({
 
   const mountedRef = React.useRef(true);
   const loadSeqRef = React.useRef(0);
+  const inlineSeqRef = React.useRef(0);
   const valueRef = React.useRef(value);
   valueRef.current = value;
   const scopeKeyRef = React.useRef(scopeKey);
@@ -273,12 +274,15 @@ export function ProjectDirectoryPicker({
   React.useEffect(() => {
     if (scopeKeyRef.current === scopeKey) return;
     scopeKeyRef.current = scopeKey;
+    loadSeqRef.current += 1;
+    inlineSeqRef.current += 1;
     const saved = draftsByScopeRef.current.get(scopeKey);
     setRootMeta(null);
     setChildrenByPath({});
     setExpandedPaths([]);
     setLoadingPaths([]);
     setErrorText(null);
+    setInlineBusy(false);
     setInlineMode(saved?.inlineMode ?? null);
     setInlineDraft(saved?.inlineDraft ?? '');
     setCapabilityFeedback(saved?.capabilityFeedback ?? null);
@@ -310,13 +314,14 @@ export function ProjectDirectoryPicker({
       options?: { expand?: boolean; expandInitialTarget?: boolean },
     ): Promise<BrowseProjectDirectoryResult | null> => {
       if (!onBrowse) return null;
+      const targetScope = scopeKeyRef.current;
       const reqId = ++loadSeqRef.current;
       const loadingKey = normalizeWorkspacePath(dirPath) || '__root__';
       setLoadingPaths((prev) => (prev.includes(loadingKey) ? prev : [...prev, loadingKey]));
       setErrorText(null);
       try {
         const result = await onBrowse(dirPath || undefined);
-        if (!mountedRef.current) return null;
+        if (!mountedRef.current || scopeKeyRef.current !== targetScope) return null;
         if (!result.ok) {
           setErrorText(mapDirectoryError(result.error));
           return result;
@@ -347,9 +352,9 @@ export function ProjectDirectoryPicker({
             (ancestor) => ancestor !== currentPath && ancestor !== normalizeWorkspacePath(valueRef.current || ''),
           );
           for (const ancestor of ancestors) {
-            if (!mountedRef.current) break;
+            if (!mountedRef.current || scopeKeyRef.current !== targetScope) break;
             const subRes = await onBrowse(ancestor);
-            if (!mountedRef.current) break;
+            if (!mountedRef.current || scopeKeyRef.current !== targetScope) break;
             if (subRes.ok) {
               const normSub = normalizeWorkspacePath(subRes.currentPath || ancestor);
               setChildrenByPath((prev) => ({ ...prev, [normSub]: subRes.entries }));
@@ -359,12 +364,12 @@ export function ProjectDirectoryPicker({
         }
         return result;
       } catch (err) {
-        if (mountedRef.current) {
+        if (mountedRef.current && scopeKeyRef.current === targetScope) {
           setErrorText(mapDirectoryError(err instanceof Error ? err.message : String(err)));
         }
         return null;
       } finally {
-        if (mountedRef.current) {
+        if (mountedRef.current && scopeKeyRef.current === targetScope) {
           setLoadingPaths((prev) => prev.filter((item) => item !== loadingKey));
         }
       }
@@ -443,6 +448,11 @@ export function ProjectDirectoryPicker({
       return;
     }
 
+    const targetScope = scopeKeyRef.current;
+    const reqSeq = ++inlineSeqRef.current;
+    const isStale = (): boolean =>
+      !mountedRef.current || scopeKeyRef.current !== targetScope || inlineSeqRef.current !== reqSeq;
+
     setInlineBusy(true);
     setErrorText(null);
     setCapabilityFeedback(null);
@@ -453,6 +463,7 @@ export function ProjectDirectoryPicker({
           source: rootMeta?.source,
           lockedRoot: rootMeta?.lockedRoot ?? null,
         });
+        if (isStale()) return;
         if (!res.ok) {
           setErrorText(mapDirectoryError(res.error));
           return;
@@ -460,6 +471,7 @@ export function ProjectDirectoryPicker({
         setInlineMode(null);
         setInlineDraft('');
         await loadDirectory(inlineMode.parentPath, { expand: true });
+        if (isStale()) return;
         onSelectPath(res.path, check.name);
       } else {
         if (!onRenameDirectory) return;
@@ -468,6 +480,7 @@ export function ProjectDirectoryPicker({
           source: rootMeta?.source,
           lockedRoot: rootMeta?.lockedRoot ?? null,
         });
+        if (isStale()) return;
         if (!res.ok) {
           const capFeedback = mapDirectoryErrorToCapabilityFeedback(res.error, {
             code: res.code,
@@ -502,10 +515,11 @@ export function ProjectDirectoryPicker({
         setInlineMode(null);
         setInlineDraft('');
         await loadDirectory(parentPath, { expand: true });
+        if (isStale()) return;
         onPathRenamed?.(oldPath, newPath);
       }
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && inlineSeqRef.current === reqSeq) {
         setInlineBusy(false);
       }
     }
