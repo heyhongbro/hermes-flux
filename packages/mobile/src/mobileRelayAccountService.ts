@@ -8,7 +8,9 @@ import {
   buildRelaySyntheticOrigin,
   bytesToHex,
   createGlobalBinaryWsTransport,
+  createPinnedRelayGwKeyStore,
   createRelayAccountClient,
+  createRelayAccountStorageAdapter,
   createRelayInstanceAccessLock,
   DEFAULT_RELAY_CONTROL_PLANE_URL,
   formatRelayFetchError,
@@ -17,13 +19,9 @@ import {
   hexToBytes,
   isStoredRelayIdentityRevokedInOverview,
   isUnauthorizedRelayAccountError,
-  isValidStoredRelayIdentity,
-  migrateLegacyControlPlaneUrl,
   normalizeControlPlaneUrl,
   parseOtpChallengeError,
   parseOtpRateLimitRetryAfter,
-  parsePinnedRelayGwKeys,
-  parseRelayAccountCache,
   parseRelayClientQuotaError,
   parseRelayGatewayQuotaError,
   parseRelayRateLimitError,
@@ -32,20 +30,17 @@ import {
   RELAY_ACCOUNT_CACHE_SECRET_KEY,
   RELAY_DEVICE_REVOKED_ERROR,
   RELAY_SESSION_DISPLACED_ERROR,
+  RELAY_SESSION_INVALIDATED_ERROR,
   RelayAccountError,
-  resolveStoredRelayIdentityForOverview,
-  serializeRelayAccountCache,
   type BinaryWsTransportFactory,
   type GatewayEndpointConfig,
   type GatewayRoutePolicy,
   type IRpcSocket,
-  type PinnedRelayGwKeyEntry,
   type RelayAccountClient,
   type RelayAccountStatusView,
   type RelayClientQuotaLimitInfo,
   type RelayGatewayQuotaLimitInfo,
   type RelayLoginResult,
-  type StoredRelayAccountCache,
   type StoredRelayAccountSession,
   type StoredRelayClientIdentity,
 } from '@hermes-flux/core';
@@ -225,16 +220,6 @@ export interface MobileRelayRuntime {
   };
 }
 
-function parseJsonSafe<T>(raw: string | null): T | null {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as T;
-  // gate-degrade: 密钥库中损坏的 JSON 条目安全忽略并触发重新登录/生成
-  } catch {
-    return null;
-  }
-}
-
 const readRelayErrorMeta = readRelayAccountErrorMeta;
 const isUnauthorizedRelayError = isUnauthorizedRelayAccountError;
 
@@ -282,10 +267,13 @@ export function createMobileRelayAccountService(deps: {
   const activePopMeta = new Map<string, { popId: string; regionId: string }>();
   const connectingByInstance = new Map<string, Promise<RelayConnectResult>>();
   const instanceLock = createRelayInstanceAccessLock();
+  const pinnedGwKeys = createPinnedRelayGwKeyStore({
+    readSecret: () => deps.secretStore.getSecret(RELAY_PINNED_GW_KEYS_SECRET_KEY),
+    writeSecret: (val) => deps.secretStore.setSecret(RELAY_PINNED_GW_KEYS_SECRET_KEY, val),
+  });
   let lastQuotaOnlineDeviceIds: Set<string> | null = null;
   let lastQuotaMaxClients: number | undefined;
   let nextSocketId = 1;
-  let pinWriteQueue: Promise<void> = Promise.resolve();
 
   async function generateFreshIdentity(): Promise<StoredClientIdentity> {
     const kp = await generateX25519KeyPairRaw();
@@ -296,63 +284,21 @@ export function createMobileRelayAccountService(deps: {
     };
   }
 
-  async function ensureClientIdentityForUser(
-    userId: string,
-    overview?: {
-      devices?: readonly { deviceId: string; clientPubKeyHex: string; revokedAtMs: number | null }[];
-      instances?: readonly { devices?: readonly { deviceId: string; clientPubKeyHex: string; revokedAtMs: number | null }[] }[];
-    },
-  ): Promise<StoredClientIdentity> {
-    const v2Key = `${RELAY_IDENTITY_V2_PREFIX}${userId}`;
-    const existingV2 = parseJsonSafe<StoredClientIdentity>(await deps.secretStore.getSecret(v2Key));
-    const legacyV1 = isValidStoredRelayIdentity(existingV2)
-      ? null
-      : parseJsonSafe<StoredClientIdentity>(await deps.secretStore.getSecret(RELAY_IDENTITY_SECRET_KEY));
-    return resolveStoredRelayIdentityForOverview({
-      existingV2,
-      legacyV1,
-      overview,
-      generateFresh: generateFreshIdentity,
-      persistV2: (id) => deps.secretStore.setSecret(v2Key, JSON.stringify(id)),
-    });
-  }
-
-  async function readIdentityIfPresentForUser(userId?: string): Promise<StoredClientIdentity> {
-    if (!userId) return EMPTY_LOGGED_OUT_IDENTITY;
-    const existingV2 = parseJsonSafe<StoredClientIdentity>(
-      await deps.secretStore.getSecret(`${RELAY_IDENTITY_V2_PREFIX}${userId}`),
-    );
-    return isValidStoredRelayIdentity(existingV2) ? existingV2 : EMPTY_LOGGED_OUT_IDENTITY;
-  }
-
-  async function readStoredSession(): Promise<StoredAccountSession | null> {
-    const parsed = parseJsonSafe<StoredAccountSession>(
-      await deps.secretStore.getSecret(RELAY_SESSION_SECRET_KEY),
-    );
-    if (!parsed) return null;
-    return {
-      ...parsed,
-      controlPlaneUrl: migrateLegacyControlPlaneUrl(parsed.controlPlaneUrl),
-    };
-  }
-
-  async function readStoredAccountCache(): Promise<StoredRelayAccountCache | null> {
-    return parseRelayAccountCache(
-      await deps.secretStore.getSecret(RELAY_ACCOUNT_CACHE_SECRET_KEY),
-    );
-  }
-
-  async function writeStoredAccountCache(view: RelayAccountStatusView, userId: string): Promise<void> {
-    const payload = serializeRelayAccountCache({
-      controlPlaneUrl: view.controlPlaneUrl,
-      userId,
-      user: view.user,
-      instances: view.instances,
-      usage: view.usage,
-      devices: view.devices,
-    });
-    await deps.secretStore.setSecret(RELAY_ACCOUNT_CACHE_SECRET_KEY, payload);
-  }
+  const {
+    ensureClientIdentityForUser,
+    readIdentityIfPresentForUser,
+    readStoredSession,
+    saveAccountSession,
+    readStoredAccountCache,
+    writeStoredAccountCache,
+  } = createRelayAccountStorageAdapter({
+    getStore: () => deps.secretStore,
+    generateFreshIdentity,
+    identityV1Key: RELAY_IDENTITY_SECRET_KEY,
+    identityV2Prefix: RELAY_IDENTITY_V2_PREFIX,
+    sessionKey: RELAY_SESSION_SECRET_KEY,
+    emptyIdentity: EMPTY_LOGGED_OUT_IDENTITY,
+  });
 
   function recordRevocations(identity: StoredClientIdentity, overview: Awaited<ReturnType<RelayAccountClient['getMe']>>): void {
     for (const revId of instanceLock.recordRevocationsFromOverview(identity, overview)) {
@@ -363,67 +309,24 @@ export function createMobileRelayAccountService(deps: {
     }
   }
 
-  async function clearStoredSession(): Promise<void> {
-    instanceLock.bumpSessionEpoch();
+  function retireManagerSessions(): void {
+    closeAllRpcSockets();
     connectingByInstance.clear();
+    instanceLock.bumpSessionEpoch();
     instanceLock.clearAll((id) => deps.relayBridge.manager?.disposeSession?.(id));
     for (const id of activePopMeta.keys()) deps.relayBridge.manager?.disposeSession?.(id);
     activePopMeta.clear();
+    deps.relayBridge.manager?.disposeAll?.();
+  }
+
+  async function clearStoredSession(): Promise<void> {
+    retireManagerSessions();
     lastQuotaOnlineDeviceIds = null;
     lastQuotaMaxClients = undefined;
     await Promise.all([
       deps.secretStore.deleteSecret(RELAY_SESSION_SECRET_KEY),
       deps.secretStore.deleteSecret(RELAY_ACCOUNT_CACHE_SECRET_KEY),
     ]);
-  }
-
-  async function readPinnedGwKeys(): Promise<Record<string, PinnedRelayGwKeyEntry>> {
-    return parsePinnedRelayGwKeys(
-      parseJsonSafe<unknown>(await deps.secretStore.getSecret(RELAY_PINNED_GW_KEYS_SECRET_KEY)),
-    );
-  }
-
-  async function savePinnedGwKeys(pins: Record<string, PinnedRelayGwKeyEntry>): Promise<void> {
-    await deps.secretStore.setSecret(RELAY_PINNED_GW_KEYS_SECRET_KEY, JSON.stringify(pins));
-  }
-
-  function commitPinnedGwKey(normId: string, normGwHex: string, keyEpoch = 1): Promise<void> {
-    const run = async (): Promise<void> => {
-      const latest = await readPinnedGwKeys();
-      const existing = latest[normId];
-      if (existing && existing.gwPubKeyHex !== normGwHex && keyEpoch <= existing.keyEpoch) {
-        throw new Error(
-          `CRITICAL: gwPubKey mismatch for pinned instance "${normId}" (possible MITM key swap)`,
-        );
-      }
-      if (!existing || existing.gwPubKeyHex !== normGwHex || keyEpoch > existing.keyEpoch) {
-        latest[normId] = { gwPubKeyHex: normGwHex, keyEpoch: Math.max(1, keyEpoch) };
-        await savePinnedGwKeys(latest);
-      }
-    };
-    const next = pinWriteQueue.then(run, run);
-    pinWriteQueue = next.then(
-      () => undefined,
-      // gate-degrade: 串行写队列链尾吞掉单次写入失败，避免阻塞后续 pin 写入
-      () => undefined,
-    );
-    return next;
-  }
-
-  function removePinnedGwKey(normId: string): Promise<void> {
-    const run = async (): Promise<void> => {
-      const latest = await readPinnedGwKeys();
-      if (!(normId in latest)) return;
-      delete latest[normId];
-      await savePinnedGwKeys(latest);
-    };
-    const next = pinWriteQueue.then(run, run);
-    pinWriteQueue = next.then(
-      () => undefined,
-      // gate-degrade: 串行写队列链尾吞掉单次写入失败，避免阻塞后续 pin 清理
-      () => undefined,
-    );
-    return next;
   }
 
   function closeAllRpcSockets(): void {
@@ -460,14 +363,17 @@ export function createMobileRelayAccountService(deps: {
   async function buildStatusFromSession(
     session: StoredAccountSession | null,
     interactiveAuth = false,
+    expectedEpoch = instanceLock.getSessionEpoch(),
   ): Promise<RelayAccountStatusView> {
-    if (!session) {
-      return buildCachedRelayAccountStatus({
+    const signedOutView = (cpUrl = DEFAULT_RELAY_CONTROL_PLANE_URL): RelayAccountStatusView =>
+      buildCachedRelayAccountStatus({
         session: null,
         identity: EMPTY_LOGGED_OUT_IDENTITY,
         cache: null,
-        defaultControlPlaneUrl: DEFAULT_RELAY_CONTROL_PLANE_URL,
+        defaultControlPlaneUrl: cpUrl,
       });
+    if (!session || !instanceLock.isSessionCurrent(expectedEpoch)) {
+      return signedOutView(session?.controlPlaneUrl);
     }
     try {
       const me = await accountClient.getMe({
@@ -475,10 +381,13 @@ export function createMobileRelayAccountService(deps: {
         sessionToken: session.sessionToken,
         ...(interactiveAuth ? { timeoutMs: INTERACTIVE_AUTH_ME_TIMEOUT_MS, maxRetries: 1 } : {}),
       });
+      if (!instanceLock.isSessionCurrent(expectedEpoch)) return signedOutView(session.controlPlaneUrl);
       const existingIdentity = await readIdentityIfPresentForUser(session.userId);
+      if (!instanceLock.isSessionCurrent(expectedEpoch)) return signedOutView(session.controlPlaneUrl);
       const identity = !interactiveAuth && existingIdentity.deviceId
         ? existingIdentity
         : await ensureClientIdentityForUser(session.userId, me);
+      if (!instanceLock.isSessionCurrent(expectedEpoch)) return signedOutView(session.controlPlaneUrl);
       recordRevocations(identity, me);
       const view = buildRelayAccountStatusFromOverview({
         controlPlaneUrl: session.controlPlaneUrl,
@@ -503,14 +412,10 @@ export function createMobileRelayAccountService(deps: {
       return enrichedView;
     } catch (err) {
       if (isUnauthorizedRelayError(err)) {
-        await clearStoredSession();
-        return buildCachedRelayAccountStatus({
-          session: null,
-          identity: EMPTY_LOGGED_OUT_IDENTITY,
-          cache: null,
-          defaultControlPlaneUrl: session.controlPlaneUrl,
-        });
+        if (instanceLock.isSessionCurrent(expectedEpoch)) await clearStoredSession();
+        return signedOutView(session.controlPlaneUrl);
       }
+      if (!instanceLock.isSessionCurrent(expectedEpoch)) return signedOutView(session.controlPlaneUrl);
       const msg = formatRelayFetchError(err);
       const [cache, identity] = await Promise.all([
         readStoredAccountCache(),
@@ -518,23 +423,6 @@ export function createMobileRelayAccountService(deps: {
       ]);
       return buildOfflineRelayAccountStatus({ session, identity, cache, error: msg });
     }
-  }
-
-  async function saveAccountSession(
-    controlPlaneUrl: string,
-    loginRes: RelayLoginResult,
-  ): Promise<StoredAccountSession> {
-    const session: StoredAccountSession = {
-      controlPlaneUrl,
-      sessionToken: loginRes.sessionToken,
-      userId: loginRes.user.userId,
-      email: loginRes.user.email,
-      displayName: loginRes.user.displayName,
-      policyId: loginRes.user.policyId,
-      expiresAtMs: loginRes.expiresAtMs,
-    };
-    await deps.secretStore.setSecret(RELAY_SESSION_SECRET_KEY, JSON.stringify(session));
-    return session;
   }
 
   async function completeSessionAuth(
@@ -545,10 +433,8 @@ export function createMobileRelayAccountService(deps: {
       const controlPlaneUrl = normalizeControlPlaneUrl(rawControlPlaneUrl);
       const loginRes = await authenticate(controlPlaneUrl);
       const session = await saveAccountSession(controlPlaneUrl, loginRes);
-      instanceLock.bumpSessionEpoch();
-      connectingByInstance.clear();
-      instanceLock.clearAll((id) => deps.relayBridge.manager?.disposeSession?.(id));
-      const status = await buildStatusFromSession(session, true);
+      retireManagerSessions();
+      const status = await buildStatusFromSession(session, true, instanceLock.getSessionEpoch());
       return { ok: true, status };
     } catch (err) {
       return {
@@ -561,10 +447,11 @@ export function createMobileRelayAccountService(deps: {
   async function handleAuthMutationError(
     err: unknown,
     controlPlaneUrl = DEFAULT_RELAY_CONTROL_PLANE_URL,
+    expectedEpoch = instanceLock.getSessionEpoch(),
   ): Promise<{ ok: false; status?: RelayAccountStatusView; error: string }> {
     let status: RelayAccountStatusView | undefined;
     if (isUnauthorizedRelayError(err)) {
-      await clearStoredSession();
+      if (instanceLock.isSessionCurrent(expectedEpoch)) await clearStoredSession();
       status = buildCachedRelayAccountStatus({
         session: null,
         identity: EMPTY_LOGGED_OUT_IDENTITY,
@@ -578,14 +465,17 @@ export function createMobileRelayAccountService(deps: {
   async function runAuthenticatedStatusMutation(
     mutate: (session: StoredAccountSession) => Promise<void>,
   ): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }> {
+    const startEpoch = instanceLock.getSessionEpoch();
     const session = await readStoredSession();
-    if (!session) return { ok: false, error: 'Relay account not logged in' };
+    if (!session || !instanceLock.isSessionCurrent(startEpoch)) {
+      return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
+    }
     try {
       await mutate(session);
-      const status = await buildStatusFromSession(session);
+      const status = await buildStatusFromSession(session, false, startEpoch);
       return status.error ? { ok: false, status, error: status.error } : { ok: true, status };
     } catch (err) {
-      return handleAuthMutationError(err, session.controlPlaneUrl);
+      return handleAuthMutationError(err, session.controlPlaneUrl, startEpoch);
     }
   }
 
@@ -605,8 +495,9 @@ export function createMobileRelayAccountService(deps: {
     },
 
     async getStatus() {
+      const startEpoch = instanceLock.getSessionEpoch();
       const session = await readStoredSession();
-      return buildStatusFromSession(session);
+      return buildStatusFromSession(session, false, startEpoch);
     },
 
     async login(input) {
@@ -688,9 +579,10 @@ export function createMobileRelayAccountService(deps: {
     },
 
     async createPreAuthKey(input) {
+      const startEpoch = instanceLock.getSessionEpoch();
       const session = await readStoredSession();
-      if (!session) {
-        return { ok: false, error: 'Relay account not logged in' };
+      if (!session || !instanceLock.isSessionCurrent(startEpoch)) {
+        return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
       }
       try {
         const res = await accountClient.createPreAuthKey({
@@ -706,7 +598,7 @@ export function createMobileRelayAccountService(deps: {
           ttlSec: res.ttlSec,
         };
       } catch (err) {
-        return handleAuthMutationError(err, session.controlPlaneUrl);
+        return handleAuthMutationError(err, session.controlPlaneUrl, startEpoch);
       }
     },
 
@@ -734,9 +626,10 @@ export function createMobileRelayAccountService(deps: {
     },
 
     async upsertDirectInstance(input) {
+      const startEpoch = instanceLock.getSessionEpoch();
       const session = await readStoredSession();
-      if (!session) {
-        return { ok: false, error: 'Relay account not logged in' };
+      if (!session || !instanceLock.isSessionCurrent(startEpoch)) {
+        return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
       }
       try {
         const upserted = await accountClient.upsertDirectInstance({
@@ -748,10 +641,10 @@ export function createMobileRelayAccountService(deps: {
           endpoints: input.endpoints,
           routePolicy: input.routePolicy,
         });
-        const status = await buildStatusFromSession(session);
+        const status = await buildStatusFromSession(session, false, startEpoch);
         return { ok: true, instanceId: upserted.instanceId, status };
       } catch (err) {
-        return handleAuthMutationError(err, session.controlPlaneUrl);
+        return handleAuthMutationError(err, session.controlPlaneUrl, startEpoch);
       }
     },
 
@@ -765,7 +658,7 @@ export function createMobileRelayAccountService(deps: {
         service.disconnectInstance(input.instanceId);
         instanceLock.clearInstance(input.instanceId);
         deps.relayBridge.manager?.clearPinnedGwKey?.(input.instanceId);
-        await removePinnedGwKey(input.instanceId.trim().toLowerCase());
+        await pinnedGwKeys.remove(input.instanceId.trim().toLowerCase());
       });
     },
 
@@ -785,9 +678,10 @@ export function createMobileRelayAccountService(deps: {
       if (!deviceId) {
         return { ok: false, error: 'Missing deviceId', status: 400, code: 'INVALID_ARGUMENT' };
       }
+      const startEpoch = instanceLock.getSessionEpoch();
       const session = await readStoredSession();
-      if (!session) {
-        return { ok: false, error: 'Relay account not logged in', status: 401 };
+      if (!session || !instanceLock.isSessionCurrent(startEpoch)) {
+        return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR, status: 401 };
       }
       try {
         const res = await accountClient.disconnectUserSession({
@@ -796,7 +690,7 @@ export function createMobileRelayAccountService(deps: {
           deviceId,
         });
         const ok = res.ok ?? true;
-        if (ok) {
+        if (ok && instanceLock.isSessionCurrent(startEpoch)) {
           lastQuotaOnlineDeviceIds?.delete(deviceId);
         }
         return {
@@ -807,7 +701,7 @@ export function createMobileRelayAccountService(deps: {
       } catch (err) {
         const { status, code } = readRelayErrorMeta(err);
         if (isUnauthorizedRelayError(err)) {
-          await clearStoredSession();
+          if (instanceLock.isSessionCurrent(startEpoch)) await clearStoredSession();
           return {
             ok: false,
             error: formatRelayFetchError(err),
@@ -821,7 +715,7 @@ export function createMobileRelayAccountService(deps: {
             }),
           };
         }
-        if (status === 404) {
+        if (status === 404 && instanceLock.isSessionCurrent(startEpoch)) {
           lastQuotaOnlineDeviceIds?.delete(deviceId);
         }
         const rateLimit = parseRelayRateLimitError(err);
@@ -850,9 +744,10 @@ export function createMobileRelayAccountService(deps: {
           code: 'INVALID_ADMITTED_INSTANCES',
         };
       }
+      const startEpoch = instanceLock.getSessionEpoch();
       const session = await readStoredSession();
-      if (!session) {
-        return { ok: false, error: 'Relay account not logged in', statusCode: 401 };
+      if (!session || !instanceLock.isSessionCurrent(startEpoch)) {
+        return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR, statusCode: 401 };
       }
       try {
         const res = await accountClient.updateGatewayAccess({
@@ -860,9 +755,11 @@ export function createMobileRelayAccountService(deps: {
           sessionToken: session.sessionToken,
           admittedInstanceIds: rawIds,
         });
-        const status = await buildStatusFromSession(session);
-        for (const pausedId of res.pausedInstanceIds ?? []) {
-          activePopMeta.delete(pausedId.trim().toLowerCase());
+        const status = await buildStatusFromSession(session, false, startEpoch);
+        if (instanceLock.isSessionCurrent(startEpoch)) {
+          for (const pausedId of res.pausedInstanceIds ?? []) {
+            activePopMeta.delete(pausedId.trim().toLowerCase());
+          }
         }
         return {
           ok: res.ok ?? true,
@@ -876,7 +773,7 @@ export function createMobileRelayAccountService(deps: {
       } catch (err) {
         const { status: httpStatus, code } = readRelayErrorMeta(err);
         if (isUnauthorizedRelayError(err)) {
-          await clearStoredSession();
+          if (instanceLock.isSessionCurrent(startEpoch)) await clearStoredSession();
           return {
             ok: false,
             error: formatRelayFetchError(err),
@@ -924,17 +821,19 @@ export function createMobileRelayAccountService(deps: {
     },
 
     async reauthorizeThisDevice() {
+      const entryEpoch = instanceLock.getSessionEpoch();
       const session = await readStoredSession();
-      if (!session) {
-        return { ok: false, error: 'Relay account not logged in' };
+      if (!session || !instanceLock.isSessionCurrent(entryEpoch)) {
+        return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
       }
       closeAllRpcSockets();
       activePopMeta.clear();
       connectingByInstance.clear();
-      instanceLock.bumpSessionEpoch();
+      const authEpoch = instanceLock.bumpSessionEpoch();
       deps.relayBridge.disposeAll();
       try {
         const me = await accountClient.getMe({ controlPlaneUrl: session.controlPlaneUrl, sessionToken: session.sessionToken });
+        if (!instanceLock.isSessionCurrent(authEpoch)) return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
         const res = await authorizeRotatedRelayIdentity({
           session,
           controlPlaneUrl: session.controlPlaneUrl,
@@ -947,44 +846,44 @@ export function createMobileRelayAccountService(deps: {
             ...(deps.appVersion ? { appVersion: deps.appVersion } : {}), ...(deps.osMajor ? { osMajor: deps.osMajor } : {}),
           }),
           logoutRemote: () => accountClient.logout({ controlPlaneUrl: session.controlPlaneUrl, sessionToken: session.sessionToken }),
-          clearSession: clearStoredSession,
+          clearSession: async () => { if (instanceLock.isSessionCurrent(authEpoch)) await clearStoredSession(); },
           isUnauthorizedError: isUnauthorizedRelayError,
-          buildStatusFromSession,
+          buildStatusFromSession: (s) => buildStatusFromSession(s, false, authEpoch),
           buildSignedOutStatus: (identity) => buildCachedRelayAccountStatus({
             session: null, identity, cache: null, defaultControlPlaneUrl: session.controlPlaneUrl,
           }),
         });
-        if (res.ok) instanceLock.clearAll();
+        if (res.ok && instanceLock.isSessionCurrent(authEpoch)) instanceLock.clearAll();
         return res;
       } catch (err) {
-        return handleAuthMutationError(err, session.controlPlaneUrl);
+        return handleAuthMutationError(err, session.controlPlaneUrl, authEpoch);
       }
     },
 
     async refreshInstances() {
+      const startEpoch = instanceLock.getSessionEpoch();
       const session = await readStoredSession();
-      const status = await buildStatusFromSession(session);
+      const status = await buildStatusFromSession(session, false, startEpoch);
       return status.error ? { ok: false, status, error: status.error } : { ok: true, status };
     },
 
     async connectInstance(input) {
-      const session = await readStoredSession();
-      if (!session) {
-        return { ok: false, error: 'Relay account not logged in' };
-      }
       const normId = input.instanceId.trim().toLowerCase();
+      const contSnap = instanceLock.captureContinuation(normId);
+      const checkCont = (): RelayConnectResult | null =>
+        instanceLock.validateContinuation(normId, contSnap, {
+          allowDisplacedReclaim: input.allowDisplacedReclaim,
+          client: deps.relayBridge.manager?.getClient?.(normId),
+        });
+      const session = await readStoredSession();
+      const afterSessionAbort = checkCont();
+      if (afterSessionAbort) return afterSessionAbort;
+      if (!session) return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
       const existing = deps.relayBridge.manager?.getClient?.(normId);
-      if (instanceLock.isRevoked(normId, existing)) {
-        instanceLock.markRevoked(normId);
-        return instanceLock.revokedConnectResult();
-      }
-      if (input.allowDisplacedReclaim === false && instanceLock.isDisplaced(normId, existing)) {
-        instanceLock.markDisplaced(normId);
-        return instanceLock.displacedConnectResult();
-      }
       const prevPopId = input.forceRefreshPop ? activePopMeta.get(normId)?.popId : undefined;
       if (input.forceRefreshPop) {
         activePopMeta.delete(normId);
+        instanceLock.clearClient(normId);
         deps.relayBridge.manager.disposeSession(input.instanceId);
       } else if (existing?.isConnected()) {
         return {
@@ -996,17 +895,13 @@ export function createMobileRelayAccountService(deps: {
       }
       const inflight = connectingByInstance.get(normId);
       if (inflight) return inflight;
-      const contSnap = instanceLock.captureContinuation(normId);
-      const checkCont = (): RelayConnectResult | null =>
-        instanceLock.validateContinuation(normId, contSnap, {
-          allowDisplacedReclaim: input.allowDisplacedReclaim,
-          client: deps.relayBridge.manager?.getClient?.(normId),
-        });
 
       const task = (async (): Promise<RelayConnectResult> => {
         try {
           let meOverview: Awaited<ReturnType<RelayAccountClient['getMe']>> | undefined;
           let identity = await readIdentityIfPresentForUser(session.userId);
+          const afterIdAbort = checkCont();
+          if (afterIdAbort) return afterIdAbort;
           let gwPubKeyHex = input.gwPubKeyHex?.trim() || '';
           let remoteKeyEpoch = input.keyEpoch;
           if (!gwPubKeyHex || !identity.deviceId) {
@@ -1018,6 +913,8 @@ export function createMobileRelayAccountService(deps: {
             if (afterMeAbort) return afterMeAbort;
             if (!identity.deviceId) {
               identity = await ensureClientIdentityForUser(session.userId, meOverview);
+              const afterEnsureAbort = checkCont();
+              if (afterEnsureAbort) return afterEnsureAbort;
             }
             recordRevocations(identity, meOverview);
             if (isStoredRelayIdentityRevokedInOverview(identity, meOverview) || instanceLock.isRevoked(normId)) {
@@ -1038,7 +935,9 @@ export function createMobileRelayAccountService(deps: {
           if (!/^[0-9a-f]{64}$/.test(normGwHex)) {
             return { ok: false, error: `Invalid gwPubKeyHex for instance "${normId}"` };
           }
-          const pins = await readPinnedGwKeys();
+          const pins = await pinnedGwKeys.readAll();
+          const afterPinsReadAbort = checkCont();
+          if (afterPinsReadAbort) return afterPinsReadAbort;
           const pinned = pins[normId];
           if (pinned && pinned.gwPubKeyHex !== normGwHex && remoteKeyEpoch === undefined) {
             const me = await accountClient.getMe({
@@ -1093,6 +992,18 @@ export function createMobileRelayAccountService(deps: {
           const afterAssignAbort = checkCont();
           if (afterAssignAbort) return afterAssignAbort;
 
+          let managerTracksRef = false;
+          let clientRef: object | null = null;
+          const isClientCurrent = (): boolean =>
+            clientRef !== null &&
+            instanceLock.isClientCurrent(
+              normId,
+              contSnap.sessionEpoch,
+              clientRef,
+              managerTracksRef ? deps.relayBridge.manager?.getClient?.(normId) : undefined,
+              managerTracksRef,
+            );
+
           const client = deps.relayBridge.registerSession({
             instanceId: input.instanceId,
             popWsUrl: assign.primaryPop.wsUrl,
@@ -1102,41 +1013,55 @@ export function createMobileRelayAccountService(deps: {
             gwPubKey: hexToBytes(normGwHex),
             transportFactory,
             onDisplaced: () => {
+              if (!isClientCurrent()) return;
               instanceLock.markDisplaced(normId);
               activePopMeta.delete(normId);
               closeRpcSocketsForInstance(normId, 4009, 'SESSION_DISPLACED');
             },
             onRevoked: () => {
+              if (!isClientCurrent()) return;
               instanceLock.markRevoked(normId);
               activePopMeta.delete(normId);
               closeRpcSocketsForInstance(normId, 4003, 'DEVICE_REVOKED');
             },
             onTunnelInvalidated: () => {
+              if (!isClientCurrent()) return;
               activePopMeta.delete(normId);
+              instanceLock.clearClient(normId, client);
               if (deps.relayBridge.manager.getClient?.(normId) === client) {
                 deps.relayBridge.manager.disposeSession(input.instanceId);
               }
             },
           });
-          try {
-            await client.connect();
-          } catch (connectErr) {
-            const terminalFailure = instanceLock.terminalConnectFailureForClient(normId, client);
+          clientRef = client;
+          managerTracksRef = deps.relayBridge.manager?.getClient?.(normId) === client;
+          instanceLock.registerClient(normId, client);
+          const disposeIfCurrent = (): void => {
+            instanceLock.clearClient(normId, client);
             if (deps.relayBridge.manager.getClient?.(normId) === client) {
               deps.relayBridge.manager.disposeSession(input.instanceId);
             }
+          };
+          try {
+            await client.connect();
+          } catch (connectErr) {
+            if (!instanceLock.isSessionCurrent(contSnap.sessionEpoch)) {
+              disposeIfCurrent();
+              return instanceLock.sessionInvalidatedConnectResult();
+            }
+            const terminalFailure = instanceLock.terminalConnectFailureForClient(normId, client, contSnap.sessionEpoch);
+            disposeIfCurrent();
             if (terminalFailure) return terminalFailure;
+            const contAbort = checkCont();
+            if (contAbort) return contAbort;
             throw connectErr;
           }
-          const disposeIfCurrent = () => {
-            if (deps.relayBridge.manager.getClient?.(normId) === client) deps.relayBridge.manager.disposeSession(input.instanceId);
-          };
           const afterConnectAbort = checkCont();
           if (afterConnectAbort) { disposeIfCurrent(); return afterConnectAbort; }
-          instanceLock.clearDisplaced(normId);
-          await commitPinnedGwKey(normId, normGwHex, effectiveEpoch);
+          await pinnedGwKeys.commit(normId, normGwHex, effectiveEpoch);
           const afterPinAbort = checkCont();
           if (afterPinAbort) { disposeIfCurrent(); return afterPinAbort; }
+          instanceLock.clearDisplaced(normId);
           activePopMeta.set(normId, {
             popId: assign.primaryPop.popId,
             regionId: assign.primaryPop.regionId,
@@ -1152,6 +1077,9 @@ export function createMobileRelayAccountService(deps: {
             regionId: assign.primaryPop.regionId,
           };
         } catch (err) {
+          if (!instanceLock.isSessionCurrent(contSnap.sessionEpoch)) {
+            return instanceLock.sessionInvalidatedConnectResult();
+          }
           if (isUnauthorizedRelayError(err)) {
             await clearStoredSession();
           }
@@ -1196,6 +1124,7 @@ export function createMobileRelayAccountService(deps: {
       const normId = instanceId.trim().toLowerCase();
       connectingByInstance.delete(normId);
       activePopMeta.delete(normId);
+      instanceLock.clearClient(normId);
       deps.onDisconnectInstance?.(normId);
       return deps.relayBridge.manager.disposeSession(instanceId);
     },

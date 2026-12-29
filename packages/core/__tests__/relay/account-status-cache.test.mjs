@@ -546,21 +546,107 @@ test('createRelayInstanceAccessLock enforces 4003 revoked and 4009 displaced loc
   assert.deepEqual(lock.checkAutoConnectAllowed('inst_1'), { ok: true });
   assert.deepEqual(lock.checkAutoConnectAllowed('inst_3'), { ok: true });
 
-  // Session epoch & continuation validation + terminal handshake client failure + shared pin/error helpers
+  // Session epoch, instanceEpoch, client ownership & continuation validation + shared pin/storage/error helpers
   const snap = lock.captureContinuation('inst_1');
   assert.equal(lock.validateContinuation('inst_1', snap), null);
+  lock.clearInstance('inst_1');
+  assert.equal(lock.validateContinuation('inst_1', snap)?.code, 'INSTANCE_INVALIDATED');
+
   lock.markDisplaced('inst_1');
-  assert.equal(lock.validateContinuation('inst_1', snap, { allowDisplacedReclaim: true }), null);
-  assert.equal(lock.validateContinuation('inst_1', snap, { allowDisplacedReclaim: false })?.code, 'SESSION_DISPLACED');
+  const reclaimSnap = lock.captureContinuation('inst_1');
+  assert.equal(lock.validateContinuation('inst_1', reclaimSnap, { allowDisplacedReclaim: true }), null);
+  assert.equal(lock.validateContinuation('inst_1', reclaimSnap, { allowDisplacedReclaim: false })?.code, 'SESSION_DISPLACED');
   lock.markRevoked('inst_1');
-  assert.equal(lock.validateContinuation('inst_1', snap, { allowDisplacedReclaim: true })?.code, 'DEVICE_REVOKED');
-  lock.bumpSessionEpoch();
-  assert.equal(lock.validateContinuation('inst_1', snap)?.code, 'SESSION_INVALIDATED');
+  assert.equal(lock.validateContinuation('inst_1', reclaimSnap, { allowDisplacedReclaim: true })?.code, 'DEVICE_REVOKED');
+  const epochBefore = lock.getSessionEpoch();
+  const epochAfter = lock.bumpSessionEpoch();
+  assert.equal(epochAfter, epochBefore + 1);
+  assert.equal(lock.isSessionCurrent(epochBefore), false);
+  assert.equal(lock.isSessionCurrent(epochAfter), true);
+  assert.equal(lock.validateContinuation('inst_1', reclaimSnap)?.code, 'SESSION_INVALIDATED');
+  assert.equal(lock.sessionInvalidatedConnectResult().code, 'SESSION_INVALIDATED');
+
+  const c1 = { id: 'c1' };
+  const c2 = { id: 'c2' };
+  lock.registerClient('inst_own', c1);
+  assert.equal(lock.isClientCurrent('inst_own', epochAfter, c1, c1, true), true);
+  assert.equal(lock.isClientCurrent('inst_own', epochAfter, c1, c2, true), false);
+  assert.equal(lock.isClientCurrent('inst_own', epochAfter, c1, undefined, false), true);
+  assert.equal(lock.isClientCurrent('inst_own', epochBefore, c1, c1, true), false);
+  lock.clearClient('inst_own', c2);
+  assert.equal(lock.isClientCurrent('inst_own', epochAfter, c1, c1, true), true);
+  lock.clearClient('inst_own', c1);
+  assert.equal(lock.isClientCurrent('inst_own', epochAfter, c1, c1, true), false);
+  lock.registerClient('inst_retire', c2);
+  const retired = [];
+  lock.clearAll((id) => retired.push(id));
+  assert.ok(retired.includes('inst_retire'));
 
   const freshLock = core.createRelayInstanceAccessLock();
-  assert.equal(freshLock.terminalConnectFailureForClient('inst_x', { isRevoked: () => false, isDisplaced: () => false }), null);
-  assert.equal(freshLock.terminalConnectFailureForClient('inst_x', { isDisplaced: () => true })?.code, 'SESSION_DISPLACED');
-  assert.equal(freshLock.terminalConnectFailureForClient('inst_y', { isRevoked: () => true })?.code, 'DEVICE_REVOKED');
+  const freshEpoch = freshLock.getSessionEpoch();
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_x', { isRevoked: () => false, isDisplaced: () => false }, freshEpoch), null);
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_x', { isDisplaced: () => true }, freshEpoch)?.code, 'SESSION_DISPLACED');
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_y', { isRevoked: () => true }, freshEpoch)?.code, 'DEVICE_REVOKED');
+  freshLock.bumpSessionEpoch();
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_z', { isRevoked: () => true }, freshEpoch)?.code, 'SESSION_INVALIDATED');
+  assert.equal(freshLock.isRevoked('inst_z'), false);
+
+  assert.equal(core.resolveRelayRpcTerminalError(4003, 'DEVICE_REVOKED'), core.RELAY_DEVICE_REVOKED_ERROR);
+  assert.equal(core.resolveRelayRpcTerminalError(4009, 'SESSION_DISPLACED'), core.RELAY_SESSION_DISPLACED_ERROR);
+  assert.equal(core.resolveRelayRpcTerminalError(1006, 'net'), 'net');
+  assert.equal(core.resolveRelayRpcTerminalError(1006, ''), 'Relay tunnel connect failed');
+  assert.equal(core.resolveRelayRpcTerminalError(4003, 'DEVICE_REVOKED', 'explicit'), 'explicit');
+
+  const pinDb = new Map();
+  const pinStore = core.createPinnedRelayGwKeyStore({
+    readSecret: async () => pinDb.get('pins') ?? null,
+    writeSecret: async (v) => { pinDb.set('pins', v); },
+  });
+  assert.deepEqual(await pinStore.readAll(), Object.create(null));
+  pinDb.set('pins', '{broken-json');
+  assert.deepEqual(await pinStore.readAll(), Object.create(null));
+  await pinStore.commit('inst_a', 'aa'.repeat(32), 1);
+  assert.equal((await pinStore.readAll()).inst_a.gwPubKeyHex, 'aa'.repeat(32));
+  await assert.rejects(() => pinStore.commit('inst_a', 'bb'.repeat(32), 1), /MITM/);
+  await pinStore.commit('inst_a', 'bb'.repeat(32), 2);
+  assert.equal((await pinStore.readAll()).inst_a.keyEpoch, 2);
+  await pinStore.remove('inst_missing');
+  await pinStore.remove('inst_a');
+  assert.equal((await pinStore.readAll()).inst_a, undefined);
+
+  const secDb = new Map([['sess', '{bad-json']]);
+  const storage = core.createRelayAccountStorageAdapter({
+    getStore: () => ({
+      getSecret: async (k) => secDb.get(k) ?? null,
+      setSecret: async (k, v) => { secDb.set(k, v); },
+    }),
+    generateFreshIdentity: async () => ({ deviceId: 'a'.repeat(24), privKeyHex: '1'.repeat(64), pubKeyHex: '2'.repeat(64) }),
+    identityV1Key: 'v1',
+    identityV2Prefix: 'v2:',
+    sessionKey: 'sess',
+    emptyIdentity: { deviceId: '', privKeyHex: '', pubKeyHex: '' },
+  });
+  assert.equal(await storage.readStoredSession(), null);
+  assert.equal((await storage.readIdentityIfPresentForUser(undefined)).deviceId, '');
+  const savedSess = await storage.saveAccountSession('https://cp.example', {
+    sessionToken: 't1',
+    expiresAtMs: 999,
+    user: { userId: 'u1', email: 'u@example', displayName: 'U', policyId: 'p' },
+  });
+  assert.equal(savedSess.sessionToken, 't1');
+  assert.equal((await storage.readStoredSession())?.userId, 'u1');
+  assert.equal((await storage.ensureClientIdentityForUser('u1')).deviceId, 'a'.repeat(24));
+  assert.equal((await storage.readIdentityIfPresentForUser('u1')).deviceId, 'a'.repeat(24));
+  await storage.writeStoredAccountCache({
+    loggedIn: true,
+    controlPlaneUrl: 'https://cp.example',
+    deviceId: 'a'.repeat(24),
+    clientPubKeyHex: '2'.repeat(64),
+    user: { userId: 'u1', email: 'u@example', displayName: 'U', policyId: 'p', disabled: false, createdAtMs: 1 },
+    instances: [],
+    devices: [],
+  }, 'u1');
+  assert.equal((await storage.readStoredAccountCache())?.userId, 'u1');
 
   assert.deepEqual(core.parsePinnedRelayGwKeys(null), Object.create(null));
   assert.deepEqual(core.parsePinnedRelayGwKeys([]), Object.create(null));

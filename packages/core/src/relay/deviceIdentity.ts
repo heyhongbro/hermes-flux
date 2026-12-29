@@ -1,12 +1,18 @@
 import {
+  migrateLegacyControlPlaneUrl,
   RelayAccountError,
   type RelayAccountDevice,
   type RelayAccountOverview,
+  type RelayLoginResult,
 } from './accountClient.js';
-import type {
-  RelayAccountStatusView,
-  StoredRelayAccountSession,
-  StoredRelayClientIdentity,
+import {
+  parseRelayAccountCache,
+  RELAY_ACCOUNT_CACHE_SECRET_KEY,
+  serializeRelayAccountCache,
+  type RelayAccountStatusView,
+  type StoredRelayAccountCache,
+  type StoredRelayAccountSession,
+  type StoredRelayClientIdentity,
 } from './accountStatusCache.js';
 
 export type RelayOverviewDeviceLike = Pick<RelayAccountDevice, 'deviceId' | 'clientPubKeyHex' | 'revokedAtMs'>;
@@ -128,10 +134,172 @@ export const RELAY_DEVICE_REVOKED_ERROR = '4003 DEVICE_REVOKED: Relay device rev
 export const RELAY_SESSION_DISPLACED_ERROR =
   '4009 SESSION_DISPLACED: Relay session displaced by newer device';
 export const RELAY_SESSION_INVALIDATED_ERROR = 'Relay account not logged in';
+export const RELAY_INSTANCE_INVALIDATED_ERROR = 'Relay instance state changed';
+
+export function resolveRelayRpcTerminalError(
+  code: number,
+  reason: string,
+  message?: string,
+): string {
+  if (message) return message;
+  if (code === 4003) return RELAY_DEVICE_REVOKED_ERROR;
+  if (code === 4009) return RELAY_SESSION_DISPLACED_ERROR;
+  return reason || 'Relay tunnel connect failed';
+}
+
+export interface RelayAccountSecretStoreLike {
+  getSecret(key: string): Promise<string | null>;
+  setSecret(key: string, value: string): Promise<unknown>;
+}
+
+export interface RelayAccountStorageAdapter {
+  ensureClientIdentityForUser(
+    userId: string,
+    overview?: RelayIdentityOverviewLike | RelayAccountOverview | null,
+  ): Promise<StoredRelayClientIdentity>;
+  readIdentityIfPresentForUser(userId?: string): Promise<StoredRelayClientIdentity>;
+  readStoredSession(): Promise<StoredRelayAccountSession | null>;
+  saveAccountSession(controlPlaneUrl: string, loginRes: RelayLoginResult): Promise<StoredRelayAccountSession>;
+  readStoredAccountCache(): Promise<StoredRelayAccountCache | null>;
+  writeStoredAccountCache(view: RelayAccountStatusView, userId: string): Promise<void>;
+}
+
+export function createRelayAccountStorageAdapter(deps: {
+  getStore: () => RelayAccountSecretStoreLike;
+  generateFreshIdentity: () => Promise<StoredRelayClientIdentity>;
+  identityV1Key: string;
+  identityV2Prefix: string;
+  sessionKey: string;
+  emptyIdentity: StoredRelayClientIdentity;
+}): RelayAccountStorageAdapter {
+  const parseJson = <T,>(raw: string | null): T | null => {
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as T;
+    // gate-degrade: 密钥库中损坏的 JSON 条目安全忽略并触发重新登录/生成
+    } catch {
+      return null;
+    }
+  };
+  return {
+    async ensureClientIdentityForUser(userId, overview) {
+      const store = deps.getStore();
+      const v2Key = `${deps.identityV2Prefix}${userId}`;
+      const existingV2 = parseJson<StoredRelayClientIdentity>(await store.getSecret(v2Key));
+      const legacyV1 = isValidStoredRelayIdentity(existingV2)
+        ? null
+        : parseJson<StoredRelayClientIdentity>(await store.getSecret(deps.identityV1Key));
+      return resolveStoredRelayIdentityForOverview({
+        existingV2,
+        legacyV1,
+        overview,
+        generateFresh: deps.generateFreshIdentity,
+        persistV2: (identity) => store.setSecret(v2Key, JSON.stringify(identity)),
+      });
+    },
+    async readIdentityIfPresentForUser(userId) {
+      if (!userId) return deps.emptyIdentity;
+      const existingV2 = parseJson<StoredRelayClientIdentity>(
+        await deps.getStore().getSecret(`${deps.identityV2Prefix}${userId}`),
+      );
+      return isValidStoredRelayIdentity(existingV2) ? existingV2 : deps.emptyIdentity;
+    },
+    async readStoredSession() {
+      const parsed = parseJson<StoredRelayAccountSession>(await deps.getStore().getSecret(deps.sessionKey));
+      if (!parsed) return null;
+      return { ...parsed, controlPlaneUrl: migrateLegacyControlPlaneUrl(parsed.controlPlaneUrl) };
+    },
+    async saveAccountSession(controlPlaneUrl, loginRes) {
+      const session: StoredRelayAccountSession = {
+        controlPlaneUrl,
+        sessionToken: loginRes.sessionToken,
+        userId: loginRes.user.userId,
+        email: loginRes.user.email,
+        displayName: loginRes.user.displayName,
+        policyId: loginRes.user.policyId,
+        expiresAtMs: loginRes.expiresAtMs,
+      };
+      await deps.getStore().setSecret(deps.sessionKey, JSON.stringify(session));
+      return session;
+    },
+    async readStoredAccountCache() {
+      return parseRelayAccountCache(await deps.getStore().getSecret(RELAY_ACCOUNT_CACHE_SECRET_KEY));
+    },
+    async writeStoredAccountCache(view, userId) {
+      const payload = serializeRelayAccountCache({
+        controlPlaneUrl: view.controlPlaneUrl,
+        userId,
+        user: view.user,
+        instances: view.instances,
+        usage: view.usage,
+        devices: view.devices,
+      });
+      await deps.getStore().setSecret(RELAY_ACCOUNT_CACHE_SECRET_KEY, payload);
+    },
+  };
+}
 
 export interface PinnedRelayGwKeyEntry {
   gwPubKeyHex: string;
   keyEpoch: number;
+}
+
+export interface PinnedRelayGwKeyStore {
+  readAll(): Promise<Record<string, PinnedRelayGwKeyEntry>>;
+  commit(normId: string, normGwHex: string, keyEpoch?: number): Promise<void>;
+  remove(normId: string): Promise<void>;
+}
+
+export function createPinnedRelayGwKeyStore(deps: {
+  readSecret: () => Promise<string | null>;
+  writeSecret: (value: string) => Promise<unknown>;
+}): PinnedRelayGwKeyStore {
+  let writeQueue: Promise<void> = Promise.resolve();
+  const readAll = async (): Promise<Record<string, PinnedRelayGwKeyEntry>> => {
+    const raw = await deps.readSecret();
+    if (!raw) return parsePinnedRelayGwKeys(null);
+    try {
+      return parsePinnedRelayGwKeys(JSON.parse(raw));
+    // gate-degrade: 损坏的 pin JSON 回退为空表，避免阻断后续重连
+    } catch {
+      return parsePinnedRelayGwKeys(null);
+    }
+  };
+  const enqueue = (run: () => Promise<void>): Promise<void> => {
+    const next = writeQueue.then(run, run);
+    writeQueue = next.then(
+      () => undefined,
+      // gate-degrade: 串行写队列链尾吞掉单次写入失败，避免阻塞后续 pin 写入
+      () => undefined,
+    );
+    return next;
+  };
+  return {
+    readAll,
+    commit(normId: string, normGwHex: string, keyEpoch = 1): Promise<void> {
+      return enqueue(async () => {
+        const latest = await readAll();
+        const existing = latest[normId];
+        if (existing && existing.gwPubKeyHex !== normGwHex && keyEpoch <= existing.keyEpoch) {
+          throw new Error(
+            `CRITICAL: gwPubKey mismatch for pinned instance "${normId}" (possible MITM key swap)`,
+          );
+        }
+        if (!existing || existing.gwPubKeyHex !== normGwHex || keyEpoch > existing.keyEpoch) {
+          latest[normId] = { gwPubKeyHex: normGwHex, keyEpoch: Math.max(1, keyEpoch) };
+          await deps.writeSecret(JSON.stringify(latest));
+        }
+      });
+    },
+    remove(normId: string): Promise<void> {
+      return enqueue(async () => {
+        const latest = await readAll();
+        if (!(normId in latest)) return;
+        delete latest[normId];
+        await deps.writeSecret(JSON.stringify(latest));
+      });
+    },
+  };
 }
 
 export function parsePinnedRelayGwKeys(parsed: unknown): Record<string, PinnedRelayGwKeyEntry> {
@@ -185,7 +353,7 @@ export interface RelayConnectContinuationSnapshot {
 export interface RelayTerminalConnectFailure {
   readonly ok: false;
   readonly error: string;
-  readonly code: 'DEVICE_REVOKED' | 'SESSION_DISPLACED' | 'SESSION_INVALIDATED';
+  readonly code: 'DEVICE_REVOKED' | 'SESSION_DISPLACED' | 'SESSION_INVALIDATED' | 'INSTANCE_INVALIDATED';
   readonly status: 401 | 403 | 409;
 }
 
@@ -205,7 +373,18 @@ export interface RelayInstanceAccessLock {
   clearDisplaced(instanceId: string): void;
   clearInstance(instanceId: string): void;
   clearAll(disposeSession?: (instanceId: string) => void): void;
-  bumpSessionEpoch(): void;
+  registerClient(instanceId: string, client: object): void;
+  clearClient(instanceId: string, client?: object): void;
+  isClientCurrent(
+    instanceId: string,
+    ownerSessionEpoch: number,
+    registeredClient: object,
+    managerClient?: unknown,
+    requireManagerMatch?: boolean,
+  ): boolean;
+  getSessionEpoch(): number;
+  isSessionCurrent(epoch: number): boolean;
+  bumpSessionEpoch(): number;
   captureContinuation(instanceId: string): RelayConnectContinuationSnapshot;
   validateContinuation(
     instanceId: string,
@@ -215,6 +394,7 @@ export interface RelayInstanceAccessLock {
   terminalConnectFailureForClient(
     instanceId: string,
     client?: RelayTunnelLockStateLike | null,
+    ownerSessionEpoch?: number,
   ): RelayTerminalConnectFailure | null;
   recordRevocationsFromOverview(
     identity: Pick<StoredRelayClientIdentity, 'deviceId' | 'pubKeyHex'>,
@@ -235,6 +415,12 @@ export interface RelayInstanceAccessLock {
     readonly code: 'SESSION_DISPLACED';
     readonly status: 409;
   };
+  sessionInvalidatedConnectResult(): {
+    readonly ok: false;
+    readonly error: string;
+    readonly code: 'SESSION_INVALIDATED';
+    readonly status: 401;
+  };
   checkAutoConnectAllowed(
     instanceId: string,
     client?: RelayTunnelLockStateLike | null,
@@ -244,6 +430,8 @@ export interface RelayInstanceAccessLock {
 export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
   const revoked = new Set<string>();
   const displaced = new Set<string>();
+  const trackedInstances = new Set<string>();
+  const activeClients = new Map<string, object>();
   const instanceEpochs = new Map<string, number>();
   let sessionEpoch = 0;
   const norm = (id: string): string => id.trim().toLowerCase();
@@ -263,11 +451,24 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
     code: 'SESSION_DISPLACED' as const,
     status: 409 as const,
   });
+  const sessionInvalidatedResult = () => ({
+    ok: false as const,
+    error: RELAY_SESSION_INVALIDATED_ERROR,
+    code: 'SESSION_INVALIDATED' as const,
+    status: 401 as const,
+  });
+  const instanceInvalidatedResult = () => ({
+    ok: false as const,
+    error: RELAY_INSTANCE_INVALIDATED_ERROR,
+    code: 'INSTANCE_INVALIDATED' as const,
+    status: 409 as const,
+  });
 
   return {
     markRevoked(instanceId: string): void {
       const key = norm(instanceId);
       if (!key) return;
+      trackedInstances.add(key);
       revoked.add(key);
       displaced.delete(key);
       bumpInstance(key);
@@ -275,6 +476,7 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
     markDisplaced(instanceId: string): void {
       const key = norm(instanceId);
       if (!key) return;
+      trackedInstances.add(key);
       displaced.add(key);
       bumpInstance(key);
     },
@@ -286,10 +488,14 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
       const key = norm(instanceId);
       revoked.delete(key);
       displaced.delete(key);
+      trackedInstances.delete(key);
+      activeClients.delete(key);
       bumpInstance(key);
     },
     clearAll(disposeSession?: (instanceId: string) => void): void {
-      const tracked = new Set([...revoked, ...displaced]);
+      const tracked = new Set([...trackedInstances, ...activeClients.keys(), ...revoked, ...displaced]);
+      activeClients.clear();
+      trackedInstances.clear();
       if (disposeSession) {
         for (const id of tracked) {
           disposeSession(id);
@@ -299,8 +505,41 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
       revoked.clear();
       displaced.clear();
     },
-    bumpSessionEpoch(): void {
+    registerClient(instanceId: string, client: object): void {
+      const key = norm(instanceId);
+      if (!key) return;
+      trackedInstances.add(key);
+      activeClients.set(key, client);
+    },
+    clearClient(instanceId: string, client?: object): void {
+      const key = norm(instanceId);
+      if (!key) return;
+      if (!client || activeClients.get(key) === client) {
+        activeClients.delete(key);
+      }
+    },
+    isClientCurrent(
+      instanceId: string,
+      ownerSessionEpoch: number,
+      registeredClient: object,
+      managerClient?: unknown,
+      requireManagerMatch = false,
+    ): boolean {
+      const key = norm(instanceId);
+      if (!key || ownerSessionEpoch !== sessionEpoch) return false;
+      if (activeClients.get(key) !== registeredClient) return false;
+      if (requireManagerMatch && managerClient !== registeredClient) return false;
+      return true;
+    },
+    getSessionEpoch(): number {
+      return sessionEpoch;
+    },
+    isSessionCurrent(epoch: number): boolean {
+      return epoch === sessionEpoch;
+    },
+    bumpSessionEpoch(): number {
       sessionEpoch += 1;
+      return sessionEpoch;
     },
     captureContinuation(instanceId: string): RelayConnectContinuationSnapshot {
       const key = norm(instanceId);
@@ -313,12 +552,7 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
     ): RelayTerminalConnectFailure | null {
       const key = norm(instanceId);
       if (snapshot.sessionEpoch !== sessionEpoch) {
-        return {
-          ok: false,
-          error: RELAY_SESSION_INVALIDATED_ERROR,
-          code: 'SESSION_INVALIDATED',
-          status: 401,
-        };
+        return sessionInvalidatedResult();
       }
       if (revoked.has(key) || Boolean(opts?.client?.isRevoked?.())) {
         if (key) {
@@ -334,15 +568,23 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
         if (key) displaced.add(key);
         return displacedResult();
       }
+      if (snapshot.instanceEpoch !== (instanceEpochs.get(key) ?? 0)) {
+        return instanceInvalidatedResult();
+      }
       return null;
     },
     terminalConnectFailureForClient(
       instanceId: string,
       client?: RelayTunnelLockStateLike | null,
+      ownerSessionEpoch?: number,
     ): RelayTerminalConnectFailure | null {
+      if (ownerSessionEpoch !== undefined && ownerSessionEpoch !== sessionEpoch) {
+        return sessionInvalidatedResult();
+      }
       const key = norm(instanceId);
       if (Boolean(client?.isRevoked?.()) || revoked.has(key)) {
         if (key) {
+          trackedInstances.add(key);
           revoked.add(key);
           displaced.delete(key);
           bumpInstance(key);
@@ -351,6 +593,7 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
       }
       if (Boolean(client?.isDisplaced?.())) {
         if (key) {
+          trackedInstances.add(key);
           displaced.add(key);
           bumpInstance(key);
         }
@@ -364,8 +607,10 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
     ): string[] {
       const ids = findRevokedInstanceIdsInOverview(identity, overview);
       for (const id of ids) {
+        trackedInstances.add(id);
         revoked.add(id);
         displaced.delete(id);
+        activeClients.delete(id);
         bumpInstance(id);
       }
       return ids;
@@ -383,6 +628,7 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
     },
     revokedConnectResult: revokedResult,
     displacedConnectResult: displacedResult,
+    sessionInvalidatedConnectResult: sessionInvalidatedResult,
     checkAutoConnectAllowed(
       instanceId: string,
       client?: RelayTunnelLockStateLike | null,
