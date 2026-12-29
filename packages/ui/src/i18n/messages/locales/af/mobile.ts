@@ -70,7 +70,7 @@ export const mobile: Record<keyof typeof enMobile, string> = {
   'mobile.stage.emptyHint': 'Stuur ’n boodskap hieronder om te begin',
   'mobile.stage.offlineHint': 'Koppel aan ’n Gateway in Instellings om geskiedenis te laai en te gesels',
   'mobile.stage.openSettings': 'Koppel Gateway',
-  'mobile.stage.openInspectorAria': 'Open werkruimte- en geheue-inspekteur',
+  'mobile.stage.openInspectorAria': 'Open inspekteur (subagente, uitsette en lêers)',
 
   'mobile.trace.subagentSingle': 'Subagent · {name}',
   'mobile.trace.subagentMulti': '{count} subagent-take',
@@ -81,6 +81,10 @@ export const mobile: Record<keyof typeof enMobile, string> = {
   'mobile.trace.subagentStatusFailed': 'Misluk',
   'mobile.trace.subagentInterrupt': 'Onderbreek beurt',
 
+  'mobile.inspector.tabSubagents': 'Agente',
+  'mobile.inspector.subagentsRunningHeading': 'Loop',
+  'mobile.inspector.subagentsCompletedHeading': 'Voltooi ({count})',
+  'mobile.inspector.emptySubagentsHint': 'Gedelegeerde subagent-take in hierdie gesprek verskyn hier vir regstreekse opvolg, sturing of stop',
   'mobile.inspector.tabArtifacts': 'Uitvoere',
   'mobile.inspector.tabDiffs': 'Verskille',
   'mobile.inspector.tabFiles': 'Lêers',

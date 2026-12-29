@@ -675,6 +675,16 @@ export function createRenderCoordinator(deps: RenderCoordinatorDeps): RenderCoor
 
   function syncRightPod(): void {
     if (typeof document === 'undefined') return;
+    if (isMobileShellActive() && mobileShellCoordinator) {
+      if (mobileShellCoordinator.getActivePane() !== 'inspector') return;
+      const mobileHost = document.getElementById('react-mobile-root-host');
+      if (!mobileHost || !mobileHost.isConnected || !deps.getRightPodSnapshot) return;
+      const rightPodFp = deps.getState().lang + snapshotFingerprint(deps.getRightPodSnapshot());
+      if (rightPodFp === lastRightPodSnapshotJson) return;
+      lastRightPodSnapshotJson = rightPodFp;
+      mobileShellCoordinator.renderMobileShell(mobileHost);
+      return;
+    }
     const host = document.getElementById('react-right-pod-host');
     if (!host || !host.isConnected || !deps.getRightPodSnapshot || !deps.getRightPodActions) {
       if (reactRightPodHost && (!host || !host.isConnected)) {

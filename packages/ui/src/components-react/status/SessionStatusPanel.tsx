@@ -12,9 +12,10 @@ import { RightInspectorShell } from '../patterns/RightInspectorShell.js';
 import { ContextBreakdownDrawer } from './ContextBreakdownDrawer.js';
 import { SubagentRow } from './SubagentRow.js';
 import {
+  formatSubagentTaskSubtitle,
   formatTokenShort,
   groupActivityMeta,
-  isActiveLifecycleStatus as isActiveStatus,
+  partitionSubagentTasks,
   statusMetaForLifecycle,
 } from './statusFormatters.js';
 import type { RightPodActions, RightPodSnapshot } from './types.js';
@@ -25,37 +26,13 @@ function exactTokens(tokens: number): string {
   return String(Math.round(tokens)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-function taskSubtitle(task: SubagentTaskState, description?: string): string | undefined {
-  const tokens = (task.tokensInput ?? 0) + (task.tokensOutput ?? 0);
-  if (!tokens) return description;
-  return [description, formatTokenShort(tokens)].filter(Boolean).join(' · ');
-}
-
-function sortSubagentTasks(subagents: readonly SubagentTaskState[]): {
-  active: SubagentTaskState[];
-  terminal: SubagentTaskState[];
-} {
-  const active: SubagentTaskState[] = [];
-  const terminal: SubagentTaskState[] = [];
-  for (const item of subagents) {
-    if (isActiveStatus(item.lifecycleStatus)) {
-      active.push(item);
-    } else {
-      terminal.push(item);
-    }
-  }
-  active.sort((a, b) => a.startedAt - b.startedAt);
-  terminal.sort((a, b) => (b.completedAt ?? b.updatedAt) - (a.completedAt ?? a.updatedAt));
-  return { active, terminal };
-}
-
 export interface SessionStatusPanelProps {
   snapshot: RightPodSnapshot;
   actions: RightPodActions;
 }
 
 export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProps): React.ReactElement {
-  const { active, terminal } = React.useMemo(() => sortSubagentTasks(snapshot.subagents), [snapshot.subagents]);
+  const { active, terminal } = React.useMemo(() => partitionSubagentTasks(snapshot.subagents), [snapshot.subagents]);
   const totalSubagents = active.length + terminal.length;
   const [subagentsExpanded, setSubagentsExpanded] = React.useState(() => totalSubagents > 0);
   const [showAllTerminal, setShowAllTerminal] = React.useState(false);
@@ -307,7 +284,7 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
                     <div className="status-row-list">
                       {active.map((task) => {
                         const meta = statusMetaForLifecycle(task.lifecycleStatus);
-                        const subtitle = taskSubtitle(task, task.currentActionText || task.lastTool);
+                        const subtitle = formatSubagentTaskSubtitle(task, task.currentActionText || task.lastTool);
                         return (
                           <SubagentRow
                             key={task.subagentId}
@@ -330,7 +307,7 @@ export function SessionStatusPanel({ snapshot, actions }: SessionStatusPanelProp
 
                       {visibleTerminal.map((task) => {
                         const meta = statusMetaForLifecycle(task.lifecycleStatus);
-                        const subtitle = taskSubtitle(task, task.error || task.summary || task.lastTool);
+                        const subtitle = formatSubagentTaskSubtitle(task, task.error || task.summary || task.lastTool);
                         return (
                           <SubagentRow
                             key={task.subagentId}

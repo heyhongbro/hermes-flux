@@ -70,7 +70,7 @@ export const mobile: Record<keyof typeof enMobile, string> = {
   'mobile.stage.emptyHint': 'Schreibe unten eine Nachricht, um zu starten',
   'mobile.stage.offlineHint': 'Verbinde dich in den Einstellungen mit einem Gateway, um Verlauf und Chat zu laden',
   'mobile.stage.openSettings': 'Gateway verbinden',
-  'mobile.stage.openInspectorAria': 'Arbeitsbereich- & Speicher-Inspektor öffnen',
+  'mobile.stage.openInspectorAria': 'Inspektor öffnen (Subagents, Ergebnisse und Dateien)',
 
   'mobile.trace.subagentSingle': 'Subagent · {name}',
   'mobile.trace.subagentMulti': '{count} Subagent-Aufgaben',
@@ -81,6 +81,10 @@ export const mobile: Record<keyof typeof enMobile, string> = {
   'mobile.trace.subagentStatusFailed': 'Fehlgeschlagen',
   'mobile.trace.subagentInterrupt': 'Durchlauf unterbrechen',
 
+  'mobile.inspector.tabSubagents': 'Agents',
+  'mobile.inspector.subagentsRunningHeading': 'Aktiv',
+  'mobile.inspector.subagentsCompletedHeading': 'Beendet ({count})',
+  'mobile.inspector.emptySubagentsHint': 'Delegierte Subagent-Aufgaben dieser Unterhaltung erscheinen hier zur Live-Ansicht, Steuerung oder Unterbrechung',
   'mobile.inspector.tabArtifacts': 'Ergebnisse',
   'mobile.inspector.tabDiffs': 'Änderungen',
   'mobile.inspector.tabFiles': 'Dateien',

@@ -75,8 +75,8 @@ test('MobileInspectorScreen 成果物 Tab: 方案 A2 单一 tablist、Collection
   assert.equal(tablists.length, 1, '方案 A2 只能保留顶部唯一 1 个 role="tablist"，禁止双层 Tab');
   const topTabs = findAll(tablists[0], (n) => n.type === 'button' && n.props?.role === 'tab');
   assert.equal(topTabs.length, 4);
-  assert.equal(topTabs[0].props['aria-selected'], true);
-  assert.equal(topTabs[0].props['data-density'], 'mobile');
+  assert.equal(topTabs[1].props['aria-selected'], true);
+  assert.equal(topTabs[1].props['data-density'], 'mobile');
   assert.ok(tablists[0].props.className.includes('grid-cols-4'));
   assert.ok(tablists[0].props.className.includes('border-b'));
 
@@ -445,7 +445,7 @@ test('MobileInspectorScreen 补充：无路径 fallback 打开、WorkspaceFile �
   );
   const groupTopTabs = findAll(minMobView.tree, (n) => n.type === 'button' && n.props?.role === 'tab');
   assert.equal(groupTopTabs.length, 4);
-  assert.ok(textOf(groupTopTabs[3]).includes(t('mobile.inspector.tabMembers')), '群聊场景第 4 个页签必须为成员');
+  assert.ok(textOf(groupTopTabs[0]).includes(t('mobile.inspector.tabMembers')), '群聊场景第 1 个页签必须为成员');
   assert.equal(findAll(minMobView.tree, (n) => n?.props?.['data-pattern'] === 'collection-filter-bar').length, 0, '空成果物不得渲染筛选栏');
   assert.equal(findByTestId(minMobView.tree, 'mobile-artifacts-select-toggle'), null);
   minMobView.unmount();

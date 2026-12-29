@@ -998,3 +998,205 @@ test('RenderCoordinator pin - 单在途贴底句柄与观察器接线补充契�
     }
   });
 });
+
+test.describe('syncRightPod 移动端检查舱同步与指纹去重契约', () => {
+  function runWithMobileSyncEnv({ mobileBridge, activePane = 'inspector', mobileHost = null, withSnapshot = true, initialLang = 'zh', initialSnapshot }) {
+    const saved = {
+      document: globalThis.document,
+      window: globalThis.window,
+    };
+    const stats = {
+      activePaneCalls: 0,
+      renderMobileCalls: 0,
+      renderedHosts: [],
+      mobileHostLookups: 0,
+      rightPodHostLookups: 0,
+      snapshotReads: 0,
+    };
+    let currentPane = activePane;
+    let currentSnapshot = initialSnapshot ?? {
+      scope: null,
+      subagents: [{ id: 'sa-1', lifecycleStatus: 'running' }],
+    };
+
+    const mobileShellCoordinator = {
+      getActivePane: () => {
+        stats.activePaneCalls += 1;
+        return currentPane;
+      },
+      renderMobileShell: (host) => {
+        stats.renderMobileCalls += 1;
+        stats.renderedHosts.push(host);
+      },
+      dispose: () => {},
+    };
+
+    globalThis.document = {
+      getElementById: (id) => {
+        if (id === 'react-mobile-root-host') {
+          stats.mobileHostLookups += 1;
+          return mobileHost;
+        }
+        if (id === 'react-right-pod-host') {
+          stats.rightPodHostLookups += 1;
+          return null;
+        }
+        return null;
+      },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      documentElement: {
+        style: { setProperty() {}, getPropertyValue: () => '', removeProperty() {} },
+        dataset: {},
+        classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+        setAttribute() {},
+        getAttribute: () => null,
+        removeAttribute() {},
+      },
+    };
+    globalThis.window = mobileBridge ? { hermesMobile: {} } : {};
+
+    const harness = createHarness({
+      mobileShellCoordinator,
+      getRightPodSnapshot: withSnapshot
+        ? () => {
+            stats.snapshotReads += 1;
+            return currentSnapshot;
+          }
+        : undefined,
+      getRightPodActions: () => ({}),
+    });
+    harness.state.platform = 'windows';
+    harness.state.lang = initialLang;
+
+    return {
+      stats,
+      state: harness.state,
+      coordinator: harness.coordinator,
+      setPane: (pane) => {
+        currentPane = pane;
+      },
+      setSnapshot: (snap) => {
+        currentSnapshot = snap;
+      },
+      restore: () => {
+        globalThis.document = saved.document;
+        globalThis.window = saved.window;
+      },
+    };
+  }
+
+  test('桌面模式下即使注入 mobileShellCoordinator 也必须走桌面右舱路径', () => {
+    const env = runWithMobileSyncEnv({
+      mobileBridge: false,
+      mobileHost: { id: 'react-mobile-root-host', isConnected: true },
+    });
+    try {
+      env.coordinator.syncRightPod();
+      assert.equal(env.stats.activePaneCalls, 0);
+      assert.equal(env.stats.renderMobileCalls, 0);
+      assert.equal(env.stats.mobileHostLookups, 0);
+      assert.equal(env.stats.rightPodHostLookups, 1);
+    } finally {
+      env.restore();
+    }
+  });
+
+  test('移动端非 inspector 屏（stage / home）必须跳过渲染且不触碰桌面右舱', () => {
+    for (const pane of ['stage', 'home']) {
+      const env = runWithMobileSyncEnv({
+        mobileBridge: true,
+        activePane: pane,
+        mobileHost: { id: 'react-mobile-root-host', isConnected: true },
+      });
+      try {
+        env.coordinator.syncRightPod();
+        assert.equal(env.stats.activePaneCalls, 1);
+        assert.equal(env.stats.renderMobileCalls, 0);
+        assert.equal(env.stats.mobileHostLookups, 0);
+        assert.equal(env.stats.snapshotReads, 0);
+        assert.equal(env.stats.rightPodHostLookups, 0);
+      } finally {
+        env.restore();
+      }
+    }
+  });
+
+  test('移动端 inspector 屏缺少挂载节点、节点断开或无 getRightPodSnapshot 时必须安全返回', () => {
+    const cases = [
+      { name: 'missing host', mobileHost: null, withSnapshot: true },
+      { name: 'disconnected host', mobileHost: { id: 'react-mobile-root-host', isConnected: false }, withSnapshot: true },
+      { name: 'missing snapshot getter', mobileHost: { id: 'react-mobile-root-host', isConnected: true }, withSnapshot: false },
+    ];
+    for (const c of cases) {
+      const env = runWithMobileSyncEnv({
+        mobileBridge: true,
+        activePane: 'inspector',
+        mobileHost: c.mobileHost,
+        withSnapshot: c.withSnapshot,
+      });
+      try {
+        env.coordinator.syncRightPod();
+        assert.equal(env.stats.activePaneCalls, 1, c.name);
+        assert.equal(env.stats.mobileHostLookups, 1, c.name);
+        assert.equal(env.stats.renderMobileCalls, 0, c.name);
+        assert.equal(env.stats.snapshotReads, 0, c.name);
+        assert.equal(env.stats.rightPodHostLookups, 0, c.name);
+      } finally {
+        env.restore();
+      }
+    }
+  });
+
+  test('移动端 inspector 屏首次渲染、同指纹去重、语言切换与快照变更重绘且不触碰桌面右舱', () => {
+    const mobileHost = { id: 'react-mobile-root-host', isConnected: true };
+    const env = runWithMobileSyncEnv({
+      mobileBridge: true,
+      activePane: 'inspector',
+      mobileHost,
+      initialLang: 'zh',
+      initialSnapshot: {
+        scope: null,
+        subagents: [{ id: 'sa-1', lifecycleStatus: 'running' }],
+      },
+    });
+    try {
+      // 1. 首次同步触发移动端重绘，且不触碰桌面 #react-right-pod-host
+      env.coordinator.syncRightPod();
+      assert.equal(env.stats.renderMobileCalls, 1);
+      assert.equal(env.stats.renderedHosts[0], mobileHost);
+      assert.equal(env.stats.rightPodHostLookups, 0);
+
+      // 2. 新克隆等价快照 + 相同语言命中指纹去重
+      env.setSnapshot({
+        scope: null,
+        subagents: [{ id: 'sa-1', lifecycleStatus: 'running' }],
+      });
+      env.coordinator.syncRightPod();
+      assert.equal(env.stats.renderMobileCalls, 1);
+      assert.equal(env.stats.rightPodHostLookups, 0);
+
+      // 3. 仅切换语言应失效指纹并重新渲染
+      env.state.lang = 'en';
+      env.coordinator.syncRightPod();
+      assert.equal(env.stats.renderMobileCalls, 2);
+      assert.equal(env.stats.renderedHosts[1], mobileHost);
+
+      // 4. 仅变更快照内容应再次触发渲染
+      env.setSnapshot({
+        scope: null,
+        subagents: [{ id: 'sa-1', lifecycleStatus: 'completed' }],
+      });
+      env.coordinator.syncRightPod();
+      assert.equal(env.stats.renderMobileCalls, 3);
+      assert.equal(env.stats.renderedHosts[2], mobileHost);
+
+      // 5. 再次无变更保持去重且始终不触碰桌面右舱
+      env.coordinator.syncRightPod();
+      assert.equal(env.stats.renderMobileCalls, 3);
+      assert.equal(env.stats.rightPodHostLookups, 0);
+    } finally {
+      env.restore();
+    }
+  });
+});
