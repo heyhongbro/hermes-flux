@@ -462,3 +462,208 @@ test('createMultiGatewayRuntime + Desktop IPC & Mobile auth preserve distinct cl
     );
   }
 });
+
+async function runMixedInstallScenario({
+  bridgeName,
+  authenticateGateway,
+  configs,
+  authStatusByUsername,
+  expectedInstallIdById,
+  slicesById,
+}) {
+  const prevFetch = globalThis.fetch;
+  const activeUserByOrigin = new Map();
+  let ticketCount = 0;
+  let authRefreshCount = 0;
+
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    const origin = new URL(u).origin;
+    if (u.endsWith('/api/status')) {
+      const activeUser = activeUserByOrigin.get(origin);
+      if (!activeUser) {
+        return new Response(JSON.stringify(V112_UNAUTH_12_KEYS), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      authRefreshCount += 1;
+      const spec = authStatusByUsername[activeUser];
+      if (spec.status !== 200) {
+        return new Response('service unavailable', { status: spec.status });
+      }
+      const payload = spec.installId
+        ? { ...V112_UNAUTH_12_KEYS, install_id: spec.installId }
+        : { ...V112_UNAUTH_12_KEYS };
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (u.endsWith('/auth/password-login')) {
+      const parsed = init?.body ? JSON.parse(String(init.body)) : {};
+      const user = parsed.username || 'u';
+      activeUserByOrigin.set(origin, user);
+      return new Response('', {
+        status: 200,
+        headers: { 'set-cookie': `sid=${user}; Path=/; HttpOnly` },
+      });
+    }
+    if (u.endsWith('/api/auth/ws-ticket')) {
+      ticketCount += 1;
+      return new Response(JSON.stringify({ ticket: `tk-${ticketCount}` }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const runtime = createMultiGatewayRuntime({
+    socketFactory: createHandshakeSocketFactory(),
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+    resolvePassword: async () => 'secret-pw',
+    getDesktopApi: () => ({
+      authenticateGateway,
+    }),
+  });
+
+  try {
+    runtime.syncGateways(configs);
+    for (const cfg of configs) {
+      activeUserByOrigin.clear();
+      await runtime.connectGateway(cfg.id);
+      for (let tick = 0; tick < 10 && !runtime.getSlot(cfg.id)?.connected; tick += 1) {
+        await new Promise((resolve) => queueMicrotask(resolve));
+      }
+    }
+
+    assert.equal(ticketCount, configs.length, `${bridgeName}: expected one ws-ticket per slot`);
+    assert.equal(authRefreshCount, configs.length, `${bridgeName}: expected one post-login refresh per slot`);
+    for (const cfg of configs) {
+      const slot = runtime.getSlot(cfg.id);
+      assert.ok(slot, `${bridgeName}: expected slot ${cfg.id}`);
+      assert.equal(slot.connected, true, `${bridgeName}: slot ${cfg.id} must connect`);
+      assert.equal(
+        slot.installId ?? '',
+        expectedInstallIdById[cfg.id],
+        `${bridgeName}: unexpected installId for ${cfg.id}`,
+      );
+    }
+
+    for (const [slotId, slice] of Object.entries(slicesById)) {
+      runtime.setSlotSlice(slotId, slice);
+    }
+
+    return runtime.buildAggregatedView();
+  } finally {
+    runtime.dispose();
+    globalThis.fetch = prevFetch;
+  }
+}
+
+test('createMultiGatewayRuntime + Desktop IPC & Mobile auth do not transfer cached install_id fingerprint across distinct installations', async () => {
+  const desktopAuth = loadDesktopAuthHandler();
+  const mobileBridge = createCapacitorPlatformBridge({
+    platform: 'android',
+    isPluginAvailable: () => false,
+  });
+
+  const bridges = [
+    {
+      bridgeName: 'desktop-ipc',
+      authenticateGateway: (opts) => desktopAuth({}, opts),
+    },
+    {
+      bridgeName: 'mobile-capacitor',
+      authenticateGateway: (opts) => mobileBridge.authenticateGateway(opts),
+    },
+  ];
+
+  const sharedSlices = {
+    'gw-a': {
+      profiles: [{ name: 'a', displayName: 'Bot A', timestamp: 300 }],
+      sessions: [{ id: 'a', title: 'Session A', timestamp: 300 }],
+      groups: [],
+    },
+    'gw-b': {
+      profiles: [{ name: 'a', displayName: 'Bot A Stale Alias', timestamp: 200 }],
+      sessions: [{ id: 'a', title: 'Session A Stale Alias', timestamp: 200 }],
+      groups: [],
+    },
+    'gw-c': {
+      profiles: [{ name: 'b', displayName: 'Bot B', timestamp: 100 }],
+      sessions: [{ id: 'b', title: 'Session B', timestamp: 100 }],
+      groups: [],
+    },
+  };
+
+  for (const { bridgeName, authenticateGateway } of bridges) {
+    // 1. Primary gw-a refreshed to new-install, stale same-origin alias gw-b retained cached previous-install on 503, gw-c is healthy previous-install at b.example
+    const mixedInstall = await runMixedInstallScenario({
+      bridgeName,
+      authenticateGateway,
+      configs: [
+        { id: 'gw-a', name: 'GW A', url: 'https://a.example', routeKind: 'direct', username: 'u-a', enabled: true },
+        { id: 'gw-b', name: 'GW B', url: 'https://A.example:443/', routeKind: 'lan', username: 'u-b', fingerprint: '1', installId: 'previous-install', enabled: true },
+        { id: 'gw-c', name: 'GW C', url: 'https://b.example', routeKind: 'lan', username: 'u-c', fingerprint: '1', enabled: true },
+      ],
+      authStatusByUsername: {
+        'u-a': { status: 200, installId: 'new-install' },
+        'u-b': { status: 503 },
+        'u-c': { status: 200, installId: 'previous-install' },
+      },
+      expectedInstallIdById: {
+        'gw-a': 'new-install',
+        'gw-b': 'previous-install',
+        'gw-c': 'previous-install',
+      },
+      slicesById: sharedSlices,
+    });
+    assert.equal(mixedInstall.effectiveGatewayCount, 2, `${bridgeName}: distinct installation gw-c must not be hidden behind gw-a`);
+    assert.deepEqual(mixedInstall.profiles.map((p) => p.name), ['a', 'b']);
+    assert.deepEqual(mixedInstall.sessions.map((s) => s.id), ['a', 'b']);
+    assert.deepEqual(mixedInstall.collisions, [
+      {
+        kind: 'duplicate-gateway',
+        installId: 'new-install',
+        primaryGatewayId: 'gw-a',
+        collidingGatewayId: 'gw-b',
+      },
+    ]);
+
+    // 2. Variant where primary gw-a has empty installId (unauthenticated/unreported install_id)
+    const emptyPrimaryInstall = await runMixedInstallScenario({
+      bridgeName,
+      authenticateGateway,
+      configs: [
+        { id: 'gw-a', name: 'GW A', url: 'https://a.example', routeKind: 'direct', username: 'u-a', enabled: true },
+        { id: 'gw-b', name: 'GW B', url: 'https://A.example:443/', routeKind: 'lan', username: 'u-b', fingerprint: '1', installId: 'previous-install', enabled: true },
+        { id: 'gw-c', name: 'GW C', url: 'https://b.example', routeKind: 'lan', username: 'u-c', fingerprint: '1', enabled: true },
+      ],
+      authStatusByUsername: {
+        'u-a': { status: 200 },
+        'u-b': { status: 503 },
+        'u-c': { status: 200, installId: 'previous-install' },
+      },
+      expectedInstallIdById: {
+        'gw-a': '',
+        'gw-b': 'previous-install',
+        'gw-c': 'previous-install',
+      },
+      slicesById: sharedSlices,
+    });
+    assert.equal(emptyPrimaryInstall.effectiveGatewayCount, 2, `${bridgeName}: empty primary installId must not absorb gw-c`);
+    assert.deepEqual(emptyPrimaryInstall.profiles.map((p) => p.name), ['a', 'b']);
+    assert.deepEqual(emptyPrimaryInstall.sessions.map((s) => s.id), ['a', 'b']);
+    assert.deepEqual(emptyPrimaryInstall.collisions, [
+      {
+        kind: 'duplicate-gateway',
+        installId: 'previous-install',
+        primaryGatewayId: 'gw-a',
+        collidingGatewayId: 'gw-b',
+      },
+    ]);
+  }
+});

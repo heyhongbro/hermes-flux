@@ -288,3 +288,105 @@ test('three-slot and four-slot same-origin cases preserve observed alias fingerp
     true,
   );
 });
+
+test('same-origin alias with different or missing install_id never transfers fingerprint identity onto origin primary', () => {
+  const perms = [
+    [0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0],
+  ];
+
+  // 1. Address reused by new-install while a stale LAN alias retains cached previous-install + fp=1
+  const mixedInstallSlices = [
+    makeSlice({
+      id: 'gw-a',
+      url: 'https://a.example',
+      routeKind: 'direct',
+      installId: 'new-install',
+      profileName: 'a',
+      sessionId: 'a',
+      timestamp: 300,
+    }),
+    makeSlice({
+      id: 'gw-b',
+      url: 'https://A.example:443/',
+      routeKind: 'lan',
+      installId: 'previous-install',
+      fingerprint: '1',
+      profileName: 'a',
+      sessionId: 'a',
+      timestamp: 200,
+    }),
+    makeSlice({
+      id: 'gw-c',
+      url: 'https://b.example',
+      routeKind: 'lan',
+      installId: 'previous-install',
+      fingerprint: '1',
+      profileName: 'b',
+      sessionId: 'b',
+      timestamp: 100,
+    }),
+  ];
+
+  for (const order of perms) {
+    const view = aggregateMultiGatewaySnapshots(order.map((idx) => mixedInstallSlices[idx]));
+    assert.equal(view.effectiveGatewayCount, 2);
+    assert.deepEqual(view.profiles.map((p) => p.name), ['a', 'b']);
+    assert.deepEqual(view.sessions.map((s) => s.id), ['a', 'b']);
+    assert.deepEqual(view.collisions, [
+      {
+        kind: 'duplicate-gateway',
+        installId: 'new-install',
+        primaryGatewayId: 'gw-a',
+        collidingGatewayId: 'gw-b',
+      },
+    ]);
+  }
+
+  // 2. Variant where origin primary gw-a has an empty installId
+  const emptyPrimaryInstallSlices = [
+    makeSlice({
+      id: 'gw-a',
+      url: 'https://a.example',
+      routeKind: 'direct',
+      installId: '',
+      profileName: 'a',
+      sessionId: 'a',
+      timestamp: 300,
+    }),
+    makeSlice({
+      id: 'gw-b',
+      url: 'https://A.example:443/',
+      routeKind: 'lan',
+      installId: 'previous-install',
+      fingerprint: '1',
+      profileName: 'a',
+      sessionId: 'a',
+      timestamp: 200,
+    }),
+    makeSlice({
+      id: 'gw-c',
+      url: 'https://b.example',
+      routeKind: 'lan',
+      installId: 'previous-install',
+      fingerprint: '1',
+      profileName: 'b',
+      sessionId: 'b',
+      timestamp: 100,
+    }),
+  ];
+
+  for (const order of perms) {
+    const view = aggregateMultiGatewaySnapshots(order.map((idx) => emptyPrimaryInstallSlices[idx]));
+    assert.equal(view.effectiveGatewayCount, 2);
+    assert.deepEqual(view.profiles.map((p) => p.name), ['a', 'b']);
+    assert.deepEqual(view.sessions.map((s) => s.id), ['a', 'b']);
+    assert.deepEqual(view.collisions, [
+      {
+        kind: 'duplicate-gateway',
+        installId: 'previous-install',
+        primaryGatewayId: 'gw-a',
+        collidingGatewayId: 'gw-b',
+      },
+    ]);
+  }
+});
