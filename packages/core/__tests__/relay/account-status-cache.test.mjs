@@ -565,18 +565,34 @@ test('createRelayInstanceAccessLock enforces 4003 revoked and 4009 displaced loc
   assert.equal(lock.isSessionCurrent(epochAfter), true);
   assert.equal(lock.validateContinuation('inst_1', reclaimSnap)?.code, 'SESSION_INVALIDATED');
   assert.equal(lock.sessionInvalidatedConnectResult().code, 'SESSION_INVALIDATED');
+  assert.equal(lock.instanceInvalidatedConnectResult().code, 'INSTANCE_INVALIDATED');
 
+  // Epoch-bound auth transition barrier blocks current-epoch passive continuations and clears on bump/end
+  const tSnap = lock.captureContinuation('inst_t');
+  const endT1 = lock.beginAuthTransition(epochAfter);
+  assert.equal(lock.isAuthTransitionActive(), true);
+  assert.equal(lock.validateContinuation('inst_t', tSnap)?.code, 'SESSION_INVALIDATED');
+  lock.bumpSessionEpoch();
+  assert.equal(lock.isAuthTransitionActive(), false);
+  endT1();
+  const endT2 = lock.beginAuthTransition();
+  assert.equal(lock.isAuthTransitionActive(), true);
+  endT2();
+  endT2();
+  assert.equal(lock.isAuthTransitionActive(), false);
+
+  const currentEpoch = lock.getSessionEpoch();
   const c1 = { id: 'c1' };
   const c2 = { id: 'c2' };
   lock.registerClient('inst_own', c1);
-  assert.equal(lock.isClientCurrent('inst_own', epochAfter, c1, c1, true), true);
-  assert.equal(lock.isClientCurrent('inst_own', epochAfter, c1, c2, true), false);
-  assert.equal(lock.isClientCurrent('inst_own', epochAfter, c1, undefined, false), true);
+  assert.equal(lock.isClientCurrent('inst_own', currentEpoch, c1, c1, true), true);
+  assert.equal(lock.isClientCurrent('inst_own', currentEpoch, c1, c2, true), false);
+  assert.equal(lock.isClientCurrent('inst_own', currentEpoch, c1, undefined, false), true);
   assert.equal(lock.isClientCurrent('inst_own', epochBefore, c1, c1, true), false);
   lock.clearClient('inst_own', c2);
-  assert.equal(lock.isClientCurrent('inst_own', epochAfter, c1, c1, true), true);
+  assert.equal(lock.isClientCurrent('inst_own', currentEpoch, c1, c1, true), true);
   lock.clearClient('inst_own', c1);
-  assert.equal(lock.isClientCurrent('inst_own', epochAfter, c1, c1, true), false);
+  assert.equal(lock.isClientCurrent('inst_own', currentEpoch, c1, c1, true), false);
   lock.registerClient('inst_retire', c2);
   const retired = [];
   lock.clearAll((id) => retired.push(id));
@@ -637,6 +653,11 @@ test('createRelayInstanceAccessLock enforces 4003 revoked and 4009 displaced loc
   assert.equal((await storage.readStoredSession())?.userId, 'u1');
   assert.equal((await storage.ensureClientIdentityForUser('u1')).deviceId, 'a'.repeat(24));
   assert.equal((await storage.readIdentityIfPresentForUser('u1')).deviceId, 'a'.repeat(24));
+  assert.equal((await storage.ensureClientIdentityForUser('u2', undefined, { canPersist: () => false })).deviceId, '');
+  assert.equal(secDb.has('v2:u2'), false);
+  assert.equal(await storage.persistClientIdentityForUser('u2', { deviceId: 'b'.repeat(24), privKeyHex: '1'.repeat(64), pubKeyHex: '2'.repeat(64) }, { canPersist: () => false }), false);
+  assert.equal(await storage.persistClientIdentityForUser('u2', { deviceId: 'b'.repeat(24), privKeyHex: '1'.repeat(64), pubKeyHex: '2'.repeat(64) }, { canPersist: () => true }), true);
+  assert.equal((await storage.readIdentityIfPresentForUser('u2')).deviceId, 'b'.repeat(24));
   await storage.writeStoredAccountCache({
     loggedIn: true,
     controlPlaneUrl: 'https://cp.example',

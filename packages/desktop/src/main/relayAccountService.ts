@@ -264,6 +264,7 @@ export function createDesktopRelayAccountService(deps: {
 
   const {
     ensureClientIdentityForUser,
+    persistClientIdentityForUser,
     readIdentityIfPresentForUser,
     readStoredSession,
     saveAccountSession,
@@ -358,41 +359,41 @@ export function createDesktopRelayAccountService(deps: {
 
   const INTERACTIVE_AUTH_ME_TIMEOUT_MS = 5_000;
 
-  async function buildStatusFromSession(
+  function buildSignedOutView(cpUrl = resolveDefaultControlPlaneUrl()): RelayAccountStatusView {
+    return buildCachedRelayAccountStatus({
+      session: null,
+      identity: EMPTY_LOGGED_OUT_IDENTITY,
+      cache: null,
+      defaultControlPlaneUrl: cpUrl,
+    });
+  }
+
+  async function buildStatusOutcomeFromSession(
     session: StoredAccountSession | null,
     interactiveAuth = false,
     expectedEpoch = instanceLock.getSessionEpoch(),
-  ): Promise<RelayAccountStatusView> {
-    const signedOutView = (cpUrl = resolveDefaultControlPlaneUrl()): RelayAccountStatusView =>
-      buildCachedRelayAccountStatus({
-        session: null,
-        identity: EMPTY_LOGGED_OUT_IDENTITY,
-        cache: null,
-        defaultControlPlaneUrl: cpUrl,
-      });
-    if (!session || !instanceLock.isSessionCurrent(expectedEpoch)) {
-      return signedOutView(session?.controlPlaneUrl);
+  ): Promise<{ view: RelayAccountStatusView; stale: boolean }> {
+    if (!instanceLock.isSessionCurrent(expectedEpoch)) {
+      return { view: buildSignedOutView(session?.controlPlaneUrl), stale: true };
     }
+    if (!session) {
+      return { view: buildSignedOutView(), stale: false };
+    }
+    const canPersist = (): boolean => instanceLock.isSessionCurrent(expectedEpoch);
     try {
       const me = await accountClient.getMe({
         controlPlaneUrl: session.controlPlaneUrl,
         sessionToken: session.sessionToken,
         ...(interactiveAuth ? { timeoutMs: INTERACTIVE_AUTH_ME_TIMEOUT_MS, maxRetries: 1 } : {}),
       });
-      if (!instanceLock.isSessionCurrent(expectedEpoch)) {
-        return signedOutView(session.controlPlaneUrl);
-      }
+      if (!canPersist()) return { view: buildSignedOutView(session.controlPlaneUrl), stale: true };
       const existingIdentity = await readIdentityIfPresentForUser(session.userId);
-      if (!instanceLock.isSessionCurrent(expectedEpoch)) {
-        return signedOutView(session.controlPlaneUrl);
-      }
+      if (!canPersist()) return { view: buildSignedOutView(session.controlPlaneUrl), stale: true };
       const identity =
         !interactiveAuth && existingIdentity.deviceId
           ? existingIdentity
-          : await ensureClientIdentityForUser(session.userId, me);
-      if (!instanceLock.isSessionCurrent(expectedEpoch)) {
-        return signedOutView(session.controlPlaneUrl);
-      }
+          : await ensureClientIdentityForUser(session.userId, me, { canPersist });
+      if (!canPersist()) return { view: buildSignedOutView(session.controlPlaneUrl), stale: true };
       recordRevocations(identity, me);
       const view = buildRelayAccountStatusFromOverview({
         controlPlaneUrl: session.controlPlaneUrl,
@@ -414,29 +415,30 @@ export function createDesktopRelayAccountService(deps: {
             }
           : view;
       await writeStoredAccountCache(enrichedView, session.userId);
-      return enrichedView;
+      return { view: enrichedView, stale: false };
     } catch (err) {
       if (isUnauthorizedRelayError(err)) {
-        if (instanceLock.isSessionCurrent(expectedEpoch)) {
-          await clearStoredSession();
-        }
-        return signedOutView(session.controlPlaneUrl);
+        if (!canPersist()) return { view: buildSignedOutView(session.controlPlaneUrl), stale: true };
+        await clearStoredSession();
+        return { view: buildSignedOutView(session.controlPlaneUrl), stale: false };
       }
-      if (!instanceLock.isSessionCurrent(expectedEpoch)) {
-        return signedOutView(session.controlPlaneUrl);
-      }
+      if (!canPersist()) return { view: buildSignedOutView(session.controlPlaneUrl), stale: true };
       const msg = formatRelayFetchError(err);
       const [cache, identity] = await Promise.all([
         readStoredAccountCache(),
-        ensureClientIdentityForUser(session.userId),
+        ensureClientIdentityForUser(session.userId, undefined, { canPersist }),
       ]);
-      return buildOfflineRelayAccountStatus({
-        session,
-        identity,
-        cache,
-        error: msg,
-      });
+      if (!canPersist()) return { view: buildSignedOutView(session.controlPlaneUrl), stale: true };
+      return { view: buildOfflineRelayAccountStatus({ session, identity, cache, error: msg }), stale: false };
     }
+  }
+
+  async function buildStatusFromSession(
+    session: StoredAccountSession | null,
+    interactiveAuth = false,
+    expectedEpoch = instanceLock.getSessionEpoch(),
+  ): Promise<RelayAccountStatusView> {
+    return (await buildStatusOutcomeFromSession(session, interactiveAuth, expectedEpoch)).view;
   }
 
   async function completeSessionAuth(
@@ -446,10 +448,19 @@ export function createDesktopRelayAccountService(deps: {
     try {
       const controlPlaneUrl = normalizeControlPlaneUrl(rawControlPlaneUrl ?? resolveDefaultControlPlaneUrl());
       const loginRes = await authenticate(controlPlaneUrl);
-      const session = await saveAccountSession(controlPlaneUrl, loginRes);
       retireManagerSessions();
-      const status = await buildStatusFromSession(session, true, instanceLock.getSessionEpoch());
-      return { ok: true, status };
+      const authEpoch = instanceLock.getSessionEpoch();
+      const endTransition = instanceLock.beginAuthTransition(authEpoch);
+      try {
+        const session = await saveAccountSession(controlPlaneUrl, loginRes);
+        if (!instanceLock.isSessionCurrent(authEpoch)) {
+          return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
+        }
+        const status = await buildStatusFromSession(session, true, authEpoch);
+        return { ok: true, status };
+      } finally {
+        endTransition();
+      }
     } catch (err) {
       return {
         ok: false,
@@ -523,8 +534,10 @@ export function createDesktopRelayAccountService(deps: {
     },
 
     async getStatus() {
+      if (instanceLock.isAuthTransitionActive()) return buildSignedOutView();
       const startEpoch = instanceLock.getSessionEpoch();
       const session = await readStoredSession();
+      if (instanceLock.isAuthTransitionActive()) return buildSignedOutView(session?.controlPlaneUrl);
       return buildStatusFromSession(session, false, startEpoch);
     },
 
@@ -856,7 +869,7 @@ export function createDesktopRelayAccountService(deps: {
     async reauthorizeThisDevice() {
       const entryEpoch = instanceLock.getSessionEpoch();
       const session = await readStoredSession();
-      if (!session || !instanceLock.isSessionCurrent(entryEpoch)) {
+      if (!session || !instanceLock.isSessionCurrent(entryEpoch) || instanceLock.isAuthTransitionActive()) {
         return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
       }
       pendingRpcTerminators.clear();
@@ -874,6 +887,7 @@ export function createDesktopRelayAccountService(deps: {
       connectingByInstance.clear();
       authorizedDeviceKeys.clear();
       const authEpoch = instanceLock.bumpSessionEpoch();
+      const endTransition = instanceLock.beginAuthTransition(authEpoch);
       deps.relayBridge.disposeAll();
       try {
         const me = await accountClient.getMe({
@@ -889,7 +903,9 @@ export function createDesktopRelayAccountService(deps: {
           instances: me.instances,
           generateFresh: generateFreshIdentity,
           persistV2: (identity) =>
-            deps.getSecretStore().setSecret(`${RELAY_IDENTITY_V2_PREFIX}${session.userId}`, JSON.stringify(identity)),
+            persistClientIdentityForUser(session.userId, identity, {
+              canPersist: () => instanceLock.isSessionCurrent(authEpoch),
+            }),
           authorizeDevice: (instanceId, identity) =>
             accountClient.authorizeDevice({
               controlPlaneUrl: session.controlPlaneUrl,
@@ -926,17 +942,29 @@ export function createDesktopRelayAccountService(deps: {
         return res;
       } catch (err) {
         return handleAuthMutationError(err, session.controlPlaneUrl, authEpoch);
+      } finally {
+        endTransition();
       }
     },
 
     async refreshInstances() {
+      if (instanceLock.isAuthTransitionActive()) {
+        return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
+      }
       const startEpoch = instanceLock.getSessionEpoch();
       const session = await readStoredSession();
-      const status = await buildStatusFromSession(session, false, startEpoch);
+      if (instanceLock.isAuthTransitionActive()) {
+        return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
+      }
+      const { view: status, stale } = await buildStatusOutcomeFromSession(session, false, startEpoch);
+      if (stale) return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
       return status.error ? { ok: false, status, error: status.error } : { ok: true, status };
     },
 
     async connectInstance(input) {
+      if (instanceLock.isAuthTransitionActive()) {
+        return instanceLock.sessionInvalidatedConnectResult();
+      }
       const normId = input.instanceId.trim().toLowerCase();
       const contSnap = instanceLock.captureContinuation(normId);
       const checkContinuation = (): RelayConnectResult | null =>
@@ -985,7 +1013,9 @@ export function createDesktopRelayAccountService(deps: {
             const afterMeAbort = checkContinuation();
             if (afterMeAbort) return afterMeAbort;
             if (!identity.deviceId) {
-              identity = await ensureClientIdentityForUser(session.userId, meOverview);
+              identity = await ensureClientIdentityForUser(session.userId, meOverview, {
+                canPersist: () => checkContinuation() === null,
+              });
               const afterEnsureAbort = checkContinuation();
               if (afterEnsureAbort) return afterEnsureAbort;
             }
@@ -1148,6 +1178,9 @@ export function createDesktopRelayAccountService(deps: {
             if (!instanceLock.isSessionCurrent(contSnap.sessionEpoch)) {
               disposeIfCurrent();
               return instanceLock.sessionInvalidatedConnectResult();
+            }
+            if (!isClientCurrent()) {
+              return checkContinuation() ?? instanceLock.instanceInvalidatedConnectResult();
             }
             const terminalFailure = instanceLock.terminalConnectFailureForClient(
               normId,

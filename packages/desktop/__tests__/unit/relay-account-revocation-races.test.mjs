@@ -2,12 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RelayAccountError, RelayTunnelManager } from '@hermes-flux/core';
 import { createDesktopRelayAccountService } from '../../dist/main/relayAccountService.mjs';
+import { createSettingsRelayController } from '../../dist/renderer/services/settingsRelayActions.mjs';
+import { createInitialState } from '../../dist/renderer/state/appState.mjs';
 
 const idA = 'inst_a';
 const idB = 'inst_b';
 const urlA = 'https://inst_a.relay.hermes.internal';
 const wsA = 'wss://inst_a.relay.hermes.internal/api/ws';
 const gwA = '44'.repeat(32);
+const v1Key = 'relay:client-identity:v1';
 const v2Key = 'relay:client-identity:v2:u';
 const pinsKey = 'relay:pinned-gw-keys:v1';
 const sessionKey = 'relay:account-session:v1';
@@ -35,7 +38,7 @@ function hold(obj, key, match = () => true, fail401 = false) {
 async function setupDesktopFixture() {
   const db = new Map();
   const counts = { me: 0, auth: 0, tickets: 0, writes: 0 };
-  const state = { mode: 'active', meError: 0, d1: null, ticketDeviceId: '' };
+  const state = { mode: 'active', meError: 0, omitA: false, d1: null, ticketDeviceId: '' };
   const store = {
     async getSecret(k) { return db.get(k) ?? null; },
     async setSecret(k, v) { if (k === v2Key) counts.writes += 1; db.set(k, v); return true; },
@@ -53,7 +56,8 @@ async function setupDesktopFixture() {
     async getMe() {
       counts.me += 1;
       if (state.meError) throw new RelayAccountError('expired', state.meError, 'UNAUTHORIZED');
-      const instances = [idA, idB].map((instanceId) => ({
+      const ids = state.omitA ? [idB] : [idA, idB];
+      const instances = ids.map((instanceId) => ({
         instanceId,
         gwPubKeyHex: gwA,
         keyEpoch: 1,
@@ -95,12 +99,13 @@ async function setupDesktopFixture() {
       return c;
     },
   };
-  const svc = createDesktopRelayAccountService({ getSecretStore: () => store, accountClient, relayBridge: bridge });
+  const create = () => createDesktopRelayAccountService({ getSecretStore: () => store, accountClient, relayBridge: bridge });
+  const svc = create();
   assert.equal((await svc.login(creds)).ok, true);
   const readV2 = () => JSON.parse(db.get(v2Key));
   state.d1 = readV2();
   const reset = () => { counts.me = 0; counts.auth = 0; counts.tickets = 0; counts.writes = 0; };
-  return { db, counts, state, store, accountClient, manager, bridge, svc, readV2, reset };
+  return { db, counts, state, store, accountClient, manager, bridge, create, svc, readV2, reset };
 }
 
 test('Desktop Round 4 invariants: stale 401, unbind, storage barriers, rotation client retirement, and unified cold RPC terminal pair', async () => {
@@ -294,5 +299,220 @@ test('Desktop Round 4 invariants: stale 401, unbind, storage barriers, rotation 
     assert.deepEqual(events.map((e) => e.kind), ['close']);
     assert.equal(events[0].code, 1000);
     assert.equal(events[0].reason, 'user-cancel');
+  }
+});
+
+test('Desktop Round 5 invariants: auth transition barriers, guarded v1 migration, disposed handshake rejection, and stale Settings refresh', async () => {
+  // P1-1a: Old getStatus 401 during delayed saveAccountSession does not delete new session
+  {
+    const f = await setupDesktopFixture();
+    const hStatus = hold(f.accountClient, 'getMe', undefined, true);
+    const oldStatus = f.svc.getStatus();
+    await hStatus.ready;
+    const saveWait = Promise.withResolvers();
+    const saveStarted = Promise.withResolvers();
+    const origSet = f.store.setSecret.bind(f.store);
+    f.store.setSecret = async (k, v) => {
+      if (k !== sessionKey) return origSet(k, v);
+      f.store.setSecret = origSet;
+      await origSet(k, v);
+      saveStarted.resolve();
+      await saveWait.promise;
+      return true;
+    };
+    const loginPromise = f.svc.login(creds);
+    await saveStarted.promise;
+    hStatus.release();
+    await oldStatus;
+    saveWait.resolve();
+    const loginRes = await loginPromise;
+    assert.equal(loginRes.ok, true);
+    assert.equal(loginRes.status?.loggedIn, true);
+    assert.equal(f.db.has(sessionKey), true);
+    assert.equal((await f.svc.connectInstance(inputA)).ok, true);
+  }
+
+  // P1-1b: Concurrent getStatus / cold connect during held verifyOtp must not latch D1 revocation onto D2, while partial revocation still locks A only
+  for (const bg of ['getStatus', 'coldConnect']) {
+    const f = await setupDesktopFixture();
+    f.state.mode = 'global';
+    const hOtpMe = hold(f.accountClient, 'getMe');
+    const otpPromise = f.svc.verifyOtp({ ...creds, code: '111111' });
+    await hOtpMe.ready;
+    const bgPromise = bg === 'getStatus'
+      ? f.svc.getStatus()
+      : f.svc.connectInstance({ instanceId: idA, allowDisplacedReclaim: false });
+    await tick();
+    hOtpMe.release();
+    const [otpRes] = await Promise.all([otpPromise, bgPromise]);
+    assert.equal(otpRes.ok, true);
+    const d2 = f.readV2();
+    assert.notEqual(d2.deviceId, f.state.d1.deviceId);
+    f.reset();
+    const next = await f.svc.connectInstance(inputA);
+    assert.equal(next.ok, true);
+    assert.equal(f.state.ticketDeviceId, d2.deviceId);
+    assert.equal(f.counts.tickets, 1);
+  }
+  {
+    const f = await setupDesktopFixture();
+    f.state.mode = 'partial';
+    const hOtpMe = hold(f.accountClient, 'getMe');
+    const otpPromise = f.svc.verifyOtp({ ...creds, code: '222222' });
+    await hOtpMe.ready;
+    await f.svc.getStatus();
+    hOtpMe.release();
+    assert.equal((await otpPromise).ok, true);
+    assert.equal(f.readV2().deviceId, f.state.d1.deviceId);
+    f.reset();
+    assert.equal((await f.svc.connectInstance(inputA)).code, 'DEVICE_REVOKED');
+    assert.equal((await f.svc.connectInstance({ instanceId: idB, gwPubKeyHex: gwA })).ok, true);
+  }
+
+  // P1-1c: Passive connect during held reauthorizeThisDevice must not install D1, and superseded reauth does not block newer login
+  {
+    const f = await setupDesktopFixture();
+    const hReauthMe = hold(f.accountClient, 'getMe');
+    const reauthPromise = f.svc.reauthorizeThisDevice();
+    await hReauthMe.ready;
+    const bgRes = await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA, allowDisplacedReclaim: false });
+    assert.equal(bgRes.ok, false);
+    assert.equal(bgRes.code, 'SESSION_INVALIDATED');
+    hReauthMe.release();
+    assert.equal((await reauthPromise).ok, true);
+    const d2 = f.readV2();
+    assert.notEqual(d2.deviceId, f.state.d1.deviceId);
+    f.reset();
+    assert.equal((await f.svc.connectInstance(inputA)).ok, true);
+    assert.equal(f.state.ticketDeviceId, d2.deviceId);
+    assert.equal(f.counts.tickets, 1);
+  }
+  {
+    const f = await setupDesktopFixture();
+    const hReauthMe = hold(f.accountClient, 'getMe', undefined, true);
+    const staleReauth = f.svc.reauthorizeThisDevice();
+    await hReauthMe.ready;
+    assert.equal((await f.svc.login(creds)).ok, true);
+    assert.equal((await f.svc.connectInstance(inputA)).ok, true);
+    hReauthMe.release();
+    await staleReauth;
+    assert.equal((await f.svc.getStatus()).loggedIn, true);
+  }
+
+  // P1-2: Canceled v1 migration does not overwrite replacement D2 (0 stale v2 writes)
+  {
+    const f = await setupDesktopFixture();
+    await f.store.setSecret(v1Key, JSON.stringify(f.state.d1));
+    await f.store.deleteSecret(v2Key);
+    const cold = f.create();
+    const hV1 = hold(f.store, 'getSecret', (k) => k === v1Key);
+    const pending = cold.connectInstance({ instanceId: idA });
+    await hV1.ready;
+    f.state.mode = 'global';
+    assert.equal((await cold.login(creds)).ok, true);
+    const d2 = f.readV2();
+    assert.notEqual(d2.deviceId, f.state.d1.deviceId);
+    f.reset();
+    hV1.release();
+    const stale = await pending;
+    assert.equal(stale.ok, false);
+    assert.equal(stale.code, 'SESSION_INVALIDATED');
+    assert.equal(f.counts.writes, 0);
+    assert.equal(f.readV2().deviceId, d2.deviceId);
+  }
+
+  // P2-1: Disposed handshake rejection (4003 & 4009) during unbind leaves instance unlocked when A reappears active
+  for (const [code, reason] of [[4003, 'DEVICE_REVOKED'], [4009, 'SESSION_DISPLACED']]) {
+    const f = await setupDesktopFixture();
+    const restore = f.bridge.registerSession.bind(f.bridge);
+    const started = Promise.withResolvers();
+    let sendClose = null;
+    f.bridge.registerSession = (cfg) =>
+      f.manager.registerSession({
+        ...cfg,
+        transportFactory: () => ({
+          onOpen(fn) { queueMicrotask(fn); return () => {}; },
+          onError: () => () => {},
+          onBinaryMessage: () => () => {},
+          close() {},
+          sendBinary() { started.resolve(); },
+          onClose(fn) { sendClose = fn; return () => { sendClose = null; }; },
+        }),
+      });
+    const hUnbind = hold(f.accountClient, 'unbindInstance');
+    const unbindPromise = f.svc.unbindInstance({ instanceId: idA });
+    await hUnbind.ready;
+    const connPromise = f.svc.connectInstance(inputA);
+    await started.promise;
+    f.state.omitA = true;
+    sendClose?.(code, reason);
+    hUnbind.release();
+    const [unbindRes] = await Promise.all([unbindPromise, connPromise]);
+    assert.equal(unbindRes.ok, true);
+    f.bridge.registerSession = restore;
+    f.state.omitA = false;
+    f.reset();
+    const next = await f.svc.connectInstance({ instanceId: idA, allowDisplacedReclaim: false });
+    assert.equal(next.ok, true);
+    assert.equal(f.counts.auth, 1);
+    assert.equal(f.counts.tickets, 1);
+  }
+
+  // P2-2: Stale onRelayRefreshInstances (HTTP 200 and 401) across onRelayLogin keeps Settings signed_in; current-session 401 signs out
+  for (const fail401 of [false, true]) {
+    const f = await setupDesktopFixture();
+    const appState = createInitialState({ platform: 'desktop' });
+    let configs = [];
+    const api = {
+      relayGetAccountStatus: () => f.svc.getStatus(),
+      relayRefreshInstances: () => f.svc.refreshInstances(),
+      relayLogin: (inp) => f.svc.login(inp),
+      relayConnectInstance: (inp) => f.svc.connectInstance(inp),
+    };
+    const ctrl = createSettingsRelayController({
+      getDesktopApi: () => api,
+      getState: () => appState,
+      getGatewayConfigs: () => configs,
+      saveGatewayConfigs: (next) => { configs = [...next]; return { ok: true }; },
+      syncConfiguredGateways: async () => {},
+      render() {},
+      bootLog: { warn() {} },
+      showToast() {},
+      t: (k) => k,
+    });
+    await ctrl.ensureLoaded(true);
+    assert.equal(ctrl.getSnapshot().status, 'signed_in');
+    const hRefresh = hold(f.accountClient, 'getMe', undefined, fail401);
+    const staleRefresh = ctrl.actions.onRelayRefreshInstances();
+    await hRefresh.ready;
+    assert.equal((await ctrl.actions.onRelayLogin({ controlPlaneUrl: 'https://relay.hermes.internal', email: creds.email, password: creds.password })).ok, true);
+    hRefresh.release();
+    await staleRefresh;
+    assert.equal(ctrl.getSnapshot().status, 'signed_in');
+  }
+  {
+    const f = await setupDesktopFixture();
+    const appState = createInitialState({ platform: 'desktop' });
+    let configs = [];
+    const api = {
+      relayGetAccountStatus: () => f.svc.getStatus(),
+      relayRefreshInstances: () => f.svc.refreshInstances(),
+    };
+    const ctrl = createSettingsRelayController({
+      getDesktopApi: () => api,
+      getState: () => appState,
+      getGatewayConfigs: () => configs,
+      saveGatewayConfigs: (next) => { configs = [...next]; return { ok: true }; },
+      syncConfiguredGateways: async () => {},
+      render() {},
+      bootLog: { warn() {} },
+      showToast() {},
+      t: (k) => k,
+    });
+    await ctrl.ensureLoaded(true);
+    assert.equal(ctrl.getSnapshot().status, 'signed_in');
+    f.state.meError = 401;
+    await ctrl.actions.onRelayRefreshInstances();
+    assert.equal(ctrl.getSnapshot().status, 'signed_out');
   }
 });

@@ -156,7 +156,13 @@ export interface RelayAccountStorageAdapter {
   ensureClientIdentityForUser(
     userId: string,
     overview?: RelayIdentityOverviewLike | RelayAccountOverview | null,
+    opts?: { canPersist?: () => boolean },
   ): Promise<StoredRelayClientIdentity>;
+  persistClientIdentityForUser(
+    userId: string,
+    identity: StoredRelayClientIdentity,
+    opts?: { canPersist?: () => boolean },
+  ): Promise<boolean>;
   readIdentityIfPresentForUser(userId?: string): Promise<StoredRelayClientIdentity>;
   readStoredSession(): Promise<StoredRelayAccountSession | null>;
   saveAccountSession(controlPlaneUrl: string, loginRes: RelayLoginResult): Promise<StoredRelayAccountSession>;
@@ -172,6 +178,21 @@ export function createRelayAccountStorageAdapter(deps: {
   sessionKey: string;
   emptyIdentity: StoredRelayClientIdentity;
 }): RelayAccountStorageAdapter {
+  const identityWriteQueues = new Map<string, Promise<void>>();
+  const enqueueIdentityWrite = (userId: string, run: () => Promise<void>): Promise<void> => {
+    const prev = identityWriteQueues.get(userId) ?? Promise.resolve();
+    const next = prev.then(run, run);
+    const tail = next.then(
+      () => undefined,
+      // gate-degrade: 串行身份写队列链尾吞掉单次写入失败，避免阻塞后续写入
+      () => undefined,
+    );
+    identityWriteQueues.set(userId, tail);
+    void tail.finally(() => {
+      if (identityWriteQueues.get(userId) === tail) identityWriteQueues.delete(userId);
+    });
+    return next;
+  };
   const parseJson = <T,>(raw: string | null): T | null => {
     if (!raw) return null;
     try {
@@ -182,20 +203,45 @@ export function createRelayAccountStorageAdapter(deps: {
     }
   };
   return {
-    async ensureClientIdentityForUser(userId, overview) {
+    async ensureClientIdentityForUser(userId, overview, opts) {
+      const canPersist = opts?.canPersist;
+      if (canPersist && !canPersist()) return deps.emptyIdentity;
       const store = deps.getStore();
       const v2Key = `${deps.identityV2Prefix}${userId}`;
       const existingV2 = parseJson<StoredRelayClientIdentity>(await store.getSecret(v2Key));
-      const legacyV1 = isValidStoredRelayIdentity(existingV2)
+      if (canPersist && !canPersist()) return deps.emptyIdentity;
+      const hadValidV2 = isValidStoredRelayIdentity(existingV2);
+      const legacyV1 = hadValidV2
         ? null
         : parseJson<StoredRelayClientIdentity>(await store.getSecret(deps.identityV1Key));
+      if (canPersist && !canPersist()) return deps.emptyIdentity;
       return resolveStoredRelayIdentityForOverview({
         existingV2,
         legacyV1,
         overview,
         generateFresh: deps.generateFreshIdentity,
-        persistV2: (identity) => store.setSecret(v2Key, JSON.stringify(identity)),
+        canPersist,
+        persistV2: (identity) =>
+          enqueueIdentityWrite(userId, async () => {
+            if (canPersist && !canPersist()) return;
+            if (!hadValidV2) {
+              const latestV2 = parseJson<StoredRelayClientIdentity>(await store.getSecret(v2Key));
+              if (canPersist && !canPersist()) return;
+              if (isValidStoredRelayIdentity(latestV2)) return;
+            }
+            await store.setSecret(v2Key, JSON.stringify(identity));
+          }),
       });
+    },
+    async persistClientIdentityForUser(userId, identity, opts) {
+      const canPersist = opts?.canPersist;
+      let written = false;
+      await enqueueIdentityWrite(userId, async () => {
+        if (canPersist && !canPersist()) return;
+        await deps.getStore().setSecret(`${deps.identityV2Prefix}${userId}`, JSON.stringify(identity));
+        written = true;
+      });
+      return written;
     },
     async readIdentityIfPresentForUser(userId) {
       if (!userId) return deps.emptyIdentity;
@@ -385,6 +431,8 @@ export interface RelayInstanceAccessLock {
   getSessionEpoch(): number;
   isSessionCurrent(epoch: number): boolean;
   bumpSessionEpoch(): number;
+  beginAuthTransition(epoch?: number): () => void;
+  isAuthTransitionActive(): boolean;
   captureContinuation(instanceId: string): RelayConnectContinuationSnapshot;
   validateContinuation(
     instanceId: string,
@@ -421,6 +469,12 @@ export interface RelayInstanceAccessLock {
     readonly code: 'SESSION_INVALIDATED';
     readonly status: 401;
   };
+  instanceInvalidatedConnectResult(): {
+    readonly ok: false;
+    readonly error: string;
+    readonly code: 'INSTANCE_INVALIDATED';
+    readonly status: 409;
+  };
   checkAutoConnectAllowed(
     instanceId: string,
     client?: RelayTunnelLockStateLike | null,
@@ -434,6 +488,7 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
   const activeClients = new Map<string, object>();
   const instanceEpochs = new Map<string, number>();
   let sessionEpoch = 0;
+  let activeTransitionEpoch: number | null = null;
   const norm = (id: string): string => id.trim().toLowerCase();
   const bumpInstance = (key: string): void => {
     if (key) instanceEpochs.set(key, (instanceEpochs.get(key) ?? 0) + 1);
@@ -539,7 +594,22 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
     },
     bumpSessionEpoch(): number {
       sessionEpoch += 1;
+      activeTransitionEpoch = null;
       return sessionEpoch;
+    },
+    beginAuthTransition(epoch = sessionEpoch): () => void {
+      activeTransitionEpoch = epoch;
+      let ended = false;
+      return () => {
+        if (ended) return;
+        ended = true;
+        if (activeTransitionEpoch === epoch) {
+          activeTransitionEpoch = null;
+        }
+      };
+    },
+    isAuthTransitionActive(): boolean {
+      return activeTransitionEpoch !== null && activeTransitionEpoch === sessionEpoch;
     },
     captureContinuation(instanceId: string): RelayConnectContinuationSnapshot {
       const key = norm(instanceId);
@@ -551,7 +621,7 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
       opts?: { allowDisplacedReclaim?: boolean; client?: RelayTunnelLockStateLike | null },
     ): RelayTerminalConnectFailure | null {
       const key = norm(instanceId);
-      if (snapshot.sessionEpoch !== sessionEpoch) {
+      if (snapshot.sessionEpoch !== sessionEpoch || (activeTransitionEpoch !== null && activeTransitionEpoch === sessionEpoch)) {
         return sessionInvalidatedResult();
       }
       if (revoked.has(key) || Boolean(opts?.client?.isRevoked?.())) {
@@ -629,6 +699,7 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
     revokedConnectResult: revokedResult,
     displacedConnectResult: displacedResult,
     sessionInvalidatedConnectResult: sessionInvalidatedResult,
+    instanceInvalidatedConnectResult: instanceInvalidatedResult,
     checkAutoConnectAllowed(
       instanceId: string,
       client?: RelayTunnelLockStateLike | null,
@@ -673,13 +744,14 @@ export async function resolveStoredRelayIdentityForOverview(opts: {
   overview?: RelayIdentityOverviewLike | RelayAccountOverview | null;
   generateFresh: () => Promise<StoredRelayClientIdentity>;
   persistV2: (identity: StoredRelayClientIdentity) => Promise<unknown>;
+  canPersist?: () => boolean;
 }): Promise<StoredRelayClientIdentity> {
   if (isValidStoredRelayIdentity(opts.existingV2)) {
     if (!isStoredRelayIdentityRevokedInOverview(opts.existingV2, opts.overview)) {
       return opts.existingV2;
     }
     const rotated = await opts.generateFresh();
-    await opts.persistV2(rotated);
+    if (!opts.canPersist || opts.canPersist()) await opts.persistV2(rotated);
     return rotated;
   }
   if (
@@ -688,11 +760,11 @@ export async function resolveStoredRelayIdentityForOverview(opts: {
     !isStoredRelayIdentityRevokedInOverview(opts.legacyV1, opts.overview) &&
     hasActiveRelayIdentityInOverview(opts.legacyV1, opts.overview)
   ) {
-    await opts.persistV2(opts.legacyV1);
+    if (!opts.canPersist || opts.canPersist()) await opts.persistV2(opts.legacyV1);
     return opts.legacyV1;
   }
   const created = await opts.generateFresh();
-  await opts.persistV2(created);
+  if (!opts.canPersist || opts.canPersist()) await opts.persistV2(created);
   return created;
 }
 

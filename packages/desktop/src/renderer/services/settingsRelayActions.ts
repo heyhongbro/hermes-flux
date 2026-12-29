@@ -1202,10 +1202,12 @@ export function createSettingsRelayController(
       onRelayRefreshInstances: async () => {
         const desktopApi = deps.getDesktopApi();
         if (!desktopApi?.relayRefreshInstances) return;
+        const startVersion = statusVersion;
         snapshot = { ...snapshot, busy: true, error: undefined };
         deps.render();
         try {
           const res = await desktopApi.relayRefreshInstances();
+          if (statusVersion !== startVersion) return;
           if (res.status) {
             applyStatusView(res.status);
             if (res.status.loggedIn) {
@@ -1215,8 +1217,10 @@ export function createSettingsRelayController(
             snapshot = { ...snapshot, busy: false, error: res.error };
           }
         } catch (err) {
+          if (statusVersion !== startVersion) return;
           snapshot = { ...snapshot, busy: false, error: err instanceof Error ? err.message : String(err) };
         }
+        if (statusVersion !== startVersion) return;
         deps.render();
       },
 
