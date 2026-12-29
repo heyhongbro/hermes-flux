@@ -364,3 +364,61 @@ test('Mobile authenticateGateway settles on refresh deadline when post-login /ap
     globalThis.fetch = prevFetch;
   }
 });
+
+test('Mobile authenticateGateway surfaces login 403 originRejected & non-ok failures, and httpProxy applies allowlisted enroll/Origin headers', async () => {
+  const prevFetch = globalThis.fetch;
+  try {
+    const bridge = createCapacitorPlatformBridge({
+      platform: 'android',
+      isPluginAvailable: () => false,
+    });
+
+    // 1. POST /auth/password-login returns HTTP 403 with webapp.public_url -> originRejected: true
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith('/api/status')) {
+        return new Response(JSON.stringify({ auth_required: true, version: '1.1.2' }), { status: 200 });
+      }
+      if (u.endsWith('/auth/password-login')) {
+        return new Response(
+          JSON.stringify({ detail: "Cookie-authenticated writes must come from the Webapp's own origin. set webapp.public_url" }),
+          { status: 403, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('unexpected', { status: 500 });
+    };
+    const originFail = await bridge.authenticateGateway({
+      url: 'http://127.0.0.1:18712',
+      username: 'u',
+      password: 'p',
+    });
+    assert.equal(originFail.ok, false);
+    assert.equal(originFail.authError, true);
+    assert.equal(originFail.originRejected, true);
+
+    // 2. httpProxy forwards allowlisted X-Hermes-Flux-Enroll and validated Origin on /api/auth/ws-ticket
+    const captured = [];
+    globalThis.fetch = async (url, init) => {
+      captured.push({ url: String(url), headers: init?.headers ?? {} });
+      return new Response(JSON.stringify({ ticket: 'tk-hdr' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    await bridge.httpProxy({
+      baseUrl: 'http://127.0.0.1.nip.io:18712',
+      path: '/api/auth/ws-ticket',
+      method: 'POST',
+      noRetry: true,
+      headers: {
+        'X-Hermes-Flux-Enroll': '1',
+        Origin: 'http://invalid-origin.example',
+      },
+    });
+    assert.equal(captured.length, 1);
+    assert.equal(captured[0].headers['X-Hermes-Flux-Enroll'], '1');
+    assert.equal(captured[0].headers['Origin'], 'http://invalid-origin.example');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});

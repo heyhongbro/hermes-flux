@@ -74,6 +74,7 @@ import {
 } from './poolHandshakeCoordinator.js';
 import {
   isPotentialWsHandshakeRejection,
+  WS_ORIGIN_REJECTED_DECISION,
   type WsHandshakeRejectionDecision,
   type WsHandshakeStatusProbe,
 } from './wsHandshakeRejection.js';
@@ -101,6 +102,7 @@ export interface GatewayAuthAttemptResult {
   versionSource?: GatewayVersionSource;
   installId?: string;
   authError?: boolean;
+  originRejected?: boolean;
   authRequired?: boolean;
   statusVerified?: boolean;
   statusMetadata?: GatewayVerifiedStatusMetadata;
@@ -554,14 +556,7 @@ export class GatewayConnectionPool {
         if (epoch !== record.epoch) return false;
         if (!auth.ok) {
           const reasonMsg = auth.message || 'Authentication failed';
-          this.handleColdStartAuthFailure(
-            record,
-            epoch,
-            reasonMsg,
-            auth.authError,
-            auth.quotaLimit,
-            auth.gatewayQuotaLimit,
-          );
+          this.handleColdStartAuthFailure(record, epoch, reasonMsg, auth);
           poolLog.warn('gateway slot auth rejected', {
             gatewayId,
             authError: slot.authError,
@@ -865,11 +860,11 @@ export class GatewayConnectionPool {
     record: SlotInternalRecord,
     epoch: number,
     reasonMsg: string,
-    explicitAuthError?: boolean,
-    quotaLimit?: RelayClientQuotaLimitInfo,
-    gatewayQuotaLimit?: RelayGatewayQuotaLimitInfo,
+    auth?: Pick<GatewayAuthAttemptResult, 'authError' | 'originRejected' | 'quotaLimit' | 'gatewayQuotaLimit'>,
   ): void {
+    if (auth?.originRejected) { this.stopSlotForHandshakeRejection(record, WS_ORIGIN_REJECTED_DECISION); return; }
     const { slot } = record;
+    const { authError: explicitAuthError, quotaLimit, gatewayQuotaLimit } = auth ?? {};
     const kind = classifyConnectionError(reasonMsg);
     const quotaKind = isRelayQuotaExceededError(reasonMsg);
     const isGatewayPaused = isRelayGatewayDisabledError(reasonMsg);
@@ -952,6 +947,7 @@ export class GatewayConnectionPool {
         }
         if (myEpoch !== rec.epoch) return null;
         if (!auth.ok) {
+          if (auth.originRejected) { this.stopSlotForHandshakeRejection(rec, WS_ORIGIN_REJECTED_DECISION); return null; }
           const reasonMsg = auth.message || 'Authentication failed';
           const quotaKind = isRelayQuotaExceededError(reasonMsg);
           const isGatewayPaused = isRelayGatewayDisabledError(reasonMsg);

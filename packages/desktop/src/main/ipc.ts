@@ -26,6 +26,8 @@ import {
   type ElectronAutoUpdaterLike,
 } from './appUpdater';
 import {
+  applyAllowedProxyHeaders,
+  buildGatewayAuthHttpFailureResult,
   coreT,
   DEFAULT_UPDATE_ORIGIN,
   formatGatewayAuthSuccessMessage,
@@ -772,15 +774,9 @@ export function registerIpcHandlers(
           relayBridge.fetchImpl,
         );
 
-        if (loginRes.status === 401 || loginRes.status === 403) {
-          await cancelResponseBody(loginRes);
-          cookiePool.clear(baseUrl);
-          return { ok: false, authError: true, message: coreT('gateway.authFailed', { status: loginRes.status }, getDesktopActiveLang()), latency };
-        }
         if (!loginRes.ok) {
-          await cancelResponseBody(loginRes);
           cookiePool.clear(baseUrl);
-          return { ok: false, message: coreT('gateway.loginError', { status: loginRes.status }, getDesktopActiveLang()), latency };
+          return await buildGatewayAuthHttpFailureResult(loginRes, 'login', latency, getDesktopActiveLang());
         }
 
         // 仅保留 name=value 段，避免把 Path/HttpOnly/SameSite 属性带入后续 Cookie 请求头
@@ -804,13 +800,7 @@ export function registerIpcHandlers(
         );
 
         if (!ticketRes.ok) {
-          await cancelResponseBody(ticketRes);
-          return {
-            ok: false,
-            ...(ticketRes.status === 401 || ticketRes.status === 403 ? { authError: true } : {}),
-            message: coreT('gateway.ticketFailed', { status: ticketRes.status }, getDesktopActiveLang()),
-            latency,
-          };
+          return await buildGatewayAuthHttpFailureResult(ticketRes, 'ticket', latency, getDesktopActiveLang());
         }
 
         // gate-degrade: 文件预览读取失败时由调用方渲染"无法预览"错误态
@@ -894,13 +884,7 @@ export function registerIpcHandlers(
     if (options.ticket) {
       headers['X-WS-Ticket'] = options.ticket;
     }
-    if (options.headers && typeof options.headers === 'object') {
-      for (const [k, v] of Object.entries(options.headers)) {
-        if (k.toLowerCase() === 'x-hermes-flux-enroll' && typeof v === 'string' && v.trim() === '1') {
-          headers['X-Hermes-Flux-Enroll'] = '1';
-        }
-      }
-    }
+    applyAllowedProxyHeaders(headers, options.path, options.headers);
 
     const httpMethod = (options.method || 'GET').trim().toUpperCase();
     const isIdempotentMethod = httpMethod === 'GET' || httpMethod === 'HEAD' || httpMethod === 'OPTIONS';

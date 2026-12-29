@@ -46,6 +46,8 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import { Haptics } from '@capacitor/haptics';
 import { Network } from '@capacitor/network';
 import {
+  applyAllowedProxyHeaders,
+  buildGatewayAuthHttpFailureResult,
   classifyConnectionError,
   classifyRecoverableRelayTransportError,
   coreT,
@@ -566,11 +568,8 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
           }),
         });
 
-        if (loginRes.status === 401 || loginRes.status === 403) {
-          return { ok: false, authError: true, message: coreT('gateway.authFailed', { status: loginRes.status }), latency };
-        }
         if (!loginRes.ok) {
-          return { ok: false, message: coreT('gateway.loginError', { status: loginRes.status }), latency };
+          return await buildGatewayAuthHttpFailureResult(loginRes, 'login', latency);
         }
 
         // 第三跳：获取 WS Ticket
@@ -583,12 +582,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         });
 
         if (!ticketRes.ok) {
-          return {
-            ok: false,
-            ...(ticketRes.status === 401 || ticketRes.status === 403 ? { authError: true } : {}),
-            message: coreT('gateway.ticketFailed', { status: ticketRes.status }),
-            latency,
-          };
+          return await buildGatewayAuthHttpFailureResult(ticketRes, 'ticket', latency);
         }
 
         const ticketData = readJsonObject(await ticketRes.json().catch(() => ({})) as unknown);
@@ -676,13 +670,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       if (options.ticket) {
         headers['X-WS-Ticket'] = options.ticket;
       }
-      if (options.headers && typeof options.headers === 'object') {
-        for (const [k, v] of Object.entries(options.headers)) {
-          if (k.toLowerCase() === 'x-hermes-flux-enroll' && typeof v === 'string' && v.trim() === '1') {
-            headers['X-Hermes-Flux-Enroll'] = '1';
-          }
-        }
-      }
+      applyAllowedProxyHeaders(headers, options.path, options.headers);
 
       const httpMethod = (options.method || 'GET').trim().toUpperCase();
       const isIdempotentMethod = httpMethod === 'GET' || httpMethod === 'HEAD' || httpMethod === 'OPTIONS';

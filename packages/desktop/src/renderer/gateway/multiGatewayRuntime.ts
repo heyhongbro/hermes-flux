@@ -102,6 +102,7 @@ export interface MultiGatewayRuntimeDeps {
   readonly onHealthChange?: (summary: GatewayPoolHealthSummary) => void;
   readonly onSlicesUpdated?: (view: AggregatedMultiGatewayView) => void;
   readonly socketFactory?: RpcSocketFactory;
+  readonly wsOrigin?: string | (() => string | undefined | null);
   readonly clientTimeoutMs?: number;
   readonly enableHeartbeat?: boolean;
   readonly enableLifecycleWake?: boolean;
@@ -458,6 +459,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     inspectHandshakeRejection: createProductionHandshakeInspector({
       getDesktopApi: deps.getDesktopApi,
       resolveEffectiveBaseUrl: resolveHandshakeBaseUrl,
+      wsOrigin: deps.wsOrigin,
     }),
     refreshWsTicket: createProductionWsTicketRefresher({
       getDesktopApi: deps.getDesktopApi,
@@ -857,11 +859,12 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
           const isAuthErr = detectAuthFailureFlag(fullRes);
           if (isAuthErr) sawAuthRejection = true;
           if (fullRes.message) lastAuthMessage = fullRes.message;
-          if (isAuthErr) {
+          if (isAuthErr || fullRes.originRejected) {
             return {
               ok: false,
               message: lastAuthMessage || 'Authentication failed',
               authError: true,
+              ...(fullRes.originRejected ? { originRejected: true } : {}),
             };
           }
           if (cand.kind !== 'relay') {

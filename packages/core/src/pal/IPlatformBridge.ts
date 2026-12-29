@@ -57,6 +57,7 @@ export interface GatewayAuthResult {
   versionSource?: GatewayVersionSource;
   installId?: string;
   authError?: boolean;
+  originRejected?: boolean;
   authRequired?: boolean;
   hasReusableSession?: boolean;
   statusVerified?: boolean;
@@ -160,6 +161,7 @@ export interface IPlatformBridge {
     ticket?: string;
     body?: unknown;
     params?: unknown;
+    headers?: Readonly<Record<string, string>>;
     maxInlineBytes?: number;
     noRetry?: boolean;
   }): Promise<unknown>;

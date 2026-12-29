@@ -64,6 +64,23 @@ export interface ResolveCapabilityFeedbackContext {
 
 export const DEFAULT_GATEWAY_UPGRADE_HINT = 'hermes update';
 
+const RICH_CLOSING_TAG_RE = /\[\/(?:[a-z][a-z0-9 _.-]*)?\]/gi;
+const RICH_STYLE_TOKEN =
+  '(?:bold|dim|italic|underline|strike|reverse|blink|black|red|green|yellow|blue|magenta|cyan|white|bright_(?:black|red|green|yellow|blue|magenta|cyan|white)|on_(?:bright_)?(?:black|red|green|yellow|blue|magenta|cyan|white))';
+const RICH_OPENING_TAG_RE = new RegExp(
+  `\\[${RICH_STYLE_TOKEN}(?:\\s+${RICH_STYLE_TOKEN})*\\]`,
+  'gi',
+);
+
+/**
+ * 剥离上游 Python Rich CLI 终端样式标签（如 `[bold red]`、`[/]`、`[/dim]`），
+ * 严格按标准 Rich 样式白名单匹配，绝不误伤 IPv6 方括号 `[::1]` / `[fe80::1%eth0]` 或普通方括号文本。
+ */
+export function stripRichMarkupTags(input: string): string {
+  if (!input) return '';
+  return input.replace(RICH_CLOSING_TAG_RE, '').replace(RICH_OPENING_TAG_RE, '');
+}
+
 const RAW_URL_RE = /\b(?:https?|wss?):\/\/\S+/gi;
 const QUOTED_PATH_INDICATOR_RE =
   /[A-Za-z]:\\|\\\\[^\s\\]+\\|(?:^|[\s(\[=:：])\/[^\s/]+|[^\s\\]+\\[^\s\\]+|[^\s/]+(?:\/[^\s/]+){2,}/u;
@@ -242,7 +259,8 @@ function stripTrailingUnclosedQuote(prefix: string): string {
 /** 清洗能力提示可见文案中的原始 URL、IPv4/IPv6 地址、主机名与本地/远端绝对路径（遵循 DESIGN.md:47）。 */
 export function sanitizeCapabilityNoticeText(raw: string | undefined): string {
   if (!raw) return '';
-  const afterQuotes = stripSensitiveQuotedSpans(raw);
+  const withoutRich = stripRichMarkupTags(raw);
+  const afterQuotes = stripSensitiveQuotedSpans(withoutRich);
   const afterNetworkStrip = afterQuotes
     .replace(RAW_URL_RE, '')
     .replace(RAW_IPV4_RE, '')

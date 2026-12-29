@@ -365,14 +365,14 @@ test('wsHandshakeRejection & GatewayConnectionPool: covers non-rejection, retry-
   assert.equal(h.created.length, 2, 'should retry once with refreshed ticket t2');
   assert.ok(h.created[1].url.includes('t2'));
 
-  // Second rejection hits retry cap -> stops
+  // Second pre-open 1006 right after brand-new HTTP 200 ticket with healthy 200 /api/status -> WS_ORIGIN_REJECTED (VPS-1B-06 Path A2)
   h.created[1].emitClose(1006, '');
   await flush();
   assert.equal(pool.getSlot('gw-retry').phase, 'offline');
-  assert.equal(pool.getSlot('gw-retry').handshakeRejection?.diagnosticCode, 'WS_TICKET_REFRESH_REJECTED');
+  assert.equal(pool.getSlot('gw-retry').handshakeRejection?.diagnosticCode, 'WS_ORIGIN_REJECTED');
   assert.equal(
     pool.getHealthSummary().slots.find((g) => g.gatewayId === 'gw-retry')?.handshakeRejection?.diagnosticCode,
-    'WS_TICKET_REFRESH_REJECTED',
+    'WS_ORIGIN_REJECTED',
   );
   pool.recordGatewayRestartCompleted('gw-retry');
   assert.equal(pool.getCapabilityStore().getProfile('gw-retry').rawVersion, null);

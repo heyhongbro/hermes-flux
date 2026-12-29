@@ -38,6 +38,7 @@ export interface HandshakeSlotState {
   handshakeRetryCount: number;
   handshakeAttemptSeq: number;
   handshakePending?: PendingHandshakeOperation;
+  lastTicketRefreshSucceeded?: boolean;
   lastKnownAuthRequired?: boolean;
   lastKnownPrivateLaunch?: boolean;
   lastVerifiedStatusSnapshot?: CachedVerifiedStatusSnapshot;
@@ -119,6 +120,10 @@ export async function runHandshakeRejectionFlow(
     isStillCurrent,
   } = args;
 
+  if (state.handshakeRetryCount === 0) {
+    state.lastTicketRefreshSucceeded = false;
+  }
+
   // 若在断连前已发生外部失效（例如直接调用 capabilityStore.recordGatewayRestartCompleted），立刻作废旧快照
   let reusableCachedSnapshot: GatewayStatusCapabilityInput | undefined;
   if (state.lastVerifiedStatusSnapshot) {
@@ -181,6 +186,7 @@ export async function runHandshakeRejectionFlow(
     close: closeCtx,
     statusProbe,
     priorRetryCount: state.handshakeRetryCount,
+    freshTicketRejected: state.lastTicketRefreshSucceeded === true,
   });
   if (!decision.isHandshakeRejection) {
     if (inspectFailed && state.handshakeRetryCount >= 1) {
@@ -195,14 +201,19 @@ export async function runHandshakeRejectionFlow(
   if (decision.shouldRetryOnce && decision.shouldRefreshWsTicket) {
     state.handshakeRetryCount += 1;
     let refreshStatus: number | null = null;
+    let refreshDetail: string | undefined;
     let nextTicket: string | undefined;
-    if (args.refreshWsTicket) {
+    if (statusProbe?.prefetchedTicket) {
+      refreshStatus = 200;
+      nextTicket = statusProbe.prefetchedTicket;
+    } else if (args.refreshWsTicket) {
       try {
         const refreshed = await args.refreshWsTicket(config, {
           activeEndpointUrl: routeCtx.effectiveUrl,
           activeRouteKind: routeCtx.effectiveRoute,
         });
         refreshStatus = refreshed.ok ? 200 : (refreshed.status ?? 401);
+        refreshDetail = refreshed.message;
         nextTicket = refreshed.ticket;
       // gate-degrade: 票据刷新抛错按 401 处理并停止自动重连
       } catch {
@@ -237,9 +248,13 @@ export async function runHandshakeRejectionFlow(
         hydrateSnapshot = reusableCachedSnapshot;
       }
       const transportKind = resolveTransportKind(routeCtx.effectiveUrl, routeCtx.effectiveRoute);
+      state.lastTicketRefreshSucceeded = true;
       if (args.onReconnectWithTicket(nextTicket, hydrateSnapshot, transportKind)) {
         return;
       }
+      state.lastTicketRefreshSucceeded = false;
+    } else {
+      state.lastTicketRefreshSucceeded = false;
     }
 
     decision = classifyWsHandshakeRejection({
@@ -247,6 +262,7 @@ export async function runHandshakeRejectionFlow(
       statusProbe,
       priorRetryCount: state.handshakeRetryCount,
       ticketRefreshStatus: refreshStatus ?? 401,
+      ticketRefreshDetail: refreshDetail,
     });
   }
 

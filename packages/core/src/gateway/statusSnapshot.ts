@@ -18,6 +18,7 @@
 
 import { coreT } from '../i18n/coreMessages.js';
 import type { AppLang } from '../i18n/locales.js';
+import { isOriginRejectionHttpError } from './wsHandshakeRejection.js';
 import type {
   GatewayAuthResult,
   GatewayStatusCapabilityExtras,
@@ -247,6 +248,71 @@ export function toGatewayAuthStatusFields(
     ...(statusVerified !== undefined ? { statusVerified } : {}),
     ...(status.statusMetadata ? { statusMetadata: status.statusMetadata } : {}),
     ...(status.statusExtras ? { statusExtras: status.statusExtras } : {}),
+  };
+}
+
+export interface GatewayAuthHttpErrorResponseLike {
+  readonly status: number;
+  text?(): Promise<string>;
+  json?(): Promise<unknown>;
+  readonly body?: { cancel?: () => Promise<unknown> } | null;
+}
+
+/**
+ * 统一解析 `/auth/password-login` 与 `/api/auth/ws-ticket` 的非 2xx 失败响应：
+ * 仅在 HTTP 403 时读取响应体并识别上游 `origin` / `webapp.public_url` / `csrf` 拒连，
+ * 输出带 `originRejected: true` 的结构化 `GatewayAuthResult`，消除 Desktop/Mobile 双端漂移。
+ */
+export async function buildGatewayAuthHttpFailureResult(
+  res: GatewayAuthHttpErrorResponseLike,
+  kind: 'login' | 'ticket',
+  latency: number,
+  lang?: AppLang,
+): Promise<GatewayAuthResult> {
+  let originRejected = false;
+  if (res.status === 403) {
+    let rawDetail = '';
+    try {
+      if (typeof res.text === 'function') {
+        rawDetail = await res.text();
+      } else if (typeof res.json === 'function') {
+        rawDetail = JSON.stringify(await res.json());
+      }
+      // gate-degrade: 403 响应体不可读时按普通鉴权失败处理
+    } catch {
+      rawDetail = '';
+    }
+    let detail = rawDetail;
+    try {
+      const parsed = asStatusRecord(JSON.parse(rawDetail));
+      detail =
+        readTrimmedString(parsed.detail) ??
+        readTrimmedString(parsed.message) ??
+        readTrimmedString(parsed.error) ??
+        rawDetail;
+      // gate-degrade: 非 JSON 403 响应体直接按原始文本匹配 Origin 关键词
+    } catch {
+      detail = rawDetail;
+    }
+    originRejected = isOriginRejectionHttpError(403, detail);
+  } else {
+    await safeCancelBody({ ok: false, json: async () => ({}), body: res.body });
+  }
+
+  const isAuthErr = res.status === 401 || res.status === 403;
+  const msgKey =
+    kind === 'ticket'
+      ? 'gateway.ticketFailed'
+      : isAuthErr
+        ? 'gateway.authFailed'
+        : 'gateway.loginError';
+
+  return {
+    ok: false,
+    ...(isAuthErr ? { authError: true } : {}),
+    ...(originRejected ? { originRejected: true } : {}),
+    message: coreT(msgKey, { status: res.status }, lang),
+    latency,
   };
 }
 

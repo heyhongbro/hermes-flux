@@ -252,7 +252,7 @@ test('P1-5: production createMultiGatewayRuntime + compiled IPC caps gated 1006 
     assert.equal(ticketMints, 2, 'must refresh ws-ticket exactly once');
     assert.equal(sockets.length, 2, 'must open at most 1 retry socket');
 
-    // 2nd pre-open 1006 -> retry budget exhausted -> MUST stop auto-reconnect!
+    // 2nd pre-open 1006 after brand-new HTTP 200 ticket while GET /api/status stays 200 -> latches WS_ORIGIN_REJECTED (VPS-1B-06 Path A2)
     sockets[1].emitClose(1006, '');
     await Promise.resolve();
     await Promise.resolve();
@@ -263,7 +263,7 @@ test('P1-5: production createMultiGatewayRuntime + compiled IPC caps gated 1006 
     assert.equal(sockets.length, 2, 'must NOT open a 3rd socket after retry exhaustion');
     assert.equal(
       runtime.getSlot('gw-gated').handshakeRejection?.diagnosticCode,
-      'WS_TICKET_REFRESH_REJECTED',
+      'WS_ORIGIN_REJECTED',
     );
 
     // wakeSlot('online') must remain latched

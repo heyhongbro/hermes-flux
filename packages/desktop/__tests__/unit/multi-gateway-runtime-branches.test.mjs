@@ -1393,3 +1393,66 @@ test('P2-02: multiGatewayRuntime multi-candidate fallback preserves full status 
     runtime.dispose();
   }
 });
+
+test('multiGatewayRuntime.disconnectAll clears active route map and forwards manual flag (default true and explicit false)', async () => {
+  const { socketFactory } = createFakeSocketEnv();
+  const proxyUrls = [];
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => ({
+      authenticateGateway: async (req) => ({
+        ok: true,
+        ticket: 'tk-disc',
+        latency: 5,
+        version: '1.1.2',
+        installId: 'inst-disc',
+        activeEndpointUrl: req.url,
+      }),
+      httpProxy: async (opts) => {
+        proxyUrls.push(opts.baseUrl);
+        return { ok: true };
+      },
+    }),
+    resolvePassword: async () => 'pw',
+    socketFactory,
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+
+  try {
+    runtime.syncGateways([
+      {
+        id: 'gw-disc',
+        name: 'DiscGW',
+        url: 'https://fallback.example.com',
+        enabled: true,
+        routeKind: 'direct',
+        routePolicy: 'pinned:ep-lan',
+        endpoints: [
+          { id: 'ep-lan', kind: 'lan', url: 'https://lan.example.com', priority: 1, enabled: true },
+        ],
+      },
+    ]);
+    assert.equal(await runtime.connectGateway('gw-disc'), true);
+    const slot = runtime.getSlot('gw-disc');
+    assert.ok(slot);
+
+    // Before disconnectAll: restProxy uses active route (lan.example.com)
+    await slot.restProxy?.({ path: '/api/ping', method: 'GET' });
+    assert.equal(proxyUrls[0], 'https://lan.example.com');
+
+    // disconnectAll(false): disconnects pool with manual=false and clears active route
+    runtime.disconnectAll(false);
+    assert.equal(slot.phase, 'offline');
+    assert.equal(slot.manualDisconnected, false);
+    await slot.restProxy?.({ path: '/api/ping', method: 'GET' });
+    assert.equal(proxyUrls[1], 'https://fallback.example.com', 'disconnectAll must clear activeRouteByGatewayId');
+
+    // Reconnect then disconnectAll() with default manual=true
+    assert.equal(await runtime.connectGateway('gw-disc'), true);
+    runtime.disconnectAll();
+    assert.equal(slot.phase, 'offline');
+    assert.equal(slot.manualDisconnected, true, 'disconnectAll() default must mark manualDisconnected=true');
+  } finally {
+    runtime.dispose();
+  }
+});

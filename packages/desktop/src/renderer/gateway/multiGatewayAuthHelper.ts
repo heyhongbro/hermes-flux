@@ -13,8 +13,12 @@
  */
 
 import {
+  isClientOriginMismatched,
   isCredibleGatewayStatusPayload,
+  isOriginRejectionHttpError,
+  normalizeGatewayOriginUrl,
   parseGatewayStatusSnapshot,
+  resolveObservableClientOrigin,
   type GatewayAuthAttemptResult,
   type GatewayAuthResult,
   type GatewayInstanceConfig,
@@ -76,6 +80,7 @@ export function buildGatewayAuthAttemptResult(input: {
     activeRouteKind: routeKind,
     activeEndpointUrl: targetUrl,
     authError,
+    ...(fullRes.originRejected ? { originRejected: true } : {}),
   };
 }
 
@@ -95,6 +100,7 @@ function extractHttpStatusFromError(err: unknown): number | undefined {
 export function createProductionHandshakeInspector(deps: {
   readonly getDesktopApi: () => HermesDesktopBridge | undefined;
   readonly resolveEffectiveBaseUrl: (config: GatewayInstanceConfig, activeEndpointUrl?: string) => string;
+  readonly wsOrigin?: string | (() => string | undefined | null);
 }): (
   config: GatewayInstanceConfig,
   closeInfo?: RpcSocketCloseInfo,
@@ -105,6 +111,13 @@ export function createProductionHandshakeInspector(deps: {
     const baseUrl = deps.resolveEffectiveBaseUrl(config, context?.activeEndpointUrl);
     if (!baseUrl) return null;
 
+    const explicitOrigin = typeof deps.wsOrigin === 'function' ? deps.wsOrigin() : deps.wsOrigin;
+    const clientOrigin = resolveObservableClientOrigin(explicitOrigin);
+    const gatewayOrigin = normalizeGatewayOriginUrl(baseUrl);
+    const hasDistinctClientOrigin = Boolean(
+      clientOrigin && gatewayOrigin && clientOrigin !== gatewayOrigin,
+    );
+
     if (desktopApi?.httpProxy) {
       try {
         const raw = await desktopApi.httpProxy({
@@ -112,13 +125,59 @@ export function createProductionHandshakeInspector(deps: {
           path: '/api/status',
           method: 'GET',
           noRetry: true,
+          ...(hasDistinctClientOrigin && clientOrigin ? { headers: { Origin: clientOrigin } } : {}),
         });
         const parsedObj = typeof raw === 'string' ? (JSON.parse(raw) as unknown) : raw;
         if (!isCredibleGatewayStatusPayload(parsedObj) && !(parsedObj && typeof parsedObj === 'object' && 'auth_required' in parsedObj)) {
           return null;
         }
+        const statusRec = parsedObj && typeof parsedObj === 'object' ? (parsedObj as Record<string, unknown>) : {};
+        const rawPublicUrl =
+          typeof statusRec.public_url === 'string' && statusRec.public_url.trim()
+            ? statusRec.public_url.trim()
+            : typeof statusRec.webapp_public_url === 'string' && statusRec.webapp_public_url.trim()
+              ? statusRec.webapp_public_url.trim()
+              : undefined;
         const snap = parseGatewayStatusSnapshot(parsedObj);
         const credible = isCredibleGatewayStatusPayload(parsedObj);
+        const originMismatchedByPublicUrl = isClientOriginMismatched(
+          clientOrigin,
+          baseUrl,
+          rawPublicUrl,
+        );
+        let prefetchedTicket: string | undefined;
+        if (!originMismatchedByPublicUrl && hasDistinctClientOrigin && clientOrigin && snap.authRequired === true) {
+          try {
+            const probeTicketRaw = await desktopApi.httpProxy({
+              baseUrl,
+              path: '/api/auth/ws-ticket',
+              method: 'POST',
+              noRetry: true,
+              headers: { Origin: clientOrigin },
+            });
+            const probeTicketParsed =
+              typeof probeTicketRaw === 'string'
+                ? (JSON.parse(probeTicketRaw) as Record<string, unknown>)
+                : probeTicketRaw && typeof probeTicketRaw === 'object'
+                  ? (probeTicketRaw as Record<string, unknown>)
+                  : {};
+            if (typeof probeTicketParsed.ticket === 'string' && probeTicketParsed.ticket.trim()) {
+              prefetchedTicket = probeTicketParsed.ticket.trim();
+            }
+          } catch (probeErr) {
+            const probeStatus = extractHttpStatusFromError(probeErr);
+            const probeMsg = probeErr instanceof Error ? probeErr.message : String(probeErr ?? '');
+            if (isOriginRejectionHttpError(probeStatus, probeMsg)) {
+              return {
+                ok: false,
+                status: 403,
+                authRequired: true,
+                originRejected: true,
+                errorMessage: probeMsg,
+              };
+            }
+          }
+        }
         return {
           ok: true,
           status: 200,
@@ -126,6 +185,9 @@ export function createProductionHandshakeInspector(deps: {
           privateLaunch: snap.statusExtras?.privateLaunch,
           launchLink: snap.statusExtras?.launchLink,
           boundHost: snap.statusExtras?.boundHost,
+          ...(rawPublicUrl ? { publicUrl: rawPublicUrl } : {}),
+          ...(originMismatchedByPublicUrl ? { originRejected: true } : {}),
+          ...(prefetchedTicket ? { prefetchedTicket } : {}),
           ...(snap.versionExplicitlyCleared ? { versionExplicitlyCleared: true } : {}),
           ...(credible
             ? {
@@ -150,7 +212,7 @@ export function createProductionHandshakeInspector(deps: {
       } catch (err) {
         const status = extractHttpStatusFromError(err);
         const msg = err instanceof Error ? err.message : String(err ?? '');
-        const originRejected = status === 403 && /origin|csrf|invalid_host/i.test(msg);
+        const originRejected = isOriginRejectionHttpError(status, msg);
         return {
           ok: false,
           ...(status !== undefined ? { status } : {}),
