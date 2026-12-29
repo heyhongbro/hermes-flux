@@ -179,7 +179,7 @@ export function createRelayAccountStorageAdapter(deps: {
   emptyIdentity: StoredRelayClientIdentity;
 }): RelayAccountStorageAdapter {
   const identityWriteQueues = new Map<string, Promise<void>>();
-  const enqueueIdentityWrite = (userId: string, run: () => Promise<void>): Promise<void> => {
+  const enqueueIdentityWrite = <T,>(userId: string, run: () => Promise<T>): Promise<T> => {
     const prev = identityWriteQueues.get(userId) ?? Promise.resolve();
     const next = prev.then(run, run);
     const tail = next.then(
@@ -223,13 +223,22 @@ export function createRelayAccountStorageAdapter(deps: {
         canPersist,
         persistV2: (identity) =>
           enqueueIdentityWrite(userId, async () => {
-            if (canPersist && !canPersist()) return;
-            if (!hadValidV2) {
-              const latestV2 = parseJson<StoredRelayClientIdentity>(await store.getSecret(v2Key));
-              if (canPersist && !canPersist()) return;
-              if (isValidStoredRelayIdentity(latestV2)) return;
+            if (canPersist && !canPersist()) return deps.emptyIdentity;
+            const latestV2 = parseJson<StoredRelayClientIdentity>(await store.getSecret(v2Key));
+            if (canPersist && !canPersist()) return deps.emptyIdentity;
+            if (!hadValidV2 && isValidStoredRelayIdentity(latestV2)) {
+              return latestV2;
+            }
+            if (
+              hadValidV2 &&
+              isValidStoredRelayIdentity(latestV2) &&
+              latestV2.deviceId !== existingV2.deviceId &&
+              !isStoredRelayIdentityRevokedInOverview(latestV2, overview)
+            ) {
+              return latestV2;
             }
             await store.setSecret(v2Key, JSON.stringify(identity));
+            return identity;
           }),
       });
     },
@@ -433,6 +442,7 @@ export interface RelayInstanceAccessLock {
   bumpSessionEpoch(): number;
   beginAuthTransition(epoch?: number): () => void;
   isAuthTransitionActive(): boolean;
+  waitForAuthTransition(): Promise<void>;
   captureContinuation(instanceId: string): RelayConnectContinuationSnapshot;
   validateContinuation(
     instanceId: string,
@@ -443,6 +453,7 @@ export interface RelayInstanceAccessLock {
     instanceId: string,
     client?: RelayTunnelLockStateLike | null,
     ownerSessionEpoch?: number,
+    expectedInstanceEpoch?: number,
   ): RelayTerminalConnectFailure | null;
   recordRevocationsFromOverview(
     identity: Pick<StoredRelayClientIdentity, 'deviceId' | 'pubKeyHex'>,
@@ -489,6 +500,15 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
   const instanceEpochs = new Map<string, number>();
   let sessionEpoch = 0;
   let activeTransitionEpoch: number | null = null;
+  let activeTransitionPromise: Promise<void> | null = null;
+  let resolveActiveTransition: (() => void) | null = null;
+  const releaseTransition = (): void => {
+    const fn = resolveActiveTransition;
+    activeTransitionEpoch = null;
+    activeTransitionPromise = null;
+    resolveActiveTransition = null;
+    fn?.();
+  };
   const norm = (id: string): string => id.trim().toLowerCase();
   const bumpInstance = (key: string): void => {
     if (key) instanceEpochs.set(key, (instanceEpochs.get(key) ?? 0) + 1);
@@ -594,22 +614,36 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
     },
     bumpSessionEpoch(): number {
       sessionEpoch += 1;
-      activeTransitionEpoch = null;
+      releaseTransition();
       return sessionEpoch;
     },
     beginAuthTransition(epoch = sessionEpoch): () => void {
+      releaseTransition();
+      let resolveFn!: () => void;
+      const promise = new Promise<void>((resolve) => {
+        resolveFn = resolve;
+      });
       activeTransitionEpoch = epoch;
+      activeTransitionPromise = promise;
+      resolveActiveTransition = resolveFn;
       let ended = false;
       return () => {
         if (ended) return;
         ended = true;
-        if (activeTransitionEpoch === epoch) {
-          activeTransitionEpoch = null;
+        if (activeTransitionEpoch === epoch && activeTransitionPromise === promise) {
+          releaseTransition();
+        } else {
+          resolveFn();
         }
       };
     },
     isAuthTransitionActive(): boolean {
       return activeTransitionEpoch !== null && activeTransitionEpoch === sessionEpoch;
+    },
+    async waitForAuthTransition(): Promise<void> {
+      while (activeTransitionPromise !== null && activeTransitionEpoch === sessionEpoch) {
+        await activeTransitionPromise;
+      }
     },
     captureContinuation(instanceId: string): RelayConnectContinuationSnapshot {
       const key = norm(instanceId);
@@ -647,11 +681,20 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
       instanceId: string,
       client?: RelayTunnelLockStateLike | null,
       ownerSessionEpoch?: number,
+      expectedInstanceEpoch?: number,
     ): RelayTerminalConnectFailure | null {
       if (ownerSessionEpoch !== undefined && ownerSessionEpoch !== sessionEpoch) {
         return sessionInvalidatedResult();
       }
       const key = norm(instanceId);
+      if (
+        expectedInstanceEpoch !== undefined &&
+        expectedInstanceEpoch !== (instanceEpochs.get(key) ?? 0)
+      ) {
+        if (revoked.has(key)) return revokedResult();
+        if (displaced.has(key)) return displacedResult();
+        return instanceInvalidatedResult();
+      }
       if (Boolean(client?.isRevoked?.()) || revoked.has(key)) {
         if (key) {
           trackedInstances.add(key);
@@ -743,16 +786,20 @@ export async function resolveStoredRelayIdentityForOverview(opts: {
   legacyV1?: StoredRelayClientIdentity | null;
   overview?: RelayIdentityOverviewLike | RelayAccountOverview | null;
   generateFresh: () => Promise<StoredRelayClientIdentity>;
-  persistV2: (identity: StoredRelayClientIdentity) => Promise<unknown>;
+  persistV2: (identity: StoredRelayClientIdentity) => Promise<StoredRelayClientIdentity | unknown>;
   canPersist?: () => boolean;
 }): Promise<StoredRelayClientIdentity> {
+  const commit = async (candidate: StoredRelayClientIdentity): Promise<StoredRelayClientIdentity> => {
+    if (opts.canPersist && !opts.canPersist()) return candidate;
+    const saved = await opts.persistV2(candidate);
+    return isValidStoredRelayIdentity(saved) ? saved : candidate;
+  };
   if (isValidStoredRelayIdentity(opts.existingV2)) {
     if (!isStoredRelayIdentityRevokedInOverview(opts.existingV2, opts.overview)) {
       return opts.existingV2;
     }
     const rotated = await opts.generateFresh();
-    if (!opts.canPersist || opts.canPersist()) await opts.persistV2(rotated);
-    return rotated;
+    return commit(rotated);
   }
   if (
     opts.overview &&
@@ -760,12 +807,10 @@ export async function resolveStoredRelayIdentityForOverview(opts: {
     !isStoredRelayIdentityRevokedInOverview(opts.legacyV1, opts.overview) &&
     hasActiveRelayIdentityInOverview(opts.legacyV1, opts.overview)
   ) {
-    if (!opts.canPersist || opts.canPersist()) await opts.persistV2(opts.legacyV1);
-    return opts.legacyV1;
+    return commit(opts.legacyV1);
   }
   const created = await opts.generateFresh();
-  if (!opts.canPersist || opts.canPersist()) await opts.persistV2(created);
-  return created;
+  return commit(created);
 }
 
 export async function authorizeRotatedRelayIdentity(opts: {

@@ -1214,42 +1214,47 @@ test('Mobile Round 5 invariants: auth transition barriers, guarded v1 migration,
     assert.equal((await f.svc.connectInstance(inputA)).ok, true);
   }
 
-  // P1-1b & P1-1c: Overview barriers during verifyOtp and reauthorizeThisDevice
+  // P1-1b & P1-1c: Overview barriers during verifyOtp and reauthorizeThisDevice defer passive callers and observe D2
   for (const bg of ['getStatus', 'coldConnect']) {
     const f = await setupMobileR5();
     f.state.mode = 'global';
     const hOtpMe = hold(f.accountClient, 'getMe');
     const otpPromise = f.svc.verifyOtp({ ...creds, code: '111111' });
     await hOtpMe.ready;
-    const bgPromise = bg === 'getStatus'
+    let bgDone = false;
+    const bgPromise = (bg === 'getStatus'
       ? f.svc.getStatus()
-      : f.svc.connectInstance({ instanceId: idA, allowDisplacedReclaim: false });
+      : f.svc.connectInstance({ instanceId: idA, allowDisplacedReclaim: false })).then((r) => { bgDone = true; return r; });
     await tick();
+    assert.equal(bgDone, false);
     hOtpMe.release();
-    const [otpRes] = await Promise.all([otpPromise, bgPromise]);
+    const [otpRes, bgRes] = await Promise.all([otpPromise, bgPromise]);
     assert.equal(otpRes.ok, true);
     const d2 = f.readV2();
     assert.notEqual(d2.deviceId, f.state.d1.deviceId);
+    if (bg === 'getStatus') assert.equal(bgRes.deviceId, d2.deviceId);
+    else { assert.equal(bgRes.ok, true); assert.equal(f.state.ticketDeviceId, d2.deviceId); }
     f.reset();
     assert.equal((await f.svc.connectInstance(inputA)).ok, true);
     assert.equal(f.state.ticketDeviceId, d2.deviceId);
-    assert.equal(f.counts.tickets, 1);
+    assert.equal(f.counts.tickets, bg === 'getStatus' ? 1 : 0);
   }
   {
     const f = await setupMobileR5();
     const hReauthMe = hold(f.accountClient, 'getMe');
     const reauthPromise = f.svc.reauthorizeThisDevice();
     await hReauthMe.ready;
-    const bgRes = await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA, allowDisplacedReclaim: false });
-    assert.equal(bgRes.code, 'SESSION_INVALIDATED');
+    let bgDone = false;
+    const bgPromise = f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA, allowDisplacedReclaim: false }).then((r) => { bgDone = true; return r; });
+    await tick();
+    assert.equal(bgDone, false);
     hReauthMe.release();
-    assert.equal((await reauthPromise).ok, true);
+    const [reauthRes, bgRes] = await Promise.all([reauthPromise, bgPromise]);
+    assert.equal(reauthRes.ok, true);
+    assert.equal(bgRes.ok, true);
     const d2 = f.readV2();
     assert.notEqual(d2.deviceId, f.state.d1.deviceId);
-    f.reset();
-    assert.equal((await f.svc.connectInstance(inputA)).ok, true);
     assert.equal(f.state.ticketDeviceId, d2.deviceId);
-    assert.equal(f.counts.tickets, 1);
   }
 
   // P1-2: Canceled v1 migration does not overwrite replacement D2

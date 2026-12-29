@@ -567,13 +567,19 @@ test('createRelayInstanceAccessLock enforces 4003 revoked and 4009 displaced loc
   assert.equal(lock.sessionInvalidatedConnectResult().code, 'SESSION_INVALIDATED');
   assert.equal(lock.instanceInvalidatedConnectResult().code, 'INSTANCE_INVALIDATED');
 
-  // Epoch-bound auth transition barrier blocks current-epoch passive continuations and clears on bump/end
+  // Epoch-bound auth transition barrier defers passive callers via waitForAuthTransition and clears on bump/end
   const tSnap = lock.captureContinuation('inst_t');
   const endT1 = lock.beginAuthTransition(epochAfter);
   assert.equal(lock.isAuthTransitionActive(), true);
   assert.equal(lock.validateContinuation('inst_t', tSnap)?.code, 'SESSION_INVALIDATED');
+  let waiterDone = false;
+  const waiter = lock.waitForAuthTransition().then(() => { waiterDone = true; });
+  await Promise.resolve();
+  assert.equal(waiterDone, false);
   lock.bumpSessionEpoch();
   assert.equal(lock.isAuthTransitionActive(), false);
+  await waiter;
+  assert.equal(waiterDone, true);
   endT1();
   const endT2 = lock.beginAuthTransition();
   assert.equal(lock.isAuthTransitionActive(), true);
@@ -600,9 +606,16 @@ test('createRelayInstanceAccessLock enforces 4003 revoked and 4009 displaced loc
 
   const freshLock = core.createRelayInstanceAccessLock();
   const freshEpoch = freshLock.getSessionEpoch();
-  assert.equal(freshLock.terminalConnectFailureForClient('inst_x', { isRevoked: () => false, isDisplaced: () => false }, freshEpoch), null);
-  assert.equal(freshLock.terminalConnectFailureForClient('inst_x', { isDisplaced: () => true }, freshEpoch)?.code, 'SESSION_DISPLACED');
-  assert.equal(freshLock.terminalConnectFailureForClient('inst_y', { isRevoked: () => true }, freshEpoch)?.code, 'DEVICE_REVOKED');
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_x', { isRevoked: () => false, isDisplaced: () => false }, freshEpoch, 0), null);
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_x', { isDisplaced: () => true }, freshEpoch, 0)?.code, 'SESSION_DISPLACED');
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_y', { isRevoked: () => true }, freshEpoch, 0)?.code, 'DEVICE_REVOKED');
+  // Stale expectedInstanceEpoch after clearInstance leaves instance unlocked and returns INSTANCE_INVALIDATED
+  const unbindSnap = freshLock.captureContinuation('inst_u');
+  freshLock.clearInstance('inst_u');
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_u', { isRevoked: () => true }, freshEpoch, unbindSnap.instanceEpoch)?.code, 'INSTANCE_INVALIDATED');
+  assert.equal(freshLock.isRevoked('inst_u'), false);
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_y', { isRevoked: () => true }, freshEpoch, 0)?.code, 'DEVICE_REVOKED');
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_x', { isDisplaced: () => true }, freshEpoch, 0)?.code, 'SESSION_DISPLACED');
   freshLock.bumpSessionEpoch();
   assert.equal(freshLock.terminalConnectFailureForClient('inst_z', { isRevoked: () => true }, freshEpoch)?.code, 'SESSION_INVALIDATED');
   assert.equal(freshLock.isRevoked('inst_z'), false);

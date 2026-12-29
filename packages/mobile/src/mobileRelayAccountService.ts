@@ -374,6 +374,7 @@ export function createMobileRelayAccountService(deps: {
     session: StoredAccountSession | null,
     interactiveAuth = false,
     expectedEpoch = instanceLock.getSessionEpoch(),
+    replaceLocksBeforeRecord = false,
   ): Promise<{ view: RelayAccountStatusView; stale: boolean }> {
     if (!instanceLock.isSessionCurrent(expectedEpoch)) {
       return { view: buildSignedOutView(session?.controlPlaneUrl), stale: true };
@@ -393,6 +394,7 @@ export function createMobileRelayAccountService(deps: {
         ? existingIdentity
         : await ensureClientIdentityForUser(session.userId, me, { canPersist });
       if (!canPersist()) return { view: buildSignedOutView(session.controlPlaneUrl), stale: true };
+      if (replaceLocksBeforeRecord) instanceLock.clearAll();
       recordRevocations(identity, me);
       const view = buildRelayAccountStatusFromOverview({
         controlPlaneUrl: session.controlPlaneUrl,
@@ -436,8 +438,9 @@ export function createMobileRelayAccountService(deps: {
     session: StoredAccountSession | null,
     interactiveAuth = false,
     expectedEpoch = instanceLock.getSessionEpoch(),
+    replaceLocksBeforeRecord = false,
   ): Promise<RelayAccountStatusView> {
-    return (await buildStatusOutcomeFromSession(session, interactiveAuth, expectedEpoch)).view;
+    return (await buildStatusOutcomeFromSession(session, interactiveAuth, expectedEpoch, replaceLocksBeforeRecord)).view;
   }
 
   async function completeSessionAuth(
@@ -455,7 +458,8 @@ export function createMobileRelayAccountService(deps: {
         if (!instanceLock.isSessionCurrent(authEpoch)) {
           return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
         }
-        const status = await buildStatusFromSession(session, true, authEpoch);
+        const { view: status, stale } = await buildStatusOutcomeFromSession(session, true, authEpoch);
+        if (stale) return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
         return { ok: true, status };
       } finally {
         endTransition();
@@ -474,20 +478,15 @@ export function createMobileRelayAccountService(deps: {
     expectedEpoch = instanceLock.getSessionEpoch(),
   ): Promise<{ ok: false; status?: RelayAccountStatusView; error: string }> {
     let status: RelayAccountStatusView | undefined;
-    if (isUnauthorizedRelayError(err)) {
-      if (instanceLock.isSessionCurrent(expectedEpoch)) await clearStoredSession();
-      status = buildCachedRelayAccountStatus({
-        session: null,
-        identity: EMPTY_LOGGED_OUT_IDENTITY,
-        cache: null,
-        defaultControlPlaneUrl: controlPlaneUrl,
-      });
+    if (isUnauthorizedRelayError(err) && instanceLock.isSessionCurrent(expectedEpoch)) {
+      await clearStoredSession();
+      status = buildSignedOutView(controlPlaneUrl);
     }
     return { ok: false, ...(status ? { status } : {}), error: formatRelayFetchError(err) };
   }
 
   async function runAuthenticatedStatusMutation(
-    mutate: (session: StoredAccountSession) => Promise<void>,
+    mutate: (session: StoredAccountSession, startEpoch: number) => Promise<void>,
   ): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }> {
     const startEpoch = instanceLock.getSessionEpoch();
     const session = await readStoredSession();
@@ -495,8 +494,12 @@ export function createMobileRelayAccountService(deps: {
       return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
     }
     try {
-      await mutate(session);
-      const status = await buildStatusFromSession(session, false, startEpoch);
+      await mutate(session, startEpoch);
+      if (!instanceLock.isSessionCurrent(startEpoch)) {
+        return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
+      }
+      const { view: status, stale } = await buildStatusOutcomeFromSession(session, false, startEpoch);
+      if (stale) return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
       return status.error ? { ok: false, status, error: status.error } : { ok: true, status };
     } catch (err) {
       return handleAuthMutationError(err, session.controlPlaneUrl, startEpoch);
@@ -519,10 +522,13 @@ export function createMobileRelayAccountService(deps: {
     },
 
     async getStatus() {
-      if (instanceLock.isAuthTransitionActive()) return buildSignedOutView();
-      const startEpoch = instanceLock.getSessionEpoch();
-      const session = await readStoredSession();
-      if (instanceLock.isAuthTransitionActive()) return buildSignedOutView(session?.controlPlaneUrl);
+      let startEpoch = 0;
+      let session: StoredAccountSession | null = null;
+      do {
+        await instanceLock.waitForAuthTransition();
+        startEpoch = instanceLock.getSessionEpoch();
+        session = await readStoredSession();
+      } while (instanceLock.isAuthTransitionActive());
       return buildStatusFromSession(session, false, startEpoch);
     },
 
@@ -675,12 +681,13 @@ export function createMobileRelayAccountService(deps: {
     },
 
     async unbindInstance(input) {
-      return runAuthenticatedStatusMutation(async (session) => {
+      return runAuthenticatedStatusMutation(async (session, startEpoch) => {
         await accountClient.unbindInstance({
           controlPlaneUrl: session.controlPlaneUrl,
           sessionToken: session.sessionToken,
           instanceId: input.instanceId,
         });
+        if (!instanceLock.isSessionCurrent(startEpoch)) return;
         service.disconnectInstance(input.instanceId);
         instanceLock.clearInstance(input.instanceId);
         deps.relayBridge.manager?.clearPinnedGwKey?.(input.instanceId);
@@ -689,12 +696,13 @@ export function createMobileRelayAccountService(deps: {
     },
 
     async revokeDevice(input) {
-      return runAuthenticatedStatusMutation(async (session) => {
+      return runAuthenticatedStatusMutation(async (session, startEpoch) => {
         await accountClient.revokeUserDevice({
           controlPlaneUrl: session.controlPlaneUrl,
           sessionToken: session.sessionToken,
           deviceId: input.deviceId,
         });
+        if (!instanceLock.isSessionCurrent(startEpoch)) return;
         lastQuotaOnlineDeviceIds?.delete(input.deviceId);
       });
     },
@@ -861,6 +869,7 @@ export function createMobileRelayAccountService(deps: {
       try {
         const me = await accountClient.getMe({ controlPlaneUrl: session.controlPlaneUrl, sessionToken: session.sessionToken });
         if (!instanceLock.isSessionCurrent(authEpoch)) return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
+        let clearedOwnSession = false;
         const res = await authorizeRotatedRelayIdentity({
           session,
           controlPlaneUrl: session.controlPlaneUrl,
@@ -876,14 +885,14 @@ export function createMobileRelayAccountService(deps: {
             ...(deps.appVersion ? { appVersion: deps.appVersion } : {}), ...(deps.osMajor ? { osMajor: deps.osMajor } : {}),
           }),
           logoutRemote: () => accountClient.logout({ controlPlaneUrl: session.controlPlaneUrl, sessionToken: session.sessionToken }),
-          clearSession: async () => { if (instanceLock.isSessionCurrent(authEpoch)) await clearStoredSession(); },
+          clearSession: async () => { if (instanceLock.isSessionCurrent(authEpoch)) { clearedOwnSession = true; await clearStoredSession(); } },
           isUnauthorizedError: isUnauthorizedRelayError,
-          buildStatusFromSession: (s) => buildStatusFromSession(s, false, authEpoch),
+          buildStatusFromSession: (s) => buildStatusFromSession(s, false, authEpoch, true),
           buildSignedOutStatus: (identity) => buildCachedRelayAccountStatus({
             session: null, identity, cache: null, defaultControlPlaneUrl: session.controlPlaneUrl,
           }),
         });
-        if (res.ok && instanceLock.isSessionCurrent(authEpoch)) instanceLock.clearAll();
+        if (!clearedOwnSession && !instanceLock.isSessionCurrent(authEpoch)) return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
         return res;
       } catch (err) {
         return handleAuthMutationError(err, session.controlPlaneUrl, authEpoch);
@@ -893,17 +902,20 @@ export function createMobileRelayAccountService(deps: {
     },
 
     async refreshInstances() {
-      if (instanceLock.isAuthTransitionActive()) return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
-      const startEpoch = instanceLock.getSessionEpoch();
-      const session = await readStoredSession();
-      if (instanceLock.isAuthTransitionActive()) return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
+      let startEpoch = 0;
+      let session: StoredAccountSession | null = null;
+      do {
+        await instanceLock.waitForAuthTransition();
+        startEpoch = instanceLock.getSessionEpoch();
+        session = await readStoredSession();
+      } while (instanceLock.isAuthTransitionActive());
       const { view: status, stale } = await buildStatusOutcomeFromSession(session, false, startEpoch);
       if (stale) return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
       return status.error ? { ok: false, status, error: status.error } : { ok: true, status };
     },
 
     async connectInstance(input) {
-      if (instanceLock.isAuthTransitionActive()) return instanceLock.sessionInvalidatedConnectResult();
+      await instanceLock.waitForAuthTransition();
       const normId = input.instanceId.trim().toLowerCase();
       const contSnap = instanceLock.captureContinuation(normId);
       const checkCont = (): RelayConnectResult | null =>
@@ -1090,7 +1102,12 @@ export function createMobileRelayAccountService(deps: {
             if (!isClientCurrent()) {
               return checkCont() ?? instanceLock.instanceInvalidatedConnectResult();
             }
-            const terminalFailure = instanceLock.terminalConnectFailureForClient(normId, client, contSnap.sessionEpoch);
+            const terminalFailure = instanceLock.terminalConnectFailureForClient(
+              normId,
+              client,
+              contSnap.sessionEpoch,
+              contSnap.instanceEpoch,
+            );
             disposeIfCurrent();
             if (terminalFailure) return terminalFailure;
             const contAbort = checkCont();
