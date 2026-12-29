@@ -261,6 +261,7 @@ export interface CapacitorBridgePluginOverrides {
   share?: Pick<typeof Share, 'share'>;
   cookies?: Pick<typeof CapacitorCookies, 'clearCookies'>;
   cookieGuardStorage?: CookieGuardStorageLike | null;
+  hasNativeCookieCleaner?: boolean;
   apkUpdater?: ApkUpdaterPluginInterface;
   authTimeoutMs?: number;
   httpProxyTimeoutMs?: number;
@@ -310,7 +311,8 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
   const mobileRelayBridge = relayRuntime.mobileRelayBridge;
   const originCookieGuard = createBridgeOriginCookieGuard(
     overrides,
-    checkPlugin('CapacitorCookies'),
+    checkPlugin,
+    Capacitor,
     CapacitorCookies,
     authTimeoutMs,
   );
@@ -497,122 +499,133 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       const isRelayTarget = relayRuntime.isRelayUrl(baseUrl);
       const authDeadlineAt = start + effectiveTimeoutMs;
       const remainingAuthMs = () => Math.max(1, authDeadlineAt - Date.now());
-      try {
-        if (!options.probeOnly && !isRelayTarget && originCookieGuard.hasNativeCookieCleaner && originCookieGuard.isTainted(baseUrl)) {
-          if (!(await originCookieGuard.prepareRetryOrigin(baseUrl, remainingAuthMs()))) {
-            return { ok: false, message: coreT('gateway.networkFailed', { error: 'Failed to clear rejected session cookie' }), latency: Date.now() - start };
-          }
-        }
-        // 第一跳：探测 /api/status
-        const statusRes = await fetchWithTimeout(
-          `${baseUrl}/api/status`,
-          { headers: { Accept: 'application/json' } },
-          effectiveTimeoutMs,
-        );
-        const latency = Date.now() - start;
-        if (!statusRes.ok) {
-          await (statusRes as { body?: { cancel?: () => Promise<unknown> } }).body?.cancel?.().catch((e) => console.debug(e));
-          const isAuthStatus = statusRes.status === 401 || statusRes.status === 403;
-          return {
-            ok: false,
-            ...(isAuthStatus ? { authError: true } : {}),
-            message: coreT('gateway.httpError', { status: statusRes.status }),
-            latency,
-          };
-        }
-
-        const statusData = readJsonObject(await statusRes.json().catch(() => ({})) as unknown);
-        const preLoginStatus = parseGatewayStatusSnapshot(statusData);
-        const { authRequired } = preLoginStatus;
-
-        if (options.probeOnly) {
-          if (options.failFastOnMissingCredentials && authRequired) {
+      const runAuthenticateFlow = async (): Promise<GatewayAuthResult> => {
+        try {
+          // 第一跳：探测 /api/status
+          const statusRes = await fetchWithTimeout(
+            `${baseUrl}/api/status`,
+            { headers: { Accept: 'application/json' } },
+            remainingAuthMs(),
+          );
+          const latency = Date.now() - start;
+          if (!statusRes.ok) {
+            await (statusRes as { body?: { cancel?: () => Promise<unknown> } }).body?.cancel?.().catch((e) => console.debug(e));
+            const isAuthStatus = statusRes.status === 401 || statusRes.status === 403;
             return {
               ok: false,
-              authError: true,
-              authRequired: true,
+              ...(isAuthStatus ? { authError: true } : {}),
+              message: coreT('gateway.httpError', { status: statusRes.status }),
+              latency,
+            };
+          }
+
+          const statusData = readJsonObject(await statusRes.json().catch(() => ({})) as unknown);
+          const preLoginStatus = parseGatewayStatusSnapshot(statusData);
+          const { authRequired } = preLoginStatus;
+
+          if (options.probeOnly) {
+            if (options.failFastOnMissingCredentials && authRequired) {
+              return {
+                ok: false,
+                authError: true,
+                authRequired: true,
+                hasReusableSession: false,
+                message: coreT('gateway.authRequired'),
+                latency,
+                ...toGatewayAuthStatusFields(preLoginStatus),
+              };
+            }
+            return {
+              ok: true,
+              message: `Probe ok (${latency}ms)`,
+              latency,
+              ...toGatewayAuthStatusFields(preLoginStatus),
+              authRequired,
               hasReusableSession: false,
-              message: coreT('gateway.authRequired'),
+            };
+          }
+
+          if (!authRequired) {
+            return {
+              ok: true,
+              message: coreT('gateway.directReady', { latency }),
               latency,
               ...toGatewayAuthStatusFields(preLoginStatus),
             };
           }
+
+          if (!options.username || !options.password) {
+            return {
+              ok: false,
+              authError: true,
+              message: coreT('gateway.authRequired'),
+              latency,
+            };
+          }
+
+          const fetchAuth = (url: string, init: RequestInit, signal: AbortSignal): Promise<Response> =>
+            relayRuntime.isRelayUrl(url)
+              ? relayRuntime.fetchRelay(url, init, signal)
+              : fetch(url, originCookieGuard.prepareNonLoginFetch(url, { ...init, signal }));
+
+          // 第二/三跳：密码登录 + WS Ticket（直连经由 originCookieGuard 限时/代际围栏与清理）
+          const ticketOutcome = isRelayTarget
+            ? await executeRelayGatewayLogin({
+                baseUrl,
+                username: options.username,
+                password: options.password,
+                latency,
+                timeoutMs: effectiveTimeoutMs,
+                fetchRelay: relayRuntime.fetchRelay,
+                commitRelayResponseCookies: relayRuntime.commitRelayResponseCookies,
+                clearRelayCookie: relayRuntime.bridgeMethods.clearGatewayCookie,
+              })
+            : await executeDirectGatewayLogin({
+                guard: originCookieGuard,
+                baseUrl,
+                username: options.username,
+                password: options.password,
+                latency,
+                remainingAuthMs,
+                fetchAuth,
+              });
+          if (!ticketOutcome.ok) return ticketOutcome.result;
+          const ticket = ticketOutcome.ticket;
+          const finalStatus = await refreshAuthenticatedGatewayStatus({
+            baseUrl,
+            preLogin: preLoginStatus,
+            timeoutMs: effectiveTimeoutMs,
+            fetchStatus: (url, headers, signal) => fetchAuth(url, { headers }, signal),
+          });
           return {
             ok: true,
-            message: `Probe ok (${latency}ms)`,
+            ticket,
+            message: formatGatewayAuthSuccessMessage(latency, finalStatus),
             latency,
-            ...toGatewayAuthStatusFields(preLoginStatus),
-            authRequired,
-            hasReusableSession: false,
+            ...toGatewayAuthStatusFields(finalStatus),
           };
-        }
-
-        if (!authRequired) {
-          return {
-            ok: true,
-            message: coreT('gateway.directReady', { latency }),
-            latency,
-            ...toGatewayAuthStatusFields(preLoginStatus),
-          };
-        }
-
-        if (!options.username || !options.password) {
+        } catch (err: unknown) {
           return {
             ok: false,
-            authError: true,
-            message: coreT('gateway.authRequired'),
-            latency,
+            message: coreT('gateway.networkFailed', { error: describeError(err, coreT('gateway.unreachable')) }),
+            latency: Date.now() - start,
           };
         }
-
-        const fetchAuth = (url: string, init: RequestInit, signal: AbortSignal): Promise<Response> =>
-          relayRuntime.isRelayUrl(url)
-            ? relayRuntime.fetchRelay(url, init, signal)
-            : fetch(url, originCookieGuard.prepareNonLoginFetch(url, { ...init, signal }));
-
-        // 第二/三跳：密码登录 + WS Ticket（直连经由 originCookieGuard 限时/代际围栏与清理）
-        const ticketOutcome = isRelayTarget
-          ? await executeRelayGatewayLogin({
-              baseUrl,
-              username: options.username,
-              password: options.password,
-              latency,
-              timeoutMs: effectiveTimeoutMs,
-              fetchRelay: relayRuntime.fetchRelay,
-              commitRelayResponseCookies: relayRuntime.commitRelayResponseCookies,
-              clearRelayCookie: relayRuntime.bridgeMethods.clearGatewayCookie,
-            })
-          : await executeDirectGatewayLogin({
-              guard: originCookieGuard,
-              baseUrl,
-              username: options.username,
-              password: options.password,
-              latency,
-              remainingAuthMs,
-              fetchAuth,
-            });
-        if (!ticketOutcome.ok) return ticketOutcome.result;
-        const ticket = ticketOutcome.ticket;
-        const finalStatus = await refreshAuthenticatedGatewayStatus({
+      };
+      if (!options.probeOnly && !isRelayTarget) {
+        return await originCookieGuard.withOriginAuthLock(
           baseUrl,
-          preLogin: preLoginStatus,
-          timeoutMs: effectiveTimeoutMs,
-          fetchStatus: (url, headers, signal) => fetchAuth(url, { headers }, signal),
-        });
-        return {
-          ok: true,
-          ticket,
-          message: formatGatewayAuthSuccessMessage(latency, finalStatus),
-          latency,
-          ...toGatewayAuthStatusFields(finalStatus),
-        };
-      } catch (err: unknown) {
-        return {
-          ok: false,
-          message: coreT('gateway.networkFailed', { error: describeError(err, coreT('gateway.unreachable')) }),
-          latency: Date.now() - start,
-        };
+          remainingAuthMs(),
+          async () => {
+            if (originCookieGuard.hasNativeCookieCleaner && !(await originCookieGuard.prepareRetryOrigin(baseUrl, remainingAuthMs()))) {
+              return { ok: false, message: coreT('gateway.networkFailed', { error: 'Failed to clear rejected session cookie' }), latency: Date.now() - start };
+            }
+            return await runAuthenticateFlow();
+          },
+          (reason) => ({ ok: false, message: coreT('gateway.networkFailed', { error: reason }), latency: Date.now() - start }),
+        );
       }
+      return await runAuthenticateFlow();
     },
 
     // 5. REST 代理请求
