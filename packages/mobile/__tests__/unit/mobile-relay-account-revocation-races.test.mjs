@@ -213,3 +213,136 @@ test('Mobile Round 6 invariants: winning identity return, atomic reauth lock rep
     assert.equal((await f.svc.getStatus()).loggedIn, true);
   }
 });
+
+test('Mobile Round 7 invariants: entry authOpSeq guards login/logout, post-build lock replacement on reauth failure, and owned final-overview 401', async () => {
+  const sessionKey = 'relay:account-session:v1';
+  const cacheKey = 'relay:account-cache:v1';
+  const creds1 = { email: 'u1@example.invalid', password: 'pw1' };
+  const creds2 = { email: 'u2@example.invalid', password: 'pw2' };
+  const inputA = { instanceId: idA, gwPubKeyHex: gwA };
+
+  async function setupMobileR7() {
+    const db = new Map();
+    const counts = { me: 0, auth: 0, tickets: 0 };
+    const st = { mode: 'active', malformed: false, failCache: false, failSecondMe401: false, meSeq: 0 };
+    const store = {
+      async getSecret(k) { return db.get(k) ?? null; },
+      async setSecret(k, v) { if (k === cacheKey && st.failCache) throw new Error('disk full'); db.set(k, v); return true; },
+      async deleteSecret(k) { return db.delete(k); },
+      async hasSecret(k) { return db.has(k); },
+      async listSecretKeys() { return [...db.keys()]; },
+    };
+    const mkUser = (email) => ({ userId: email.startsWith('u2') ? 'u2' : 'u1', email, displayName: email.split('@')[0], policyId: 'default', disabled: false, createdAtMs: 1 });
+    let tok = 0;
+    const accountClient = {
+      async login(inp) { tok += 1; const user = mkUser(inp.email); return { user, sessionToken: `${user.userId}_t_${tok}`, expiresAtMs: Date.now() + 60_000 }; },
+      async verifyOtp(inp) { return this.login(inp); },
+      async logout() { return { ok: true }; },
+      async getMe(inp) {
+        counts.me += 1;
+        st.meSeq += 1;
+        if (st.failSecondMe401 && st.meSeq === 2) throw new RelayAccountError('expired', 401, 'UNAUTHORIZED');
+        const userId = inp.sessionToken.startsWith('u2_') ? 'u2' : 'u1';
+        const user = mkUser(`${userId}@example.invalid`);
+        const dev = db.has(`relay:client-identity:v2:${userId}`) ? JSON.parse(db.get(`relay:client-identity:v2:${userId}`)) : null;
+        const instances = [idA, idB].map((instanceId) => ({
+          instanceId, gwPubKeyHex: gwA, keyEpoch: 1, hasRelay: true,
+          devices: !dev ? [] : [{ deviceId: dev.deviceId, clientPubKeyHex: dev.pubKeyHex, instanceId, userId, label: 'test', revocationEpoch: 1, revokedAtMs: st.mode === 'partial' && instanceId === idA ? 123 : null }],
+        }));
+        return { user, quotaPolicy: {}, devices: [], instances, ...(st.malformed ? { activeClientSessions: [null] } : {}) };
+      },
+      async authorizeDevice() { counts.auth += 1; return { ok: true }; },
+      async assignClientTicket() { counts.tickets += 1; return { primaryPop: { popId: 'p1', regionId: 'us', wsUrl: 'wss://pop.example.invalid' }, popTicketB64: 'AQID' }; },
+    };
+    const manager = new RelayTunnelManager();
+    const bridge = {
+      manager,
+      disposeAll: () => manager.disposeAll(),
+      openRpcSocket: (u) => manager.openRpcSocketForUrl(u),
+      registerSession(cfg) {
+        const c = manager.registerSession(cfg);
+        let connected = false;
+        c.isConnected = () => connected;
+        c.isRevoked = () => false;
+        c.isDisplaced = () => false;
+        c.connect = async () => { connected = true; };
+        return c;
+      },
+    };
+    const svc = createMobileRelayAccountService({ secretStore: store, accountClient, relayBridge: bridge, platform: 'android', deviceLabel: 'test' });
+    assert.equal((await svc.login(creds1)).ok, true);
+    const reset = () => { counts.me = 0; counts.auth = 0; counts.tickets = 0; st.meSeq = 0; };
+    return { db, counts, st, accountClient, manager, svc, reset };
+  }
+
+  // R7 P1-1a/b/c
+  {
+    const f = await setupMobileR7();
+    const hLogin = hold(f.accountClient, 'login', (inp) => inp.email === creds1.email);
+    const oldLogin = f.svc.login(creds1);
+    await hLogin.ready;
+    assert.equal((await f.svc.login(creds2)).ok, true);
+    assert.equal((await f.svc.connectInstance(inputA)).ok, true);
+    const clientU2 = f.manager.getClient(idA);
+    hLogin.release();
+    assert.equal((await oldLogin).ok, false);
+    assert.equal(f.manager.getClient(idA), clientU2);
+    assert.equal((await f.svc.getStatus()).user?.userId, 'u2');
+  }
+  {
+    const f = await setupMobileR7();
+    const hLogout = hold(f.accountClient, 'logout');
+    const oldLogout = f.svc.logout();
+    await hLogout.ready;
+    assert.equal((await f.svc.login(creds2)).ok, true);
+    hLogout.release();
+    assert.equal((await oldLogout).ok, false);
+    assert.equal(f.db.has(sessionKey), true);
+    assert.equal((await f.svc.getStatus()).user?.userId, 'u2');
+  }
+  {
+    const f = await setupMobileR7();
+    const hLogin = hold(f.accountClient, 'login', (inp) => inp.email === creds1.email);
+    const oldLogin = f.svc.login(creds1);
+    await hLogin.ready;
+    assert.equal((await f.svc.logout()).ok, true);
+    hLogin.release();
+    assert.equal((await oldLogin).ok, false);
+    assert.equal(f.db.has(sessionKey), false);
+    assert.equal((await f.svc.getStatus()).loggedIn, false);
+  }
+
+  // R7 P1-2
+  for (const kind of ['malformed', 'cacheWrite']) {
+    const f = await setupMobileR7();
+    f.st.mode = 'partial';
+    await f.svc.getStatus();
+    f.reset();
+    assert.equal((await f.svc.connectInstance({ ...inputA, allowDisplacedReclaim: false })).code, 'DEVICE_REVOKED');
+    const origAuth = f.accountClient.authorizeDevice.bind(f.accountClient);
+    f.accountClient.authorizeDevice = async (inp) => {
+      f.st.mode = 'active';
+      if (kind === 'malformed') f.st.malformed = true;
+      else f.st.failCache = true;
+      return origAuth(inp);
+    };
+    assert.equal((await f.svc.reauthorizeThisDevice()).ok, false);
+    f.st.malformed = false;
+    f.st.failCache = false;
+    f.reset();
+    assert.equal((await f.svc.connectInstance({ ...inputA, allowDisplacedReclaim: false })).code, 'DEVICE_REVOKED');
+    assert.equal(f.counts.auth, 0);
+    assert.equal(f.counts.tickets, 0);
+  }
+
+  // R7 P2-1
+  {
+    const f = await setupMobileR7();
+    f.reset();
+    f.st.failSecondMe401 = true;
+    const res = await f.svc.reauthorizeThisDevice();
+    assert.equal(res.ok, false);
+    assert.equal(res.status?.loggedIn, false);
+    assert.equal(f.db.has(sessionKey), false);
+  }
+});

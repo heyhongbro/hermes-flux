@@ -373,7 +373,7 @@ export function createDesktopRelayAccountService(deps: {
     interactiveAuth = false,
     expectedEpoch = instanceLock.getSessionEpoch(),
     replaceLocksBeforeRecord = false,
-  ): Promise<{ view: RelayAccountStatusView; stale: boolean }> {
+  ): Promise<{ view: RelayAccountStatusView; stale: boolean; clearedOwnSession?: boolean }> {
     if (!instanceLock.isSessionCurrent(expectedEpoch)) {
       return { view: buildSignedOutView(session?.controlPlaneUrl), stale: true };
     }
@@ -395,17 +395,11 @@ export function createDesktopRelayAccountService(deps: {
           ? existingIdentity
           : await ensureClientIdentityForUser(session.userId, me, { canPersist });
       if (!canPersist()) return { view: buildSignedOutView(session.controlPlaneUrl), stale: true };
-      if (replaceLocksBeforeRecord) instanceLock.clearAll();
-      recordRevocations(identity, me);
       const view = buildRelayAccountStatusFromOverview({
         controlPlaneUrl: session.controlPlaneUrl,
         identity,
         overview: me,
       });
-      if (view.onlineRelayDeviceIds) {
-        lastQuotaOnlineDeviceIds = null;
-        lastQuotaMaxClients = undefined;
-      }
       const enrichedView: RelayAccountStatusView =
         !view.onlineRelayDeviceIds && lastQuotaOnlineDeviceIds
           ? {
@@ -417,12 +411,19 @@ export function createDesktopRelayAccountService(deps: {
             }
           : view;
       await writeStoredAccountCache(enrichedView, session.userId);
+      if (!canPersist()) return { view: buildSignedOutView(session.controlPlaneUrl), stale: true };
+      if (view.onlineRelayDeviceIds) {
+        lastQuotaOnlineDeviceIds = null;
+        lastQuotaMaxClients = undefined;
+      }
+      if (replaceLocksBeforeRecord) instanceLock.clearAll();
+      recordRevocations(identity, me);
       return { view: enrichedView, stale: false };
     } catch (err) {
       if (isUnauthorizedRelayError(err)) {
         if (!canPersist()) return { view: buildSignedOutView(session.controlPlaneUrl), stale: true };
         await clearStoredSession();
-        return { view: buildSignedOutView(session.controlPlaneUrl), stale: false };
+        return { view: buildSignedOutView(session.controlPlaneUrl), stale: false, clearedOwnSession: true };
       }
       if (!canPersist()) return { view: buildSignedOutView(session.controlPlaneUrl), stale: true };
       const msg = formatRelayFetchError(err);
@@ -448,19 +449,25 @@ export function createDesktopRelayAccountService(deps: {
     rawControlPlaneUrl: string | undefined,
     authenticate: (controlPlaneUrl: string) => Promise<RelayLoginResult>,
   ): Promise<{ ok: boolean; status?: RelayAccountStatusView; error?: string }> {
+    const authOp = instanceLock.beginAuthOp();
     try {
       const controlPlaneUrl = normalizeControlPlaneUrl(rawControlPlaneUrl ?? resolveDefaultControlPlaneUrl());
       const loginRes = await authenticate(controlPlaneUrl);
+      if (!instanceLock.isAuthOpCurrent(authOp)) {
+        return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
+      }
       retireManagerSessions();
       const authEpoch = instanceLock.getSessionEpoch();
       const endTransition = instanceLock.beginAuthTransition(authEpoch);
       try {
         const session = await saveAccountSession(controlPlaneUrl, loginRes);
-        if (!instanceLock.isSessionCurrent(authEpoch)) {
+        if (!instanceLock.isAuthOpCurrent(authOp) || !instanceLock.isSessionCurrent(authEpoch)) {
           return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
         }
         const { view: status, stale } = await buildStatusOutcomeFromSession(session, true, authEpoch);
-        if (stale) return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
+        if (stale || !instanceLock.isAuthOpCurrent(authOp)) {
+          return { ok: false, error: RELAY_SESSION_INVALIDATED_ERROR };
+        }
         return { ok: true, status };
       } finally {
         endTransition();
@@ -852,7 +859,9 @@ export function createDesktopRelayAccountService(deps: {
     },
 
     async logout() {
+      const authOp = instanceLock.beginAuthOp();
       const session = await readStoredSession();
+      if (!instanceLock.isAuthOpCurrent(authOp)) return { ok: false };
       if (session) {
         try {
           await accountClient.logout({
@@ -864,6 +873,7 @@ export function createDesktopRelayAccountService(deps: {
           // ignore remote logout error
         }
       }
+      if (!instanceLock.isAuthOpCurrent(authOp)) return { ok: false };
       await clearStoredSession();
       closeAllRpcSockets();
       activePopMeta.clear();
@@ -937,7 +947,11 @@ export function createDesktopRelayAccountService(deps: {
             }
           },
           isUnauthorizedError: isUnauthorizedRelayError,
-          buildStatusFromSession: (s) => buildStatusFromSession(s, false, authEpoch, true),
+          buildStatusFromSession: async (s) => {
+            const out = await buildStatusOutcomeFromSession(s, false, authEpoch, true);
+            if (out.clearedOwnSession) clearedOwnSession = true;
+            return out.view;
+          },
           buildSignedOutStatus: (identity) =>
             buildCachedRelayAccountStatus({
               session: null,

@@ -586,6 +586,11 @@ test('createRelayInstanceAccessLock enforces 4003 revoked and 4009 displaced loc
   endT2();
   endT2();
   assert.equal(lock.isAuthTransitionActive(), false);
+  const op1 = lock.beginAuthOp();
+  assert.equal(lock.isAuthOpCurrent(op1), true);
+  const op2 = lock.beginAuthOp();
+  assert.equal(lock.isAuthOpCurrent(op1), false);
+  assert.equal(lock.isAuthOpCurrent(op2), true);
 
   const currentEpoch = lock.getSessionEpoch();
   const c1 = { id: 'c1' };

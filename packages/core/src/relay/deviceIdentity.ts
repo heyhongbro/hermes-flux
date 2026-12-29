@@ -440,6 +440,8 @@ export interface RelayInstanceAccessLock {
   getSessionEpoch(): number;
   isSessionCurrent(epoch: number): boolean;
   bumpSessionEpoch(): number;
+  beginAuthOp(): number;
+  isAuthOpCurrent(seq: number): boolean;
   beginAuthTransition(epoch?: number): () => void;
   isAuthTransitionActive(): boolean;
   waitForAuthTransition(): Promise<void>;
@@ -499,6 +501,7 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
   const activeClients = new Map<string, object>();
   const instanceEpochs = new Map<string, number>();
   let sessionEpoch = 0;
+  let authOpSeq = 0;
   let activeTransitionEpoch: number | null = null;
   let activeTransitionPromise: Promise<void> | null = null;
   let resolveActiveTransition: (() => void) | null = null;
@@ -616,6 +619,13 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
       sessionEpoch += 1;
       releaseTransition();
       return sessionEpoch;
+    },
+    beginAuthOp(): number {
+      authOpSeq += 1;
+      return authOpSeq;
+    },
+    isAuthOpCurrent(seq: number): boolean {
+      return seq === authOpSeq;
     },
     beginAuthTransition(epoch = sessionEpoch): () => void {
       releaseTransition();
