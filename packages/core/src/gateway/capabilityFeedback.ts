@@ -65,49 +65,166 @@ export interface ResolveCapabilityFeedbackContext {
 export const DEFAULT_GATEWAY_UPGRADE_HINT = 'hermes update';
 
 const RAW_URL_RE = /\b(?:https?|wss?):\/\/\S+/gi;
-const RAW_QUOTED_SPAN_RE = /(["'`])([^"'`\r\n]+)\1/g;
 const QUOTED_PATH_INDICATOR_RE =
-  /[A-Za-z]:\\|\\\\[^\s\\]+\\|(?<![A-Za-z0-9._-])\/[^\s/]+\/|[^\s\\]+\\[^\s\\]+|[^\s/]+(?:\/[^\s/]+){2,}/u;
-const RAW_WIN_PATH_RE =
-  /(?:[A-Za-z]:\\|\\\\[^\s\\]+\\)(?:[^()[\],;!?<>'"`\r\n，。；：！？（）【】、.]|\.(?=[^\s()[\],;!?<>'"`\r\n]))+/gu;
-const RAW_POSIX_PATH_RE =
-  /(?<![A-Za-z0-9._-])\/[^\s/()[\],;!?<>'"`\r\n，。；：！？（）【】、]+\/(?:[^()[\],;!?<>'"`\r\n，。；：！？（）【】、.]|\.(?=[^\s()[\],;!?<>'"`\r\n]))*/gu;
-const RAW_WIN_REL_PATH_RE = /[^\s\\)'"<>]+(?:\\[^\s\\)'"<>]+)+/g;
-const RAW_POSIX_MULTI_SEG_RE = /[^\s/)'"<>]+(?:\/[^\s/)'"<>]+){2,}/gu;
+  /[A-Za-z]:\\|\\\\[^\s\\]+\\|(?:^|[\s(\[=:：])\/[^\s/]+|[^\s\\]+\\[^\s\\]+|[^\s/]+(?:\/[^\s/]+){2,}/u;
+const QUOTED_NET_INDICATOR_RE =
+  /\b(?:https?|wss?):\/\/|\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b|\blocalhost(?::\d{1,5})?(?:\/\S*)?\b|\b[a-z][a-z0-9-]{0,62}:\d{2,5}(?:\/\S*)?\b/i;
+const UNQUOTED_PATH_START_RE =
+  /(?<![A-Za-z0-9_])[A-Za-z]:\\|\\\\[^\s\\]+\\|(?<=^|[\s(\['"`=:：,;])\/[^\s/]+|[^\s\\()[\],;'"`<>]+(?:\\[^\s\\()[\],;'"`<>]+)+|[^\s/()[\],;'"`<>]+(?:\/[^\s/()[\],;'"`<>]+){2,}/u;
 const RAW_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g;
 const RAW_IPV6_RE =
   /\[[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?:%[^\]]+)?\](?::\d{1,5})?|(?:\b[a-z_][a-z0-9_-]*:)?(?<![0-9a-f])(?:(?:[0-9a-f]{1,4}:){1,7}:[0-9a-f]{0,4}(?::[0-9a-f]{1,4}){0,5}|::[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4})(?:%[a-z0-9._-]+)?(?![0-9a-f:])/gi;
 const RAW_LOCALHOST_RE = /\blocalhost(?::\d{1,5})?(?:\/\S*)?\b/gi;
 const RAW_SINGLE_HOST_PORT_RE = /\b[a-z][a-z0-9-]{0,62}:\d{2,5}(?:\/\S*)?\b/gi;
 const RAW_HOST_RE = /\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::\d+)?(?:\/\S*)?\b/gi;
+const PAREN_SEMVER_RE = /(?<![/\\])\(\s*[vV]?([0-9][0-9A-Za-z.+-]*[0-9A-Za-z])\s*\)(?![/\\])/g;
+const KEYWORD_SEMVER_RE =
+  /(?<![/\\A-Za-z0-9_])(?:requires?|needs?|min(?:imum)?|version|ver\.?|gateway|>=|需(?:要)?|要求|版本)\s*[vV]?([0-9][0-9A-Za-z.+-]*[0-9A-Za-z])(?=$|[\s,.;:!?)）\]】])/giu;
+const STANDALONE_V_SEMVER_RE =
+  /(?:^|[\s,;([（【])[vV]([0-9][0-9A-Za-z.+-]*[0-9A-Za-z])(?=$|[\s,.;:!?)）\]】])/gu;
 
-function keepTrailingPunctuation(match: string): string {
-  const trailing = /[.,;:!?]+$/.exec(match);
-  return trailing ? trailing[0] : '';
+function isWordChar(ch: string | undefined): boolean {
+  return ch !== undefined && /[A-Za-z0-9_]/.test(ch);
+}
+
+function isBareSemverToken(token: string): boolean {
+  return /^\d+(?:\.\d+){1,2}$/.test(token) || compareGatewaySemver(token, token) === 0;
+}
+
+function containsSensitiveQuotedContent(inner: string): boolean {
+  if (QUOTED_PATH_INDICATOR_RE.test(inner) || QUOTED_NET_INDICATOR_RE.test(inner)) {
+    return true;
+  }
+  RAW_IPV6_RE.lastIndex = 0;
+  if (RAW_IPV6_RE.test(inner)) {
+    return true;
+  }
+  RAW_HOST_RE.lastIndex = 0;
+  let hostMatch: RegExpExecArray | null;
+  while ((hostMatch = RAW_HOST_RE.exec(inner)) !== null) {
+    if (!isBareSemverToken(hostMatch[0])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 精确按同引号闭合扫描引号片段：命中路径/URL/主机/IP 时整段丢弃，否则保留安全引用文案。 */
+function stripSensitiveQuotedSpans(input: string): string {
+  let out = '';
+  let i = 0;
+  while (i < input.length) {
+    const ch = input[i]!;
+    const isQuote = ch === '"' || ch === "'" || ch === '`';
+    if (!isQuote || (ch === "'" && isWordChar(input[i - 1]))) {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    let closeIdx = -1;
+    for (let j = i + 1; j < input.length; j += 1) {
+      const c = input[j]!;
+      if (c === '\r' || c === '\n') break;
+      if (c === ch) {
+        if (ch === "'" && isWordChar(input[j - 1]) && isWordChar(input[j + 1])) {
+          continue;
+        }
+        closeIdx = j;
+        break;
+      }
+    }
+    if (closeIdx === -1) {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    const inner = input.slice(i + 1, closeIdx);
+    out += containsSensitiveQuotedContent(inner) ? ' ' : input.slice(i, closeIdx + 1);
+    i = closeIdx + 1;
+  }
+  return out;
+}
+
+function rescueStandaloneSemvers(discardedTail: string): string[] {
+  const rescued: string[] = [];
+  const pushValid = (candidate: string | undefined): void => {
+    if (!candidate) return;
+    const normalized = candidate.replace(/^[vV]/, '');
+    if (compareGatewaySemver(normalized, normalized) !== 0) return;
+    if (!rescued.includes(normalized)) {
+      rescued.push(normalized);
+    }
+  };
+  for (const re of [PAREN_SEMVER_RE, KEYWORD_SEMVER_RE, STANDALONE_V_SEMVER_RE]) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(discardedTail)) !== null) {
+      pushValid(m[1]);
+    }
+  }
+  return rescued;
+}
+
+function finalizeSanitizedPrefix(text: string): string {
+  return text
+    .replace(RAW_HOST_RE, (match) => (isBareSemverToken(match) ? match : ''))
+    .replace(/\b(?:by|from|at|in|on|via)\s*(?=[,.;:!?)(\[\]]|$)/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .trim();
+}
+
+function stripTrailingUnclosedQuote(prefix: string): string {
+  let openQuote: string | null = null;
+  let openIdx = -1;
+  for (let i = 0; i < prefix.length; i += 1) {
+    const ch = prefix[i]!;
+    if (openQuote === null) {
+      if ((ch === '"' || ch === '`') || (ch === "'" && !isWordChar(prefix[i - 1]))) {
+        openQuote = ch;
+        openIdx = i;
+      }
+    } else if (ch === openQuote) {
+      if (ch === "'" && isWordChar(prefix[i - 1]) && isWordChar(prefix[i + 1])) {
+        continue;
+      }
+      openQuote = null;
+      openIdx = -1;
+    }
+  }
+  return openQuote !== null && openIdx >= 0 ? prefix.slice(0, openIdx) : prefix;
 }
 
 /** 清洗能力提示可见文案中的原始 URL、IPv4/IPv6 地址、主机名与本地/远端绝对路径（遵循 DESIGN.md:47）。 */
 export function sanitizeCapabilityNoticeText(raw: string | undefined): string {
   if (!raw) return '';
-  const cleaned = raw
+  const afterQuotes = stripSensitiveQuotedSpans(raw);
+  const afterNetworkStrip = afterQuotes
     .replace(RAW_URL_RE, '')
-    .replace(RAW_QUOTED_SPAN_RE, (match, _quote, inner: string) =>
-      QUOTED_PATH_INDICATOR_RE.test(inner) ? '' : match,
-    )
-    .replace(RAW_WIN_PATH_RE, keepTrailingPunctuation)
-    .replace(RAW_POSIX_PATH_RE, keepTrailingPunctuation)
-    .replace(RAW_WIN_REL_PATH_RE, keepTrailingPunctuation)
-    .replace(RAW_POSIX_MULTI_SEG_RE, keepTrailingPunctuation)
     .replace(RAW_IPV4_RE, '')
     .replace(RAW_IPV6_RE, '')
     .replace(RAW_LOCALHOST_RE, '')
-    .replace(RAW_SINGLE_HOST_PORT_RE, '')
-    .replace(RAW_HOST_RE, (match) => (/^\d+(?:\.\d+){1,2}$/.test(match) ? match : ''))
-    .replace(/\b(?:by|from|at|in|on|via)\s*(?=[,.;:!?)(\[\]]|$)/gi, '')
-    .replace(/\s{2,}/g, ' ')
-    .replace(/\s+([,.;:!?])/g, '$1')
-    .trim();
-  return cleaned;
+    .replace(RAW_SINGLE_HOST_PORT_RE, '');
+
+  const pathMatch = UNQUOTED_PATH_START_RE.exec(afterNetworkStrip);
+  if (pathMatch) {
+    const rawPrefix = stripTrailingUnclosedQuote(afterNetworkStrip.slice(0, pathMatch.index)).replace(
+      /["'`(\[:：,;\s]+$/u,
+      '',
+    );
+    const discardedTail = afterNetworkStrip.slice(pathMatch.index);
+    const cleanedPrefix = finalizeSanitizedPrefix(rawPrefix);
+    const rescued = rescueStandaloneSemvers(discardedTail).filter(
+      (ver) => !cleanedPrefix.includes(ver),
+    );
+    if (rescued.length === 0) {
+      return cleanedPrefix;
+    }
+    const verSuffix = `(${rescued.join(', ')})`;
+    return cleanedPrefix ? `${cleanedPrefix} ${verSuffix}` : verSuffix;
+  }
+
+  return finalizeSanitizedPrefix(afterNetworkStrip);
 }
 
 export const CAPABILITY_MIN_VERSIONS: Readonly<Record<CapabilityId, string | null>> = Object.freeze({

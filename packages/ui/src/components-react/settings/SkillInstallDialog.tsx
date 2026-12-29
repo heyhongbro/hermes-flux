@@ -119,8 +119,13 @@ export function SkillInstallDialog({
 }: SkillInstallDialogProps): React.ReactElement | null {
   const isPage = presentation === 'page';
   const controlDensity = isPage ? pageDensity : 'desktop';
-  const scopeKey = `${gatewayId?.trim() || 'default'}::${targetProfile.trim() || 'default'}`;
-  const [query, setQuery] = React.useState('');
+  const normalizedProfile = targetProfile.trim() || 'default';
+  const scopeKey = `${gatewayId?.trim() || 'default'}::${normalizedProfile}`;
+  const [queryState, setQueryState] = React.useState<{ profile: string; value: string }>(() => ({
+    profile: normalizedProfile,
+    value: '',
+  }));
+  const effectiveQuery = queryState.profile === normalizedProfile ? queryState.value : '';
   const [page, setPage] = React.useState(1);
   const [state, setState] = React.useState<{
     scopeKey: string;
@@ -147,9 +152,9 @@ export function SkillInstallDialog({
   const liveScopeKeyRef = React.useRef(scopeKey);
   liveScopeKeyRef.current = scopeKey;
   const effectScopeKeyRef = React.useRef(scopeKey);
-  const effectProfileRef = React.useRef(targetProfile);
-  const queryRef = React.useRef(query);
-  queryRef.current = query;
+  const effectProfileRef = React.useRef(normalizedProfile);
+  const queryRef = React.useRef(effectiveQuery);
+  queryRef.current = effectiveQuery;
   const onBusyChangeRef = React.useRef(onBusyChange);
   onBusyChangeRef.current = onBusyChange;
   const busyRef = React.useRef(false);
@@ -227,6 +232,7 @@ export function SkillInstallDialog({
       wasOpenRef.current = false;
       seqRef.current += 1;
       installSeqRef.current += 1;
+      setQueryState({ profile: normalizedProfile, value: '' });
       setInstallingId(null);
       notifyBusy(false);
       return;
@@ -234,8 +240,8 @@ export function SkillInstallDialog({
     if (!wasOpenRef.current) {
       wasOpenRef.current = true;
       effectScopeKeyRef.current = scopeKey;
-      effectProfileRef.current = targetProfile;
-      setQuery('');
+      effectProfileRef.current = normalizedProfile;
+      setQueryState({ profile: normalizedProfile, value: '' });
       setPage(1);
       setSessionInstalled({ scopeKey, names: new Set() });
       setInstallingId(null);
@@ -249,9 +255,9 @@ export function SkillInstallDialog({
       return;
     }
     if (effectScopeKeyRef.current !== scopeKey) {
-      const isSameProfile = effectProfileRef.current === targetProfile;
+      const isSameProfile = effectProfileRef.current === normalizedProfile;
       effectScopeKeyRef.current = scopeKey;
-      effectProfileRef.current = targetProfile;
+      effectProfileRef.current = normalizedProfile;
       seqRef.current += 1;
       installSeqRef.current += 1;
       setPage(1);
@@ -259,7 +265,7 @@ export function SkillInstallDialog({
       setInstallingId(null);
       notifyBusy(false);
       if (!isSameProfile) {
-        setQuery('');
+        setQueryState({ profile: normalizedProfile, value: '' });
         queryRef.current = '';
       }
       setState({
@@ -271,7 +277,7 @@ export function SkillInstallDialog({
       });
       void runSearch(isSameProfile ? queryRef.current : '', 1);
     }
-  }, [open, scopeKey, targetProfile, onSearchSkills, runSearch, notifyBusy]);
+  }, [open, scopeKey, normalizedProfile, onSearchSkills, runSearch, notifyBusy]);
 
   if (!open) return null;
 
@@ -368,7 +374,7 @@ export function SkillInstallDialog({
       className="flex items-center gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        void runSearch(query, 1);
+        void runSearch(effectiveQuery, 1);
       }}
     >
       <div className="relative min-w-0 flex-1">
@@ -377,8 +383,8 @@ export function SkillInstallDialog({
           size={isPage ? 'default' : 'sm'}
           density={controlDensity}
           disabled={Boolean(installingId)}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          value={effectiveQuery}
+          onChange={(event) => setQueryState({ profile: normalizedProfile, value: event.target.value })}
           placeholder={t('bot.skillHubSearchPlaceholder')}
           aria-label={t('bot.skillHubSearchPlaceholder')}
           className="pl-8"
@@ -405,7 +411,7 @@ export function SkillInstallDialog({
         density={controlDensity}
         disabled={effectiveLoading || Boolean(installingId) || page <= 1}
         onClick={() => {
-          void runSearch(query, page - 1);
+          void runSearch(effectiveQuery, page - 1);
         }}
       >
         {t('bot.skillHubPrev')}
@@ -420,7 +426,7 @@ export function SkillInstallDialog({
         density={controlDensity}
         disabled={effectiveLoading || Boolean(installingId) || page >= data.totalPages}
         onClick={() => {
-          void runSearch(query, page + 1);
+          void runSearch(effectiveQuery, page + 1);
         }}
       >
         {t('bot.skillHubNext')}

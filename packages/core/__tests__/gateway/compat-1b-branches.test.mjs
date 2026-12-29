@@ -223,14 +223,34 @@ test('capabilityFeedback: exercises all readCapabilityState arms and 4-way edge 
   assert.equal(lowNull.currentVersion, null);
   assert.equal(lowNull.bodyKey, 'capability.lowVersionBodyUnknownCurrent');
 
-  // Sanitization preserves trailing sentence punctuation on Windows & POSIX paths
+  // Sanitization fails closed on unquoted Windows & POSIX paths while preserving safe quoted text
   assert.equal(
     sanitizeCapabilityNoticeText('Blocked at C:\\Users\\alice.smith\\skills\\alpha.'),
-    'Blocked.',
+    'Blocked',
   );
   assert.equal(
     sanitizeCapabilityNoticeText('Blocked at /home/用户名/skills, retry later'),
-    'Blocked, retry later',
+    'Blocked',
+  );
+  assert.equal(
+    sanitizeCapabilityNoticeText('Blocked "safe label" via "https://private.example/secret" (1.1.2)'),
+    'Blocked "safe label" (1.1.2)',
+  );
+  assert.equal(
+    sanitizeCapabilityNoticeText('Blocked "10.0.0.1" and "fe80::1" and "priv.internal"'),
+    'Blocked and and',
+  );
+  assert.equal(
+    sanitizeCapabilityNoticeText('Revoked at "unclosed /home/user/secret'),
+    'Revoked',
+  );
+  assert.equal(
+    sanitizeCapabilityNoticeText("Blocked 'safe's label' at /home/user/secret"),
+    "Blocked 'safe's label'",
+  );
+  assert.equal(
+    sanitizeCapabilityNoticeText('/home/user/secret (1.1.2)'),
+    '(1.1.2)',
   );
 
   // relay-blocked via pluginWs & via relay 502 error
