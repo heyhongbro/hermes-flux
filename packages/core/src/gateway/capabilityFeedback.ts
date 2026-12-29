@@ -139,31 +139,113 @@ function isWindowsDriveBackslash(input: string, backslashIdx: number): boolean {
   );
 }
 
+function startsWithWindowsDriveAt(input: string, start: number, limit: number): boolean {
+  return (
+    start + 2 < limit &&
+    /[A-Za-z]/.test(input[start]!) &&
+    input[start + 1] === ':' &&
+    input[start + 2] === '\\'
+  );
+}
+
+function startsWithUncRootAt(input: string, start: number, limit: number): boolean {
+  if (
+    start + 3 >= limit ||
+    input[start] !== '\\' ||
+    input[start + 1] !== '\\' ||
+    input[start + 2] === '\\' ||
+    input[start + 2] === '[' ||
+    /\s/.test(input[start + 2]!)
+  ) {
+    return false;
+  }
+  for (let k = start + 3; k < limit; k += 1) {
+    const c = input[k]!;
+    if (c === '\\') return true;
+    if (c === '/' || c === '[' || /\s/.test(c)) return false;
+  }
+  return false;
+}
+
+function isTokenBoundaryChar(ch: string): boolean {
+  return /[\s"'`(=,;]/.test(ch);
+}
+
 /**
  * 线性时间 (`O(n)`) 剥离上游 Python Rich CLI 终端样式标签（如 `[bold red]`、`[/]`、`[/bold red]`）
- * 及转义后的白名单 Rich 字面量（`\[bold red]`、`\[/]`、`\[/bold red]`，不残留孤立反斜杠）：
+ * 及单/多反斜杠转义后的白名单 Rich 字面量（`\[bold red]`、`\\[bold red]`、`\\[/]`，不残留反斜杠）：
  * 具名闭合标签与开启标签共用同一严格样式白名单，完整保留 `[custom-tag]...[/custom-tag]`、
- * IPv6 方括号 `[::1]` / `[fe80::1%eth0]`、安全版本标签 `[1.1.2]` 与 Windows 路径。
+ * IPv6 方括号 `[::1]` / `[fe80::1%eth0]`、安全版本标签 `[1.1.2]` 与 Windows 驱动器/UNC 路径。
  */
 export function stripRichMarkupTags(input: string): string {
   if (!input) return '';
   let out = '';
   let i = 0;
+  let tokenStart = 0;
+  let activeQuote: string | null = null;
+  let activeQuoteWinPath = false;
+
   while (i < input.length) {
     const ch = input[i]!;
-    if (
-      ch === '\\' &&
-      i + 1 < input.length &&
-      input[i + 1] === '[' &&
-      !isWindowsDriveBackslash(input, i) &&
-      (i === 0 || input[i - 1] !== '\\')
-    ) {
-      const closeIdx = findRichTagCloseIndex(input, i + 1);
-      if (closeIdx !== -1 && isAllowlistedRichTagBody(input.slice(i + 2, closeIdx))) {
+
+    if (ch === '\r' || ch === '\n') {
+      activeQuote = null;
+      activeQuoteWinPath = false;
+      out += ch;
+      i += 1;
+      tokenStart = i;
+      continue;
+    }
+
+    if (ch === '"' || ch === '`' || (ch === "'" && !(isWordChar(input[i - 1]) && isWordChar(input[i + 1])))) {
+      if (activeQuote === null) {
+        if (ch !== "'" || !isWordChar(input[i - 1])) {
+          activeQuote = ch;
+          const nextIdx = i + 1;
+          activeQuoteWinPath =
+            startsWithWindowsDriveAt(input, nextIdx, input.length) ||
+            startsWithUncRootAt(input, nextIdx, input.length);
+        }
+      } else if (activeQuote === ch) {
+        activeQuote = null;
+        activeQuoteWinPath = false;
+      }
+      out += ch;
+      i += 1;
+      tokenStart = i;
+      continue;
+    }
+
+    if (ch === '\\') {
+      let runEnd = i;
+      while (runEnd < input.length && input[runEnd] === '\\') {
+        runEnd += 1;
+      }
+      const closeIdx =
+        runEnd < input.length && input[runEnd] === '['
+          ? findRichTagCloseIndex(input, runEnd)
+          : -1;
+      const isAllowlistedTag =
+        closeIdx !== -1 && isAllowlistedRichTagBody(input.slice(runEnd + 1, closeIdx));
+      if (isAllowlistedTag) {
+        const insideWinPath =
+          isWindowsDriveBackslash(input, i) ||
+          activeQuoteWinPath ||
+          startsWithWindowsDriveAt(input, tokenStart, i) ||
+          startsWithUncRootAt(input, tokenStart, i);
+        if (insideWinPath) {
+          out += input.slice(i, closeIdx + 1);
+          i = closeIdx + 1;
+          continue;
+        }
         i = closeIdx + 1;
         continue;
       }
+      out += input.slice(i, runEnd);
+      i = runEnd;
+      continue;
     }
+
     if (ch === '[') {
       const closeIdx = findRichTagCloseIndex(input, i);
       if (closeIdx !== -1 && isAllowlistedRichTagBody(input.slice(i + 1, closeIdx))) {
@@ -171,8 +253,12 @@ export function stripRichMarkupTags(input: string): string {
         continue;
       }
     }
+
     out += ch;
     i += 1;
+    if (isTokenBoundaryChar(ch)) {
+      tokenStart = i;
+    }
   }
   return out;
 }
@@ -183,7 +269,7 @@ const QUOTED_PATH_INDICATOR_RE =
 const QUOTED_NET_INDICATOR_RE =
   /\b(?:https?|wss?):\/\/|\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b|\blocalhost(?::\d{1,5})?(?:\/\S*)?\b|\b[a-z][a-z0-9-]{0,62}:\d{2,5}(?:\/\S*)?\b/i;
 const UNQUOTED_PATH_START_RE =
-  /(?<![A-Za-z0-9_])[A-Za-z]:\\|\\\\[^\s\\]+\\|(?<=^|[\s(\['"`=:：,;])\/(?![A-Za-z][A-Za-z0-9 _.-]*\])[^\s/]+|[^\s\\()[\],;'"`<>]+(?:\\[^\s\\()[\],;'"`<>]+)+|[^\s/()[\],;'"`<>]+(?:\/[^\s/()[\],;'"`<>]+){2,}/u;
+  /(?<![A-Za-z0-9_])[A-Za-z]:\\|\\\\[^\s\\]+\\|(?<=^|[\s('"`=:：,;])\/[^\s/]+|(?<=\[)\/(?![A-Za-z][A-Za-z0-9_.-]*\])[^\s/]+|[^\s\\()[\],;'"`<>]+(?:\\[^\s\\()[\],;'"`<>]+)+|[^\s/()[\],;'"`<>]+(?:\/[^\s/()[\],;'"`<>]+){2,}/u;
 const RAW_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g;
 const RAW_IPV6_RE =
   /\[[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?:%[^\]]+)?\](?::\d{1,5})?|(?:\b[a-z_][a-z0-9_-]*:)?(?<![0-9a-f])(?:(?:[0-9a-f]{1,4}:){1,7}:[0-9a-f]{0,4}(?::[0-9a-f]{1,4}){0,5}|::[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4})(?:%[a-z0-9._-]+)?(?![0-9a-f:])/gi;
@@ -352,6 +438,13 @@ function stripTrailingUnclosedQuote(prefix: string): string {
   return openQuote !== null && openIdx >= 0 ? prefix.slice(0, openIdx) : prefix;
 }
 
+function stripTrailingUnclosedBracket(prefix: string): string {
+  const lastOpen = prefix.lastIndexOf('[');
+  if (lastOpen === -1) return prefix;
+  const lastClose = prefix.lastIndexOf(']');
+  return lastOpen > lastClose ? prefix.slice(0, lastOpen) : prefix;
+}
+
 /** 清洗能力提示可见文案中的原始 URL、IPv4/IPv6 地址、主机名与本地/远端绝对路径（遵循 DESIGN.md:47）。 */
 export function sanitizeCapabilityNoticeText(raw: string | undefined): string {
   if (!raw) return '';
@@ -366,10 +459,9 @@ export function sanitizeCapabilityNoticeText(raw: string | undefined): string {
 
   const pathMatch = UNQUOTED_PATH_START_RE.exec(afterNetworkStrip);
   if (pathMatch) {
-    const rawPrefix = stripTrailingUnclosedQuote(afterNetworkStrip.slice(0, pathMatch.index)).replace(
-      /[(\[:：,;\s]+$/u,
-      '',
-    );
+    const rawPrefix = stripTrailingUnclosedBracket(
+      stripTrailingUnclosedQuote(afterNetworkStrip.slice(0, pathMatch.index)),
+    ).replace(/[(\[:：,;\s]+$/u, '');
     const discardedTail = afterNetworkStrip.slice(pathMatch.index);
     const cleanedPrefix = finalizeSanitizedPrefix(rawPrefix);
     const { versions, lastVersionEnd } = rescueStandaloneSemvers(discardedTail);

@@ -47,6 +47,7 @@ export type WsHandshakeTicketProbeOutcome =
 export interface WsHandshakeStatusProbe {
   readonly ok: boolean;
   readonly status?: number;
+  readonly httpStatus?: number;
   readonly authRequired?: boolean;
   readonly privateLaunch?: boolean;
   readonly launchLink?: boolean;
@@ -86,24 +87,53 @@ const HANDSHAKE_REJECT_REASON_RE =
   /\b(?:403|4401|4403)\b|unexpected server response:\s*403|forbidden|invalid_host/i;
 
 const EXPLICIT_AUTH_OR_EXPIRY_REASON_RE =
-  /\b(?:4401|4001|unauth(?:orized|enticated)?|expired|invalid[_\s]+ticket|ticket[_\s]+expired|ticket)\b/i;
+  /\b(?:4401|4001|401|unauth(?:orized|enticated)?|expired|invalid\s+ticket|ticket\s+expired|ws\s+ticket\s+expired|token\s+expired|session\s+expired|auth\s+expired|ticket)\b/i;
 
 const ORIGIN_SIGNATURE_RE =
-  /\b(?:own\s+origin|webapp\.public_url|public_url|invalid_host|origin_not_allowed|origin_mismatch|disallowed_origin|forbidden_origin|missing_origin|invalid_origin|cross[-_\s]?origin)\b/i;
+  /\b(?:own\s+origin|webapp\.public_url|public_url|invalid_host|origin_not_allowed|origin_mismatch|disallowed_origin|forbidden_origin|missing_origin|invalid_origin|origin_rejected|origin_denied|origin_validation_failed|cross[-_\s]?origin)\b/i;
 
 const CSRF_FAILURE_RE =
-  /\bcsrf_(?:failed|error|invalid|mismatch|missing|rejected)\b|\b(?:invalid|missing|failed|bad)\s+csrf\b|\bcsrf\b[^.!?;,\n]{0,40}\b(?:fail(?:ed|ure)?|invalid|mismatch|missing|reject(?:ed)?|forbid(?:den)?|denied|blocked|violation|error)\b/i;
+  /\bcsrf_(?:failed|error|invalid|mismatch|missing|rejected)\b|\b(?:invalid|missing|failed|bad)\s+csrf(?:\s+token)?\b|\bcsrf(?:\s+(?:token|check|validation|verification|protection))?(?:\s+(?:is|was|has))?\s+(?:fail(?:ed|ure)?|invalid|mismatch(?:ed)?|missing|reject(?:ed)?|forbid(?:den)?|denied|blocked|violation|error)\b/i;
 
 const ORIGIN_REJECT_BEFORE_RE =
-  /\b(?:invalid|untrusted|unauthorized|disallowed|forbidden|blocked|rejected|denied|mismatched|wrong|unknown|unexpected|bad|missing|illegal|cross[-_\s]?site)\s+(?:[a-z_-]+\s+){0,2}(?:origin|host)\b/i;
+  /\b(?:invalid|mismatched|disallowed|untrusted|forbidden|blocked|rejected|denied|wrong|bad|unexpected|missing|unrecognized|unauthorized|illegal|cross[-_\s]?site)\s+(?:(?:request|client|ws|websocket|http|source)\s+)?(?:origin|host)\b/i;
 
 const ORIGIN_REJECT_AFTER_RE =
-  /\b(?:origin|host)\b[^.!?;,\n]{0,40}\b(?:not\s+allowed|not\s+permitted|not\s+trusted|not\s+authorized|not\s+matched|mismatch(?:ed)?|reject(?:ed)?|deni(?:ed|es)|forbid(?:den)?|disallow(?:ed)?|block(?:ed)?|invalid|untrusted|must\s+(?:match|come\s+from)|does\s+not\s+match|differs?\s+from|cannot\s+connect)\b/i;
+  /\b(?:origin|host)\s+(?:header\s+)?(?:(?:check|validation|verification|policy)\s+)?(?:(?:is|was)\s+)?(?:not\s+allowed|not\s+permitted|not\s+trusted|not\s+recognized|not\s+valid|not\s+authorized|not\s+matched|mismatch(?:ed)?|reject(?:ed)?|deni(?:ed|es)|forbid(?:den)?|invalid|blocked|disallowed|untrusted|unauthorized|failed|missing|must\s+(?:match|come\s+from)|does\s+not\s+match|differs?\s+from|cannot\s+connect)\b/i;
 
 const CONTROL_OR_SPACE_RE = /[\s\u0000-\u001f\u007f]/;
-const CUSTOM_ORIGIN_RE = /^(capacitor|app):\/\/([^/?#@\s]+)(?:[/?#].*)?$/i;
-const VALID_HOST_PORT_RE =
-  /^(?:\[[0-9a-f:]+\]|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)(?::(\d{1,5}))?$/i;
+const HTTP_ORIGIN_PRECHECK_RE = /^(https?):\/\/([^/?#\\]+)(?:[/?#].*)?$/i;
+const CUSTOM_ORIGIN_PRECHECK_RE = /^(capacitor|app):\/\/([^/?#\\]+)(?:[/?#].*)?$/i;
+const VALID_UNBRACKETED_HOST_RE =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
+
+function normalizeReasonTokens(reason: string): string {
+  return reason.replace(/[_-]+/g, ' ');
+}
+
+function splitCustomAuthority(
+  rawAuthority: string,
+): { readonly rawHost: string; readonly rawPort?: string } | null {
+  if (!rawAuthority || rawAuthority.includes('@')) return null;
+  if (rawAuthority.startsWith('[')) {
+    const closeBracket = rawAuthority.indexOf(']');
+    if (closeBracket <= 1) return null;
+    const rawHost = rawAuthority.slice(0, closeBracket + 1);
+    const rest = rawAuthority.slice(closeBracket + 1);
+    if (rest === '') return { rawHost };
+    const portMatch = /^:(\d{1,5})$/.exec(rest);
+    if (!portMatch) return null;
+    return { rawHost, rawPort: portMatch[1] };
+  }
+  if (rawAuthority.includes('[') || rawAuthority.includes(']')) return null;
+  const firstColon = rawAuthority.indexOf(':');
+  if (firstColon === -1) return { rawHost: rawAuthority };
+  if (rawAuthority.indexOf(':', firstColon + 1) !== -1) return null;
+  const rawHost = rawAuthority.slice(0, firstColon);
+  const portCandidate = rawAuthority.slice(firstColon + 1);
+  if (!rawHost || !/^\d{1,5}$/.test(portCandidate)) return null;
+  return { rawHost, rawPort: portCandidate };
+}
 
 export const WS_ORIGIN_REJECTED_DECISION: WsHandshakeRejectionDecision = Object.freeze({
   isHandshakeRejection: true,
@@ -142,20 +172,25 @@ export function isOriginRejectionHttpError(
   return status === 403 && isOriginRejectionDetailText(detail);
 }
 
-function parseAuthorityPort(portText: string | undefined): boolean {
-  if (portText === undefined) return true;
+function parseAuthorityPort(portText: string | undefined): number | null {
+  if (portText === undefined) return null;
   const port = Number.parseInt(portText, 10);
-  return Number.isInteger(port) && port >= 1 && port <= 65535;
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : -1;
 }
 
 /**
  * 解析并校验 `/api/status` 上报的 `public_url` / `webapp_public_url` 为可比较的标准 `http(s)` Origin；
- * 缺省或畸形值（如 `"bogus"`、非 http/https 协议）一律视为不可用 (`null`)，绝不误锁。
+ * 预检强制要求显式 `http(s)://` + 非空无 `@` authority（拦截 `https:bogus`、`https:///other.example`、`http://@other.example`），
+ * 缺省或畸形值一律视为不可用 (`null`)，绝不误锁。
  */
 export function resolveValidAdvertisedOrigin(rawUrl?: string | null): string | null {
   if (typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
   if (!trimmed || CONTROL_OR_SPACE_RE.test(trimmed)) return null;
+  const pre = HTTP_ORIGIN_PRECHECK_RE.exec(trimmed);
+  if (!pre) return null;
+  const rawAuthority = pre[2]!;
+  if (rawAuthority.includes('@')) return null;
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
@@ -170,9 +205,9 @@ export function resolveValidAdvertisedOrigin(rawUrl?: string | null): string | n
 
 /**
  * 解析当前可观测的客户端 Origin（优先显式 `wsOrigin`，否则回退 `globalThis.location.origin`）：
- * - `http:` / `https:` 走标准 `URL.origin` 归一化；
- * - `capacitor://host[:port]` 与 `app://host[:port]` 显式校验 authority 并序列化为 `${scheme}://${host[:port]}`
- *   （规避 Node/WHATWG `URL.origin` 对非特殊协议返回 `"null"`），同时拒绝不透明形式与含 userinfo/空白的非法值。
+ * - `http:` / `https:` 走严格预检 + 标准 `URL.origin` 归一化；
+ * - `capacitor://host[:port]` 与 `app://host[:port]` 拆分 host/port 后交由 WHATWG `URL` 校验 RFC IPv6/host，
+ *   显式序列化 `${scheme}://${hostname}[:port]`（保留显式 `:80`），拒绝 `[dead]`、`[1:2:3]`、`[:::]` 与含 `@`/空白的非法值。
  */
 export function resolveObservableClientOrigin(explicitOrigin?: string | null): string | null {
   const globalLoc = (globalThis as { location?: { origin?: unknown } }).location;
@@ -184,13 +219,36 @@ export function resolveObservableClientOrigin(explicitOrigin?: string | null): s
         : '';
   if (!candidate || candidate === 'null' || CONTROL_OR_SPACE_RE.test(candidate)) return null;
 
-  const customMatch = CUSTOM_ORIGIN_RE.exec(candidate);
+  const customMatch = CUSTOM_ORIGIN_PRECHECK_RE.exec(candidate);
   if (customMatch) {
     const scheme = customMatch[1]!.toLowerCase();
-    const authority = customMatch[2]!;
-    const hostMatch = VALID_HOST_PORT_RE.exec(authority);
-    if (!hostMatch || !parseAuthorityPort(hostMatch[1])) return null;
-    return `${scheme}://${authority.toLowerCase()}`;
+    const parts = splitCustomAuthority(customMatch[2]!);
+    if (!parts) return null;
+    const parsedPort = parseAuthorityPort(parts.rawPort);
+    if (parsedPort === -1) return null;
+    try {
+      const probe = new URL(`http://${parts.rawHost}`);
+      if (
+        probe.pathname !== '/' ||
+        probe.search ||
+        probe.hash ||
+        probe.username ||
+        probe.password ||
+        probe.port ||
+        !probe.hostname
+      ) {
+        return null;
+      }
+      if (parts.rawHost.startsWith('[')) {
+        if (!probe.hostname.startsWith('[') || !probe.hostname.endsWith(']')) return null;
+      } else if (!VALID_UNBRACKETED_HOST_RE.test(probe.hostname)) {
+        return null;
+      }
+      return `${scheme}://${probe.hostname.toLowerCase()}${parsedPort !== null ? `:${parsedPort}` : ''}`;
+    // gate-degrade: 非法自定义协议 host（含非法 IPv6 字面量）直接丢弃不转发
+    } catch {
+      return null;
+    }
   }
 
   return resolveValidAdvertisedOrigin(candidate);
@@ -309,11 +367,16 @@ export function classifyWsHandshakeRejection(
   //    且 /api/status 保持 200 时，才归因 WS Origin/代理拒连
   if (statusProbe?.authRequired === true) {
     const refreshRejected = ticketRefreshStatus === 401 || ticketRefreshStatus === 403;
+    const probeHttpStatus = statusProbe.httpStatus ?? statusProbe.status;
+    const hasExplicitAuthStatus = close.httpStatus === 401 || probeHttpStatus === 401;
+    const hasExplicitAuthReason = EXPLICIT_AUTH_OR_EXPIRY_REASON_RE.test(
+      normalizeReasonTokens(reasonText),
+    );
     const statusHealthy =
       statusProbe.ok === true &&
-      (statusProbe.status === undefined || statusProbe.status === 200);
+      (probeHttpStatus === undefined || probeHttpStatus === 200);
     const isAmbiguousPreOpen1006 =
-      close.code === 1006 && !EXPLICIT_AUTH_OR_EXPIRY_REASON_RE.test(reasonText);
+      close.code === 1006 && !hasExplicitAuthStatus && !hasExplicitAuthReason;
     if (
       freshTicketRejected === true &&
       priorRetryCount >= 1 &&

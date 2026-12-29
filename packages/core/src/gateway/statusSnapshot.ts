@@ -265,11 +265,37 @@ export interface GatewayAuthHttpErrorResponseLike {
   } | null;
 }
 
+export interface GatewayAuthHttpResponseLike extends GatewayAuthHttpErrorResponseLike {
+  readonly ok: boolean;
+}
+
 export interface BoundedBodyReadOptions {
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
   readonly maxBytes?: number;
 }
+
+export type BoundedBodyReadDetailedResult =
+  | { readonly ok: true; readonly text: string; readonly truncated: boolean }
+  | {
+      readonly ok: false;
+      readonly aborted: boolean;
+      readonly reason: 'aborted' | 'timeout' | 'read-error';
+      readonly errorMessage?: string;
+    };
+
+export type BoundedJsonReadResult =
+  | { readonly ok: true; readonly data: Record<string, unknown> }
+  | {
+      readonly ok: false;
+      readonly aborted: boolean;
+      readonly reason: 'aborted' | 'timeout' | 'read-error' | 'invalid-json';
+      readonly errorMessage?: string;
+    };
+
+export type WsTicketAuthResponseOutcome =
+  | { readonly ok: true; readonly ticket: string }
+  | { readonly ok: false; readonly result: GatewayAuthResult };
 
 const DEFAULT_AUTH_ERROR_BODY_MAX_BYTES = 16_384;
 const DEFAULT_AUTH_ERROR_BODY_TIMEOUT_MS = 5_000;
@@ -295,14 +321,10 @@ export async function runWithDeadline<T>(
   }
 }
 
-/**
- * 带字节上限与截止时间的响应体安全读取器：
- * 超过 `maxBytes`、触发 `signal` 中止或超时时立即 cancel 底层流并返回安全结果，绝不阻塞或抛未捕获异常。
- */
-export async function readBoundedResponseText(
+async function readBoundedResponseTextDetailed(
   res: GatewayAuthHttpErrorResponseLike,
   options: BoundedBodyReadOptions = {},
-): Promise<string> {
+): Promise<BoundedBodyReadDetailedResult> {
   const maxBytes =
     typeof options.maxBytes === 'number' && options.maxBytes > 0
       ? options.maxBytes
@@ -314,35 +336,43 @@ export async function readBoundedResponseText(
 
   if (options.signal?.aborted) {
     await safeCancelBody({ ok: false, json: async () => ({}), body: res.body });
-    return '';
+    return { ok: false, aborted: true, reason: 'aborted', errorMessage: 'Request aborted' };
   }
 
-  let aborted = false;
+  let abortReason: 'aborted' | 'timeout' | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onAbortCleanup: (() => void) | undefined;
   let activeReader:
     | { cancel?: () => Promise<unknown>; releaseLock?: () => void }
     | undefined;
 
-  const abortPromise = new Promise<'aborted'>((resolve) => {
-    const triggerAbort = (): void => {
-      if (aborted) return;
-      aborted = true;
+  const abortPromise = new Promise<'aborted' | 'timeout'>((resolve) => {
+    const triggerAbort = (reason: 'aborted' | 'timeout'): void => {
+      if (abortReason !== null) return;
+      abortReason = reason;
       if (activeReader?.cancel) {
         void activeReader.cancel().catch(() => undefined);
       } else {
         void safeCancelBody({ ok: false, json: async () => ({}), body: res.body });
       }
-      resolve('aborted');
+      resolve(reason);
     };
-    timer = setTimeout(triggerAbort, timeoutMs);
+    timer = setTimeout(() => triggerAbort('timeout'), timeoutMs);
     if (options.signal) {
-      options.signal.addEventListener('abort', triggerAbort, { once: true });
-      onAbortCleanup = () => options.signal?.removeEventListener('abort', triggerAbort);
+      const onSignalAbort = (): void => triggerAbort('aborted');
+      options.signal.addEventListener('abort', onSignalAbort, { once: true });
+      onAbortCleanup = () => options.signal?.removeEventListener('abort', onSignalAbort);
     }
   });
 
-  const readWork = (async (): Promise<string> => {
+  const makeAbortFailure = (reason: 'aborted' | 'timeout'): BoundedBodyReadDetailedResult => ({
+    ok: false,
+    aborted: true,
+    reason,
+    errorMessage: reason === 'timeout' ? 'Response body timed out' : 'Request aborted',
+  });
+
+  const readWork = (async (): Promise<BoundedBodyReadDetailedResult> => {
     try {
       if (res.body && typeof res.body.getReader === 'function') {
         const reader = res.body.getReader();
@@ -350,28 +380,35 @@ export async function readBoundedResponseText(
         const decoder = new TextDecoder();
         let collected = '';
         let totalBytes = 0;
+        let truncated = false;
         try {
-          while (!aborted) {
+          while (abortReason === null) {
             const step = await Promise.race([reader.read(), abortPromise]);
-            if (step === 'aborted' || aborted) {
-              return '';
+            if (step === 'aborted' || step === 'timeout' || abortReason !== null) {
+              return makeAbortFailure(abortReason ?? (step === 'timeout' ? 'timeout' : 'aborted'));
             }
             if (step.done) break;
             const chunk = step.value;
             if (!chunk || chunk.byteLength === 0) continue;
             const remaining = maxBytes - totalBytes;
+            if (remaining <= 0) {
+              truncated = true;
+              void reader.cancel?.().catch(() => undefined);
+              break;
+            }
             if (chunk.byteLength > remaining) {
               collected += decoder.decode(chunk.subarray(0, remaining), { stream: false });
               totalBytes = maxBytes;
+              truncated = true;
               void reader.cancel?.().catch(() => undefined);
               break;
             }
             collected += decoder.decode(chunk, { stream: true });
             totalBytes += chunk.byteLength;
           }
-          if (aborted) return '';
+          if (abortReason !== null) return makeAbortFailure(abortReason);
           collected += decoder.decode();
-          return collected;
+          return { ok: true, text: collected, truncated };
         } finally {
           reader.releaseLock?.();
           activeReader = undefined;
@@ -382,23 +419,41 @@ export async function readBoundedResponseText(
         const textPromise = res.text();
         void textPromise.catch(() => undefined);
         const result = await Promise.race([textPromise, abortPromise]);
-        if (result === 'aborted' || aborted) return '';
-        return result.length > maxBytes ? result.slice(0, maxBytes) : result;
+        if (result === 'aborted' || result === 'timeout' || abortReason !== null) {
+          return makeAbortFailure(abortReason ?? (result === 'timeout' ? 'timeout' : 'aborted'));
+        }
+        const truncated = result.length > maxBytes;
+        return { ok: true, text: truncated ? result.slice(0, maxBytes) : result, truncated };
       }
 
       if (typeof res.json === 'function') {
         const jsonPromise = res.json();
         void jsonPromise.catch(() => undefined);
         const result = await Promise.race([jsonPromise, abortPromise]);
-        if (result === 'aborted' || aborted) return '';
-        const serialized = JSON.stringify(result);
-        return serialized.length > maxBytes ? serialized.slice(0, maxBytes) : serialized;
+        if (result === 'aborted' || result === 'timeout' || abortReason !== null) {
+          return makeAbortFailure(abortReason ?? (result === 'timeout' ? 'timeout' : 'aborted'));
+        }
+        const serialized = JSON.stringify(result) ?? '';
+        const truncated = serialized.length > maxBytes;
+        return {
+          ok: true,
+          text: truncated ? serialized.slice(0, maxBytes) : serialized,
+          truncated,
+        };
       }
 
-      return '';
-    // gate-degrade: 403 响应体读取中止或流异常时按空详情安全降级
-    } catch {
-      return '';
+      return { ok: true, text: '', truncated: false };
+    // gate-degrade: 响应体读取中止或流异常时显式返回失败原因，绝不静默伪造空对象
+    } catch (err: unknown) {
+      if (abortReason !== null || options.signal?.aborted) {
+        return makeAbortFailure(abortReason ?? 'aborted');
+      }
+      return {
+        ok: false,
+        aborted: false,
+        reason: 'read-error',
+        errorMessage: err instanceof Error ? err.message : String(err ?? 'Response read failed'),
+      };
     }
   })();
 
@@ -409,6 +464,125 @@ export async function readBoundedResponseText(
     onAbortCleanup?.();
     void readWork.catch(() => undefined);
   }
+}
+
+/**
+ * 带字节上限与截止时间的响应体安全读取器：
+ * 超过 `maxBytes`、触发 `signal` 中止或超时时立即 cancel 底层流并返回安全结果，绝不阻塞或抛未捕获异常。
+ */
+export async function readBoundedResponseText(
+  res: GatewayAuthHttpErrorResponseLike,
+  options: BoundedBodyReadOptions = {},
+): Promise<string> {
+  const outcome = await readBoundedResponseTextDetailed(res, options);
+  return outcome.ok ? outcome.text : '';
+}
+
+/**
+ * 带截止时间与字节上限的 JSON 对象响应体读取器：
+ * 绝不将超时、AbortError 或流异常静默吞为 `{}`，显式区分中止/超时与非法 JSON。
+ */
+export async function readBoundedResponseJson(
+  res: GatewayAuthHttpErrorResponseLike,
+  options: BoundedBodyReadOptions = {},
+): Promise<BoundedJsonReadResult> {
+  const raw = await readBoundedResponseTextDetailed(res, options);
+  if (!raw.ok) return raw;
+  if (raw.truncated) {
+    return {
+      ok: false,
+      aborted: false,
+      reason: 'invalid-json',
+      errorMessage: 'Response body exceeded size limit',
+    };
+  }
+  if (!raw.text.trim()) {
+    return {
+      ok: false,
+      aborted: false,
+      reason: 'invalid-json',
+      errorMessage: 'Empty JSON response body',
+    };
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw.text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {
+        ok: false,
+        aborted: false,
+        reason: 'invalid-json',
+        errorMessage: 'Expected JSON object response',
+      };
+    }
+    return { ok: true, data: parsed as Record<string, unknown> };
+  // gate-degrade: 非法 JSON 响应显式返回 invalid-json，绝不回退空对象伪装成功
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      aborted: false,
+      reason: 'invalid-json',
+      errorMessage: err instanceof Error ? err.message : 'Invalid JSON response',
+    };
+  }
+}
+
+/**
+ * 统一解析 Desktop IPC 与 Mobile Capacitor 的 `POST /api/auth/ws-ticket` 响应：
+ * - 非 2xx 走 `buildGatewayAuthHttpFailureResult`（含 403 Origin 识别与限时流取消）；
+ * - 2xx 在同一截止时间与字节上限内解析 JSON，严禁吞掉 Abort/超时；
+ * - 严格要求返回非空 trim 后字符串 `ticket`，否则一律返回 `{ ok: false }` 阻断裸 `/api/ws` 拨号。
+ */
+export async function parseWsTicketAuthResponse(
+  res: GatewayAuthHttpResponseLike,
+  latency: number,
+  lang?: AppLang,
+  readOptions?: BoundedBodyReadOptions,
+): Promise<WsTicketAuthResponseOutcome> {
+  if (!res.ok) {
+    return {
+      ok: false,
+      result: await buildGatewayAuthHttpFailureResult(res, 'ticket', latency, lang, readOptions),
+    };
+  }
+  const jsonOutcome = await readBoundedResponseJson(res, readOptions);
+  if (!jsonOutcome.ok) {
+    if (jsonOutcome.aborted || jsonOutcome.reason === 'read-error') {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          message: coreT(
+            'gateway.networkFailed',
+            { error: jsonOutcome.errorMessage || coreT('gateway.unreachable', undefined, lang) },
+            lang,
+          ),
+          latency,
+        },
+      };
+    }
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        authError: true,
+        message: coreT('gateway.ticketMissing', undefined, lang),
+        latency,
+      },
+    };
+  }
+  const ticket = readTrimmedString(jsonOutcome.data.ticket);
+  if (!ticket) {
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        authError: true,
+        message: coreT('gateway.ticketMissing', undefined, lang),
+        latency,
+      },
+    };
+  }
+  return { ok: true, ticket };
 }
 
 /**

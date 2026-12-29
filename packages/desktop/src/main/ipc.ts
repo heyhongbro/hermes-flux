@@ -34,6 +34,7 @@ import {
   isTrustedDownloadUrl,
   parseGatewayStatusSnapshot,
   parseRelaySyntheticOrigin,
+  parseWsTicketAuthResponse,
   refreshAuthenticatedGatewayStatus,
   runWithDeadline,
   toGatewayAuthStatusFields,
@@ -779,32 +780,28 @@ export function registerIpcHandlers(
           // 仅保留 name=value 段，避免把 Path/HttpOnly/SameSite 属性带入后续 Cookie 请求头
           const cookies = extractCookieHeader(loginRes.headers);
           await cancelResponseBody(loginRes);
+          if (signal.aborted) {
+            throw new Error('Gateway login timed out');
+          }
           return { cookies };
         });
         if ('failed' in loginOutcome && loginOutcome.failed) return loginOutcome.failed;
         const cookies = loginOutcome.cookies;
         cookiePool.set(baseUrl, cookies);
 
-        // Mint WS Ticket (deadline covers headers + full 403/JSON body read)
+        // Mint WS Ticket (deadline covers headers + full 403/JSON body read; never silently accepts empty/aborted ticket)
         const ticketOutcome = await runWithDeadline(remainingFetchMs, async (signal) => {
           const ticketRes = await relayBridge.fetchImpl(`${baseUrl}/api/auth/ws-ticket`, {
             method: 'POST',
             headers: { Accept: 'application/json', Cookie: cookies, Origin: baseUrl },
             signal,
           });
-          if (!ticketRes.ok) {
-            return {
-              failed: await buildGatewayAuthHttpFailureResult(ticketRes, 'ticket', latency, getDesktopActiveLang(), {
-                signal,
-                timeoutMs: remainingFetchMs,
-              }),
-            };
-          }
-          // gate-degrade: 文件预览读取失败时由调用方渲染"无法预览"错误态
-          const ticketData = asRecord(await ticketRes.json().catch(() => ({})));
-          return { ticket: typeof ticketData.ticket === 'string' ? ticketData.ticket : undefined };
+          return parseWsTicketAuthResponse(ticketRes, latency, getDesktopActiveLang(), {
+            signal,
+            timeoutMs: remainingFetchMs,
+          });
         });
-        if ('failed' in ticketOutcome && ticketOutcome.failed) return ticketOutcome.failed;
+        if (!ticketOutcome.ok) return ticketOutcome.result;
         const ticket = ticketOutcome.ticket;
         const finalStatus = await refreshAuthenticatedGatewayStatus({
           baseUrl,

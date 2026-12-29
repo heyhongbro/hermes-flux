@@ -55,6 +55,7 @@ import {
   detectPreviewBinaryMimeFromRequestPath,
   formatGatewayAuthSuccessMessage,
   parseGatewayStatusSnapshot,
+  parseWsTicketAuthResponse,
   refreshAuthenticatedGatewayStatus,
   runWithDeadline,
   toGatewayAuthStatusFields,
@@ -571,42 +572,26 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
             });
           }
           await loginRes.body?.cancel?.().catch(() => undefined);
+          if (signal.aborted) {
+            throw new Error('Gateway login timed out');
+          }
           return null;
         });
         if (loginFailed) return loginFailed;
 
-        // 第三跳：获取 WS Ticket (deadline 覆盖 headers + 403/JSON 响应体消费)
+        // 第三跳：获取 WS Ticket (deadline 覆盖 headers + 403/JSON 响应体消费，严禁吞掉超时或空票据)
         const ticketOutcome = await runWithDeadline(effectiveTimeoutMs, async (signal) => {
           const ticketRes = await fetchAuth(`${baseUrl}/api/auth/ws-ticket`, {
             method: 'POST',
             headers: { Accept: 'application/json', Origin: baseUrl },
           }, signal);
-          if (!ticketRes.ok) {
-            return {
-              failed: await buildGatewayAuthHttpFailureResult(ticketRes, 'ticket', latency, undefined, {
-                signal,
-                timeoutMs: effectiveTimeoutMs,
-              }),
-            };
-          }
-          const ticketData = readJsonObject(await ticketRes.json().catch(() => ({})) as unknown);
-          return { ticket: readOptionalString(ticketData, 'ticket') };
+          return parseWsTicketAuthResponse(ticketRes, latency, undefined, {
+            signal,
+            timeoutMs: effectiveTimeoutMs,
+          });
         });
-        if ('failed' in ticketOutcome && ticketOutcome.failed) return ticketOutcome.failed;
+        if (!ticketOutcome.ok) return ticketOutcome.result;
         const ticket = ticketOutcome.ticket;
-        /**
-         * 【失败不可静默 (Failure Is Not Empty)】网关回了 200 但没给 ticket 时，
-         * 若照样报 ok:true，上层会拿着 undefined 去握手，报错落在几十行之外的
-         * WebSocket 层，根因被彻底掩盖。必须在此显式失败。
-         */
-        if (!ticket) {
-          return {
-            ok: false,
-            authError: true,
-            message: coreT('gateway.ticketMissing'),
-            latency,
-          };
-        }
         const finalStatus = await refreshAuthenticatedGatewayStatus({
           baseUrl,
           preLogin: preLoginStatus,

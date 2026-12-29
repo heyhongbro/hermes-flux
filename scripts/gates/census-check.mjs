@@ -204,12 +204,71 @@ export function parseTapFailures(output, limit = 12) {
   return failures;
 }
 
+export const DEFAULT_MAX_CMD_CHARS = 16_000;
+
+function estimateArgCmdChars(arg) {
+  return String(arg).length + 3;
+}
+
+/**
+ * 按安全命令行长度将测试文件清单切分为一个或多个顺序批次：
+ * - 总长度未超阈值时保持单批（零额外进程开销）；
+ * - 超过阈值（如 Windows CreateProcess 32,767 字符上限）时按 ≤ maxCmdChars 稳定切分，杜绝 ENAMETOOLONG。
+ */
+export function partitionTestFilesByCmdLength(
+  files,
+  { execPath = process.execPath, baseArgs = [], maxCmdChars = DEFAULT_MAX_CMD_CHARS } = {},
+) {
+  if (!Array.isArray(files) || files.length === 0) return [[]];
+  const limit =
+    typeof maxCmdChars === 'number' && Number.isFinite(maxCmdChars) && maxCmdChars > 0
+      ? maxCmdChars
+      : DEFAULT_MAX_CMD_CHARS;
+  const baseLen =
+    estimateArgCmdChars(execPath) +
+    baseArgs.reduce((acc, arg) => acc + estimateArgCmdChars(arg), 0) +
+    64;
+
+  const batches = [];
+  let current = [];
+  let currentLen = baseLen;
+
+  for (const file of files) {
+    const cost = estimateArgCmdChars(file);
+    if (current.length > 0 && currentLen + cost > limit) {
+      batches.push(current);
+      current = [file];
+      currentLen = baseLen + cost;
+    } else {
+      current.push(file);
+      currentLen += cost;
+    }
+  }
+  if (current.length > 0) batches.push(current);
+  return batches;
+}
+
+function buildCensusBaseArgs(concurrency, lcovDestination) {
+  const args = lcovDestination
+    ? [
+        '--test',
+        '--experimental-test-coverage',
+        '--test-reporter=tap',
+        '--test-reporter-destination=stdout',
+        '--test-reporter=lcov',
+        `--test-reporter-destination=${lcovDestination}`,
+      ]
+    : ['--test', '--test-reporter=tap'];
+  if (concurrency) args.push(`--test-concurrency=${concurrency}`);
+  return args;
+}
+
 /**
  * 执行一个套件并断言其执行量。
  *
  * @param {string} suiteName SUITES 中的键
- * @param {{concurrency?: number, timeoutMs?: number}} [opts]
- * @returns {{ok: boolean, suite: string, files: number, summary: object|null, problems: string[]}}
+ * @param {{concurrency?: number, timeoutMs?: number, lcovOut?: string, maxCmdChars?: number, spawnImpl?: typeof spawnSync}} [opts]
+ * @returns {{ok: boolean, suite: string, files: number, batches: number, elapsedMs: number, summary: object|null, problems: string[], failures: Array<{name: string, details: string[]}>}}
  */
 export function runCensus(suiteName, opts = {}) {
   const suite = SUITES[suiteName];
@@ -230,25 +289,27 @@ export function runCensus(suiteName, opts = {}) {
   }
 
   const lcovOut = typeof opts.lcovOut === 'string' && opts.lcovOut.trim() ? opts.lcovOut.trim() : null;
-  let args;
-  if (lcovOut) {
-    const resolvedLcov = path.isAbsolute(lcovOut) ? lcovOut : path.resolve(REPO_ROOT, lcovOut);
+  const resolvedLcov = lcovOut
+    ? (path.isAbsolute(lcovOut) ? lcovOut : path.resolve(REPO_ROOT, lcovOut))
+    : null;
+  if (resolvedLcov) {
     fs.mkdirSync(path.dirname(resolvedLcov), { recursive: true });
-    args = [
-      '--test',
-      '--experimental-test-coverage',
-      '--test-reporter=tap',
-      '--test-reporter-destination=stdout',
-      '--test-reporter=lcov',
-      `--test-reporter-destination=${resolvedLcov}`,
-    ];
-  } else {
-    args = ['--test', '--test-reporter=tap'];
   }
-  if (opts.concurrency) args.push(`--test-concurrency=${opts.concurrency}`);
-  args.push(...files);
+
+  const sizingBaseArgs = buildCensusBaseArgs(
+    opts.concurrency,
+    resolvedLcov ? `${resolvedLcov}.part-999.lcov` : null,
+  );
+  const batches = partitionTestFilesByCmdLength(files, {
+    execPath: process.execPath,
+    baseArgs: sizingBaseArgs,
+    maxCmdChars: opts.maxCmdChars,
+  });
 
   const startedAt = Date.now();
+  const totalTimeoutMs = opts.timeoutMs ?? 30 * 60 * 1000;
+  const spawnImpl = typeof opts.spawnImpl === 'function' ? opts.spawnImpl : spawnSync;
+
   /**
    * 【防范的历史坑 (Pitfall)】先剥掉 `NODE_TEST_CONTEXT` 再 spawn。
    * 若 census 本身是在 node:test 里被调起（例如自证测试或嵌套 runner），该变量
@@ -258,17 +319,91 @@ export function runCensus(suiteName, opts = {}) {
   const childEnv = { ...process.env, FORCE_COLOR: '0' };
   delete childEnv.NODE_TEST_CONTEXT;
 
-  const result = spawnSync(process.execPath, args, {
-    cwd: REPO_ROOT,
-    encoding: 'utf8',
-    timeout: opts.timeoutMs ?? 30 * 60 * 1000,
-    maxBuffer: 256 * 1024 * 1024,
-    env: childEnv,
-  });
+  const aggregated = { tests: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
+  const failures = [];
+  const spawnErrors = [];
+  const nonZeroExits = [];
+  const lcovPartFiles = [];
+  let missingSummary = false;
+
+  try {
+    for (let idx = 0; idx < batches.length; idx += 1) {
+      const batchFiles = batches[idx];
+      let batchLcovDest = resolvedLcov;
+      if (resolvedLcov && batches.length > 1) {
+        batchLcovDest = `${resolvedLcov}.part-${process.pid}-${idx}.lcov`;
+        lcovPartFiles.push(batchLcovDest);
+      }
+      const batchArgs = [...buildCensusBaseArgs(opts.concurrency, batchLcovDest), ...batchFiles];
+      const elapsedSoFar = Date.now() - startedAt;
+      const remainingTimeout = Math.max(1_000, totalTimeoutMs - elapsedSoFar);
+      const result = spawnImpl(process.execPath, batchArgs, {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        timeout: remainingTimeout,
+        maxBuffer: 256 * 1024 * 1024,
+        env: childEnv,
+      });
+
+      if (result.error) {
+        const code = result.error.code ? `${result.error.code}: ` : '';
+        spawnErrors.push(
+          `批次 ${idx + 1}/${batches.length} 启动失败（${code}${result.error.message}）`,
+        );
+      }
+      if (result.status !== 0) {
+        nonZeroExits.push({ batch: idx + 1, status: result.status, signal: result.signal });
+      }
+
+      const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
+      const batchSummary = parseTapSummary(output);
+      if (batchSummary.tests === null) {
+        missingSummary = true;
+      } else {
+        aggregated.tests += batchSummary.tests;
+        aggregated.pass += batchSummary.pass ?? 0;
+        aggregated.fail += batchSummary.fail ?? 0;
+        aggregated.cancelled += batchSummary.cancelled ?? 0;
+        aggregated.skipped += batchSummary.skipped ?? 0;
+        aggregated.todo += batchSummary.todo ?? 0;
+      }
+      if ((batchSummary.fail ?? 0) > 0 && failures.length < 12) {
+        const batchFailures = parseTapFailures(output, 12 - failures.length);
+        failures.push(...batchFailures);
+      }
+    }
+
+    if (resolvedLcov && lcovPartFiles.length > 0) {
+      const chunks = [];
+      for (const part of lcovPartFiles) {
+        if (fs.existsSync(part)) {
+          const text = fs.readFileSync(part, 'utf8');
+          if (text) chunks.push(text.endsWith('\n') ? text : `${text}\n`);
+        }
+      }
+      if (chunks.length > 0) {
+        fs.writeFileSync(resolvedLcov, chunks.join(''), 'utf8');
+      }
+    }
+  } finally {
+    for (const part of lcovPartFiles) {
+      try {
+        if (fs.existsSync(part)) fs.unlinkSync(part);
+      // gate-degrade: 临时 LCOV 分片清理失败不影响主流程结果
+      } catch {
+        // ignore cleanup error
+      }
+    }
+  }
+
   const elapsedMs = Date.now() - startedAt;
-  const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
-  const summary = parseTapSummary(output);
-  const failures = (summary.fail ?? 0) > 0 ? parseTapFailures(output) : [];
+  const summary = missingSummary
+    ? { tests: null, pass: null, fail: null, cancelled: null, skipped: null, todo: null }
+    : aggregated;
+
+  for (const errMsg of spawnErrors) {
+    problems.push(errMsg);
+  }
 
   /** 汇总行缺失：进程被提前结束、reporter 崩坏、或顶层 exit 抢先退出 */
   if (summary.tests === null) {
@@ -296,14 +431,18 @@ export function runCensus(suiteName, opts = {}) {
     }
   }
 
-  if (result.status !== 0 && problems.length === 0) {
-    problems.push(`测试进程退出码 ${result.status}，但汇总行显示全部通过（退出码与结果不一致）`);
+  if (nonZeroExits.length > 0 && problems.length === 0) {
+    const desc = nonZeroExits
+      .map((e) => `批次 ${e.batch} 退出码 ${e.status ?? e.signal ?? 'null'}`)
+      .join('，');
+    problems.push(`测试进程非零退出（${desc}），但汇总行显示全部通过（退出码与结果不一致）`);
   }
 
   return {
     ok: problems.length === 0,
     suite: suite.label,
     files: files.length,
+    batches: batches.length,
     elapsedMs,
     summary,
     problems,
