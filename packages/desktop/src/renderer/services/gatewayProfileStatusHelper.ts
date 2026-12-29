@@ -55,6 +55,7 @@ export async function fetchVerifiedProfileStatus(
   }
   const targetProfile = profile.trim() || 'default';
   const fence: CapabilityWriteFence = store.captureWriteFence(slot.gatewayId, targetProfile);
+  const statusSeq = store.allocateStatusRequestSeq(slot.gatewayId, targetProfile);
   const baseUrl = deps.getEffectiveUrl(slot.activeEndpointUrl || slot.config.url);
 
   let raw: unknown;
@@ -69,7 +70,7 @@ export async function fetchVerifiedProfileStatus(
     } else {
       const desktopApi = deps.getDesktopApi?.();
       if (!desktopApi?.httpProxy || !baseUrl) {
-        return { ok: false, message: 'Gateway REST proxy unavailable' };
+        return { ok: false, message: 'RECOVERY_STATUS_FAILED' };
       }
       raw = await desktopApi.httpProxy({
         baseUrl,
@@ -81,11 +82,16 @@ export async function fetchVerifiedProfileStatus(
       });
     }
   } catch (err) {
-    return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const isAuthErr = /\b40[13]\b/.test(rawMsg);
+    return { ok: false, message: isAuthErr ? 'RECOVERY_AUTH_FAILED' : 'RECOVERY_STATUS_FAILED' };
   }
 
-  if (!store.isFenceValid(fence)) {
-    return { ok: false, aborted: true, message: 'Stale capability fence' };
+  if (
+    !store.isFenceValid(fence) ||
+    statusSeq < store.getLatestAppliedStatusSeq(slot.gatewayId, targetProfile)
+  ) {
+    return { ok: false, aborted: true, message: 'RECOVERY_STATUS_ABORTED' };
   }
 
   let payload: unknown = raw;
@@ -94,7 +100,7 @@ export async function fetchVerifiedProfileStatus(
       payload = JSON.parse(raw);
     // gate-degrade: 非 JSON 响应不可标记为已核验状态
     } catch {
-      return { ok: false, message: 'Invalid JSON status response' };
+      return { ok: false, message: 'RECOVERY_STATUS_FAILED' };
     }
   }
 
@@ -107,11 +113,12 @@ export async function fetchVerifiedProfileStatus(
           rawVersion: null,
           verified: false,
           profile: targetProfile,
+          statusSeq,
         },
         fence,
       );
     }
-    return { ok: false, message: 'Unverified status payload' };
+    return { ok: false, message: 'RECOVERY_STATUS_FAILED' };
   }
 
   const effectiveRoute = slot.activeRouteKind ?? slot.config.routeKind;
@@ -133,9 +140,13 @@ export async function fetchVerifiedProfileStatus(
       authFlows: parsed.statusExtras?.authFlows,
       profile: targetProfile,
       transportKind: resolveTransportKind(baseUrl, effectiveRoute),
+      statusSeq,
     },
     fence,
   );
+  if (store.getLatestAppliedStatusSeq(slot.gatewayId, targetProfile) !== statusSeq) {
+    return { ok: false, aborted: true, message: 'RECOVERY_STATUS_ABORTED' };
+  }
 
   return {
     ok: true,
@@ -197,22 +208,23 @@ export function createFencedProjectDirectoryWiring(
       if (deps.connectGatewayInstance) {
         const connected = await deps.connectGatewayInstance(gwId);
         if (connected === false) {
-          return { ok: false, message: 'Gateway reconnection failed' };
+          return { ok: false, message: 'RECOVERY_RECONNECT_FAILED' };
         }
       }
       const statusRes = await refreshCapability({ gatewayId: gwId, profile: options?.profile });
       if (!statusRes.ok) {
         return {
           ok: false,
-          ...(statusRes.message ? { message: statusRes.message } : {}),
+          message: statusRes.message || 'RECOVERY_STATUS_FAILED',
         };
       }
       return {
         ok: true,
         ...(statusRes.capabilityProfile ? { capabilityProfile: statusRes.capabilityProfile } : {}),
       };
-    } catch (err) {
-      return { ok: false, message: err instanceof Error ? err.message : String(err) };
+    // gate-degrade: 重连异常不透传原始诊断路径，统一折算为安全恢复错误码
+    } catch {
+      return { ok: false, message: 'RECOVERY_RECONNECT_FAILED' };
     }
   };
 

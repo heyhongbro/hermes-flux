@@ -38,6 +38,7 @@ import {
   normalizePathForMatch,
   normalizeWorkspacePath,
   resolveCapabilityFeedback,
+  sanitizeCapabilityNoticeText,
   validateDirectoryName,
   type BrowseProjectDirectoryResult,
   type CapabilityFeedbackDescriptor,
@@ -170,8 +171,17 @@ function mapDirectoryError(rawError: string): string {
     case 'PATH_OUTSIDE_LOCKED_ROOT':
     case 'PATH_OUTSIDE_ROOT':
       return t('settings.dirPickerErrOutsideRoot');
-    default:
-      return t('settings.dirPickerErrLoadFailed', { error: rawError });
+    case 'RECOVERY_AUTH_FAILED':
+    case 'RECOVERY_RECONNECT_FAILED':
+    case 'RECOVERY_STATUS_FAILED':
+    case 'RECOVERY_STATUS_ABORTED':
+      return t('settings.loadFailed');
+    default: {
+      const safeError = sanitizeCapabilityNoticeText(rawError);
+      return safeError
+        ? t('settings.dirPickerErrLoadFailed', { error: safeError })
+        : t('settings.loadFailed');
+    }
   }
 }
 
@@ -865,9 +875,7 @@ export function ProjectDirectoryPicker({
                     ).then((res) => {
                       if (!isCurrentRecovery()) return;
                       if (res && typeof res === 'object' && 'ok' in res && res.ok === false) {
-                        if ('message' in res && typeof res.message === 'string' && res.message) {
-                          setErrorText(mapDirectoryError(res.message));
-                        }
+                        setErrorText(t('settings.loadFailed'));
                         return;
                       }
                       setCapabilityFeedback(null);
@@ -909,9 +917,7 @@ export function ProjectDirectoryPicker({
                       ).then((res) => {
                         if (!isCurrentRecovery()) return;
                         if (res && typeof res === 'object' && 'ok' in res && res.ok === false) {
-                          if ('message' in res && typeof res.message === 'string' && res.message) {
-                            setErrorText(mapDirectoryError(res.message));
-                          }
+                          setErrorText(t('settings.loadFailed'));
                           return;
                         }
                         setCapabilityFeedback(null);

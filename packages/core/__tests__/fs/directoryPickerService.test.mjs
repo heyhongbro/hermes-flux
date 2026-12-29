@@ -343,4 +343,52 @@ test('createProjectDirectory / renameProjectDirectory: 远程 mkdir / shell.exec
   });
   assert.equal(loopbackWithRename.ok, true);
   assert.equal(loopbackWithRename.canRename, true);
+
+  // /api/fs/list fallback canRename matrix (remote no rename, fsRenameCapability, execShell, loopback renameDirectory, loopback without renameDirectory)
+  const fsListOnlyProxy = async (req) => {
+    if (req.path.startsWith('/api/files')) throw new Error('HTTP 404');
+    return { path: '/opt/data/ws', entries: [] };
+  };
+  const fsListRemoteNoRename = await browseProjectDirectory('/opt/data/ws', {
+    gatewayUrl: 'https://hermes.example.com',
+    platformBridge: {
+      httpProxy: fsListOnlyProxy,
+      renameDirectory: async () => ({ ok: true, path: '/opt/data/ws/x' }),
+    },
+  });
+  assert.equal(fsListRemoteNoRename.ok, true);
+  assert.equal(fsListRemoteNoRename.canRename, false);
+
+  const fsListRemoteCap = await browseProjectDirectory('/opt/data/ws', {
+    gatewayUrl: 'https://hermes.example.com',
+    fsRenameCapability: 'supported',
+    platformBridge: { httpProxy: fsListOnlyProxy },
+  });
+  assert.equal(fsListRemoteCap.ok, true);
+  assert.equal(fsListRemoteCap.canRename, true);
+
+  const fsListRemoteShell = await browseProjectDirectory('/opt/data/ws', {
+    gatewayUrl: 'https://hermes.example.com',
+    execShell: async () => ({ code: 0 }),
+    platformBridge: { httpProxy: fsListOnlyProxy },
+  });
+  assert.equal(fsListRemoteShell.ok, true);
+  assert.equal(fsListRemoteShell.canRename, true);
+
+  const fsListLoopbackRename = await browseProjectDirectory('/opt/data/ws', {
+    gatewayUrl: 'http://127.0.0.1:9119',
+    platformBridge: {
+      httpProxy: fsListOnlyProxy,
+      renameDirectory: async () => ({ ok: true, path: '/opt/data/ws/x' }),
+    },
+  });
+  assert.equal(fsListLoopbackRename.ok, true);
+  assert.equal(fsListLoopbackRename.canRename, true);
+
+  const fsListLoopbackNoRename = await browseProjectDirectory('/opt/data/ws', {
+    gatewayUrl: 'http://127.0.0.1:9119',
+    platformBridge: { httpProxy: fsListOnlyProxy },
+  });
+  assert.equal(fsListLoopbackNoRename.ok, true);
+  assert.equal(fsListLoopbackNoRename.canRename, false);
 });

@@ -121,13 +121,23 @@ export function MobileBotSubpagePanel({
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const onNestedBackStateChangeRef = React.useRef(onNestedBackStateChange);
   onNestedBackStateChangeRef.current = onNestedBackStateChange;
+  const prevGatewayIdRef = React.useRef(settingsSnapshot.selectedGatewayId);
 
   React.useEffect(() => {
     setAvatarOpen(false);
     setCapSubview({ kind: 'list' });
     setCapBusy(false);
     setCrossSkillDetail(null);
-  }, [subpage, activeId, settingsSnapshot.selectedGatewayId]);
+  }, [subpage, activeId]);
+
+  React.useEffect(() => {
+    if (prevGatewayIdRef.current === settingsSnapshot.selectedGatewayId) return;
+    prevGatewayIdRef.current = settingsSnapshot.selectedGatewayId;
+    setAvatarOpen(false);
+    setCapBusy(false);
+    setCrossSkillDetail(null);
+    setCapSubview((prev) => (subpage === 'skills' && prev.kind === 'add' ? prev : { kind: 'list' }));
+  }, [settingsSnapshot.selectedGatewayId, subpage]);
 
   const activeCapKind = capKindForSubpage(subpage);
 

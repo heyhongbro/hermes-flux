@@ -65,8 +65,12 @@ export interface ResolveCapabilityFeedbackContext {
 export const DEFAULT_GATEWAY_UPGRADE_HINT = 'hermes update';
 
 const RAW_URL_RE = /\b(?:https?|wss?):\/\/\S+/gi;
-const RAW_WIN_PATH_RE = /[A-Za-z]:\\[^\s)'"<>]+/g;
-const RAW_POSIX_PATH_RE = /(?<![A-Za-z0-9._-])\/(?:[^\s/)'"<>]+\/)+[^\s)'"<>]*/gu;
+const RAW_WIN_PATH_RE =
+  /[A-Za-z]:\\(?:[^\s\\)'"<>]+(?:[ \t]+[^\s\\)'"<>]+)*\\)*[^\s\\)'"<>]+/g;
+const RAW_POSIX_PATH_RE =
+  /(?<![A-Za-z0-9._-])\/(?:[^\s/)'"<>]+(?:[ \t]+[^\s/)'"<>]+)*\/)+[^\s/)'"<>]*/gu;
+const RAW_WIN_REL_PATH_RE = /[^\s\\)'"<>]+(?:\\[^\s\\)'"<>]+)+/g;
+const RAW_POSIX_MULTI_SEG_RE = /[^\s/)'"<>]+(?:\/[^\s/)'"<>]+){2,}/gu;
 const RAW_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g;
 const RAW_IPV6_RE =
   /\[[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?:%[^\]]+)?\](?::\d{1,5})?|(?:\b[a-z_][a-z0-9_-]*:)?(?<![0-9a-f])(?:(?:[0-9a-f]{1,4}:){1,7}:[0-9a-f]{0,4}(?::[0-9a-f]{1,4}){0,5}|::[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4})(?:%[a-z0-9._-]+)?(?![0-9a-f:])/gi;
@@ -86,6 +90,8 @@ export function sanitizeCapabilityNoticeText(raw: string | undefined): string {
     .replace(RAW_URL_RE, '')
     .replace(RAW_WIN_PATH_RE, keepTrailingPunctuation)
     .replace(RAW_POSIX_PATH_RE, keepTrailingPunctuation)
+    .replace(RAW_WIN_REL_PATH_RE, keepTrailingPunctuation)
+    .replace(RAW_POSIX_MULTI_SEG_RE, keepTrailingPunctuation)
     .replace(RAW_IPV4_RE, '')
     .replace(RAW_IPV6_RE, '')
     .replace(RAW_LOCALHOST_RE, '')

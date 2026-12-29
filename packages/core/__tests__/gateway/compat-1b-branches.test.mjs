@@ -540,3 +540,48 @@ test('GatewayConnectionPool: addGateway initializes capability context and mid-s
   assert.equal(pool.getSlot('gw-init-cap').handshakeRejection, undefined);
   pool.disconnectAll();
 });
+
+test('GatewayConnectionPool: wakeSlot returns reconnecting without opening extra socket while handshake inspection is pending', async () => {
+  const h = createSocketHarness();
+  let releaseInspect;
+  let authCount = 0;
+  const pool = new GatewayConnectionPool({
+    socketFactory: h.socketFactory,
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+    enableColdStartRetry: false,
+    authenticateGateway: async () => {
+      authCount += 1;
+      return { ok: true, ticket: `t-${authCount}`, version: '1.1.2', authRequired: true, statusVerified: true };
+    },
+    inspectHandshakeRejection: async () =>
+      await new Promise((resolve) => {
+        releaseInspect = () => resolve({ ok: true, authRequired: true });
+      }),
+    refreshWsTicket: async () => ({ ok: true, ticket: 't-refreshed' }),
+  });
+
+  pool.addGateway({ id: 'gw-pending-wake', name: 'PendingWake', url: 'https://pw.example' });
+  await pool.connectGateway('gw-pending-wake');
+  assert.equal(h.created.length, 1);
+
+  h.created[0].emitClose(1006, '');
+  await flush(4);
+  const pendingSlot = pool.getSlot('gw-pending-wake');
+  let probeOrWakeCalls = 0;
+  const origProbeOrWake = pendingSlot.client.probeOrWake.bind(pendingSlot.client);
+  pendingSlot.client.probeOrWake = (...a) => {
+    probeOrWakeCalls += 1;
+    return origProbeOrWake(...a);
+  };
+  const wakeRes = await pool.wakeSlot('gw-pending-wake', 'online');
+  assert.equal(wakeRes, 'reconnecting');
+  assert.equal(probeOrWakeCalls, 0);
+  assert.equal(authCount, 1);
+  assert.equal(h.created.length, 1);
+
+  releaseInspect();
+  await flush(12);
+  assert.equal(h.created.length, 2);
+  pool.disconnectAll();
+});

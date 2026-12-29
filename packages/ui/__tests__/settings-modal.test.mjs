@@ -2921,7 +2921,7 @@ test('扩展新增、移除确认与技能市场共用弹窗及 BOT 能力运维
   assert.equal(modalSrc.includes('mcpRemoveConfirmTitle'), false, 'SettingsModal 必须复用 McpRemoveConfirmDialog，禁止内联拷贝确认弹窗');
   assert.ok(workbenchSrc.includes('probeEpochRef'), 'BotCapabilityWorkbench MCP 探活须带纪元令牌防止切换 BOT 后慢响应串台');
   assert.ok(/try\s*\{[\s\S]*finally\s*\{\s*setSubmitting\(false\)/.test(addDlgSrc), 'McpAddDialog 提交锁必须置于 finally 防止 reject 卡死弹窗');
-  assert.ok(/try\s*\{[\s\S]*finally\s*\{\s*setInstallingId\(null\)/.test(skillDlgSrc), 'SkillInstallDialog 安装锁必须置于 finally 防止 reject 卡死弹窗');
+  assert.ok(/try\s*\{[\s\S]*finally\s*\{[\s\S]*?setInstallingId\(null\)/.test(skillDlgSrc), 'SkillInstallDialog 安装锁必须置于 finally 防止 reject 卡死弹窗');
   assert.ok(skillDlgSrc.includes('flex shrink-0 flex-col overflow-hidden'), 'SkillInstallDialog 列表 Surface 须声明 shrink-0 防止 flex 压缩裁切');
   assert.ok(addDlgSrc.includes('flex shrink-0 flex-col overflow-hidden'), 'McpAddDialog 目录 Surface 须声明 shrink-0 防止 flex 压缩裁切');
 });

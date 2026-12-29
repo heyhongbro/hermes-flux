@@ -69,6 +69,7 @@ export interface CapabilityWriteFence {
   readonly profile: string;
   readonly transportKind: TransportKind;
   readonly invalidationVersion: number;
+  readonly statusSeq?: number;
 }
 
 export interface ProfileScopedCapabilities {
@@ -149,6 +150,7 @@ export interface GatewayStatusCapabilityInput {
   readonly transportKind?: TransportKind;
   readonly clientInstanceId?: string;
   readonly socketGeneration?: number;
+  readonly statusSeq?: number;
 }
 
 export interface GatewayReadyCapabilityInput {
@@ -192,6 +194,8 @@ export interface GatewayCapabilityStore {
   getProfile(gatewayId: string): GatewayCapabilityProfile;
   getProfileCapabilities(gatewayId: string, profile?: string): ProfileScopedCapabilities;
   getInvalidationVersion(gatewayId: string): number;
+  allocateStatusRequestSeq(gatewayId: string, profile?: string): number;
+  getLatestAppliedStatusSeq(gatewayId: string, profile?: string): number;
   captureWriteFence(gatewayId: string, profile?: string): CapabilityWriteFence;
   isFenceValid(fence: CapabilityWriteFence): boolean;
   invalidateGateway(
@@ -637,7 +641,24 @@ function applyCapabilityStateToProfile(
 export function createGatewayCapabilityStore(): GatewayCapabilityStore {
   const profiles = new Map<string, GatewayCapabilityProfile>();
   const invalidationVersions = new Map<string, number>();
+  const latestAppliedStatusSeq = new Map<string, number>();
+  const gatewayMinStatusSeq = new Map<string, number>();
   let nextInvalidationVersion = 1;
+  let nextStatusSeq = 1;
+
+  const statusSeqKey = (gatewayId: string, profile?: string): string =>
+    `${gatewayId}::${normalizeProfileKey(profile)}`;
+
+  const advanceGatewayStatusFloor = (gatewayId: string, floorOverride?: number): void => {
+    const floor = floorOverride !== undefined ? floorOverride : nextStatusSeq++;
+    gatewayMinStatusSeq.set(gatewayId, floor);
+    const prefix = `${gatewayId}::`;
+    for (const key of latestAppliedStatusSeq.keys()) {
+      if (key.startsWith(prefix)) {
+        latestAppliedStatusSeq.delete(key);
+      }
+    }
+  };
 
   const ensure = (gatewayId: string): GatewayCapabilityProfile => {
     let existing = profiles.get(gatewayId);
@@ -650,14 +671,23 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
     return existing;
   };
 
-  const invalidateGateway: GatewayCapabilityStore['invalidateGateway'] = (
-    gatewayId,
-    _reason,
-    nextContext,
-  ) => {
+  const invalidateGatewayInternal = (
+    gatewayId: string,
+    _reason: CapabilityInvalidationReason,
+    nextContext?: {
+      readonly clientInstanceId?: string;
+      readonly socketGeneration?: number;
+      readonly transportKind?: TransportKind;
+      readonly rawVersion?: string | null;
+      readonly installId?: string | null;
+      readonly replayEpoch?: string | null;
+    },
+    floorOverride?: number,
+  ): GatewayCapabilityProfile => {
     const prev = profiles.get(gatewayId);
     const nextInvVer = nextInvalidationVersion++;
     invalidationVersions.set(gatewayId, nextInvVer);
+    advanceGatewayStatusFloor(gatewayId, floorOverride);
     const fresh = createEmptyCapabilityProfile(gatewayId, {
       clientInstanceId: nextContext?.clientInstanceId ?? prev?.clientInstanceId ?? 'init',
       socketGeneration: nextContext?.socketGeneration ?? prev?.socketGeneration ?? 0,
@@ -671,6 +701,12 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
     return fresh;
   };
 
+  const invalidateGateway: GatewayCapabilityStore['invalidateGateway'] = (
+    gatewayId,
+    reason,
+    nextContext,
+  ) => invalidateGatewayInternal(gatewayId, reason, nextContext);
+
   const isFenceValid = (fence: CapabilityWriteFence): boolean => {
     const current = profiles.get(fence.gatewayId);
     if (!current) return false;
@@ -682,6 +718,12 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
     );
   };
 
+  const getLatestAppliedStatusSeq = (gatewayId: string, profile?: string): number =>
+    Math.max(
+      gatewayMinStatusSeq.get(gatewayId) ?? 0,
+      latestAppliedStatusSeq.get(statusSeqKey(gatewayId, profile)) ?? 0,
+    );
+
   return {
     getProfile: (gatewayId) => ensure(gatewayId),
 
@@ -692,6 +734,10 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
     },
 
     getInvalidationVersion: (gatewayId) => ensure(gatewayId).invalidationVersion,
+
+    allocateStatusRequestSeq: () => nextStatusSeq++,
+
+    getLatestAppliedStatusSeq,
 
     captureWriteFence: (gatewayId, profile) => {
       const current = ensure(gatewayId);
@@ -710,6 +756,10 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
 
     applyStatusSnapshot: (gatewayId, snapshot, fence) => {
       if (fence && !isFenceValid(fence)) {
+        return ensure(gatewayId);
+      }
+      const reqSeq = snapshot.statusSeq ?? fence?.statusSeq;
+      if (typeof reqSeq === 'number' && reqSeq < getLatestAppliedStatusSeq(gatewayId, snapshot.profile)) {
         return ensure(gatewayId);
       }
       let current = ensure(gatewayId);
@@ -736,7 +786,7 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
       const explicitAuthLoss = snapshot.verified === false && current.statusVerified;
 
       if (versionChanged || installChanged || transportChanged || clientOrSocketChanged || explicitAuthLoss) {
-        current = invalidateGateway(
+        current = invalidateGatewayInternal(
           gatewayId,
           versionChanged
             ? 'version-change'
@@ -754,6 +804,7 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
             rawVersion: nextRawVersion,
             installId: nextInstallId,
           },
+          typeof reqSeq === 'number' ? reqSeq : undefined,
         );
       }
 
@@ -853,6 +904,9 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
         },
       };
       profiles.set(gatewayId, updated);
+      if (typeof reqSeq === 'number') {
+        latestAppliedStatusSeq.set(statusSeqKey(gatewayId, snapshot.profile), reqSeq);
+      }
       return updated;
     },
 
@@ -994,6 +1048,7 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
 
     removeGateway: (gatewayId) => {
       nextInvalidationVersion += 1;
+      advanceGatewayStatusFloor(gatewayId);
       profiles.delete(gatewayId);
       invalidationVersions.delete(gatewayId);
     },
