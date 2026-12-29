@@ -28,8 +28,12 @@ import {
 import {
   coreT,
   DEFAULT_UPDATE_ORIGIN,
+  formatGatewayAuthSuccessMessage,
   isTrustedDownloadUrl,
+  parseGatewayStatusSnapshot,
   parseRelaySyntheticOrigin,
+  refreshAuthenticatedGatewayStatus,
+  toGatewayAuthStatusFields,
   type UpdateLocale,
 } from '@hermes-flux/core';
 import {
@@ -704,12 +708,8 @@ export function registerIpcHandlers(
         } finally {
           clearTimeout(statusTimer);
         }
-        const authRequired = Boolean(statusData.auth_required);
-        const gatewayVersion = typeof statusData.version === 'string' ? statusData.version : undefined;
-        const installId =
-          typeof statusData.install_id === 'string' && statusData.install_id.trim()
-            ? statusData.install_id.trim()
-            : undefined;
+        const preLoginStatus = parseGatewayStatusSnapshot(statusData);
+        const { authRequired } = preLoginStatus;
 
         if (options.probeOnly) {
           if (options.failFastOnMissingCredentials && authRequired) {
@@ -720,16 +720,14 @@ export function registerIpcHandlers(
               hasReusableSession: false,
               message: coreT('gateway.authRequired', undefined, getDesktopActiveLang()),
               latency,
-              version: gatewayVersion,
-              installId,
+              ...toGatewayAuthStatusFields(preLoginStatus),
             };
           }
           return {
             ok: true,
             message: `Probe ok (${latency}ms)`,
             latency,
-            version: gatewayVersion,
-            installId,
+            ...toGatewayAuthStatusFields(preLoginStatus),
             authRequired,
             hasReusableSession: false,
           };
@@ -741,8 +739,7 @@ export function registerIpcHandlers(
             ok: true,
             message: coreT('gateway.directReady', { latency }, getDesktopActiveLang()),
             latency,
-            version: gatewayVersion,
-            installId,
+            ...toGatewayAuthStatusFields(preLoginStatus),
           };
         }
 
@@ -819,13 +816,19 @@ export function registerIpcHandlers(
         // gate-degrade: 文件预览读取失败时由调用方渲染"无法预览"错误态
         const ticketData = asRecord(await ticketRes.json().catch(() => ({})));
         const ticket = typeof ticketData.ticket === 'string' ? ticketData.ticket : undefined;
+        const finalStatus = await refreshAuthenticatedGatewayStatus({
+          baseUrl,
+          preLogin: preLoginStatus,
+          cookies,
+          timeoutMs: 5_000,
+          fetchStatus: (url, headers, signal) => relayBridge.fetchImpl(url, { headers, signal }),
+        });
         return {
           ok: true,
           ticket,
-          message: coreT('gateway.authSuccess', { latency, version: gatewayVersion || '0.22.5' }, getDesktopActiveLang()),
+          message: formatGatewayAuthSuccessMessage(latency, finalStatus, getDesktopActiveLang()),
           latency,
-          version: gatewayVersion,
-          installId,
+          ...toGatewayAuthStatusFields(finalStatus),
         };
       } catch (err: unknown) {
         const errMessage = err instanceof Error ? err.message : String(err);

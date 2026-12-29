@@ -496,7 +496,7 @@ test('automationService covers offline, tool failure, REST run fallback, poll er
       getGatewayClient: () => failClient,
       getRestTarget: () => ({ baseUrl: 'http://127.0.0.1:8642', ticket: 'tk' }),
       getHttpProxy: () => async ({ path }) => {
-        if (path.endsWith('/run')) {
+        if (path.endsWith('/trigger')) {
           if (restMode === 'run_404') throw new Error('HTTP 404: Not Found');
           return { ok: true };
         }

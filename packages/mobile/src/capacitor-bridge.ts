@@ -51,6 +51,10 @@ import {
   coreT,
   detectMediaMimeFromRequestPath,
   detectPreviewBinaryMimeFromRequestPath,
+  formatGatewayAuthSuccessMessage,
+  parseGatewayStatusSnapshot,
+  refreshAuthenticatedGatewayStatus,
+  toGatewayAuthStatusFields,
   type BinaryWsTransportFactory,
   type GatewayAuthResult,
   type RelayAccountClient,
@@ -504,9 +508,8 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         }
 
         const statusData = readJsonObject(await statusRes.json().catch(() => ({})) as unknown);
-        const authRequired = statusData.auth_required === true;
-        const statusVersion = readOptionalString(statusData, 'version');
-        const installId = readOptionalString(statusData, 'install_id');
+        const preLoginStatus = parseGatewayStatusSnapshot(statusData);
+        const { authRequired } = preLoginStatus;
 
         if (options.probeOnly) {
           if (options.failFastOnMissingCredentials && authRequired) {
@@ -517,16 +520,14 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
               hasReusableSession: false,
               message: coreT('gateway.authRequired'),
               latency,
-              version: statusVersion,
-              ...(installId ? { installId } : {}),
+              ...toGatewayAuthStatusFields(preLoginStatus),
             };
           }
           return {
             ok: true,
             message: `Probe ok (${latency}ms)`,
             latency,
-            version: statusVersion,
-            ...(installId ? { installId } : {}),
+            ...toGatewayAuthStatusFields(preLoginStatus),
             authRequired,
             hasReusableSession: false,
           };
@@ -537,8 +538,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
             ok: true,
             message: coreT('gateway.directReady', { latency }),
             latency,
-            version: statusVersion,
-            ...(installId ? { installId } : {}),
+            ...toGatewayAuthStatusFields(preLoginStatus),
           };
         }
 
@@ -606,13 +606,21 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
             latency,
           };
         }
+        const finalStatus = await refreshAuthenticatedGatewayStatus({
+          baseUrl,
+          preLogin: preLoginStatus,
+          timeoutMs: effectiveTimeoutMs,
+          fetchStatus: (url, headers, signal) => {
+            const reqInit: RequestInit = { headers, signal };
+            return relayRuntime.isRelayUrl(url) ? relayRuntime.fetchRelay(url, reqInit, signal) : fetch(url, reqInit);
+          },
+        });
         return {
           ok: true,
           ticket,
-          message: coreT('gateway.authSuccess', { latency, version: statusVersion || '0.22.5' }),
+          message: formatGatewayAuthSuccessMessage(latency, finalStatus),
           latency,
-          version: statusVersion,
-          ...(installId ? { installId } : {}),
+          ...toGatewayAuthStatusFields(finalStatus),
         };
       } catch (err: unknown) {
         return {

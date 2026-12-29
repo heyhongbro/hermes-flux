@@ -679,7 +679,8 @@ export function createGatewayCrudController(ctx) {
         return sendJson(res, 200, { ok: true, node });
       }
       if (req.method === 'DELETE') {
-        const id = urlObj.searchParams.get('id') || '';
+        const body = await readJsonReqBody(req);
+        const id = String(body.id || urlObj.searchParams.get('id') || '');
         const idx = nodes.findIndex((n) => n.id === id);
         if (idx >= 0) nodes.splice(idx, 1);
         return sendJson(res, 200, { ok: true });
@@ -687,7 +688,7 @@ export function createGatewayCrudController(ctx) {
     }
 
     // --- Cron HTTP Run Fallback ---
-    const cronRunMatch = /^\/api\/cron\/jobs\/([^/]+)\/run$/.exec(p);
+    const cronRunMatch = /^\/api\/cron\/jobs\/([^/]+)\/(?:trigger|run)$/.exec(p);
     if (req.method === 'POST' && cronRunMatch) {
       const id = decodeURIComponent(cronRunMatch[1]);
       const admId = `adm_${Date.now()}_${id}`;

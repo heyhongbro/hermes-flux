@@ -330,6 +330,7 @@ function buildContext() {
     const re = /^ {2}([A-Za-z_$][\w$]*):\s*\{\s*params:\s*\[([^\]]*)\]/gm;
     let m;
     while ((m = re.exec(text)) !== null) {
+      if (methods[m[1]]) continue;
       const params = m[2]
         .split(',')
         .map((s) => s.trim().replace(/^['"]|['"]$/g, ''))

@@ -3,7 +3,7 @@
  *
  * 【设计意图 (Why)】
  *   网关蓝图目录 (`GET /api/cron/blueprints` / `/api/blueprints`) 与旧版本兼容接口
- *   (`GET /api/cron/jobs`、`POST /api/cron/jobs/:id/run`) 走 HTTP REST 通道，
+ *   (`GET /api/cron/jobs`、`POST /api/cron/jobs/:id/trigger`) 走 HTTP REST 通道，
  *   复用宿主提供的 `httpProxy` 传输网关请求与错误拆解。
  *
  * 【约束与规则 (Rules)】
@@ -13,6 +13,7 @@
 
 import {
   cronOptions,
+  normalizeModelCatalog,
   type AutomationOption,
   type AutomationResource,
   type CronJobCreateDraft,
@@ -269,11 +270,18 @@ export function createAutomationRestClient(deps: AutomationRestDeps): Automation
         delivery: '/api/cron/delivery-targets',
         skills: '/api/skills',
         tools: '/api/tools/toolsets',
-        model: '/api/models',
+        model: '/api/model/options',
       };
       const raw = await callProxy('GET', paths[resource], {
         params: resource === 'runs' ? { profile, limit: '20' } : { profile },
       });
+      if (resource === 'model' && Array.isArray(asRecord(raw)?.providers)) {
+        return normalizeModelCatalog(raw).map(({ id, displayName, providerSlug }) => ({
+          id,
+          name: displayName,
+          provider: providerSlug,
+        }));
+      }
       const key = { runs: 'runs', delivery: 'targets', tools: 'toolsets', skills: 'skills', model: 'models' }[
         resource
       ];
@@ -330,7 +338,6 @@ export function createAutomationRestClient(deps: AutomationRestDeps): Automation
         pinned,
         attach_to_session,
         wrap_response,
-        continuity,
       } = body;
       const additional = {
         failure_deliver,
@@ -341,7 +348,6 @@ export function createAutomationRestClient(deps: AutomationRestDeps): Automation
         pinned,
         attach_to_session,
         wrap_response,
-        continuity,
       };
       const extras = Object.fromEntries(
         Object.entries(additional).filter(([k, v]) => v != null && (v !== false || k === 'wrap_response')),
@@ -403,6 +409,8 @@ export function createAutomationRestClient(deps: AutomationRestDeps): Automation
           delete updates.model;
           delete updates.provider;
         }
+        // 上游 _DASHBOARD_UPDATABLE_FIELDS 严格白名单不包含 continuity，PUT 携带会触发 HTTP 400
+        delete updates.continuity;
         if (Object.keys(updates).length) {
           const row = asRecord(await callProxy('PUT', path, { params, body: { updates } }));
           for (const [key, value] of Object.entries(updates)) {
@@ -431,8 +439,8 @@ export function createAutomationRestClient(deps: AutomationRestDeps): Automation
     async runJob(jobId: string, profile?: string): Promise<unknown> {
       const cleanId = jobId.trim();
       const cleanProfile = profile && profile !== 'all' ? profile.trim() : '';
-      return callProxy('POST', `/api/cron/jobs/${encodeURIComponent(cleanId)}/run`, {
-        ...(cleanProfile ? { body: { profile: cleanProfile } } : {}),
+      return callProxy('POST', `/api/cron/jobs/${encodeURIComponent(cleanId)}/trigger`, {
+        ...(cleanProfile ? { params: { profile: cleanProfile } } : {}),
       });
     },
 

@@ -173,7 +173,7 @@ const table = readTable();
 if (table) {
   verifyFingerprint(table.recordedSha);
   const extraMethods = readExtraMethods();
-  const allMethods = { ...table.methods, ...extraMethods };
+  const allMethods = { ...extraMethods, ...table.methods };
 
   const CALL_RE = /(?:\.request|\.call)\s*(?:<[^()]*>)?\s*\(\s*(['"])([\w.]+)\1/g;
   let callCount = 0;
