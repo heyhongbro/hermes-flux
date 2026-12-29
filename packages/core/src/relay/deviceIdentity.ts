@@ -102,6 +102,27 @@ export function isStoredRelayIdentityRevokedInOverview(
   return matched.some((dev) => dev.revokedAtMs != null);
 }
 
+export function findRevokedInstanceIdsInOverview(
+  identity: Pick<StoredRelayClientIdentity, 'deviceId' | 'pubKeyHex'>,
+  overview?: RelayIdentityOverviewLike | RelayAccountOverview | null,
+): string[] {
+  if (!identity.deviceId && !identity.pubKeyHex) return [];
+  const instances = overview?.instances;
+  if (!Array.isArray(instances) || instances.length === 0) return [];
+  const globallyRevoked = isStoredRelayIdentityRevokedInOverview(identity, overview);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const inst of instances) {
+    const rawId = typeof inst?.instanceId === 'string' ? inst.instanceId.trim().toLowerCase() : '';
+    if (!rawId || seen.has(rawId)) continue;
+    if (globallyRevoked || isStoredRelayIdentityRevokedInOverview(identity, { instances: [inst] })) {
+      seen.add(rawId);
+      out.push(rawId);
+    }
+  }
+  return out;
+}
+
 export const RELAY_DEVICE_REVOKED_ERROR = '4003 DEVICE_REVOKED: Relay device revoked';
 export const RELAY_SESSION_DISPLACED_ERROR =
   '4009 SESSION_DISPLACED: Relay session displaced by newer device';
@@ -127,6 +148,10 @@ export interface RelayInstanceAccessLock {
   clearDisplaced(instanceId: string): void;
   clearInstance(instanceId: string): void;
   clearAll(disposeSession?: (instanceId: string) => void): void;
+  recordRevocationsFromOverview(
+    identity: Pick<StoredRelayClientIdentity, 'deviceId' | 'pubKeyHex'>,
+    overview?: RelayIdentityOverviewLike | RelayAccountOverview | null,
+  ): string[];
   hasAnyRevoked(): boolean;
   isRevoked(instanceId: string, client?: RelayTunnelLockStateLike | null): boolean;
   isDisplaced(instanceId: string, client?: RelayTunnelLockStateLike | null): boolean;
@@ -135,6 +160,12 @@ export interface RelayInstanceAccessLock {
     readonly error: string;
     readonly code: 'DEVICE_REVOKED';
     readonly status: 403;
+  };
+  displacedConnectResult(): {
+    readonly ok: false;
+    readonly error: string;
+    readonly code: 'SESSION_DISPLACED';
+    readonly status: 409;
   };
   checkAutoConnectAllowed(
     instanceId: string,
@@ -176,6 +207,17 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
       revoked.clear();
       displaced.clear();
     },
+    recordRevocationsFromOverview(
+      identity: Pick<StoredRelayClientIdentity, 'deviceId' | 'pubKeyHex'>,
+      overview?: RelayIdentityOverviewLike | RelayAccountOverview | null,
+    ): string[] {
+      const ids = findRevokedInstanceIdsInOverview(identity, overview);
+      for (const id of ids) {
+        revoked.add(id);
+        displaced.delete(id);
+      }
+      return ids;
+    },
     hasAnyRevoked(): boolean {
       return revoked.size > 0;
     },
@@ -193,6 +235,14 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
         error: RELAY_DEVICE_REVOKED_ERROR,
         code: 'DEVICE_REVOKED' as const,
         status: 403 as const,
+      };
+    },
+    displacedConnectResult() {
+      return {
+        ok: false as const,
+        error: RELAY_SESSION_DISPLACED_ERROR,
+        code: 'SESSION_DISPLACED' as const,
+        status: 409 as const,
       };
     },
     checkAutoConnectAllowed(

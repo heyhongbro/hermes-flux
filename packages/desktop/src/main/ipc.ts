@@ -350,7 +350,7 @@ export function registerIpcHandlers(
   ipcMain.removeHandler('relay:connect-instance');
   ipcMain.handle(
     'relay:connect-instance',
-    (_event, input: { instanceId: string; gwPubKeyHex?: string; keyEpoch?: number; label?: string; forceRefreshPop?: boolean }) =>
+    (_event, input: { instanceId: string; gwPubKeyHex?: string; keyEpoch?: number; label?: string; forceRefreshPop?: boolean; allowDisplacedReclaim?: boolean }) =>
       relayAccountService.connectInstance(input),
   );
   ipcMain.removeHandler('relay:disconnect-instance');
@@ -648,7 +648,10 @@ export function registerIpcHandlers(
         let connectTimer: ReturnType<typeof setTimeout> | null = null;
         try {
           const relayRes = await Promise.race([
-            relayAccountService.connectInstance({ instanceId: parsedRelay.instanceId }),
+            relayAccountService.connectInstance({
+              instanceId: parsedRelay.instanceId,
+              allowDisplacedReclaim: false,
+            }),
             new Promise<{ ok: false; error: string }>((resolve) => {
               connectTimer = setTimeout(() => {
                 resolve({ ok: false, error: `Relay connect timed out after ${relayConnectTimeoutMs}ms` });

@@ -8,9 +8,11 @@ import {
   generateX25519KeyPairRaw,
   bytesToHex,
   RelayAccountError,
+  RelayTunnelManager,
 } from '@hermes-flux/core';
 import { createNodeBinaryWsTransport } from '../../dist/main/nodeBinaryWsTransport.mjs';
 import { createDesktopRelayAccountService } from '../../dist/main/relayAccountService.mjs';
+import { createMultiGatewayRuntime } from '../../dist/renderer/gateway/multiGatewayRuntime.mjs';
 
 function createMemorySecretStore(initial = {}) {
   const map = new Map(Object.entries(initial));
@@ -886,4 +888,241 @@ test('DesktopRelayAccountService prevents silent D1->D2 rotation in connectInsta
   const otpRes = await svcPartial.verifyOtp({ email: 'lock@test.com', code: '123456' });
   assert.equal(otpRes.ok, true);
   assert.equal((await svcPartial.connectInstance({ instanceId: 'inst_2' })).ok, true);
+});
+
+test('DesktopRelayAccountService Round 2 regression: passive status non-rotation (P1-1), supplied-key & pin-refresh partial revocation (P1-2), wakeSlot online non-reclaim (P1-3), and 401 stale client teardown (P1-4)', async () => {
+  const gwA = '44'.repeat(32);
+  const gwA2 = '55'.repeat(32);
+  const idA = 'inst_a';
+  const idB = 'inst_b';
+  const urlA = 'https://inst_a.relay.hermes.internal';
+  const v2Key = 'relay:client-identity:v2:u_r2';
+  const creds = { email: 'r2@example.invalid', password: 'pw' };
+
+  async function setupFixture() {
+    const db = new Map();
+    const counts = { me: 0, auth: 0, tickets: 0, writes: 0 };
+    const state = {
+      counts,
+      mode: 'active',
+      meError: 0,
+      gwOverride: '',
+      failTunnel: false,
+      d1: null,
+    };
+    const store = {
+      async getSecret(k) { return db.get(k) ?? null; },
+      async setSecret(k, v) { if (k === v2Key) counts.writes += 1; db.set(k, v); return true; },
+      async deleteSecret(k) { return db.delete(k); },
+      async hasSecret(k) { return db.has(k); },
+      async listSecretKeys() { return Array.from(db.keys()); },
+      getFailedDecryptKeys() { return []; },
+      async getSecretWithStatus(k) { return db.has(k) ? { status: 'ok', value: db.get(k) } : { status: 'missing' }; },
+    };
+    const user = { userId: 'u_r2', email: creds.email, displayName: 'R2', policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 };
+    const accountClient = {
+      async login() { return { ok: true, user, sessionToken: 'tok_r2', expiresAtMs: Date.now() + 60_000 }; },
+      async verifyOtp() { return this.login(); },
+      async logout() { return { ok: true }; },
+      async getMe() {
+        counts.me += 1;
+        if (state.meError) throw new RelayAccountError('expired', state.meError, 'UNAUTHORIZED');
+        const instances = [idA, idB].map((instanceId) => ({
+          instanceId,
+          gwPubKeyHex: state.gwOverride || gwA,
+          keyEpoch: state.gwOverride ? 2 : 1,
+          hasRelay: true,
+          devices: !state.d1
+            ? []
+            : [{
+                deviceId: state.d1.deviceId,
+                clientPubKeyHex: state.d1.pubKeyHex,
+                instanceId,
+                userId: 'u_r2',
+                label: 'desk',
+                revocationEpoch: 1,
+                revokedAtMs: state.mode === 'global' || (state.mode === 'partial' && instanceId === idA) ? 123 : null,
+              }],
+        }));
+        return { ok: true, user, quotaPolicy: {}, devices: [], instances };
+      },
+      async authorizeDevice() { counts.auth += 1; return { ok: true }; },
+      async assignClientTicket() {
+        counts.tickets += 1;
+        return { primaryPop: { popId: 'p1', regionId: 'us', wsUrl: 'wss://pop.example.invalid' }, popTicketB64: 'AQID' };
+      },
+    };
+    const manager = new RelayTunnelManager();
+    const clientStates = new Map();
+    const bridge = {
+      manager,
+      disposeAll: () => manager.disposeAll(),
+      registerSession(cfg) {
+        const c = manager.registerSession(cfg);
+        const cs = { code: 0, connected: false, cfg };
+        clientStates.set(c, cs);
+        c.isConnected = () => cs.connected && !cs.code;
+        c.isRevoked = () => cs.code === 4003;
+        c.isDisplaced = () => cs.code === 4009;
+        c.connect = async () => {
+          if (state.failTunnel) throw new Error('network');
+          cs.connected = true;
+        };
+        return c;
+      },
+    };
+    const create = () => createDesktopRelayAccountService({ getSecretStore: () => store, accountClient, relayBridge: bridge });
+    const svc = create();
+    assert.equal((await svc.login(creds)).ok, true);
+    const readV2 = () => JSON.parse(db.get(v2Key));
+    state.d1 = readV2();
+    const kick = (code) => {
+      const cs = clientStates.get(manager.getClient(idA));
+      cs.code = code;
+      cs.cfg[code === 4003 ? 'onRevoked' : 'onDisplaced']();
+    };
+    const reset = () => { counts.me = 0; counts.auth = 0; counts.tickets = 0; counts.writes = 0; };
+    return { ...state, state, db, svc, manager, create, kick, readV2, reset };
+  }
+
+  // P1-1: Cold-start passive getStatus & refreshInstances keep D1 (0 v2 writes) and block subsequent connect
+  for (const method of ['getStatus', 'refreshInstances']) {
+    const f = await setupFixture();
+    f.state.mode = 'global';
+    f.reset();
+    const cold = f.create();
+    await cold[method]();
+    assert.equal(f.counts.me, 1);
+    assert.equal(f.counts.writes, 0);
+    assert.equal(f.readV2().deviceId, f.d1.deviceId);
+    const conn = await cold.connectInstance({ instanceId: idA });
+    assert.equal(conn.ok, false);
+    assert.equal(conn.code, 'DEVICE_REVOKED');
+    assert.equal(f.counts.auth, 0);
+    assert.equal(f.counts.tickets, 0);
+    assert.equal(f.counts.writes, 0);
+  }
+
+  // P1-2: Partial revocation observed via passive status blocks supplied-key A (0 me/auth/tickets/writes), allows B;
+  // changed-pin higher-epoch A without prior status also observes revocation via pin-refresh getMe (1 me, 0 auth/tickets/writes)
+  {
+    const f = await setupFixture();
+    f.state.mode = 'partial';
+    await f.svc.getStatus();
+    f.reset();
+    const resA = await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA });
+    assert.equal(resA.ok, false);
+    assert.equal(resA.code, 'DEVICE_REVOKED');
+    assert.deepEqual(f.counts, { me: 0, auth: 0, tickets: 0, writes: 0 });
+    const resB = await f.svc.connectInstance({ instanceId: idB, gwPubKeyHex: gwA });
+    assert.equal(resB.ok, true);
+    assert.equal(f.counts.writes, 0);
+  }
+  {
+    const f = await setupFixture();
+    assert.equal((await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA })).ok, true);
+    f.svc.disconnectInstance(idA);
+    f.state.gwOverride = gwA2;
+    f.state.mode = 'partial';
+    const cold = f.create();
+    f.reset();
+    const resPin = await cold.connectInstance({ instanceId: idA, gwPubKeyHex: gwA2 });
+    assert.equal(resPin.ok, false);
+    assert.equal(resPin.code, 'DEVICE_REVOKED');
+    assert.deepEqual(f.counts, { me: 1, auth: 0, tickets: 0, writes: 0 });
+  }
+
+  // P1-3: Network change wakeSlot('g', 'online') must NOT reclaim 4009; failed manual reclaim keeps lock; successful manual reclaim clears it
+  {
+    const f = await setupFixture();
+    const api = {
+      relayConnectInstance: (req) => f.svc.connectInstance(req),
+      authenticateGateway: async (req) => ({ ok: true, ticket: 'tk', latency: req.url === urlA ? 180 : 1, installId: 'ins_r2' }),
+    };
+    const socketFactory = () => {
+      const sock = {
+        readyState: 0,
+        send(raw) {
+          const { id } = JSON.parse(raw);
+          if (id != null) queueMicrotask(() => sock.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id, result: { ok: true } }) }));
+        },
+        close() { sock.readyState = 3; sock.onclose?.({ code: 1000, reason: 'closed' }); },
+      };
+      queueMicrotask(() => { sock.readyState = 1; sock.onopen?.(); });
+      return sock;
+    };
+    const rt = createMultiGatewayRuntime({
+      getDesktopApi: () => api,
+      resolvePassword: async () => 'pw',
+      socketFactory,
+      enableHeartbeat: false,
+      enableLifecycleWake: false,
+    });
+    try {
+      rt.syncGateways([{
+        id: 'g',
+        name: 'g',
+        url: 'http://192.168.1.10:8000',
+        enabled: true,
+        username: 'u',
+        installId: 'ins_r2',
+        routePolicy: 'auto',
+        endpoints: [{ id: 'lan', kind: 'lan', url: 'http://192.168.1.10:8000', enabled: true }],
+        relay: { instanceId: idA, gwPubKey: gwA, keyEpoch: 1 },
+      }]);
+      assert.equal(await rt.connectGateway('g'), true);
+      await new Promise((r) => setImmediate(r));
+      assert.equal(rt.getSlot('g').connected, true);
+      f.kick(4009);
+      f.reset();
+      assert.equal((await f.svc.ensureConnected(urlA)).ok, false);
+      assert.equal(await rt.wakeSlot('g', 'online'), 'alive');
+      await new Promise((r) => setImmediate(r));
+      assert.deepEqual(f.counts, { me: 0, auth: 0, tickets: 0, writes: 0 });
+      assert.equal((await f.svc.ensureConnected(urlA)).ok, false);
+
+      // Failed manual reclaim keeps 4009 locked; successful manual reclaim clears it
+      f.state.failTunnel = true;
+      assert.equal((await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA })).ok, false);
+      assert.equal((await f.svc.ensureConnected(urlA)).ok, false);
+      f.state.failTunnel = false;
+      f.reset();
+      assert.equal((await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA })).ok, true);
+      assert.equal(f.counts.tickets, 1);
+      assert.equal((await f.svc.ensureConnected(urlA)).ok, true);
+    } finally {
+      rt.dispose();
+    }
+  }
+
+  // P1-4: 4003 -> passive 401 -> fresh login -> connect succeeds (disposes stale manager client, preserves pins & rotates D1->D2);
+  // 4009 -> passive 401 -> verifyOtp -> ensureConnected succeeds
+  {
+    const f = await setupFixture();
+    assert.equal((await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA })).ok, true);
+    const oldClient = f.manager.getClient(idA);
+    f.kick(4003);
+    f.state.mode = 'global';
+    f.state.meError = 401;
+    assert.equal((await f.svc.getStatus()).loggedIn, false);
+    assert.equal(f.manager.getClient(idA), undefined);
+    assert.equal(f.readV2().deviceId, f.d1.deviceId);
+    assert.ok(f.db.has('relay:pinned-gw-keys:v1'));
+    f.state.meError = 0;
+    assert.equal((await f.svc.login(creds)).ok, true);
+    assert.notEqual(f.readV2().deviceId, f.d1.deviceId);
+    assert.equal((await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA })).ok, true);
+    assert.notEqual(f.manager.getClient(idA), oldClient);
+  }
+  {
+    const f = await setupFixture();
+    assert.equal((await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA })).ok, true);
+    f.kick(4009);
+    f.state.meError = 401;
+    assert.equal((await f.svc.getStatus()).loggedIn, false);
+    assert.equal(f.manager.getClient(idA), undefined);
+    f.state.meError = 0;
+    assert.equal((await f.svc.verifyOtp({ email: creds.email, code: '123456' })).ok, true);
+    assert.equal((await f.svc.ensureConnected(urlA)).ok, true);
+  }
 });

@@ -485,6 +485,39 @@ test('createRelayInstanceAccessLock enforces 4003 revoked and 4009 displaced loc
     code: 'DEVICE_REVOKED',
     status: 403,
   });
+  assert.deepEqual(lock.displacedConnectResult(), {
+    ok: false,
+    error: core.RELAY_SESSION_DISPLACED_ERROR,
+    code: 'SESSION_DISPLACED',
+    status: 409,
+  });
+  assert.deepEqual(
+    core.findRevokedInstanceIdsInOverview({ deviceId: '', pubKeyHex: '' }, { instances: [{ instanceId: 'a' }] }),
+    [],
+  );
+  assert.deepEqual(
+    core.findRevokedInstanceIdsInOverview(
+      { deviceId: 'aa'.repeat(12), pubKeyHex: 'bb'.repeat(32) },
+      { instances: [] },
+    ),
+    [],
+  );
+  const partialRevoked = lock.recordRevocationsFromOverview(
+    { deviceId: 'aa'.repeat(12), pubKeyHex: 'bb'.repeat(32) },
+    {
+      devices: [],
+      instances: [
+        { instanceId: ' ', devices: [] },
+        { instanceId: 'Inst_A', devices: [{ deviceId: 'aa'.repeat(12), clientPubKeyHex: 'bb'.repeat(32), revokedAtMs: 100 }] },
+        { instanceId: 'inst_a', devices: [{ deviceId: 'aa'.repeat(12), clientPubKeyHex: 'bb'.repeat(32), revokedAtMs: 100 }] },
+        { instanceId: 'Inst_B', devices: [{ deviceId: 'aa'.repeat(12), clientPubKeyHex: 'bb'.repeat(32), revokedAtMs: null }] },
+      ],
+    },
+  );
+  assert.deepEqual(partialRevoked, ['inst_a']);
+  assert.equal(lock.isRevoked('inst_a'), true);
+  assert.equal(lock.isRevoked('inst_b'), false);
+  lock.clearInstance('inst_a');
   assert.deepEqual(lock.checkAutoConnectAllowed('inst_1'), {
     ok: false,
     error: core.RELAY_DEVICE_REVOKED_ERROR,

@@ -239,8 +239,9 @@ test('Main IPC gateway:authenticate and gateway:http-proxy route through fetchIm
     assert.equal(hungCustom.ok, false);
     assert.match(hungCustom.message || '', /aborted/i);
 
-    // TC-RLY-U-05a: gateway:authenticate marks CONNECT_FAILED: UNAUTHORIZED_CLIENT with authError=true, keeps timeout non-auth
+    // TC-RLY-U-05a: gateway:authenticate marks CONNECT_FAILED: UNAUTHORIZED_CLIENT with authError=true, keeps timeout non-auth, and passes allowDisplacedReclaim=false
     let connectResult = { ok: false, error: 'CONNECT_FAILED: UNAUTHORIZED_CLIENT' };
+    const seenConnectInputs = [];
     ipcMod.registerIpcHandlers(
       {
         isDestroyed: () => false,
@@ -251,15 +252,19 @@ test('Main IPC gateway:authenticate and gateway:http-proxy route through fetchIm
       },
       {
         relayAccountService: {
-          connectInstance: async () => connectResult,
+          connectInstance: async (input) => {
+            seenConnectInputs.push(input);
+            return connectResult;
+          },
         },
       },
     );
     const authHandlerInjected = handlers.get('gateway:authenticate');
-    const unauthRes = await authHandlerInjected({}, { url: 'https://inst_unauth.relay.hermes.internal' });
+    const unauthRes = await authHandlerInjected({}, { url: 'https://inst_unauth.relay.hermes.internal', probeOnly: true });
     assert.equal(unauthRes.ok, false);
     assert.equal(unauthRes.authError, true);
     assert.match(unauthRes.message || '', /UNAUTHORIZED_CLIENT/);
+    assert.equal(seenConnectInputs.at(-1)?.allowDisplacedReclaim, false);
 
     connectResult = { ok: false, error: 'Relay connect timed out after 10000ms' };
     const timeoutRes = await authHandlerInjected({}, { url: 'https://inst_unauth.relay.hermes.internal' });

@@ -4,11 +4,14 @@ import {
   buildRelaySyntheticOrigin,
   generateX25519KeyPairRaw,
   RelayAccountError,
+  RelayTunnelManager,
 } from '@hermes-flux/core';
 import {
   createMobileRelayAccountService,
   createMobileRelayRuntime,
 } from '../../dist/capacitor-bridge.mjs';
+import { createMultiGatewayRuntime } from '../../../desktop/dist/renderer/gateway/multiGatewayRuntime.mjs';
+import { createDesktopRelaySocketFactory } from '../../../desktop/dist/renderer/gateway/relayRpcSocket.mjs';
 
 function bytesToHex(bytes) {
   return Buffer.from(bytes).toString('hex');
@@ -167,10 +170,13 @@ test('MobileRelayAccountService locks 4003 DEVICE_REVOKED across ensureConnected
   const ensureRes = await svc.ensureConnected(`${buildRelaySyntheticOrigin('inst_m1')}/api/model/options`);
   assert.equal(ensureRes.ok, false);
   assert.match(ensureRes.error || '', /DEVICE_REVOKED/);
-  await assert.rejects(
-    () => svc.openRpcSocket(`wss://inst_m1.relay.hermes.internal/api/ws`, () => {}),
-    /4003 DEVICE_REVOKED/,
-  );
+  const rpc4003Events = [];
+  const sid4003 = await svc.openRpcSocket(`wss://inst_m1.relay.hermes.internal/api/ws`, (ev) => rpc4003Events.push(ev));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(typeof sid4003, 'number');
+  assert.deepEqual(rpc4003Events.map((e) => e.kind), ['error', 'close']);
+  assert.equal(rpc4003Events[1].code, 4003);
+  assert.equal(rpc4003Events[1].reason, 'DEVICE_REVOKED');
   await svc.reconnectActiveInstances();
   assert.equal((await svc.getStatus()).deviceId, revokedD1);
   assert.equal(JSON.parse(await store.getSecret('relay:client-identity:v2:u_mob_rev')).deviceId, revokedD1);
@@ -201,10 +207,13 @@ test('MobileRelayAccountService locks 4003 DEVICE_REVOKED across ensureConnected
   const ensure4009 = await svc.ensureConnected(`${buildRelaySyntheticOrigin('inst_m1')}/api/status`);
   assert.equal(ensure4009.ok, false);
   assert.match(ensure4009.error || '', /4009 SESSION_DISPLACED/);
-  await assert.rejects(
-    () => svc.openRpcSocket(`wss://inst_m1.relay.hermes.internal/api/ws`, () => {}),
-    /4009 SESSION_DISPLACED/,
-  );
+  const rpc4009Events = [];
+  const sid4009 = await svc.openRpcSocket(`wss://inst_m1.relay.hermes.internal/api/ws`, (ev) => rpc4009Events.push(ev));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(typeof sid4009, 'number');
+  assert.deepEqual(rpc4009Events.map((e) => e.kind), ['error', 'close']);
+  assert.equal(rpc4009Events[1].code, 4009);
+  assert.equal(rpc4009Events[1].reason, 'SESSION_DISPLACED');
   await svc.reconnectActiveInstances();
   assert.equal(authCalls.length, authBefore4009);
   assert.equal(assignCalls.length, assignBefore4009);
@@ -336,4 +345,273 @@ test('createMobileRelayRuntime.ensureRelayConnected blocks post-4003 revoked and
   assert.match(res4009.error || '', /4009 SESSION_DISPLACED/);
   assert.equal(authCalls.length, authBefore4009);
   assert.equal(assignCalls.length, assignBefore4009);
+});
+
+test('MobileRelayAccountService Round 2 regression: passive status non-rotation (P1-1), supplied-key & pin-refresh partial revocation (P1-2), wakeSlot online non-reclaim (P1-3), 401 stale client teardown (P1-4), and openRpcSocket parity (P2-1)', async () => {
+  const gwA = '44'.repeat(32);
+  const gwA2 = '55'.repeat(32);
+  const idA = 'inst_a';
+  const idB = 'inst_b';
+  const urlA = 'https://inst_a.relay.hermes.internal';
+  const wsA = 'wss://inst_a.relay.hermes.internal/api/ws';
+  const v2Key = 'relay:client-identity:v2:u_m_r2';
+  const creds = { email: 'mr2@example.invalid', password: 'pw' };
+
+  async function setupFixture() {
+    const db = new Map();
+    const counts = { me: 0, auth: 0, tickets: 0, writes: 0 };
+    const state = { counts, mode: 'active', meError: 0, gwOverride: '', failTunnel: false, d1: null };
+    const store = {
+      async getSecret(k) { return db.get(k) ?? null; },
+      async setSecret(k, v) { if (k === v2Key) counts.writes += 1; db.set(k, v); return true; },
+      async deleteSecret(k) { return db.delete(k); },
+    };
+    const user = { userId: 'u_m_r2', email: creds.email, displayName: 'MR2', policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 };
+    const accountClient = {
+      async login() { return { ok: true, user, sessionToken: 'tok_mr2', expiresAtMs: Date.now() + 60_000 }; },
+      async verifyOtp() { return this.login(); },
+      async logout() { return { ok: true }; },
+      async getMe() {
+        counts.me += 1;
+        if (state.meError) throw new RelayAccountError('expired', state.meError, 'UNAUTHORIZED');
+        const instances = [idA, idB].map((instanceId) => ({
+          instanceId,
+          gwPubKeyHex: state.gwOverride || gwA,
+          keyEpoch: state.gwOverride ? 2 : 1,
+          hasRelay: true,
+          devices: !state.d1
+            ? []
+            : [{
+                deviceId: state.d1.deviceId,
+                clientPubKeyHex: state.d1.pubKeyHex,
+                instanceId,
+                userId: 'u_m_r2',
+                label: 'mob',
+                revocationEpoch: 1,
+                revokedAtMs: state.mode === 'global' || (state.mode === 'partial' && instanceId === idA) ? 123 : null,
+              }],
+        }));
+        return { ok: true, user, quotaPolicy: {}, devices: [], instances };
+      },
+      async authorizeDevice() { counts.auth += 1; return { ok: true }; },
+      async assignClientTicket() {
+        counts.tickets += 1;
+        return { primaryPop: { popId: 'p1', regionId: 'us', wsUrl: 'wss://pop.example.invalid' }, popTicketB64: 'AQID' };
+      },
+    };
+    const manager = new RelayTunnelManager();
+    const clientStates = new Map();
+    const bridge = {
+      manager,
+      disposeAll: () => manager.disposeAll(),
+      openRpcSocket: () => ({ readyState: 1, onopen: null, onmessage: null, onerror: null, onclose: null, send() {}, close() {} }),
+      registerSession(cfg) {
+        const c = manager.registerSession(cfg);
+        const cs = { code: 0, connected: false, cfg };
+        clientStates.set(c, cs);
+        c.isConnected = () => cs.connected && !cs.code;
+        c.isRevoked = () => cs.code === 4003;
+        c.isDisplaced = () => cs.code === 4009;
+        c.connect = async () => {
+          if (state.failTunnel) throw new Error('network');
+          cs.connected = true;
+        };
+        return c;
+      },
+    };
+    const create = () => createMobileRelayAccountService({ secretStore: store, accountClient, relayBridge: bridge, platform: 'android', deviceLabel: 'Pixel' });
+    const svc = create();
+    assert.equal((await svc.login(creds)).ok, true);
+    const readV2 = () => JSON.parse(db.get(v2Key));
+    state.d1 = readV2();
+    const kick = (code) => {
+      const cs = clientStates.get(manager.getClient(idA));
+      cs.code = code;
+      cs.cfg[code === 4003 ? 'onRevoked' : 'onDisplaced']();
+    };
+    const reset = () => { counts.me = 0; counts.auth = 0; counts.tickets = 0; counts.writes = 0; };
+    return { ...state, state, db, svc, manager, create, kick, readV2, reset };
+  }
+
+  // P1-1: Cold-start passive getStatus & refreshInstances keep D1 (0 v2 writes) and block subsequent connect
+  for (const method of ['getStatus', 'refreshInstances']) {
+    const f = await setupFixture();
+    f.state.mode = 'global';
+    f.reset();
+    const cold = f.create();
+    await cold[method]();
+    assert.equal(f.counts.me, 1);
+    assert.equal(f.counts.writes, 0);
+    assert.equal(f.readV2().deviceId, f.d1.deviceId);
+    const conn = await cold.connectInstance({ instanceId: idA });
+    assert.equal(conn.ok, false);
+    assert.equal(conn.code, 'DEVICE_REVOKED');
+    assert.equal(f.counts.auth, 0);
+    assert.equal(f.counts.tickets, 0);
+    assert.equal(f.counts.writes, 0);
+  }
+
+  // P1-2: Partial revocation observed via passive status blocks supplied-key A (0 me/auth/tickets/writes), allows B;
+  // changed-pin higher-epoch A without prior status also observes revocation via pin-refresh getMe
+  {
+    const f = await setupFixture();
+    f.state.mode = 'partial';
+    await f.svc.getStatus();
+    f.reset();
+    const resA = await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA });
+    assert.equal(resA.ok, false);
+    assert.equal(resA.code, 'DEVICE_REVOKED');
+    assert.deepEqual(f.counts, { me: 0, auth: 0, tickets: 0, writes: 0 });
+    assert.equal((await f.svc.connectInstance({ instanceId: idB, gwPubKeyHex: gwA })).ok, true);
+    assert.equal(f.counts.writes, 0);
+  }
+  {
+    const f = await setupFixture();
+    assert.equal((await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA })).ok, true);
+    f.svc.disconnectInstance(idA);
+    f.state.gwOverride = gwA2;
+    f.state.mode = 'partial';
+    const cold = f.create();
+    f.reset();
+    const resPin = await cold.connectInstance({ instanceId: idA, gwPubKeyHex: gwA2 });
+    assert.equal(resPin.ok, false);
+    assert.equal(resPin.code, 'DEVICE_REVOKED');
+    assert.deepEqual(f.counts, { me: 1, auth: 0, tickets: 0, writes: 0 });
+  }
+
+  // P1-3: Network change wakeSlot('g', 'online') must NOT reclaim 4009; failed manual reclaim keeps lock; successful manual reclaim clears it
+  {
+    const f = await setupFixture();
+    const api = {
+      relayConnectInstance: (req) => f.svc.connectInstance(req),
+      authenticateGateway: async (req) => ({ ok: true, ticket: 'tk', latency: req.url === urlA ? 180 : 1, installId: 'ins_mr2' }),
+    };
+    const socketFactory = () => {
+      const sock = {
+        readyState: 0,
+        send(raw) {
+          const { id } = JSON.parse(raw);
+          if (id != null) queueMicrotask(() => sock.onmessage?.({ data: JSON.stringify({ jsonrpc: '2.0', id, result: { ok: true } }) }));
+        },
+        close() { sock.readyState = 3; sock.onclose?.({ code: 1000, reason: 'closed' }); },
+      };
+      queueMicrotask(() => { sock.readyState = 1; sock.onopen?.(); });
+      return sock;
+    };
+    const rt = createMultiGatewayRuntime({
+      getDesktopApi: () => api,
+      resolvePassword: async () => 'pw',
+      socketFactory,
+      enableHeartbeat: false,
+      enableLifecycleWake: false,
+    });
+    try {
+      rt.syncGateways([{
+        id: 'g',
+        name: 'g',
+        url: 'http://192.168.1.10:8000',
+        enabled: true,
+        username: 'u',
+        installId: 'ins_mr2',
+        routePolicy: 'auto',
+        endpoints: [{ id: 'lan', kind: 'lan', url: 'http://192.168.1.10:8000', enabled: true }],
+        relay: { instanceId: idA, gwPubKey: gwA, keyEpoch: 1 },
+      }]);
+      assert.equal(await rt.connectGateway('g'), true);
+      await new Promise((r) => setImmediate(r));
+      assert.equal(rt.getSlot('g').connected, true);
+      f.kick(4009);
+      f.reset();
+      assert.equal((await f.svc.ensureConnected(urlA)).ok, false);
+      assert.equal(await rt.wakeSlot('g', 'online'), 'alive');
+      await new Promise((r) => setImmediate(r));
+      assert.deepEqual(f.counts, { me: 0, auth: 0, tickets: 0, writes: 0 });
+      assert.equal((await f.svc.ensureConnected(urlA)).ok, false);
+
+      f.state.failTunnel = true;
+      assert.equal((await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA })).ok, false);
+      assert.equal((await f.svc.ensureConnected(urlA)).ok, false);
+      f.state.failTunnel = false;
+      f.reset();
+      assert.equal((await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA })).ok, true);
+      assert.equal(f.counts.tickets, 1);
+      assert.equal((await f.svc.ensureConnected(urlA)).ok, true);
+    } finally {
+      rt.dispose();
+    }
+  }
+
+  // P1-4: 4003 -> passive 401 -> login -> connect succeeds; 4009 -> passive 401 -> verifyOtp -> ensureConnected succeeds
+  {
+    const f = await setupFixture();
+    assert.equal((await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA })).ok, true);
+    const oldClient = f.manager.getClient(idA);
+    f.kick(4003);
+    f.state.mode = 'global';
+    f.state.meError = 401;
+    assert.equal((await f.svc.getStatus()).loggedIn, false);
+    assert.equal(f.manager.getClient(idA), undefined);
+    assert.equal(f.readV2().deviceId, f.d1.deviceId);
+    assert.ok(f.db.has('relay:pinned-gw-keys:v1'));
+    f.state.meError = 0;
+    assert.equal((await f.svc.login(creds)).ok, true);
+    assert.notEqual(f.readV2().deviceId, f.d1.deviceId);
+    assert.equal((await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA })).ok, true);
+    assert.notEqual(f.manager.getClient(idA), oldClient);
+  }
+  {
+    const f = await setupFixture();
+    assert.equal((await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA })).ok, true);
+    f.kick(4009);
+    f.state.meError = 401;
+    assert.equal((await f.svc.getStatus()).loggedIn, false);
+    assert.equal(f.manager.getClient(idA), undefined);
+    f.state.meError = 0;
+    assert.equal((await f.svc.verifyOtp({ email: creds.email, code: '123456' })).ok, true);
+    assert.equal((await f.svc.ensureConnected(urlA)).ok, true);
+  }
+
+  // P2-1: Mobile openRpcSocket resolves numeric socketId and emits ordered ['error', 'close'] with 4003/4009 (both pre-locked & delayed-connect) and renderer receives 4003/4009 (not 1006)
+  for (const [code, reason] of [[4003, 'DEVICE_REVOKED'], [4009, 'SESSION_DISPLACED']]) {
+    const f = await setupFixture();
+    assert.equal((await f.svc.connectInstance({ instanceId: idA, gwPubKeyHex: gwA })).ok, true);
+    f.kick(code);
+    f.reset();
+    const events = [];
+    const sid = await f.svc.openRpcSocket(wsA, (e) => events.push(e));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(typeof sid, 'number');
+    assert.deepEqual(events.map((e) => e.kind), ['error', 'close']);
+    assert.equal(events[1].code, code);
+    assert.equal(events[1].reason, reason);
+    assert.deepEqual(f.counts, { me: 0, auth: 0, tickets: 0, writes: 0 });
+
+    let listener = null;
+    const bridgeApi = {
+      relayRpcOpen: async (u) => f.svc.openRpcSocket(u, (ev) => listener?.(ev)),
+      relayRpcSend: async () => true,
+      relayRpcClose: async () => {},
+      onRelayRpcEvent: (fn) => { listener = fn; return () => { listener = null; }; },
+    };
+    const sock = createDesktopRelaySocketFactory(() => bridgeApi)(wsA);
+    const closeEv = await new Promise((resolve) => { sock.onclose = resolve; });
+    assert.equal(closeEv.code, code);
+    assert.equal(closeEv.reason, reason);
+    assert.deepEqual(f.counts, { me: 0, auth: 0, tickets: 0, writes: 0 });
+  }
+  {
+    // Cold-start delayed-connect revocation discovery in Mobile openRpcSocket -> 4003 DEVICE_REVOKED (0 auth/tickets/writes)
+    const f = await setupFixture();
+    f.state.mode = 'global';
+    const cold = f.create();
+    f.reset();
+    const events = [];
+    const sid = await cold.openRpcSocket(wsA, (e) => events.push(e));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(typeof sid, 'number');
+    assert.deepEqual(events.map((e) => e.kind), ['error', 'close']);
+    assert.equal(events[1].code, 4003);
+    assert.equal(events[1].reason, 'DEVICE_REVOKED');
+    assert.deepEqual(f.counts, { me: 1, auth: 0, tickets: 0, writes: 0 });
+  }
 });
