@@ -93,7 +93,7 @@ test('R15-P1-1 (Census): multi-batch aggregation reports failures, skip budget b
     const key = '__r16_batch_pass__';
     SUITES[key] = { label: 'R16 Batch Pass', roots: [], files, minFiles: 4 };
     try {
-      const res = runCensus(key, { concurrency: 2, maxCmdChars: 240, lcovOut: lcovFile });
+      const res = runCensus(key, { concurrency: 2, maxCmdChars: 1, lcovOut: lcovFile });
       assert.equal(res.ok, true, `multi-batch pass failed: ${JSON.stringify(res.problems)}`);
       assert.ok(res.batches >= 2, `tight maxCmdChars must split into >=2 batches (got ${res.batches})`);
       assert.equal(res.summary?.tests, 4);
@@ -116,7 +116,7 @@ test('R15-P1-1 (Census): multi-batch aggregation reports failures, skip budget b
     const key = '__r16_batch_fail__';
     SUITES[key] = { label: 'R16 Batch Fail', roots: [], files, minFiles: 4 };
     try {
-      const res = runCensus(key, { concurrency: 2, maxCmdChars: 240 });
+      const res = runCensus(key, { concurrency: 2, maxCmdChars: 1 });
       assert.equal(res.ok, false);
       assert.ok(res.batches >= 2, `expected >=2 batches, got ${res.batches}`);
       assert.equal(res.summary?.tests, 4);
@@ -145,7 +145,7 @@ test('R15-P1-1 (Census): multi-batch aggregation reports failures, skip budget b
     const key = '__r16_batch_skip__';
     SUITES[key] = { label: 'R16 Batch Skip', roots: [], files, minFiles: 3 };
     try {
-      const res = runCensus(key, { concurrency: 2, maxCmdChars: 240 });
+      const res = runCensus(key, { concurrency: 2, maxCmdChars: 1 });
       assert.equal(res.ok, false);
       assert.ok(res.batches >= 2, `expected >=2 batches, got ${res.batches}`);
       assert.equal(res.summary?.tests, 3);
@@ -171,7 +171,7 @@ test('R15-P1-1 (Census): multi-batch aggregation reports failures, skip budget b
     try {
       const spawnErr = Object.assign(new Error('spawnSync node ENAMETOOLONG'), { code: 'ENAMETOOLONG' });
       const resErr = runCensus(key, {
-        maxCmdChars: 240,
+        maxCmdChars: 1,
         spawnImpl: () => ({ status: null, stdout: '', stderr: '', error: spawnErr }),
       });
       assert.equal(resErr.ok, false);
@@ -182,7 +182,7 @@ test('R15-P1-1 (Census): multi-batch aggregation reports failures, skip budget b
 
       let call = 0;
       const resExit = runCensus(key, {
-        maxCmdChars: 240,
+        maxCmdChars: 1,
         spawnImpl: () => {
           call += 1;
           return {
@@ -192,6 +192,8 @@ test('R15-P1-1 (Census): multi-batch aggregation reports failures, skip budget b
           };
         },
       });
+      assert.equal(call, 2, `expected 2 batch spawns with maxCmdChars: 1, got ${call}`);
+      assert.equal(resExit.batches, 2);
       assert.equal(resExit.ok, false);
       assert.ok(
         resExit.problems.some((p) => p.includes('退出码')),

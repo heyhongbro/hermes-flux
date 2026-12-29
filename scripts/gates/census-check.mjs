@@ -248,6 +248,138 @@ export function partitionTestFilesByCmdLength(
   return batches;
 }
 
+/**
+ * 按源码路径 (`SF:`) 语义合并多批次 LCOV 文本：
+ * 避免原始文本拼接产生重复 `SF:` 块导致下游 `new-code-coverage.mjs` 用后批次覆写前批次命中数。
+ * - `DA:<line>,<hits>`: 按行累加命中并重算 `LF`/`LH`；
+ * - `FN:` / `FNDA:`: 按函数名并集与命中累加并重算 `FNF`/`FNH`；
+ * - `BRDA:<line>,<block>,<branch>,<taken>`: 按三元组累加（`-` 与数字合并取数字）并重算 `BRF`/`BRH`。
+ */
+export function mergeLcovTexts(texts) {
+  const bySource = new Map();
+
+  for (const rawText of texts) {
+    if (typeof rawText !== 'string' || !rawText.trim()) continue;
+    for (const block of rawText.split('end_of_record')) {
+      const sfMatch = /^SF:(.+)$/m.exec(block);
+      if (!sfMatch) continue;
+      const sfDisplay = sfMatch[1].trim();
+      const sfKey = sfDisplay.replace(/\\/g, '/');
+      let rec = bySource.get(sfKey);
+      if (!rec) {
+        rec = {
+          sf: sfDisplay,
+          fn: new Map(),
+          fnda: new Map(),
+          da: new Map(),
+          brda: new Map(),
+          cleanExecutedLines: new Set(),
+        };
+        bySource.set(sfKey, rec);
+      }
+
+      const blockDa = new Map();
+      const blockUncoveredBranchLines = new Set();
+
+      for (const rawLine of block.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        if (line.startsWith('DA:')) {
+          const m = /^DA:(\d+),(\d+)/.exec(line);
+          if (m) {
+            const ln = Number(m[1]);
+            const hits = Number(m[2]);
+            blockDa.set(ln, (blockDa.get(ln) ?? 0) + hits);
+            rec.da.set(ln, (rec.da.get(ln) ?? 0) + hits);
+          }
+        } else if (line.startsWith('FN:')) {
+          const m = /^FN:(\d+(?:,\d+)?),(.*)$/.exec(line);
+          if (m) {
+            const lineSpec = m[1];
+            const name = m[2];
+            if (!rec.fn.has(name)) rec.fn.set(name, lineSpec);
+          }
+        } else if (line.startsWith('FNDA:')) {
+          const m = /^FNDA:(\d+),(.*)$/.exec(line);
+          if (m) {
+            const hits = Number(m[1]);
+            const name = m[2];
+            rec.fnda.set(name, (rec.fnda.get(name) ?? 0) + hits);
+          }
+        } else if (line.startsWith('BRDA:')) {
+          const m = /^BRDA:(\d+),(\d+),(\d+),(\d+|-)/.exec(line);
+          if (m) {
+            const ln = Number(m[1]);
+            const blk = Number(m[2]);
+            const br = Number(m[3]);
+            const incoming = m[4] === '-' ? null : Number(m[4]);
+            if (incoming === null || incoming === 0) {
+              blockUncoveredBranchLines.add(ln);
+            }
+            const key = `${ln}:${blk}:${br}`;
+            const prev = rec.brda.get(key);
+            if (!prev) {
+              rec.brda.set(key, { line: ln, block: blk, branch: br, taken: incoming });
+            } else if (incoming !== null) {
+              prev.taken = prev.taken === null ? incoming : prev.taken + incoming;
+            }
+          }
+        }
+      }
+
+      for (const [ln, hits] of blockDa.entries()) {
+        if (hits > 0 && !blockUncoveredBranchLines.has(ln)) {
+          rec.cleanExecutedLines.add(ln);
+        }
+      }
+    }
+  }
+
+  const outBlocks = [];
+  for (const rec of bySource.values()) {
+    const lines = ['TN:', `SF:${rec.sf}`];
+
+    const fnNames = [...new Set([...rec.fn.keys(), ...rec.fnda.keys()])];
+    for (const [name, lineSpec] of rec.fn.entries()) {
+      lines.push(`FN:${lineSpec},${name}`);
+    }
+    let fnh = 0;
+    for (const name of fnNames) {
+      const hits = rec.fnda.get(name) ?? 0;
+      if (hits > 0) fnh += 1;
+      lines.push(`FNDA:${hits},${name}`);
+    }
+    lines.push(`FNF:${fnNames.length}`);
+    lines.push(`FNH:${fnh}`);
+
+    // V8 LCOV 仅在存在未覆盖子区间时输出 0 命中 BRDA：
+    // 若某行在另一批次已执行 (DA>0) 且该批次未报告该行任何未覆盖分支，说明该未覆盖子区间已被另一批次闭环。
+    const brdaEntries = [...rec.brda.values()]
+      .filter((e) => !((e.taken === null || e.taken === 0) && rec.cleanExecutedLines.has(e.line)))
+      .sort((a, b) => a.line - b.line || a.block - b.block || a.branch - b.branch);
+    let brh = 0;
+    for (const e of brdaEntries) {
+      if (e.taken !== null && e.taken > 0) brh += 1;
+      lines.push(`BRDA:${e.line},${e.block},${e.branch},${e.taken === null ? '-' : e.taken}`);
+    }
+    lines.push(`BRF:${brdaEntries.length}`);
+    lines.push(`BRH:${brh}`);
+
+    const daEntries = [...rec.da.entries()].sort((a, b) => a[0] - b[0]);
+    let lh = 0;
+    for (const [ln, hits] of daEntries) {
+      if (hits > 0) lh += 1;
+      lines.push(`DA:${ln},${hits}`);
+    }
+    lines.push(`LF:${daEntries.length}`);
+    lines.push(`LH:${lh}`);
+    lines.push('end_of_record');
+    outBlocks.push(lines.join('\n'));
+  }
+
+  return outBlocks.length > 0 ? `${outBlocks.join('\n')}\n` : '';
+}
+
 function buildCensusBaseArgs(concurrency, lcovDestination) {
   const args = lcovDestination
     ? [
@@ -374,15 +506,15 @@ export function runCensus(suiteName, opts = {}) {
     }
 
     if (resolvedLcov && lcovPartFiles.length > 0) {
-      const chunks = [];
+      const partTexts = [];
       for (const part of lcovPartFiles) {
         if (fs.existsSync(part)) {
           const text = fs.readFileSync(part, 'utf8');
-          if (text) chunks.push(text.endsWith('\n') ? text : `${text}\n`);
+          if (text) partTexts.push(text);
         }
       }
-      if (chunks.length > 0) {
-        fs.writeFileSync(resolvedLcov, chunks.join(''), 'utf8');
+      if (partTexts.length > 0) {
+        fs.writeFileSync(resolvedLcov, mergeLcovTexts(partTexts), 'utf8');
       }
     }
   } finally {

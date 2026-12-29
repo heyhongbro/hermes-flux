@@ -59,6 +59,7 @@ import {
   refreshAuthenticatedGatewayStatus,
   runWithDeadline,
   toGatewayAuthStatusFields,
+  verifyCompletedLoginResponse,
   type BinaryWsTransportFactory,
   type GatewayAuthResult,
   type RelayAccountClient,
@@ -571,11 +572,11 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
               timeoutMs: effectiveTimeoutMs,
             });
           }
-          await loginRes.body?.cancel?.().catch(() => undefined);
-          if (signal.aborted) {
-            throw new Error('Gateway login timed out');
-          }
-          return null;
+          const completed = await verifyCompletedLoginResponse(loginRes, latency, undefined, {
+            signal,
+            timeoutMs: effectiveTimeoutMs,
+          });
+          return completed.ok ? null : completed.result;
         });
         if (loginFailed) return loginFailed;
 

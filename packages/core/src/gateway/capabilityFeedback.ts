@@ -263,13 +263,66 @@ export function stripRichMarkupTags(input: string): string {
   return out;
 }
 
+const CUSTOM_TAG_NAME_RE = /^[A-Za-z][A-Za-z0-9_.-]*$/;
+
+/**
+ * 线性时间 (`O(n)`) 保护已配对的非 Rich 闭合标签（如 `[custom-tag]plan[/custom-tag]`）：
+ * 仅当同标签名的开启标签 `[tag]` 曾在前文打开且尚未闭合时，才临时以无碰撞哨兵替换 `[/`，
+ * 使得孤立/未配对的 `[/ClientPlans]`、`[/b]` 完整暴露给路径脱敏规则而无任何豁免。
+ */
+function shieldMatchedNonRichClosingTags(input: string): {
+  readonly text: string;
+  readonly sentinel: string;
+  readonly used: boolean;
+} {
+  let sentinel = '\uE000CLOSE_TAG_SLASH\uE001';
+  while (input.includes(sentinel)) {
+    sentinel = `${sentinel}_`;
+  }
+  const openCounts = new Map<string, number>();
+  let out = '';
+  let used = false;
+  let i = 0;
+
+  while (i < input.length) {
+    if (input[i] === '[') {
+      const closeIdx = findRichTagCloseIndex(input, i);
+      if (closeIdx !== -1) {
+        const inner = input.slice(i + 1, closeIdx);
+        if (inner.startsWith('/')) {
+          const tagName = inner.slice(1);
+          if (CUSTOM_TAG_NAME_RE.test(tagName)) {
+            const count = openCounts.get(tagName) ?? 0;
+            if (count > 0) {
+              openCounts.set(tagName, count - 1);
+              out += `[${sentinel}${tagName}]`;
+              used = true;
+              i = closeIdx + 1;
+              continue;
+            }
+          }
+        } else if (CUSTOM_TAG_NAME_RE.test(inner)) {
+          openCounts.set(inner, (openCounts.get(inner) ?? 0) + 1);
+          out += input.slice(i, closeIdx + 1);
+          i = closeIdx + 1;
+          continue;
+        }
+      }
+    }
+    out += input[i]!;
+    i += 1;
+  }
+
+  return { text: out, sentinel, used };
+}
+
 const RAW_URL_RE = /\b(?:https?|wss?):\/\/\S+/gi;
 const QUOTED_PATH_INDICATOR_RE =
   /[A-Za-z]:\\|\\\\[^\s\\]+\\|(?:^|[\s(\[=:：])\/[^\s/]+|[^\s\\]+\\[^\s\\]+|[^\s/]+(?:\/[^\s/]+){2,}/u;
 const QUOTED_NET_INDICATOR_RE =
   /\b(?:https?|wss?):\/\/|\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b|\blocalhost(?::\d{1,5})?(?:\/\S*)?\b|\b[a-z][a-z0-9-]{0,62}:\d{2,5}(?:\/\S*)?\b/i;
 const UNQUOTED_PATH_START_RE =
-  /(?<![A-Za-z0-9_])[A-Za-z]:\\|\\\\[^\s\\]+\\|(?<=^|[\s('"`=:：,;])\/[^\s/]+|(?<=\[)\/(?![A-Za-z][A-Za-z0-9_.-]*\])[^\s/]+|[^\s\\()[\],;'"`<>]+(?:\\[^\s\\()[\],;'"`<>]+)+|[^\s/()[\],;'"`<>]+(?:\/[^\s/()[\],;'"`<>]+){2,}/u;
+  /(?<![A-Za-z0-9_])[A-Za-z]:\\|\\\\[^\s\\]+\\|(?<=^|[\s(\['"`=:：,;])\/[^\s/]+|[^\s\\()[\],;'"`<>]+(?:\\[^\s\\()[\],;'"`<>]+)+|[^\s/()[\],;'"`<>]+(?:\/[^\s/()[\],;'"`<>]+){2,}/u;
 const RAW_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g;
 const RAW_IPV6_RE =
   /\[[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?:%[^\]]+)?\](?::\d{1,5})?|(?:\b[a-z_][a-z0-9_-]*:)?(?<![0-9a-f])(?:(?:[0-9a-f]{1,4}:){1,7}:[0-9a-f]{0,4}(?::[0-9a-f]{1,4}){0,5}|::[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4})(?:%[a-z0-9._-]+)?(?![0-9a-f:])/gi;
@@ -449,7 +502,10 @@ function stripTrailingUnclosedBracket(prefix: string): string {
 export function sanitizeCapabilityNoticeText(raw: string | undefined): string {
   if (!raw) return '';
   const withoutRich = stripRichMarkupTags(raw);
-  const afterQuotes = stripSensitiveQuotedSpans(withoutRich);
+  const shielded = shieldMatchedNonRichClosingTags(withoutRich);
+  const restoreShielded = (text: string): string =>
+    shielded.used ? text.split(`[${shielded.sentinel}`).join('[/') : text;
+  const afterQuotes = stripSensitiveQuotedSpans(shielded.text);
   const afterNetworkStrip = afterQuotes
     .replace(RAW_URL_RE, '')
     .replace(RAW_IPV4_RE, '')
@@ -476,10 +532,10 @@ export function sanitizeCapabilityNoticeText(raw: string | undefined): string {
     if (cleanedPrefix) parts.push(cleanedPrefix);
     if (rescued.length > 0) parts.push(`(${rescued.join(', ')})`);
     parts.push(...postVersionLabels);
-    return parts.join(' ');
+    return restoreShielded(parts.join(' '));
   }
 
-  return finalizeSanitizedPrefix(afterNetworkStrip);
+  return restoreShielded(finalizeSanitizedPrefix(afterNetworkStrip));
 }
 
 export const CAPABILITY_MIN_VERSIONS: Readonly<Record<CapabilityId, string | null>> = Object.freeze({

@@ -38,6 +38,7 @@ import {
   refreshAuthenticatedGatewayStatus,
   runWithDeadline,
   toGatewayAuthStatusFields,
+  verifyCompletedLoginResponse,
   type UpdateLocale,
 } from '@hermes-flux/core';
 import {
@@ -779,9 +780,13 @@ export function registerIpcHandlers(
           }
           // 仅保留 name=value 段，避免把 Path/HttpOnly/SameSite 属性带入后续 Cookie 请求头
           const cookies = extractCookieHeader(loginRes.headers);
-          await cancelResponseBody(loginRes);
-          if (signal.aborted) {
-            throw new Error('Gateway login timed out');
+          const completed = await verifyCompletedLoginResponse(loginRes, latency, getDesktopActiveLang(), {
+            signal,
+            timeoutMs: remainingFetchMs,
+          });
+          if (!completed.ok) {
+            cookiePool.clear(baseUrl);
+            return { failed: completed.result };
           }
           return { cookies };
         });

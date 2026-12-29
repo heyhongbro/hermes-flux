@@ -93,13 +93,13 @@ const ORIGIN_SIGNATURE_RE =
   /\b(?:own\s+origin|webapp\.public_url|public_url|invalid_host|origin_not_allowed|origin_mismatch|disallowed_origin|forbidden_origin|missing_origin|invalid_origin|origin_rejected|origin_denied|origin_validation_failed|cross[-_\s]?origin)\b/i;
 
 const CSRF_FAILURE_RE =
-  /\bcsrf_(?:failed|error|invalid|mismatch|missing|rejected)\b|\b(?:invalid|missing|failed|bad)\s+csrf(?:\s+token)?\b|\bcsrf(?:\s+(?:token|check|validation|verification|protection))?(?:\s+(?:is|was|has))?\s+(?:fail(?:ed|ure)?|invalid|mismatch(?:ed)?|missing|reject(?:ed)?|forbid(?:den)?|denied|blocked|violation|error)\b/i;
+  /\bcsrf_(?:failed|error|invalid|mismatch|missing|rejected)\b|\b(?:invalid|missing|failed|bad|mismatched|rejected|expired)\s+csrf(?:\s+(?:token|header|cookie))?\b|\bcsrf(?:\s+(?:token|header|cookie|check|validation|verification|protection)){0,2}(?:\s+(?:is|was|has))?\s+(?:fail(?:ed|ure)?|invalid|mismatch(?:ed)?|missing|reject(?:ed)?|forbid(?:den)?|denied|blocked|violation|error)\b/i;
 
 const ORIGIN_REJECT_BEFORE_RE =
   /\b(?:invalid|mismatched|disallowed|untrusted|forbidden|blocked|rejected|denied|wrong|bad|unexpected|missing|unrecognized|unauthorized|illegal|cross[-_\s]?site)\s+(?:(?:request|client|ws|websocket|http|source)\s+)?(?:origin|host)\b/i;
 
 const ORIGIN_REJECT_AFTER_RE =
-  /\b(?:origin|host)\s+(?:header\s+)?(?:(?:check|validation|verification|policy)\s+)?(?:(?:is|was)\s+)?(?:not\s+allowed|not\s+permitted|not\s+trusted|not\s+recognized|not\s+valid|not\s+authorized|not\s+matched|mismatch(?:ed)?|reject(?:ed)?|deni(?:ed|es)|forbid(?:den)?|invalid|blocked|disallowed|untrusted|unauthorized|failed|missing|must\s+(?:match|come\s+from)|does\s+not\s+match|differs?\s+from|cannot\s+connect)\b/i;
+  /\b(?:origin|host)\s+(?:(?:header|value)\s+)?(?:(?:"[^"\r\n]{0,200}"|'[^'\r\n]{0,200}'|`[^`\r\n]{0,200}`)\s+)?(?:(?:check|validation|verification|policy)\s+)?(?:(?:is|was)\s+)?(?:not\s+allowed|not\s+permitted|not\s+trusted|not\s+recognized|not\s+valid|not\s+authorized|not\s+matched|mismatch(?:ed)?|reject(?:ed)?|deni(?:ed|es)|forbid(?:den)?|invalid|blocked|disallowed|untrusted|unauthorized|failed|missing|must\s+(?:match|come\s+from)|does\s+not\s+match|differs?\s+from|cannot\s+connect)\b/i;
 
 const CONTROL_OR_SPACE_RE = /[\s\u0000-\u001f\u007f]/;
 const HTTP_ORIGIN_PRECHECK_RE = /^(https?):\/\/([^/?#\\]+)(?:[/?#].*)?$/i;

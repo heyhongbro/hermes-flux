@@ -297,6 +297,10 @@ export type WsTicketAuthResponseOutcome =
   | { readonly ok: true; readonly ticket: string }
   | { readonly ok: false; readonly result: GatewayAuthResult };
 
+export type CompletedLoginResponseOutcome =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly result: GatewayAuthResult };
+
 const DEFAULT_AUTH_ERROR_BODY_MAX_BYTES = 16_384;
 const DEFAULT_AUTH_ERROR_BODY_TIMEOUT_MS = 5_000;
 
@@ -524,6 +528,50 @@ export async function readBoundedResponseJson(
       errorMessage: err instanceof Error ? err.message : 'Invalid JSON response',
     };
   }
+}
+
+/**
+ * 在统一截止时间与字节上限内等待 HTTP 2xx 密码登录响应体正常结束：
+ * - 允许合法的空响应体（200/204）或完整 JSON/文本响应体；
+ * - 若响应体卡死超时、触发 AbortError、流读异常或超出字节上限，则立即 cancel 并返回 `{ ok: false }`，
+ *   阻断后续 `POST /api/auth/ws-ticket` 与 WS 拨号。
+ */
+export async function verifyCompletedLoginResponse(
+  res: GatewayAuthHttpErrorResponseLike,
+  latency: number,
+  lang?: AppLang,
+  readOptions?: BoundedBodyReadOptions,
+): Promise<CompletedLoginResponseOutcome> {
+  const bodyOutcome = await readBoundedResponseTextDetailed(res, readOptions);
+  if (!bodyOutcome.ok) {
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        message: coreT(
+          'gateway.networkFailed',
+          { error: bodyOutcome.errorMessage || coreT('gateway.unreachable', undefined, lang) },
+          lang,
+        ),
+        latency,
+      },
+    };
+  }
+  if (bodyOutcome.truncated) {
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        message: coreT(
+          'gateway.networkFailed',
+          { error: 'Login response body exceeded size limit' },
+          lang,
+        ),
+        latency,
+      },
+    };
+  }
+  return { ok: true };
 }
 
 /**

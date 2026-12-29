@@ -477,6 +477,63 @@ test('Mobile authenticateGateway surfaces login 403 originRejected & non-ok fail
       assert.ok(elapsed < 1_000, `${stallStep}: stalled 403 must honor 60ms timeoutMs, took ${elapsed.toFixed(0)}ms`);
     }
 
+    // 1c. Stalled HTTP 200 login body cancels stream within timeoutMs and does NOT mint ticket
+    {
+      let loginCancelled = false;
+      let ticketCalled = false;
+      globalThis.fetch = async (url, init) => {
+        const u = String(url);
+        if (u.endsWith('/api/status')) {
+          return new Response(JSON.stringify({ auth_required: true, version: '1.1.2' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (u.endsWith('/auth/password-login')) {
+          assert.ok(init?.signal instanceof AbortSignal);
+          return {
+            ok: true,
+            status: 200,
+            body: {
+              getReader() {
+                let first = true;
+                return {
+                  async read() {
+                    if (first) {
+                      first = false;
+                      return { done: false, value: new TextEncoder().encode('{"ok":') };
+                    }
+                    return new Promise(() => {});
+                  },
+                  async cancel() {
+                    loginCancelled = true;
+                  },
+                  releaseLock() {},
+                };
+              },
+            },
+          };
+        }
+        if (u.endsWith('/api/auth/ws-ticket')) {
+          ticketCalled = true;
+          return new Response(JSON.stringify({ ticket: 'tk-never' }), { status: 200 });
+        }
+        return new Response('not found', { status: 404 });
+      };
+      const start = performance.now();
+      const loginStallRes = await bridge.authenticateGateway({
+        url: 'http://127.0.0.1:18712',
+        username: 'u',
+        password: 'p',
+        timeoutMs: 60,
+      });
+      const elapsed = performance.now() - start;
+      assert.equal(loginStallRes.ok, false);
+      assert.equal(loginCancelled, true, 'stalled 200 login stream must be cancelled');
+      assert.equal(ticketCalled, false, 'stalled 200 login must NOT call ws-ticket');
+      assert.ok(elapsed < 1_000, `stalled 200 login must honor 60ms timeoutMs, took ${elapsed.toFixed(0)}ms`);
+    }
+
     // 2. httpProxy forwards allowlisted X-Hermes-Flux-Enroll and validated Origin on /api/auth/ws-ticket
     const captured = [];
     globalThis.fetch = async (url, init) => {
