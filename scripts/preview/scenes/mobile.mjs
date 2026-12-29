@@ -119,6 +119,7 @@ const mobileWorkspaceScene = {
     await smoothFill(page, mobileSkillPage.locator('input').first(), 'skills.sh');
     await smoothClick(page, mobileSkillPage.locator('button[type="submit"]').first());
     await page.getByTestId('skill-hub-capability-notice').waitFor({ state: 'visible', timeout: 10_000 });
+    await waitForConnPillDetach(page);
     await capture({
       shotId: 'skills-deprecated-notice',
       label: 'Mobile Skill Hub Deprecated Source Capability Notice (390x844)',
@@ -152,6 +153,7 @@ const mobileWorkspaceScene = {
       await page.getByTestId('bot-skill-install-btn').waitFor({ state: 'visible', timeout: 15_000 });
       await smoothClick(page, page.getByTestId('bot-skill-install-btn'));
       await page.getByTestId('skill-hub-capability-notice').waitFor({ state: 'visible', timeout: 10_000 });
+      await waitForConnPillDetach(page);
       await capture({
         shotId: 'low-version-notice',
         label: 'Mobile Low Gateway Version Capability Notice (390x844)',

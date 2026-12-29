@@ -727,13 +727,16 @@ export function ProjectDirectoryPicker({
                   </div>
                 ) : (
                   <>
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size={isMobile ? 'default' : 'sm'}
+                      density={controlDensity}
                       disabled={disabled}
                       data-dir-select={entry.path}
-                      className={`appearance-none border-0 bg-transparent flex min-w-0 flex-1 items-center gap-2 rounded-card px-2 py-1 text-left transition-colors ${
-                        isMobile ? 'min-h-11 text-body' : 'min-h-8 text-aux'
-                      } ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}
+                      className={`min-w-0 flex-1 justify-start gap-2 px-2 py-1 text-left ${
+                        isMobile ? 'text-body' : 'text-aux'
+                      } ${isSelected ? 'font-medium' : 'font-normal'}`}
                       onClick={() => {
                         setErrorText(null);
                         onSelectPath(entry.path, entry.name);
@@ -748,7 +751,7 @@ export function ProjectDirectoryPicker({
                       {isLoadingNode ? (
                         <span className="shrink-0 text-caption text-muted-foreground">…</span>
                       ) : null}
-                    </button>
+                    </Button>
 
                     <div
                       className={`flex shrink-0 items-center ${isMobile ? 'gap-2' : 'gap-1'} transition-opacity ${

@@ -3660,7 +3660,7 @@
 }
 
 .m-settings-embedded-panel button:not([role="switch"]):not([data-density="mobile"]):not([role="radio"]):not(.m-menu-row):not([data-card-option="true"]):not(.hf-gw-row-body):not(.hf-onboard-pass-eye),
-.m-dir-picker--mobile button:not([role="switch"]):not([data-variant][data-density="mobile"]):not([data-dir-select]),
+.m-dir-picker--mobile button:not([role="switch"]):not([data-variant][data-density="mobile"]),
 .m-settings-page [role="dialog"] button:not([role="switch"]):not([data-variant][data-density="mobile"]):not([data-action-size]):not([data-card-option="true"]):not(.hf-onboard-pass-eye),
 .m-bot-subpage [role="dialog"] button:not([role="switch"]):not([data-variant][data-density="mobile"]):not([data-action-size]):not([data-card-option="true"]):not(.hf-onboard-pass-eye) {
   position: relative;
@@ -3669,7 +3669,7 @@
 }
 
 .m-settings-embedded-panel button:not([role="switch"]):not([data-density="mobile"]):not([role="radio"]):not(.m-menu-row):not([data-card-option="true"]):not(.hf-gw-row-body):not(.hf-onboard-pass-eye)::after,
-.m-dir-picker--mobile button:not([role="switch"]):not([data-variant][data-density="mobile"]):not([data-dir-select])::after,
+.m-dir-picker--mobile button:not([role="switch"]):not([data-variant][data-density="mobile"])::after,
 .m-settings-page [role="dialog"] button:not([role="switch"]):not([data-variant][data-density="mobile"]):not([data-action-size]):not([data-card-option="true"]):not(.hf-onboard-pass-eye)::after,
 .m-bot-subpage [role="dialog"] button:not([role="switch"]):not([data-variant][data-density="mobile"]):not([data-action-size]):not([data-card-option="true"]):not(.hf-onboard-pass-eye)::after {
   content: '';

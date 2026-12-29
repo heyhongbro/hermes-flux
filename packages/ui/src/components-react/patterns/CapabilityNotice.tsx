@@ -51,7 +51,10 @@ function resolveTitle(feedback: CapabilityFeedbackDescriptor, titleOverride?: st
 }
 
 function resolveBody(feedback: CapabilityFeedbackDescriptor, bodyOverride?: string): string {
-  if (bodyOverride) return sanitizeCapabilityNoticeText(bodyOverride) || bodyOverride;
+  if (bodyOverride) {
+    const safeOverride = sanitizeCapabilityNoticeText(bodyOverride);
+    if (safeOverride) return safeOverride;
+  }
   switch (feedback.reason) {
     case 'low-gateway-version': {
       const required = feedback.minRequiredVersion;
