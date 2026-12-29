@@ -77,11 +77,12 @@ const RAW_IPV6_RE =
 const RAW_LOCALHOST_RE = /\blocalhost(?::\d{1,5})?(?:\/\S*)?\b/gi;
 const RAW_SINGLE_HOST_PORT_RE = /\b[a-z][a-z0-9-]{0,62}:\d{2,5}(?:\/\S*)?\b/gi;
 const RAW_HOST_RE = /\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::\d+)?(?:\/\S*)?\b/gi;
-const PAREN_SEMVER_RE = /(?<![/\\])\(\s*[vV]?([0-9][0-9A-Za-z.+-]*[0-9A-Za-z])\s*\)(?![/\\])/g;
+const PAREN_SEMVER_RE =
+  /(?<![/\\])[(（]\s*[vV]?([0-9][0-9A-Za-z.+-]*[0-9A-Za-z])\s*[)）](?![/\\])/gu;
 const KEYWORD_SEMVER_RE =
-  /(?<![/\\A-Za-z0-9_])(?:requires?|needs?|min(?:imum)?|version|ver\.?|gateway|>=|需(?:要)?|要求|版本)\s*[vV]?([0-9][0-9A-Za-z.+-]*[0-9A-Za-z])(?=$|[\s,.;:!?)）\]】])/giu;
+  /(?:(?<![/\\A-Za-z0-9_])(?:requires?|needs?|min(?:imum)?|upgrade\s+to|version|ver\.?|gateway|>=)|(?<![/\\])(?:需要|需|要求|升级至|升级到|最低版本|版本))\s*[vV]?([0-9][0-9A-Za-z.+-]*[0-9A-Za-z])(?=$|[\s,.;:!?)）\]】。，；：！？、（【「」》”’"'`])/giu;
 const STANDALONE_V_SEMVER_RE =
-  /(?:^|[\s,;([（【])[vV]([0-9][0-9A-Za-z.+-]*[0-9A-Za-z])(?=$|[\s,.;:!?)）\]】])/gu;
+  /(?:^|[\s,;([（【，；：。])[vV]([0-9][0-9A-Za-z.+-]*[0-9A-Za-z])(?=$|[\s,.;:!?)）\]】。，；：！？、（【「」》”’"'`])/gu;
 
 function isWordChar(ch: string | undefined): boolean {
   return ch !== undefined && /[A-Za-z0-9_]/.test(ch);
@@ -109,6 +110,20 @@ function containsSensitiveQuotedContent(inner: string): boolean {
   return false;
 }
 
+function findClosingQuoteIndex(text: string, openIdx: number, quote: string): number {
+  for (let j = openIdx + 1; j < text.length; j += 1) {
+    const c = text[j]!;
+    if (c === '\r' || c === '\n') return -1;
+    if (c === quote) {
+      if (quote === "'" && isWordChar(text[j - 1]) && isWordChar(text[j + 1])) {
+        continue;
+      }
+      return j;
+    }
+  }
+  return -1;
+}
+
 /** 精确按同引号闭合扫描引号片段：命中路径/URL/主机/IP 时整段丢弃，否则保留安全引用文案。 */
 function stripSensitiveQuotedSpans(input: string): string {
   let out = '';
@@ -121,18 +136,7 @@ function stripSensitiveQuotedSpans(input: string): string {
       i += 1;
       continue;
     }
-    let closeIdx = -1;
-    for (let j = i + 1; j < input.length; j += 1) {
-      const c = input[j]!;
-      if (c === '\r' || c === '\n') break;
-      if (c === ch) {
-        if (ch === "'" && isWordChar(input[j - 1]) && isWordChar(input[j + 1])) {
-          continue;
-        }
-        closeIdx = j;
-        break;
-      }
-    }
+    const closeIdx = findClosingQuoteIndex(input, i, ch);
     if (closeIdx === -1) {
       out += ch;
       i += 1;
@@ -145,24 +149,64 @@ function stripSensitiveQuotedSpans(input: string): string {
   return out;
 }
 
-function rescueStandaloneSemvers(discardedTail: string): string[] {
-  const rescued: string[] = [];
-  const pushValid = (candidate: string | undefined): void => {
-    if (!candidate) return;
-    const normalized = candidate.replace(/^[vV]/, '');
-    if (compareGatewaySemver(normalized, normalized) !== 0) return;
-    if (!rescued.includes(normalized)) {
-      rescued.push(normalized);
-    }
-  };
+function rescueStandaloneSemvers(discardedTail: string): {
+  versions: string[];
+  lastVersionEnd: number;
+} {
+  const versions: string[] = [];
+  let lastVersionEnd = 0;
   for (const re of [PAREN_SEMVER_RE, KEYWORD_SEMVER_RE, STANDALONE_V_SEMVER_RE]) {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = re.exec(discardedTail)) !== null) {
-      pushValid(m[1]);
+      const candidate = m[1];
+      if (!candidate) continue;
+      const normalized = candidate.replace(/^[vV]/, '');
+      if (compareGatewaySemver(normalized, normalized) !== 0) continue;
+      lastVersionEnd = Math.max(lastVersionEnd, m.index + m[0].length);
+      if (!versions.includes(normalized)) {
+        versions.push(normalized);
+      }
     }
   }
-  return rescued;
+  return { versions, lastVersionEnd };
+}
+
+function rescuePostVersionSafeQuotes(postVersionTail: string): string[] {
+  const nextPath = UNQUOTED_PATH_START_RE.exec(postVersionTail);
+  const safeSlice = nextPath ? postVersionTail.slice(0, nextPath.index) : postVersionTail;
+  const labels: string[] = [];
+  let i = 0;
+  while (i < safeSlice.length) {
+    const ch = safeSlice[i]!;
+    const isQuote = ch === '"' || ch === "'" || ch === '`';
+    if (!isQuote || (ch === "'" && isWordChar(safeSlice[i - 1]))) {
+      i += 1;
+      continue;
+    }
+    const closeIdx = findClosingQuoteIndex(safeSlice, i, ch);
+    if (closeIdx === -1) {
+      i += 1;
+      continue;
+    }
+    const prevCh = safeSlice[i - 1];
+    const nextCh = safeSlice[closeIdx + 1];
+    const inner = safeSlice.slice(i + 1, closeIdx);
+    const full = safeSlice.slice(i, closeIdx + 1);
+    if (
+      prevCh !== '/' &&
+      prevCh !== '\\' &&
+      nextCh !== '/' &&
+      nextCh !== '\\' &&
+      inner.trim().length > 0 &&
+      !containsSensitiveQuotedContent(inner) &&
+      !labels.includes(full)
+    ) {
+      labels.push(full);
+    }
+    i = closeIdx + 1;
+  }
+  return labels;
 }
 
 function finalizeSanitizedPrefix(text: string): string {
@@ -209,19 +253,24 @@ export function sanitizeCapabilityNoticeText(raw: string | undefined): string {
   const pathMatch = UNQUOTED_PATH_START_RE.exec(afterNetworkStrip);
   if (pathMatch) {
     const rawPrefix = stripTrailingUnclosedQuote(afterNetworkStrip.slice(0, pathMatch.index)).replace(
-      /["'`(\[:：,;\s]+$/u,
+      /[(\[:：,;\s]+$/u,
       '',
     );
     const discardedTail = afterNetworkStrip.slice(pathMatch.index);
     const cleanedPrefix = finalizeSanitizedPrefix(rawPrefix);
-    const rescued = rescueStandaloneSemvers(discardedTail).filter(
-      (ver) => !cleanedPrefix.includes(ver),
-    );
-    if (rescued.length === 0) {
-      return cleanedPrefix;
-    }
-    const verSuffix = `(${rescued.join(', ')})`;
-    return cleanedPrefix ? `${cleanedPrefix} ${verSuffix}` : verSuffix;
+    const { versions, lastVersionEnd } = rescueStandaloneSemvers(discardedTail);
+    const rescued = versions.filter((ver) => !cleanedPrefix.includes(ver));
+    const postVersionLabels =
+      versions.length > 0 && lastVersionEnd > 0
+        ? rescuePostVersionSafeQuotes(discardedTail.slice(lastVersionEnd)).filter(
+            (label) => !cleanedPrefix.includes(label),
+          )
+        : [];
+    const parts: string[] = [];
+    if (cleanedPrefix) parts.push(cleanedPrefix);
+    if (rescued.length > 0) parts.push(`(${rescued.join(', ')})`);
+    parts.push(...postVersionLabels);
+    return parts.join(' ');
   }
 
   return finalizeSanitizedPrefix(afterNetworkStrip);
