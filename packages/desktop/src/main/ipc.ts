@@ -778,8 +778,7 @@ export function registerIpcHandlers(
               }),
             };
           }
-          // 仅保留 name=value 段，避免把 Path/HttpOnly/SameSite 属性带入后续 Cookie 请求头
-          const cookies = extractCookieHeader(loginRes.headers);
+          // 先校验 HTTP 2xx 登录响应体完整（含声明 JSON 的语法校验），通过后再提取并提交 Cookie
           const completed = await verifyCompletedLoginResponse(loginRes, latency, getDesktopActiveLang(), {
             signal,
             timeoutMs: remainingFetchMs,
@@ -788,6 +787,7 @@ export function registerIpcHandlers(
             cookiePool.clear(baseUrl);
             return { failed: completed.result };
           }
+          const cookies = extractCookieHeader(loginRes.headers);
           return { cookies };
         });
         if ('failed' in loginOutcome && loginOutcome.failed) return loginOutcome.failed;

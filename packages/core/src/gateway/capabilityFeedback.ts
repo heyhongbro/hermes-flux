@@ -168,7 +168,7 @@ function startsWithUncRootAt(input: string, start: number, limit: number): boole
 }
 
 function isTokenBoundaryChar(ch: string): boolean {
-  return /[\s"'`(=,;]/.test(ch);
+  return /[\s"'`(=,;\]]/.test(ch);
 }
 
 /**
@@ -264,28 +264,32 @@ export function stripRichMarkupTags(input: string): string {
 }
 
 const CUSTOM_TAG_NAME_RE = /^[A-Za-z][A-Za-z0-9_.-]*$/;
+const SHIELD_ESC = '\uE000';
 
 /**
- * 线性时间 (`O(n)`) 保护已配对的非 Rich 闭合标签（如 `[custom-tag]plan[/custom-tag]`）：
- * 仅当同标签名的开启标签 `[tag]` 曾在前文打开且尚未闭合时，才临时以无碰撞哨兵替换 `[/`，
- * 使得孤立/未配对的 `[/ClientPlans]`、`[/b]` 完整暴露给路径脱敏规则而无任何豁免。
+ * 线性时间 (`O(n)`) 定宽转义保护已配对的非 Rich 闭合标签（如 `[custom-tag]plan[/custom-tag]`）：
+ * - 文本中的字面 `\uE000` 转义为固定 2 字符 `\uE000\uE000`；
+ * - 仅当同标签名开启标签 `[tag]` 曾在前文打开且尚未闭合时，将闭合标签前缀 `[/` 替换为固定 2 字符 `\uE000C`；
+ * - 中间字符串长度严格 `<= 2n`，彻底杜绝动态拉长哨兵造成的二次方时间退化，同时让孤立 `[/ClientPlans]` 与 `]` 后路径完整暴露给脱敏规则。
  */
 function shieldMatchedNonRichClosingTags(input: string): {
   readonly text: string;
-  readonly sentinel: string;
   readonly used: boolean;
 } {
-  let sentinel = '\uE000CLOSE_TAG_SLASH\uE001';
-  while (input.includes(sentinel)) {
-    sentinel = `${sentinel}_`;
-  }
   const openCounts = new Map<string, number>();
   let out = '';
   let used = false;
   let i = 0;
 
   while (i < input.length) {
-    if (input[i] === '[') {
+    const ch = input[i]!;
+    if (ch === SHIELD_ESC) {
+      out += `${SHIELD_ESC}${SHIELD_ESC}`;
+      used = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '[') {
       const closeIdx = findRichTagCloseIndex(input, i);
       if (closeIdx !== -1) {
         const inner = input.slice(i + 1, closeIdx);
@@ -295,7 +299,7 @@ function shieldMatchedNonRichClosingTags(input: string): {
             const count = openCounts.get(tagName) ?? 0;
             if (count > 0) {
               openCounts.set(tagName, count - 1);
-              out += `[${sentinel}${tagName}]`;
+              out += `${SHIELD_ESC}C${tagName}]`;
               used = true;
               i = closeIdx + 1;
               continue;
@@ -309,20 +313,44 @@ function shieldMatchedNonRichClosingTags(input: string): {
         }
       }
     }
-    out += input[i]!;
+    out += ch;
     i += 1;
   }
 
-  return { text: out, sentinel, used };
+  return { text: out, used };
+}
+
+function unshieldMatchedNonRichClosingTags(text: string): string {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === SHIELD_ESC && i + 1 < text.length) {
+      const next = text[i + 1]!;
+      if (next === 'C') {
+        out += '[/';
+        i += 2;
+        continue;
+      }
+      if (next === SHIELD_ESC) {
+        out += SHIELD_ESC;
+        i += 2;
+        continue;
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
 }
 
 const RAW_URL_RE = /\b(?:https?|wss?):\/\/\S+/gi;
 const QUOTED_PATH_INDICATOR_RE =
-  /[A-Za-z]:\\|\\\\[^\s\\]+\\|(?:^|[\s(\[=:：])\/[^\s/]+|[^\s\\]+\\[^\s\\]+|[^\s/]+(?:\/[^\s/]+){2,}/u;
+  /[A-Za-z]:\\|\\\\[^\s\\]+\\|(?:^|[\s(\[\]=:：])\/[^\s/]+|(?<=^|[\s(\[\]=:：,;])[^\s\\(\[\]=:：,;]+\\[^\s\\]+|(?<=^|[\s(\[\]=:：,;])[^\s/(\[\]=:：,;]+(?:\/[^\s/]+){2,}/u;
 const QUOTED_NET_INDICATOR_RE =
   /\b(?:https?|wss?):\/\/|\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b|\blocalhost(?::\d{1,5})?(?:\/\S*)?\b|\b[a-z][a-z0-9-]{0,62}:\d{2,5}(?:\/\S*)?\b/i;
 const UNQUOTED_PATH_START_RE =
-  /(?<![A-Za-z0-9_])[A-Za-z]:\\|\\\\[^\s\\]+\\|(?<=^|[\s(\['"`=:：,;])\/[^\s/]+|[^\s\\()[\],;'"`<>]+(?:\\[^\s\\()[\],;'"`<>]+)+|[^\s/()[\],;'"`<>]+(?:\/[^\s/()[\],;'"`<>]+){2,}/u;
+  /(?<![A-Za-z0-9_])[A-Za-z]:\\|\\\\[^\s\\]+\\|(?<=^|[\s(\[\]'"`=:：,;])\/[^\s/]+|(?<=^|[\s()[\],;'"`<>:=：])[^\s\\()[\],;'"`<>:=：]+(?:\\[^\s\\()[\],;'"`<>]+)+|(?<=^|[\s()[\],;'"`<>:=：])[^\s/()[\],;'"`<>:=：]+(?:\/[^\s/()[\],;'"`<>]+){2,}/u;
 const RAW_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g;
 const RAW_IPV6_RE =
   /\[[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?:%[^\]]+)?\](?::\d{1,5})?|(?:\b[a-z_][a-z0-9_-]*:)?(?<![0-9a-f])(?:(?:[0-9a-f]{1,4}:){1,7}:[0-9a-f]{0,4}(?::[0-9a-f]{1,4}){0,5}|::[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4})(?:%[a-z0-9._-]+)?(?![0-9a-f:])/gi;
@@ -504,7 +532,7 @@ export function sanitizeCapabilityNoticeText(raw: string | undefined): string {
   const withoutRich = stripRichMarkupTags(raw);
   const shielded = shieldMatchedNonRichClosingTags(withoutRich);
   const restoreShielded = (text: string): string =>
-    shielded.used ? text.split(`[${shielded.sentinel}`).join('[/') : text;
+    shielded.used ? unshieldMatchedNonRichClosingTags(text) : text;
   const afterQuotes = stripSensitiveQuotedSpans(shielded.text);
   const afterNetworkStrip = afterQuotes
     .replace(RAW_URL_RE, '')

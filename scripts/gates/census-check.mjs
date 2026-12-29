@@ -27,8 +27,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { REPO_ROOT, SUITES, listSuiteFiles } from './lib/test-targets.mjs';
+
+const CENSUS_SCRIPT_PATH = fileURLToPath(import.meta.url);
 
 /**
  * 允许存在的 skip 数量上限。
@@ -210,174 +214,13 @@ function estimateArgCmdChars(arg) {
   return String(arg).length + 3;
 }
 
-/**
- * 按安全命令行长度将测试文件清单切分为一个或多个顺序批次：
- * - 总长度未超阈值时保持单批（零额外进程开销）；
- * - 超过阈值（如 Windows CreateProcess 32,767 字符上限）时按 ≤ maxCmdChars 稳定切分，杜绝 ENAMETOOLONG。
- */
-export function partitionTestFilesByCmdLength(
-  files,
-  { execPath = process.execPath, baseArgs = [], maxCmdChars = DEFAULT_MAX_CMD_CHARS } = {},
-) {
-  if (!Array.isArray(files) || files.length === 0) return [[]];
-  const limit =
-    typeof maxCmdChars === 'number' && Number.isFinite(maxCmdChars) && maxCmdChars > 0
-      ? maxCmdChars
-      : DEFAULT_MAX_CMD_CHARS;
-  const baseLen =
+export function estimateCommandLength(execPath, baseArgs, files) {
+  return (
     estimateArgCmdChars(execPath) +
     baseArgs.reduce((acc, arg) => acc + estimateArgCmdChars(arg), 0) +
-    64;
-
-  const batches = [];
-  let current = [];
-  let currentLen = baseLen;
-
-  for (const file of files) {
-    const cost = estimateArgCmdChars(file);
-    if (current.length > 0 && currentLen + cost > limit) {
-      batches.push(current);
-      current = [file];
-      currentLen = baseLen + cost;
-    } else {
-      current.push(file);
-      currentLen += cost;
-    }
-  }
-  if (current.length > 0) batches.push(current);
-  return batches;
-}
-
-/**
- * 按源码路径 (`SF:`) 语义合并多批次 LCOV 文本：
- * 避免原始文本拼接产生重复 `SF:` 块导致下游 `new-code-coverage.mjs` 用后批次覆写前批次命中数。
- * - `DA:<line>,<hits>`: 按行累加命中并重算 `LF`/`LH`；
- * - `FN:` / `FNDA:`: 按函数名并集与命中累加并重算 `FNF`/`FNH`；
- * - `BRDA:<line>,<block>,<branch>,<taken>`: 按三元组累加（`-` 与数字合并取数字）并重算 `BRF`/`BRH`。
- */
-export function mergeLcovTexts(texts) {
-  const bySource = new Map();
-
-  for (const rawText of texts) {
-    if (typeof rawText !== 'string' || !rawText.trim()) continue;
-    for (const block of rawText.split('end_of_record')) {
-      const sfMatch = /^SF:(.+)$/m.exec(block);
-      if (!sfMatch) continue;
-      const sfDisplay = sfMatch[1].trim();
-      const sfKey = sfDisplay.replace(/\\/g, '/');
-      let rec = bySource.get(sfKey);
-      if (!rec) {
-        rec = {
-          sf: sfDisplay,
-          fn: new Map(),
-          fnda: new Map(),
-          da: new Map(),
-          brda: new Map(),
-          cleanExecutedLines: new Set(),
-        };
-        bySource.set(sfKey, rec);
-      }
-
-      const blockDa = new Map();
-      const blockUncoveredBranchLines = new Set();
-
-      for (const rawLine of block.split(/\r?\n/)) {
-        const line = rawLine.trim();
-        if (!line) continue;
-        if (line.startsWith('DA:')) {
-          const m = /^DA:(\d+),(\d+)/.exec(line);
-          if (m) {
-            const ln = Number(m[1]);
-            const hits = Number(m[2]);
-            blockDa.set(ln, (blockDa.get(ln) ?? 0) + hits);
-            rec.da.set(ln, (rec.da.get(ln) ?? 0) + hits);
-          }
-        } else if (line.startsWith('FN:')) {
-          const m = /^FN:(\d+(?:,\d+)?),(.*)$/.exec(line);
-          if (m) {
-            const lineSpec = m[1];
-            const name = m[2];
-            if (!rec.fn.has(name)) rec.fn.set(name, lineSpec);
-          }
-        } else if (line.startsWith('FNDA:')) {
-          const m = /^FNDA:(\d+),(.*)$/.exec(line);
-          if (m) {
-            const hits = Number(m[1]);
-            const name = m[2];
-            rec.fnda.set(name, (rec.fnda.get(name) ?? 0) + hits);
-          }
-        } else if (line.startsWith('BRDA:')) {
-          const m = /^BRDA:(\d+),(\d+),(\d+),(\d+|-)/.exec(line);
-          if (m) {
-            const ln = Number(m[1]);
-            const blk = Number(m[2]);
-            const br = Number(m[3]);
-            const incoming = m[4] === '-' ? null : Number(m[4]);
-            if (incoming === null || incoming === 0) {
-              blockUncoveredBranchLines.add(ln);
-            }
-            const key = `${ln}:${blk}:${br}`;
-            const prev = rec.brda.get(key);
-            if (!prev) {
-              rec.brda.set(key, { line: ln, block: blk, branch: br, taken: incoming });
-            } else if (incoming !== null) {
-              prev.taken = prev.taken === null ? incoming : prev.taken + incoming;
-            }
-          }
-        }
-      }
-
-      for (const [ln, hits] of blockDa.entries()) {
-        if (hits > 0 && !blockUncoveredBranchLines.has(ln)) {
-          rec.cleanExecutedLines.add(ln);
-        }
-      }
-    }
-  }
-
-  const outBlocks = [];
-  for (const rec of bySource.values()) {
-    const lines = ['TN:', `SF:${rec.sf}`];
-
-    const fnNames = [...new Set([...rec.fn.keys(), ...rec.fnda.keys()])];
-    for (const [name, lineSpec] of rec.fn.entries()) {
-      lines.push(`FN:${lineSpec},${name}`);
-    }
-    let fnh = 0;
-    for (const name of fnNames) {
-      const hits = rec.fnda.get(name) ?? 0;
-      if (hits > 0) fnh += 1;
-      lines.push(`FNDA:${hits},${name}`);
-    }
-    lines.push(`FNF:${fnNames.length}`);
-    lines.push(`FNH:${fnh}`);
-
-    // V8 LCOV 仅在存在未覆盖子区间时输出 0 命中 BRDA：
-    // 若某行在另一批次已执行 (DA>0) 且该批次未报告该行任何未覆盖分支，说明该未覆盖子区间已被另一批次闭环。
-    const brdaEntries = [...rec.brda.values()]
-      .filter((e) => !((e.taken === null || e.taken === 0) && rec.cleanExecutedLines.has(e.line)))
-      .sort((a, b) => a.line - b.line || a.block - b.block || a.branch - b.branch);
-    let brh = 0;
-    for (const e of brdaEntries) {
-      if (e.taken !== null && e.taken > 0) brh += 1;
-      lines.push(`BRDA:${e.line},${e.block},${e.branch},${e.taken === null ? '-' : e.taken}`);
-    }
-    lines.push(`BRF:${brdaEntries.length}`);
-    lines.push(`BRH:${brh}`);
-
-    const daEntries = [...rec.da.entries()].sort((a, b) => a[0] - b[0]);
-    let lh = 0;
-    for (const [ln, hits] of daEntries) {
-      if (hits > 0) lh += 1;
-      lines.push(`DA:${ln},${hits}`);
-    }
-    lines.push(`LF:${daEntries.length}`);
-    lines.push(`LH:${lh}`);
-    lines.push('end_of_record');
-    outBlocks.push(lines.join('\n'));
-  }
-
-  return outBlocks.length > 0 ? `${outBlocks.join('\n')}\n` : '';
+    files.reduce((acc, file) => acc + estimateArgCmdChars(file), 0) +
+    64
+  );
 }
 
 function buildCensusBaseArgs(concurrency, lcovDestination) {
@@ -396,11 +239,77 @@ function buildCensusBaseArgs(concurrency, lcovDestination) {
 }
 
 /**
+ * 单进程清单执行器（通过 `--run-manifest=<json>` 调用）：
+ * 在单一 Node 进程内调用 `node:test` 的 `run({ files, concurrency, isolation: 'process', coverage })`，
+ * 由 V8 原生覆盖率收集器按原始字节偏移合并全部文件的行/分支/函数覆盖，再直接输出单一原生 LCOV 与 TAP，
+ * 既彻底避免 Windows CreateProcess 32,767 字符命令行溢出（ENAMETOOLONG），又杜绝有损 LCOV 文本拼接。
+ */
+async function runManifestFile(manifestPath) {
+  const raw = fs.readFileSync(manifestPath, 'utf8');
+  const cfg = JSON.parse(raw);
+  const { run } = await import('node:test');
+  const { tap, lcov } = await import('node:test/reporters');
+
+  const files = Array.isArray(cfg.files) ? cfg.files : [];
+  const lcovOut = typeof cfg.lcovOut === 'string' && cfg.lcovOut.trim() ? cfg.lcovOut.trim() : null;
+  const runOpts = {
+    files,
+    isolation: 'process',
+    coverage: Boolean(lcovOut),
+    ...(typeof cfg.concurrency === 'number' && cfg.concurrency > 0 ? { concurrency: cfg.concurrency } : {}),
+  };
+
+  const stream = run(runOpts);
+  let hadFailure = false;
+
+  const tapInput = new PassThrough({ objectMode: true });
+  const lcovInput = lcovOut ? new PassThrough({ objectMode: true }) : null;
+
+  const tapOut = tapInput.compose(tap);
+  const tapDone = new Promise((resolve, reject) => {
+    tapOut.on('end', resolve);
+    tapOut.on('error', reject);
+  });
+  tapOut.pipe(process.stdout);
+
+  let lcovDone = Promise.resolve();
+  if (lcovOut && lcovInput) {
+    fs.mkdirSync(path.dirname(lcovOut), { recursive: true });
+    const lcovFileStream = fs.createWriteStream(lcovOut, 'utf8');
+    lcovDone = new Promise((resolve, reject) => {
+      lcovFileStream.on('finish', resolve);
+      lcovFileStream.on('error', reject);
+    });
+    lcovInput.compose(lcov).pipe(lcovFileStream);
+  }
+
+  stream.on('data', (event) => {
+    if (event?.type === 'test:fail') {
+      hadFailure = true;
+    }
+    tapInput.write(event);
+    if (lcovInput) lcovInput.write(event);
+  });
+  stream.on('end', () => {
+    tapInput.end();
+    if (lcovInput) lcovInput.end();
+  });
+  stream.on('error', (err) => {
+    hadFailure = true;
+    tapInput.destroy(err);
+    if (lcovInput) lcovInput.destroy(err);
+  });
+
+  await Promise.all([tapDone, lcovDone]);
+  if (hadFailure) process.exitCode = 1;
+}
+
+/**
  * 执行一个套件并断言其执行量。
  *
  * @param {string} suiteName SUITES 中的键
  * @param {{concurrency?: number, timeoutMs?: number, lcovOut?: string, maxCmdChars?: number, spawnImpl?: typeof spawnSync}} [opts]
- * @returns {{ok: boolean, suite: string, files: number, batches: number, elapsedMs: number, summary: object|null, problems: string[], failures: Array<{name: string, details: string[]}>}}
+ * @returns {{ok: boolean, suite: string, files: number, batches: number, usedManifest: boolean, elapsedMs: number, summary: object|null, problems: string[], failures: Array<{name: string, details: string[]}>}}
  */
 export function runCensus(suiteName, opts = {}) {
   const suite = SUITES[suiteName];
@@ -428,15 +337,13 @@ export function runCensus(suiteName, opts = {}) {
     fs.mkdirSync(path.dirname(resolvedLcov), { recursive: true });
   }
 
-  const sizingBaseArgs = buildCensusBaseArgs(
-    opts.concurrency,
-    resolvedLcov ? `${resolvedLcov}.part-999.lcov` : null,
-  );
-  const batches = partitionTestFilesByCmdLength(files, {
-    execPath: process.execPath,
-    baseArgs: sizingBaseArgs,
-    maxCmdChars: opts.maxCmdChars,
-  });
+  const limit =
+    typeof opts.maxCmdChars === 'number' && Number.isFinite(opts.maxCmdChars) && opts.maxCmdChars > 0
+      ? opts.maxCmdChars
+      : DEFAULT_MAX_CMD_CHARS;
+  const directBaseArgs = buildCensusBaseArgs(opts.concurrency, resolvedLcov);
+  const directCmdLen = estimateCommandLength(process.execPath, directBaseArgs, files);
+  const usedManifest = files.length > 0 && directCmdLen > limit;
 
   const startedAt = Date.now();
   const totalTimeoutMs = opts.timeoutMs ?? 30 * 60 * 1000;
@@ -451,77 +358,41 @@ export function runCensus(suiteName, opts = {}) {
   const childEnv = { ...process.env, FORCE_COLOR: '0' };
   delete childEnv.NODE_TEST_CONTEXT;
 
-  const aggregated = { tests: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
-  const failures = [];
-  const spawnErrors = [];
-  const nonZeroExits = [];
-  const lcovPartFiles = [];
-  let missingSummary = false;
-
+  let manifestPath = null;
+  let result;
   try {
-    for (let idx = 0; idx < batches.length; idx += 1) {
-      const batchFiles = batches[idx];
-      let batchLcovDest = resolvedLcov;
-      if (resolvedLcov && batches.length > 1) {
-        batchLcovDest = `${resolvedLcov}.part-${process.pid}-${idx}.lcov`;
-        lcovPartFiles.push(batchLcovDest);
-      }
-      const batchArgs = [...buildCensusBaseArgs(opts.concurrency, batchLcovDest), ...batchFiles];
-      const elapsedSoFar = Date.now() - startedAt;
-      const remainingTimeout = Math.max(1_000, totalTimeoutMs - elapsedSoFar);
-      const result = spawnImpl(process.execPath, batchArgs, {
-        cwd: REPO_ROOT,
-        encoding: 'utf8',
-        timeout: remainingTimeout,
-        maxBuffer: 256 * 1024 * 1024,
-        env: childEnv,
-      });
-
-      if (result.error) {
-        const code = result.error.code ? `${result.error.code}: ` : '';
-        spawnErrors.push(
-          `批次 ${idx + 1}/${batches.length} 启动失败（${code}${result.error.message}）`,
-        );
-      }
-      if (result.status !== 0) {
-        nonZeroExits.push({ batch: idx + 1, status: result.status, signal: result.signal });
-      }
-
-      const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
-      const batchSummary = parseTapSummary(output);
-      if (batchSummary.tests === null) {
-        missingSummary = true;
-      } else {
-        aggregated.tests += batchSummary.tests;
-        aggregated.pass += batchSummary.pass ?? 0;
-        aggregated.fail += batchSummary.fail ?? 0;
-        aggregated.cancelled += batchSummary.cancelled ?? 0;
-        aggregated.skipped += batchSummary.skipped ?? 0;
-        aggregated.todo += batchSummary.todo ?? 0;
-      }
-      if ((batchSummary.fail ?? 0) > 0 && failures.length < 12) {
-        const batchFailures = parseTapFailures(output, 12 - failures.length);
-        failures.push(...batchFailures);
-      }
+    let spawnArgs;
+    if (usedManifest) {
+      manifestPath = path.join(
+        os.tmpdir(),
+        `flux-census-manifest-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.json`,
+      );
+      fs.writeFileSync(
+        manifestPath,
+        JSON.stringify({
+          files,
+          ...(opts.concurrency ? { concurrency: opts.concurrency } : {}),
+          ...(resolvedLcov ? { lcovOut: resolvedLcov } : {}),
+        }),
+        'utf8',
+      );
+      spawnArgs = [CENSUS_SCRIPT_PATH, `--run-manifest=${manifestPath}`];
+    } else {
+      spawnArgs = [...directBaseArgs, ...files];
     }
 
-    if (resolvedLcov && lcovPartFiles.length > 0) {
-      const partTexts = [];
-      for (const part of lcovPartFiles) {
-        if (fs.existsSync(part)) {
-          const text = fs.readFileSync(part, 'utf8');
-          if (text) partTexts.push(text);
-        }
-      }
-      if (partTexts.length > 0) {
-        fs.writeFileSync(resolvedLcov, mergeLcovTexts(partTexts), 'utf8');
-      }
-    }
+    result = spawnImpl(process.execPath, spawnArgs, {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      timeout: totalTimeoutMs,
+      maxBuffer: 256 * 1024 * 1024,
+      env: childEnv,
+    });
   } finally {
-    for (const part of lcovPartFiles) {
+    if (manifestPath) {
       try {
-        if (fs.existsSync(part)) fs.unlinkSync(part);
-      // gate-degrade: 临时 LCOV 分片清理失败不影响主流程结果
+        if (fs.existsSync(manifestPath)) fs.unlinkSync(manifestPath);
+      // gate-degrade: 临时测试清单清理失败不影响主流程结果
       } catch {
         // ignore cleanup error
       }
@@ -529,13 +400,14 @@ export function runCensus(suiteName, opts = {}) {
   }
 
   const elapsedMs = Date.now() - startedAt;
-  const summary = missingSummary
-    ? { tests: null, pass: null, fail: null, cancelled: null, skipped: null, todo: null }
-    : aggregated;
-
-  for (const errMsg of spawnErrors) {
-    problems.push(errMsg);
+  if (result.error) {
+    const code = result.error.code ? `${result.error.code}: ` : '';
+    problems.push(`测试进程启动失败（${code}${result.error.message}）`);
   }
+
+  const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
+  const summary = parseTapSummary(output);
+  const failures = (summary.fail ?? 0) > 0 ? parseTapFailures(output) : [];
 
   /** 汇总行缺失：进程被提前结束、reporter 崩坏、或顶层 exit 抢先退出 */
   if (summary.tests === null) {
@@ -563,18 +435,18 @@ export function runCensus(suiteName, opts = {}) {
     }
   }
 
-  if (nonZeroExits.length > 0 && problems.length === 0) {
-    const desc = nonZeroExits
-      .map((e) => `批次 ${e.batch} 退出码 ${e.status ?? e.signal ?? 'null'}`)
-      .join('，');
-    problems.push(`测试进程非零退出（${desc}），但汇总行显示全部通过（退出码与结果不一致）`);
+  if (result.status !== 0 && problems.length === 0) {
+    problems.push(
+      `测试进程非零退出（退出码 ${result.status ?? result.signal ?? 'null'}），但汇总行显示全部通过（退出码与结果不一致）`,
+    );
   }
 
   return {
     ok: problems.length === 0,
     suite: suite.label,
     files: files.length,
-    batches: batches.length,
+    batches: 1,
+    usedManifest,
     elapsedMs,
     summary,
     problems,
@@ -741,5 +613,13 @@ function main() {
 }
 
 if (SKIP_CLI_FLAGS.has(process.argv[1]?.split(/[\\/]/).pop() ?? '')) {
-  main();
+  const manifestArg = process.argv.slice(2).find((a) => a.startsWith('--run-manifest='));
+  if (manifestArg) {
+    runManifestFile(manifestArg.slice('--run-manifest='.length)).catch((err) => {
+      console.error(err);
+      process.exitCode = 1;
+    });
+  } else {
+    main();
+  }
 }

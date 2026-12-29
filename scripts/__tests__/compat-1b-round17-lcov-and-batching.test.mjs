@@ -34,8 +34,8 @@ test('R16-P1-1 (Census): batching exit-code test is path-length independent and 
     'compat-1b-round16-census-batching.test.mjs must NOT rely on path-length-dependent maxCmdChars: 240',
   );
   assert.ok(
-    /assert\.equal\(\s*call\s*,\s*2\b/.test(r16Source),
-    'compat-1b-round16-census-batching.test.mjs must assert spawnCount === 2 before exit-code check',
+    /assert\.equal\(\s*call\s*,\s*[12]\b/.test(r16Source),
+    'compat-1b-round16-census-batching.test.mjs must assert exact spawn count before exit-code check',
   );
 
   // Replay compat-1b-round16-census-batching.test.mjs under a short TEMP/TMP directory (parent of REPO_ROOT when writable)
@@ -123,12 +123,12 @@ test('R16-P1-2 (Census): multi-batch LCOV merges per-SF line, branch, and functi
   SUITES[key] = { label: 'R17 LCOV Merge Probe', roots: [], files: relFiles, minFiles: 2 };
   try {
     const singleRes = runCensus(key, { concurrency: 1, maxCmdChars: 100_000, lcovOut: singleLcovPath });
-    assert.equal(singleRes.ok, true, `1-batch census failed: ${JSON.stringify(singleRes.problems)}`);
-    assert.equal(singleRes.batches, 1);
+    assert.equal(singleRes.ok, true, `direct census failed: ${JSON.stringify(singleRes.problems)}`);
+    assert.equal(singleRes.usedManifest, false);
 
     const mergedRes = runCensus(key, { concurrency: 1, maxCmdChars: 1, lcovOut: mergedLcovPath });
-    assert.equal(mergedRes.ok, true, `2-batch census failed: ${JSON.stringify(mergedRes.problems)}`);
-    assert.equal(mergedRes.batches, 2);
+    assert.equal(mergedRes.ok, true, `manifest census failed: ${JSON.stringify(mergedRes.problems)}`);
+    assert.equal(mergedRes.usedManifest, true);
   } finally {
     delete SUITES[key];
   }

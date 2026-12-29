@@ -253,6 +253,10 @@ export function toGatewayAuthStatusFields(
 
 export interface GatewayAuthHttpErrorResponseLike {
   readonly status: number;
+  readonly headers?:
+    | { get?(name: string): string | null }
+    | Readonly<Record<string, string | string[] | undefined>>
+    | null;
   text?(): Promise<string>;
   json?(): Promise<unknown>;
   readonly body?: {
@@ -530,11 +534,31 @@ export async function readBoundedResponseJson(
   }
 }
 
+const JSON_CONTENT_TYPE_RE = /\bapplication\/(?:[a-z0-9.+-]+\+)?json\b|\btext\/json\b/i;
+
+function readResponseHeaderValue(
+  headers: GatewayAuthHttpErrorResponseLike['headers'],
+  name: string,
+): string | null {
+  if (!headers) return null;
+  const getter = (headers as { get?: (key: string) => string | null }).get;
+  if (typeof getter === 'function') {
+    return getter.call(headers, name);
+  }
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers as Record<string, unknown>)) {
+    if (k.toLowerCase() !== target) continue;
+    if (typeof v === 'string') return v;
+    if (Array.isArray(v) && typeof v[0] === 'string') return v[0];
+  }
+  return null;
+}
+
 /**
  * 在统一截止时间与字节上限内等待 HTTP 2xx 密码登录响应体正常结束：
- * - 允许合法的空响应体（200/204）或完整 JSON/文本响应体；
- * - 若响应体卡死超时、触发 AbortError、流读异常或超出字节上限，则立即 cancel 并返回 `{ ok: false }`，
- *   阻断后续 `POST /api/auth/ws-ticket` 与 WS 拨号。
+ * - 允许合法的空响应体（200/204）、合法非 JSON 文本响应体（如 `text/plain`）及完整 JSON 响应体；
+ * - 若响应声明为 JSON 且非空体无法通过 `JSON.parse`（如正常 EOF 截断 `{"ok":`），或响应体超时/中止/超限，
+ *   则一律返回 `{ ok: false }`，阻止提交 Cookie、阻止后续 `POST /api/auth/ws-ticket` 与 WS 拨号。
  */
 export async function verifyCompletedLoginResponse(
   res: GatewayAuthHttpErrorResponseLike,
@@ -570,6 +594,27 @@ export async function verifyCompletedLoginResponse(
         latency,
       },
     };
+  }
+  const contentType = readResponseHeaderValue(res.headers, 'content-type');
+  const trimmed = bodyOutcome.text.trim();
+  if (contentType && JSON_CONTENT_TYPE_RE.test(contentType) && trimmed.length > 0) {
+    try {
+      JSON.parse(trimmed);
+    // gate-degrade: 声明为 JSON 的非空登录响应若截断或损坏，显式返回失败，严禁继续签发票据或写入 Cookie
+    } catch {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          message: coreT(
+            'gateway.networkFailed',
+            { error: 'Incomplete JSON login response' },
+            lang,
+          ),
+          latency,
+        },
+      };
+    }
   }
   return { ok: true };
 }

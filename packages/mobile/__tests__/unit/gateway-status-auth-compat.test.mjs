@@ -534,6 +534,39 @@ test('Mobile authenticateGateway surfaces login 403 originRejected & non-ok fail
       assert.ok(elapsed < 1_000, `stalled 200 login must honor 60ms timeoutMs, took ${elapsed.toFixed(0)}ms`);
     }
 
+    // 1d. Truncated JSON HTTP 200 login body fails closed without minting ticket
+    {
+      let ticketCalled = false;
+      globalThis.fetch = async (url) => {
+        const u = String(url);
+        if (u.endsWith('/api/status')) {
+          return new Response(JSON.stringify({ auth_required: true, version: '1.1.2' }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (u.endsWith('/auth/password-login')) {
+          return new Response('{"ok":', {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        if (u.endsWith('/api/auth/ws-ticket')) {
+          ticketCalled = true;
+          return new Response(JSON.stringify({ ticket: 'tk-never' }), { status: 200 });
+        }
+        return new Response('not found', { status: 404 });
+      };
+      const truncRes = await bridge.authenticateGateway({
+        url: 'http://127.0.0.1:18712',
+        username: 'u',
+        password: 'p',
+        timeoutMs: 500,
+      });
+      assert.equal(truncRes.ok, false);
+      assert.equal(ticketCalled, false, 'truncated JSON 200 login must NOT call ws-ticket');
+    }
+
     // 2. httpProxy forwards allowlisted X-Hermes-Flux-Enroll and validated Origin on /api/auth/ws-ticket
     const captured = [];
     globalThis.fetch = async (url, init) => {
