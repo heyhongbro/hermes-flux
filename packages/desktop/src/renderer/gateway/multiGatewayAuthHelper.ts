@@ -25,6 +25,7 @@ import {
   type GatewayRouteKind,
   type RpcSocketCloseInfo,
   type WsHandshakeStatusProbe,
+  type WsHandshakeTicketProbeOutcome,
 } from '@hermes-flux/core';
 import type { HermesDesktopBridge } from '../../preload/index.js';
 
@@ -104,7 +105,7 @@ export function createProductionHandshakeInspector(deps: {
 }): (
   config: GatewayInstanceConfig,
   closeInfo?: RpcSocketCloseInfo,
-  context?: { activeEndpointUrl?: string; activeRouteKind?: GatewayRouteKind },
+  context?: { activeEndpointUrl?: string; activeRouteKind?: GatewayRouteKind; priorRetryCount?: number },
 ) => Promise<WsHandshakeStatusProbe | null> {
   return async (config, _closeInfo, context) => {
     const desktopApi = deps.getDesktopApi();
@@ -146,7 +147,14 @@ export function createProductionHandshakeInspector(deps: {
           rawPublicUrl,
         );
         let prefetchedTicket: string | undefined;
-        if (!originMismatchedByPublicUrl && hasDistinctClientOrigin && clientOrigin && snap.authRequired === true) {
+        let ticketProbeOutcome: WsHandshakeTicketProbeOutcome | undefined;
+        const canRunDistinctOriginTicketProbe =
+          !originMismatchedByPublicUrl &&
+          hasDistinctClientOrigin &&
+          Boolean(clientOrigin) &&
+          snap.authRequired === true &&
+          (context?.priorRetryCount ?? 0) === 0;
+        if (canRunDistinctOriginTicketProbe && clientOrigin) {
           try {
             const probeTicketRaw = await desktopApi.httpProxy({
               baseUrl,
@@ -163,6 +171,13 @@ export function createProductionHandshakeInspector(deps: {
                   : {};
             if (typeof probeTicketParsed.ticket === 'string' && probeTicketParsed.ticket.trim()) {
               prefetchedTicket = probeTicketParsed.ticket.trim();
+              ticketProbeOutcome = { kind: 'ticket', status: 200, ticket: prefetchedTicket };
+            } else {
+              ticketProbeOutcome = {
+                kind: 'auth-rejected',
+                status: 401,
+                detail: 'Missing ws-ticket in probe response',
+              };
             }
           } catch (probeErr) {
             const probeStatus = extractHttpStatusFromError(probeErr);
@@ -174,6 +189,20 @@ export function createProductionHandshakeInspector(deps: {
                 authRequired: true,
                 originRejected: true,
                 errorMessage: probeMsg,
+                ticketProbeOutcome: { kind: 'origin-rejected', status: 403, detail: probeMsg },
+              };
+            }
+            if (probeStatus === 401 || probeStatus === 403) {
+              ticketProbeOutcome = {
+                kind: 'auth-rejected',
+                status: probeStatus,
+                detail: probeMsg,
+              };
+            } else {
+              ticketProbeOutcome = {
+                kind: 'failed',
+                ...(probeStatus !== undefined ? { status: probeStatus } : {}),
+                detail: probeMsg,
               };
             }
           }
@@ -188,6 +217,7 @@ export function createProductionHandshakeInspector(deps: {
           ...(rawPublicUrl ? { publicUrl: rawPublicUrl } : {}),
           ...(originMismatchedByPublicUrl ? { originRejected: true } : {}),
           ...(prefetchedTicket ? { prefetchedTicket } : {}),
+          ...(ticketProbeOutcome ? { ticketProbeOutcome } : {}),
           ...(snap.versionExplicitlyCleared ? { versionExplicitlyCleared: true } : {}),
           ...(credible
             ? {

@@ -38,6 +38,12 @@ export interface WsHandshakeCloseContext {
   readonly manualDisconnected?: boolean;
 }
 
+export type WsHandshakeTicketProbeOutcome =
+  | { readonly kind: 'ticket'; readonly status: 200; readonly ticket: string }
+  | { readonly kind: 'origin-rejected'; readonly status: 403; readonly detail?: string }
+  | { readonly kind: 'auth-rejected'; readonly status: 401 | 403; readonly detail?: string }
+  | { readonly kind: 'failed'; readonly status?: number; readonly detail?: string };
+
 export interface WsHandshakeStatusProbe {
   readonly ok: boolean;
   readonly status?: number;
@@ -48,6 +54,7 @@ export interface WsHandshakeStatusProbe {
   readonly publicUrl?: string;
   readonly originRejected?: boolean;
   readonly prefetchedTicket?: string;
+  readonly ticketProbeOutcome?: WsHandshakeTicketProbeOutcome;
   readonly versionExplicitlyCleared?: boolean;
   readonly errorMessage?: string;
   readonly statusSnapshot?: GatewayStatusCapabilityInput;
@@ -76,14 +83,27 @@ export interface ClassifyWsHandshakeRejectionInput {
 }
 
 const HANDSHAKE_REJECT_REASON_RE =
-  /\b(?:403|4401|4403)\b|unexpected server response:\s*403|forbidden|origin|invalid_host/i;
+  /\b(?:403|4401|4403)\b|unexpected server response:\s*403|forbidden|invalid_host/i;
 
-const ORIGIN_REJECT_RE = /\b4403\b|origin|invalid_host|csrf/i;
+const EXPLICIT_AUTH_OR_EXPIRY_REASON_RE =
+  /\b(?:4401|4001|unauth(?:orized|enticated)?|expired|invalid[_\s]+ticket|ticket[_\s]+expired|ticket)\b/i;
 
-const HTTP_ORIGIN_REJECT_RE =
-  /\b(?:own\s+origin|webapp\.public_url|public_url|origin|invalid_host|csrf)\b/i;
+const ORIGIN_SIGNATURE_RE =
+  /\b(?:own\s+origin|webapp\.public_url|public_url|invalid_host|origin_not_allowed|origin_mismatch|disallowed_origin|forbidden_origin|missing_origin|invalid_origin|cross[-_\s]?origin)\b/i;
 
-const ALLOWED_CLIENT_ORIGIN_PROTOCOLS = new Set(['http:', 'https:', 'capacitor:', 'app:']);
+const CSRF_FAILURE_RE =
+  /\bcsrf_(?:failed|error|invalid|mismatch|missing|rejected)\b|\b(?:invalid|missing|failed|bad)\s+csrf\b|\bcsrf\b[^.!?;,\n]{0,40}\b(?:fail(?:ed|ure)?|invalid|mismatch|missing|reject(?:ed)?|forbid(?:den)?|denied|blocked|violation|error)\b/i;
+
+const ORIGIN_REJECT_BEFORE_RE =
+  /\b(?:invalid|untrusted|unauthorized|disallowed|forbidden|blocked|rejected|denied|mismatched|wrong|unknown|unexpected|bad|missing|illegal|cross[-_\s]?site)\s+(?:[a-z_-]+\s+){0,2}(?:origin|host)\b/i;
+
+const ORIGIN_REJECT_AFTER_RE =
+  /\b(?:origin|host)\b[^.!?;,\n]{0,40}\b(?:not\s+allowed|not\s+permitted|not\s+trusted|not\s+authorized|not\s+matched|mismatch(?:ed)?|reject(?:ed)?|deni(?:ed|es)|forbid(?:den)?|disallow(?:ed)?|block(?:ed)?|invalid|untrusted|must\s+(?:match|come\s+from)|does\s+not\s+match|differs?\s+from|cannot\s+connect)\b/i;
+
+const CONTROL_OR_SPACE_RE = /[\s\u0000-\u001f\u007f]/;
+const CUSTOM_ORIGIN_RE = /^(capacitor|app):\/\/([^/?#@\s]+)(?:[/?#].*)?$/i;
+const VALID_HOST_PORT_RE =
+  /^(?:\[[0-9a-f:]+\]|[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)(?::(\d{1,5}))?$/i;
 
 export const WS_ORIGIN_REJECTED_DECISION: WsHandshakeRejectionDecision = Object.freeze({
   isHandshakeRejection: true,
@@ -99,18 +119,60 @@ export const WS_ORIGIN_REJECTED_DECISION: WsHandshakeRejectionDecision = Object.
 });
 
 /**
+ * 判定文案是否包含肯定性的 Origin / Host / `webapp.public_url` / CSRF 拒绝语义，
+ * 严禁把 "Invalid credentials. Origin verified." 或 "Origin check passed; user disabled." 等中性文案误判为 Origin 拒连。
+ */
+export function isOriginRejectionDetailText(detail: string | undefined | null): boolean {
+  if (typeof detail !== 'string' || !detail.trim()) return false;
+  return (
+    ORIGIN_SIGNATURE_RE.test(detail) ||
+    CSRF_FAILURE_RE.test(detail) ||
+    ORIGIN_REJECT_BEFORE_RE.test(detail) ||
+    ORIGIN_REJECT_AFTER_RE.test(detail)
+  );
+}
+
+/**
  * 判断 HTTP 403 响应是否属于上游 Hermes Webapp 的 Origin / `webapp.public_url` / CSRF 拒连。
  */
 export function isOriginRejectionHttpError(
   status: number | undefined | null,
   detail: string | undefined | null,
 ): boolean {
-  return status === 403 && typeof detail === 'string' && HTTP_ORIGIN_REJECT_RE.test(detail);
+  return status === 403 && isOriginRejectionDetailText(detail);
+}
+
+function parseAuthorityPort(portText: string | undefined): boolean {
+  if (portText === undefined) return true;
+  const port = Number.parseInt(portText, 10);
+  return Number.isInteger(port) && port >= 1 && port <= 65535;
 }
 
 /**
- * 解析当前可观测的客户端 Origin（优先显式 `wsOrigin`，否则回退 `globalThis.location.origin`），
- * 仅接受 `http:` / `https:` / `capacitor:` / `app:`，排除 `file:` 与 `'null'`。
+ * 解析并校验 `/api/status` 上报的 `public_url` / `webapp_public_url` 为可比较的标准 `http(s)` Origin；
+ * 缺省或畸形值（如 `"bogus"`、非 http/https 协议）一律视为不可用 (`null`)，绝不误锁。
+ */
+export function resolveValidAdvertisedOrigin(rawUrl?: string | null): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || CONTROL_OR_SPACE_RE.test(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (!parsed.hostname || parsed.username || parsed.password) return null;
+    const origin = parsed.origin.toLowerCase();
+    return origin && origin !== 'null' ? origin : null;
+  // gate-degrade: 畸形 public_url 按缺省处理，交由常规鉴权流裁决
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 解析当前可观测的客户端 Origin（优先显式 `wsOrigin`，否则回退 `globalThis.location.origin`）：
+ * - `http:` / `https:` 走标准 `URL.origin` 归一化；
+ * - `capacitor://host[:port]` 与 `app://host[:port]` 显式校验 authority 并序列化为 `${scheme}://${host[:port]}`
+ *   （规避 Node/WHATWG `URL.origin` 对非特殊协议返回 `"null"`），同时拒绝不透明形式与含 userinfo/空白的非法值。
  */
 export function resolveObservableClientOrigin(explicitOrigin?: string | null): string | null {
   const globalLoc = (globalThis as { location?: { origin?: unknown } }).location;
@@ -120,42 +182,35 @@ export function resolveObservableClientOrigin(explicitOrigin?: string | null): s
       : typeof globalLoc?.origin === 'string' && globalLoc.origin.trim()
         ? globalLoc.origin.trim()
         : '';
-  if (!candidate || candidate === 'null') return null;
-  try {
-    const parsed = new URL(candidate);
-    if (!ALLOWED_CLIENT_ORIGIN_PROTOCOLS.has(parsed.protocol)) return null;
-    const origin = parsed.origin.toLowerCase();
-    return origin && origin !== 'null' ? origin : null;
-  // gate-degrade: 非法 Origin 字符串按不可观测处理
-  } catch {
-    return null;
+  if (!candidate || candidate === 'null' || CONTROL_OR_SPACE_RE.test(candidate)) return null;
+
+  const customMatch = CUSTOM_ORIGIN_RE.exec(candidate);
+  if (customMatch) {
+    const scheme = customMatch[1]!.toLowerCase();
+    const authority = customMatch[2]!;
+    const hostMatch = VALID_HOST_PORT_RE.exec(authority);
+    if (!hostMatch || !parseAuthorityPort(hostMatch[1])) return null;
+    return `${scheme}://${authority.toLowerCase()}`;
   }
+
+  return resolveValidAdvertisedOrigin(candidate);
 }
 
 /**
- * 当 `/api/status` 显式上报 `public_url` / `webapp_public_url` 且客户端 Origin 可观测时，
- * 判定其是否与目标网关 Origin 或 `public_url` Origin 不一致。
+ * 当 `/api/status` 上报了合法的 `public_url` / `webapp_public_url` 且客户端 Origin 可观测时，
+ * 仅将客户端 Origin 与通告的公网 Origin 比较（不拿内部回环传输端点误杀合法反向代理）；
+ * `public_url` 缺省或畸形时返回 `false`。
  */
 export function isClientOriginMismatched(
   clientOrigin: string | null | undefined,
-  gatewayUrl: string | null | undefined,
+  _gatewayUrl: string | null | undefined,
   publicUrl?: string | null,
 ): boolean {
   const normalizedClient = resolveObservableClientOrigin(clientOrigin);
   if (!normalizedClient) return false;
-  const normalizedPublic =
-    typeof publicUrl === 'string' && publicUrl.trim()
-      ? normalizeGatewayOriginUrl(publicUrl)
-      : '';
+  const normalizedPublic = resolveValidAdvertisedOrigin(publicUrl);
   if (!normalizedPublic) return false;
-  const normalizedGateway =
-    typeof gatewayUrl === 'string' && gatewayUrl.trim()
-      ? normalizeGatewayOriginUrl(gatewayUrl)
-      : '';
-  return (
-    normalizedClient !== normalizedPublic ||
-    (Boolean(normalizedGateway) && normalizedClient !== normalizedGateway)
-  );
+  return normalizedClient !== normalizedPublic;
 }
 
 /**
@@ -210,7 +265,10 @@ export function isPotentialWsHandshakeRejection(ctx: WsHandshakeCloseContext): b
   ) {
     return true;
   }
-  return Boolean(ctx.reason && HANDSHAKE_REJECT_REASON_RE.test(ctx.reason));
+  return Boolean(
+    ctx.reason &&
+      (HANDSHAKE_REJECT_REASON_RE.test(ctx.reason) || isOriginRejectionDetailText(ctx.reason)),
+  );
 }
 
 /**
@@ -237,22 +295,32 @@ export function classifyWsHandshakeRejection(
   // 1. Origin / Host 拒绝优先识别，立即停止重连且绝不误导用户输入 token
   const isOriginRejected =
     close.code === 4403 ||
+    /\b4403\b/.test(reasonText) ||
     statusProbe?.originRejected === true ||
-    ORIGIN_REJECT_RE.test(reasonText) ||
-    ORIGIN_REJECT_RE.test(probeErrorText) ||
+    isOriginRejectionDetailText(reasonText) ||
+    isOriginRejectionDetailText(probeErrorText) ||
     isOriginRejectionHttpError(ticketRefreshStatus, ticketRefreshDetail);
   if (isOriginRejected) {
     return WS_ORIGIN_REJECTED_DECISION;
   }
 
   // 2. 门禁网关票据过期：最多刷新一次 /api/auth/ws-ticket，刷新返回 401/403 或已重试过则停连并提示重登；
-  //    若刚拿到全新 HTTP 200 票据且 /api/status 仍为 200，立即重拨仍预接受 1006，则归因 WS Origin/代理拒连
+  //    仅当全新 HTTP 200 票据拨号仍遭遇模糊的预接受 CloseEvent 1006（无显式鉴权/过期关闭码或文案）
+  //    且 /api/status 保持 200 时，才归因 WS Origin/代理拒连
   if (statusProbe?.authRequired === true) {
     const refreshRejected = ticketRefreshStatus === 401 || ticketRefreshStatus === 403;
     const statusHealthy =
       statusProbe.ok === true &&
       (statusProbe.status === undefined || statusProbe.status === 200);
-    if (freshTicketRejected === true && priorRetryCount >= 1 && !refreshRejected && statusHealthy) {
+    const isAmbiguousPreOpen1006 =
+      close.code === 1006 && !EXPLICIT_AUTH_OR_EXPIRY_REASON_RE.test(reasonText);
+    if (
+      freshTicketRejected === true &&
+      priorRetryCount >= 1 &&
+      !refreshRejected &&
+      statusHealthy &&
+      isAmbiguousPreOpen1006
+    ) {
       return WS_ORIGIN_REJECTED_DECISION;
     }
     const exhausted = priorRetryCount >= 1 || refreshRejected;

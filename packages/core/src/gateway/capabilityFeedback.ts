@@ -64,21 +64,117 @@ export interface ResolveCapabilityFeedbackContext {
 
 export const DEFAULT_GATEWAY_UPGRADE_HINT = 'hermes update';
 
-const RICH_CLOSING_TAG_RE = /\[\/(?:[a-z][a-z0-9 _.-]*)?\]/gi;
-const RICH_STYLE_TOKEN =
-  '(?:bold|dim|italic|underline|strike|reverse|blink|black|red|green|yellow|blue|magenta|cyan|white|bright_(?:black|red|green|yellow|blue|magenta|cyan|white)|on_(?:bright_)?(?:black|red|green|yellow|blue|magenta|cyan|white))';
-const RICH_OPENING_TAG_RE = new RegExp(
-  `\\[${RICH_STYLE_TOKEN}(?:\\s+${RICH_STYLE_TOKEN})*\\]`,
-  'gi',
-);
+const RICH_STYLE_KEYWORDS = new Set([
+  'bold',
+  'dim',
+  'italic',
+  'underline',
+  'strike',
+  'reverse',
+  'blink',
+  'black',
+  'red',
+  'green',
+  'yellow',
+  'blue',
+  'magenta',
+  'cyan',
+  'white',
+  'bright_black',
+  'bright_red',
+  'bright_green',
+  'bright_yellow',
+  'bright_blue',
+  'bright_magenta',
+  'bright_cyan',
+  'bright_white',
+  'on_black',
+  'on_red',
+  'on_green',
+  'on_yellow',
+  'on_blue',
+  'on_magenta',
+  'on_cyan',
+  'on_white',
+  'on_bright_black',
+  'on_bright_red',
+  'on_bright_green',
+  'on_bright_yellow',
+  'on_bright_blue',
+  'on_bright_magenta',
+  'on_bright_cyan',
+  'on_bright_white',
+]);
+
+function isAllowlistedRichTagBody(inner: string): boolean {
+  if (!inner) return false;
+  let body = inner;
+  if (body.startsWith('/')) {
+    body = body.slice(1);
+    if (!body) return true; // anonymous reset [/]
+  }
+  const tokens = body.split(/[ \t]+/);
+  if (tokens.length === 0) return false;
+  for (const tok of tokens) {
+    if (!tok || !RICH_STYLE_KEYWORDS.has(tok.toLowerCase())) return false;
+  }
+  return true;
+}
+
+function findRichTagCloseIndex(input: string, openIdx: number): number {
+  for (let j = openIdx + 1; j < input.length; j += 1) {
+    const ch = input[j]!;
+    if (ch === ']') return j;
+    if (ch === '[' || ch === '\r' || ch === '\n') return -1;
+  }
+  return -1;
+}
+
+function isWindowsDriveBackslash(input: string, backslashIdx: number): boolean {
+  return (
+    backslashIdx >= 2 &&
+    input[backslashIdx - 1] === ':' &&
+    /[A-Za-z]/.test(input[backslashIdx - 2]!) &&
+    (backslashIdx === 2 || !isWordChar(input[backslashIdx - 3]))
+  );
+}
 
 /**
- * 剥离上游 Python Rich CLI 终端样式标签（如 `[bold red]`、`[/]`、`[/dim]`），
- * 严格按标准 Rich 样式白名单匹配，绝不误伤 IPv6 方括号 `[::1]` / `[fe80::1%eth0]` 或普通方括号文本。
+ * 线性时间 (`O(n)`) 剥离上游 Python Rich CLI 终端样式标签（如 `[bold red]`、`[/]`、`[/bold red]`）
+ * 及转义后的白名单 Rich 字面量（`\[bold red]`、`\[/]`、`\[/bold red]`，不残留孤立反斜杠）：
+ * 具名闭合标签与开启标签共用同一严格样式白名单，完整保留 `[custom-tag]...[/custom-tag]`、
+ * IPv6 方括号 `[::1]` / `[fe80::1%eth0]`、安全版本标签 `[1.1.2]` 与 Windows 路径。
  */
 export function stripRichMarkupTags(input: string): string {
   if (!input) return '';
-  return input.replace(RICH_CLOSING_TAG_RE, '').replace(RICH_OPENING_TAG_RE, '');
+  let out = '';
+  let i = 0;
+  while (i < input.length) {
+    const ch = input[i]!;
+    if (
+      ch === '\\' &&
+      i + 1 < input.length &&
+      input[i + 1] === '[' &&
+      !isWindowsDriveBackslash(input, i) &&
+      (i === 0 || input[i - 1] !== '\\')
+    ) {
+      const closeIdx = findRichTagCloseIndex(input, i + 1);
+      if (closeIdx !== -1 && isAllowlistedRichTagBody(input.slice(i + 2, closeIdx))) {
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+    if (ch === '[') {
+      const closeIdx = findRichTagCloseIndex(input, i);
+      if (closeIdx !== -1 && isAllowlistedRichTagBody(input.slice(i + 1, closeIdx))) {
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
 }
 
 const RAW_URL_RE = /\b(?:https?|wss?):\/\/\S+/gi;
@@ -87,7 +183,7 @@ const QUOTED_PATH_INDICATOR_RE =
 const QUOTED_NET_INDICATOR_RE =
   /\b(?:https?|wss?):\/\/|\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b|\blocalhost(?::\d{1,5})?(?:\/\S*)?\b|\b[a-z][a-z0-9-]{0,62}:\d{2,5}(?:\/\S*)?\b/i;
 const UNQUOTED_PATH_START_RE =
-  /(?<![A-Za-z0-9_])[A-Za-z]:\\|\\\\[^\s\\]+\\|(?<=^|[\s(\['"`=:：,;])\/[^\s/]+|[^\s\\()[\],;'"`<>]+(?:\\[^\s\\()[\],;'"`<>]+)+|[^\s/()[\],;'"`<>]+(?:\/[^\s/()[\],;'"`<>]+){2,}/u;
+  /(?<![A-Za-z0-9_])[A-Za-z]:\\|\\\\[^\s\\]+\\|(?<=^|[\s(\['"`=:：,;])\/(?![A-Za-z][A-Za-z0-9 _.-]*\])[^\s/]+|[^\s\\()[\],;'"`<>]+(?:\\[^\s\\()[\],;'"`<>]+)+|[^\s/()[\],;'"`<>]+(?:\/[^\s/()[\],;'"`<>]+){2,}/u;
 const RAW_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g;
 const RAW_IPV6_RE =
   /\[[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?:%[^\]]+)?\](?::\d{1,5})?|(?:\b[a-z_][a-z0-9_-]*:)?(?<![0-9a-f])(?:(?:[0-9a-f]{1,4}:){1,7}:[0-9a-f]{0,4}(?::[0-9a-f]{1,4}){0,5}|::[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4})(?:%[a-z0-9._-]+)?(?![0-9a-f:])/gi;

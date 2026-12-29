@@ -84,7 +84,7 @@ export interface RunHandshakeRejectionFlowArgs {
   readonly inspectHandshakeRejection?: (
     config: GatewayInstanceConfig,
     closeInfo?: RpcSocketCloseInfo,
-    context?: { activeEndpointUrl?: string; activeRouteKind?: GatewayRouteKind },
+    context?: { activeEndpointUrl?: string; activeRouteKind?: GatewayRouteKind; priorRetryCount?: number },
   ) => Promise<WsHandshakeStatusProbe | null>;
   readonly refreshWsTicket?: (
     config: GatewayInstanceConfig,
@@ -141,6 +141,7 @@ export async function runHandshakeRejectionFlow(
       statusProbe = await args.inspectHandshakeRejection(config, closeInfo, {
         activeEndpointUrl: routeCtx.effectiveUrl,
         activeRouteKind: routeCtx.effectiveRoute,
+        priorRetryCount: state.handshakeRetryCount,
       });
     // gate-degrade: 握手拒连探针异常时回退使用已缓存能力态继续分流
     } catch {
@@ -203,7 +204,17 @@ export async function runHandshakeRejectionFlow(
     let refreshStatus: number | null = null;
     let refreshDetail: string | undefined;
     let nextTicket: string | undefined;
-    if (statusProbe?.prefetchedTicket) {
+    const probeOutcome = statusProbe?.ticketProbeOutcome;
+    if (probeOutcome) {
+      // 异源探针已消耗本次单次刷新预算：无论成功或失败（401/普通403/5xx）均绝不再发二次 POST
+      if (probeOutcome.kind === 'ticket') {
+        refreshStatus = 200;
+        nextTicket = probeOutcome.ticket;
+      } else {
+        refreshStatus = probeOutcome.status ?? 401;
+        refreshDetail = probeOutcome.detail;
+      }
+    } else if (statusProbe?.prefetchedTicket) {
       refreshStatus = 200;
       nextTicket = statusProbe.prefetchedTicket;
     } else if (args.refreshWsTicket) {

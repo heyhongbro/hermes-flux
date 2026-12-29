@@ -255,46 +255,192 @@ export interface GatewayAuthHttpErrorResponseLike {
   readonly status: number;
   text?(): Promise<string>;
   json?(): Promise<unknown>;
-  readonly body?: { cancel?: () => Promise<unknown> } | null;
+  readonly body?: {
+    cancel?: () => Promise<unknown>;
+    getReader?: () => {
+      read(): Promise<{ done: boolean; value?: Uint8Array }>;
+      cancel?: () => Promise<unknown>;
+      releaseLock?: () => void;
+    };
+  } | null;
+}
+
+export interface BoundedBodyReadOptions {
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+  readonly maxBytes?: number;
+}
+
+const DEFAULT_AUTH_ERROR_BODY_MAX_BYTES = 16_384;
+const DEFAULT_AUTH_ERROR_BODY_TIMEOUT_MS = 5_000;
+
+/**
+ * 在单一 AbortController 截止时间内执行异步操作（含 headers + 响应体消费），
+ * 仅在整个操作结束后才于 `finally` 清理定时器，杜绝响应体卡死导致的永久挂起。
+ */
+export async function runWithDeadline<T>(
+  timeoutMs: number,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  const ms =
+    typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? timeoutMs
+      : 10_000;
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    return await work(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 带字节上限与截止时间的响应体安全读取器：
+ * 超过 `maxBytes`、触发 `signal` 中止或超时时立即 cancel 底层流并返回安全结果，绝不阻塞或抛未捕获异常。
+ */
+export async function readBoundedResponseText(
+  res: GatewayAuthHttpErrorResponseLike,
+  options: BoundedBodyReadOptions = {},
+): Promise<string> {
+  const maxBytes =
+    typeof options.maxBytes === 'number' && options.maxBytes > 0
+      ? options.maxBytes
+      : DEFAULT_AUTH_ERROR_BODY_MAX_BYTES;
+  const timeoutMs =
+    typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+      ? options.timeoutMs
+      : DEFAULT_AUTH_ERROR_BODY_TIMEOUT_MS;
+
+  if (options.signal?.aborted) {
+    await safeCancelBody({ ok: false, json: async () => ({}), body: res.body });
+    return '';
+  }
+
+  let aborted = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbortCleanup: (() => void) | undefined;
+  let activeReader:
+    | { cancel?: () => Promise<unknown>; releaseLock?: () => void }
+    | undefined;
+
+  const abortPromise = new Promise<'aborted'>((resolve) => {
+    const triggerAbort = (): void => {
+      if (aborted) return;
+      aborted = true;
+      if (activeReader?.cancel) {
+        void activeReader.cancel().catch(() => undefined);
+      } else {
+        void safeCancelBody({ ok: false, json: async () => ({}), body: res.body });
+      }
+      resolve('aborted');
+    };
+    timer = setTimeout(triggerAbort, timeoutMs);
+    if (options.signal) {
+      options.signal.addEventListener('abort', triggerAbort, { once: true });
+      onAbortCleanup = () => options.signal?.removeEventListener('abort', triggerAbort);
+    }
+  });
+
+  const readWork = (async (): Promise<string> => {
+    try {
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        activeReader = reader;
+        const decoder = new TextDecoder();
+        let collected = '';
+        let totalBytes = 0;
+        try {
+          while (!aborted) {
+            const step = await Promise.race([reader.read(), abortPromise]);
+            if (step === 'aborted' || aborted) {
+              return '';
+            }
+            if (step.done) break;
+            const chunk = step.value;
+            if (!chunk || chunk.byteLength === 0) continue;
+            const remaining = maxBytes - totalBytes;
+            if (chunk.byteLength > remaining) {
+              collected += decoder.decode(chunk.subarray(0, remaining), { stream: false });
+              totalBytes = maxBytes;
+              void reader.cancel?.().catch(() => undefined);
+              break;
+            }
+            collected += decoder.decode(chunk, { stream: true });
+            totalBytes += chunk.byteLength;
+          }
+          if (aborted) return '';
+          collected += decoder.decode();
+          return collected;
+        } finally {
+          reader.releaseLock?.();
+          activeReader = undefined;
+        }
+      }
+
+      if (typeof res.text === 'function') {
+        const textPromise = res.text();
+        void textPromise.catch(() => undefined);
+        const result = await Promise.race([textPromise, abortPromise]);
+        if (result === 'aborted' || aborted) return '';
+        return result.length > maxBytes ? result.slice(0, maxBytes) : result;
+      }
+
+      if (typeof res.json === 'function') {
+        const jsonPromise = res.json();
+        void jsonPromise.catch(() => undefined);
+        const result = await Promise.race([jsonPromise, abortPromise]);
+        if (result === 'aborted' || aborted) return '';
+        const serialized = JSON.stringify(result);
+        return serialized.length > maxBytes ? serialized.slice(0, maxBytes) : serialized;
+      }
+
+      return '';
+    // gate-degrade: 403 响应体读取中止或流异常时按空详情安全降级
+    } catch {
+      return '';
+    }
+  })();
+
+  try {
+    return await readWork;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    onAbortCleanup?.();
+    void readWork.catch(() => undefined);
+  }
 }
 
 /**
  * 统一解析 `/auth/password-login` 与 `/api/auth/ws-ticket` 的非 2xx 失败响应：
- * 仅在 HTTP 403 时读取响应体并识别上游 `origin` / `webapp.public_url` / `csrf` 拒连，
- * 输出带 `originRejected: true` 的结构化 `GatewayAuthResult`，消除 Desktop/Mobile 双端漂移。
+ * 仅在 HTTP 403 时在截止时间与字节上限内读取响应体，识别上游 `origin` / `webapp.public_url` / `csrf` 拒连；
+ * 流超时或中止时立即 cancel 并输出安全的 `originRejected: false` 失败结果。
  */
 export async function buildGatewayAuthHttpFailureResult(
   res: GatewayAuthHttpErrorResponseLike,
   kind: 'login' | 'ticket',
   latency: number,
   lang?: AppLang,
+  readOptions?: BoundedBodyReadOptions,
 ): Promise<GatewayAuthResult> {
   let originRejected = false;
   if (res.status === 403) {
-    let rawDetail = '';
-    try {
-      if (typeof res.text === 'function') {
-        rawDetail = await res.text();
-      } else if (typeof res.json === 'function') {
-        rawDetail = JSON.stringify(await res.json());
+    const rawDetail = await readBoundedResponseText(res, readOptions);
+    if (rawDetail) {
+      let detail = rawDetail;
+      try {
+        const parsed = asStatusRecord(JSON.parse(rawDetail));
+        detail =
+          readTrimmedString(parsed.detail) ??
+          readTrimmedString(parsed.message) ??
+          readTrimmedString(parsed.error) ??
+          rawDetail;
+        // gate-degrade: 非 JSON 403 响应体直接按原始文本匹配 Origin 关键词
+      } catch {
+        detail = rawDetail;
       }
-      // gate-degrade: 403 响应体不可读时按普通鉴权失败处理
-    } catch {
-      rawDetail = '';
+      originRejected = isOriginRejectionHttpError(403, detail);
     }
-    let detail = rawDetail;
-    try {
-      const parsed = asStatusRecord(JSON.parse(rawDetail));
-      detail =
-        readTrimmedString(parsed.detail) ??
-        readTrimmedString(parsed.message) ??
-        readTrimmedString(parsed.error) ??
-        rawDetail;
-      // gate-degrade: 非 JSON 403 响应体直接按原始文本匹配 Origin 关键词
-    } catch {
-      detail = rawDetail;
-    }
-    originRejected = isOriginRejectionHttpError(403, detail);
   } else {
     await safeCancelBody({ ok: false, json: async () => ({}), body: res.body });
   }

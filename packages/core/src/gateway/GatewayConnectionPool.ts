@@ -191,7 +191,7 @@ export interface GatewayConnectionPoolOptions {
   readonly inspectHandshakeRejection?: (
     config: GatewayInstanceConfig,
     closeInfo?: RpcSocketCloseInfo,
-    context?: { activeEndpointUrl?: string; activeRouteKind?: GatewayRouteKind },
+    context?: { activeEndpointUrl?: string; activeRouteKind?: GatewayRouteKind; priorRetryCount?: number },
   ) => Promise<WsHandshakeStatusProbe | null>;
   readonly refreshWsTicket?: (
     config: GatewayInstanceConfig,

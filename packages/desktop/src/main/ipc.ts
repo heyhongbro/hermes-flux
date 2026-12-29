@@ -35,6 +35,7 @@ import {
   parseGatewayStatusSnapshot,
   parseRelaySyntheticOrigin,
   refreshAuthenticatedGatewayStatus,
+  runWithDeadline,
   toGatewayAuthStatusFields,
   type UpdateLocale,
 } from '@hermes-flux/core';
@@ -754,58 +755,57 @@ export function registerIpcHandlers(
           };
         }
 
-        // Password login in Node environment
-        const loginRes = await fetchWithTimeout(
-          `${baseUrl}/auth/password-login`,
-          {
+        // Password login in Node environment (deadline covers headers + full 403 body read)
+        const loginOutcome = await runWithDeadline(remainingFetchMs, async (signal) => {
+          const loginRes = await relayBridge.fetchImpl(`${baseUrl}/auth/password-login`, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               Accept: 'application/json',
               Origin: baseUrl,
             },
-            body: JSON.stringify({
-              username: options.username,
-              password: options.password,
-              provider: 'basic',
-            }),
-          },
-          10_000,
-          relayBridge.fetchImpl,
-        );
-
-        if (!loginRes.ok) {
-          cookiePool.clear(baseUrl);
-          return await buildGatewayAuthHttpFailureResult(loginRes, 'login', latency, getDesktopActiveLang());
-        }
-
-        // 仅保留 name=value 段，避免把 Path/HttpOnly/SameSite 属性带入后续 Cookie 请求头
-        const cookies = extractCookieHeader(loginRes.headers);
-        await cancelResponseBody(loginRes);
+            body: JSON.stringify({ username: options.username, password: options.password, provider: 'basic' }),
+            signal,
+          });
+          if (!loginRes.ok) {
+            cookiePool.clear(baseUrl);
+            return {
+              failed: await buildGatewayAuthHttpFailureResult(loginRes, 'login', latency, getDesktopActiveLang(), {
+                signal,
+                timeoutMs: remainingFetchMs,
+              }),
+            };
+          }
+          // 仅保留 name=value 段，避免把 Path/HttpOnly/SameSite 属性带入后续 Cookie 请求头
+          const cookies = extractCookieHeader(loginRes.headers);
+          await cancelResponseBody(loginRes);
+          return { cookies };
+        });
+        if ('failed' in loginOutcome && loginOutcome.failed) return loginOutcome.failed;
+        const cookies = loginOutcome.cookies;
         cookiePool.set(baseUrl, cookies);
 
-        // Mint WS Ticket
-        const ticketRes = await fetchWithTimeout(
-          `${baseUrl}/api/auth/ws-ticket`,
-          {
+        // Mint WS Ticket (deadline covers headers + full 403/JSON body read)
+        const ticketOutcome = await runWithDeadline(remainingFetchMs, async (signal) => {
+          const ticketRes = await relayBridge.fetchImpl(`${baseUrl}/api/auth/ws-ticket`, {
             method: 'POST',
-            headers: {
-              Accept: 'application/json',
-              Cookie: cookies,
-              Origin: baseUrl,
-            },
-          },
-          10_000,
-          relayBridge.fetchImpl,
-        );
-
-        if (!ticketRes.ok) {
-          return await buildGatewayAuthHttpFailureResult(ticketRes, 'ticket', latency, getDesktopActiveLang());
-        }
-
-        // gate-degrade: 文件预览读取失败时由调用方渲染"无法预览"错误态
-        const ticketData = asRecord(await ticketRes.json().catch(() => ({})));
-        const ticket = typeof ticketData.ticket === 'string' ? ticketData.ticket : undefined;
+            headers: { Accept: 'application/json', Cookie: cookies, Origin: baseUrl },
+            signal,
+          });
+          if (!ticketRes.ok) {
+            return {
+              failed: await buildGatewayAuthHttpFailureResult(ticketRes, 'ticket', latency, getDesktopActiveLang(), {
+                signal,
+                timeoutMs: remainingFetchMs,
+              }),
+            };
+          }
+          // gate-degrade: 文件预览读取失败时由调用方渲染"无法预览"错误态
+          const ticketData = asRecord(await ticketRes.json().catch(() => ({})));
+          return { ticket: typeof ticketData.ticket === 'string' ? ticketData.ticket : undefined };
+        });
+        if ('failed' in ticketOutcome && ticketOutcome.failed) return ticketOutcome.failed;
+        const ticket = ticketOutcome.ticket;
         const finalStatus = await refreshAuthenticatedGatewayStatus({
           baseUrl,
           preLogin: preLoginStatus,

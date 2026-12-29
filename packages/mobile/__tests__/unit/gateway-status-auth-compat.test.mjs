@@ -373,13 +373,15 @@ test('Mobile authenticateGateway surfaces login 403 originRejected & non-ok fail
       isPluginAvailable: () => false,
     });
 
-    // 1. POST /auth/password-login returns HTTP 403 with webapp.public_url -> originRejected: true
-    globalThis.fetch = async (url) => {
+    // 1. POST /auth/password-login verifies method/headers/body/signal and surfaces HTTP 403 originRejected
+    const loginReqs = [];
+    globalThis.fetch = async (url, init) => {
       const u = String(url);
       if (u.endsWith('/api/status')) {
         return new Response(JSON.stringify({ auth_required: true, version: '1.1.2' }), { status: 200 });
       }
       if (u.endsWith('/auth/password-login')) {
+        loginReqs.push(init);
         return new Response(
           JSON.stringify({ detail: "Cookie-authenticated writes must come from the Webapp's own origin. set webapp.public_url" }),
           { status: 403, headers: { 'content-type': 'application/json' } },
@@ -395,6 +397,85 @@ test('Mobile authenticateGateway surfaces login 403 originRejected & non-ok fail
     assert.equal(originFail.ok, false);
     assert.equal(originFail.authError, true);
     assert.equal(originFail.originRejected, true);
+    assert.equal(loginReqs[0].method, 'POST');
+    assert.equal(loginReqs[0].headers['Content-Type'], 'application/json');
+    assert.equal(loginReqs[0].headers['Origin'], 'http://127.0.0.1:18712');
+    assert.deepEqual(JSON.parse(loginReqs[0].body), { username: 'u', password: 'p', provider: 'basic' });
+    assert.ok(loginReqs[0].signal instanceof AbortSignal);
+
+    // 1b. POST /api/auth/ws-ticket verifies method/headers/signal and surfaces HTTP 403 originRejected
+    const ticketReqs = [];
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.endsWith('/api/status')) {
+        return new Response(JSON.stringify({ auth_required: true, version: '1.1.2' }), { status: 200 });
+      }
+      if (u.endsWith('/auth/password-login')) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (u.endsWith('/api/auth/ws-ticket')) {
+        ticketReqs.push(init);
+        return new Response(
+          JSON.stringify({ detail: 'Forbidden: webapp.public_url mismatch' }),
+          { status: 403, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response('unexpected', { status: 500 });
+    };
+    const ticketOriginFail = await bridge.authenticateGateway({
+      url: 'http://127.0.0.1:18712',
+      username: 'u',
+      password: 'p',
+    });
+    assert.equal(ticketOriginFail.ok, false);
+    assert.equal(ticketOriginFail.authError, true);
+    assert.equal(ticketOriginFail.originRejected, true);
+    assert.equal(ticketReqs[0].method, 'POST');
+    assert.equal(ticketReqs[0].headers['Origin'], 'http://127.0.0.1:18712');
+    assert.ok(ticketReqs[0].signal instanceof AbortSignal);
+
+    // 1c. Stalled 403 bodies on both login and ws-ticket settle at caller timeoutMs (forwarding signal/timeoutMs)
+    for (const stallStep of ['login', 'ticket']) {
+      let abortedOnStall = false;
+      globalThis.fetch = async (url, init) => {
+        const u = String(url);
+        if (u.endsWith('/api/status')) {
+          return new Response(JSON.stringify({ auth_required: true, version: '1.1.2' }), { status: 200 });
+        }
+        if (u.endsWith('/auth/password-login') && stallStep === 'ticket') {
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return {
+          ok: false,
+          status: 403,
+          body: {
+            getReader() {
+              return {
+                read() {
+                  return new Promise(() => {});
+                },
+                async cancel() {
+                  abortedOnStall = true;
+                },
+                releaseLock() {},
+              };
+            },
+          },
+        };
+      };
+      const start = performance.now();
+      const stallRes = await bridge.authenticateGateway({
+        url: 'http://127.0.0.1:18712',
+        username: 'u',
+        password: 'p',
+        timeoutMs: 60,
+      });
+      const elapsed = performance.now() - start;
+      assert.equal(stallRes.ok, false);
+      assert.notEqual(stallRes.originRejected, true);
+      assert.equal(abortedOnStall, true, `${stallStep}: stalled 403 stream must be cancelled`);
+      assert.ok(elapsed < 1_000, `${stallStep}: stalled 403 must honor 60ms timeoutMs, took ${elapsed.toFixed(0)}ms`);
+    }
 
     // 2. httpProxy forwards allowlisted X-Hermes-Flux-Enroll and validated Origin on /api/auth/ws-ticket
     const captured = [];

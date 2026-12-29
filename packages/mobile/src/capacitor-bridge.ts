@@ -56,6 +56,7 @@ import {
   formatGatewayAuthSuccessMessage,
   parseGatewayStatusSnapshot,
   refreshAuthenticatedGatewayStatus,
+  runWithDeadline,
   toGatewayAuthStatusFields,
   type BinaryWsTransportFactory,
   type GatewayAuthResult,
@@ -553,40 +554,46 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
           };
         }
 
-        // 第二跳：密码登录 (CapacitorHttp 原生接管自动维护 Cookie)
-        const loginRes = await fetchWithTimeout(`${baseUrl}/auth/password-login`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            Origin: baseUrl,
-          },
-          body: JSON.stringify({
-            username: options.username,
-            password: options.password,
-            provider: 'basic',
-          }),
+        const fetchAuth = (url: string, init: RequestInit, signal: AbortSignal): Promise<Response> =>
+          relayRuntime.isRelayUrl(url) ? relayRuntime.fetchRelay(url, init, signal) : fetch(url, { ...init, signal });
+
+        // 第二跳：密码登录 (deadline 覆盖 headers + 403 响应体消费)
+        const loginFailed = await runWithDeadline(effectiveTimeoutMs, async (signal) => {
+          const loginRes = await fetchAuth(`${baseUrl}/auth/password-login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json', Origin: baseUrl },
+            body: JSON.stringify({ username: options.username, password: options.password, provider: 'basic' }),
+          }, signal);
+          if (!loginRes.ok) {
+            return await buildGatewayAuthHttpFailureResult(loginRes, 'login', latency, undefined, {
+              signal,
+              timeoutMs: effectiveTimeoutMs,
+            });
+          }
+          await loginRes.body?.cancel?.().catch(() => undefined);
+          return null;
         });
+        if (loginFailed) return loginFailed;
 
-        if (!loginRes.ok) {
-          return await buildGatewayAuthHttpFailureResult(loginRes, 'login', latency);
-        }
-
-        // 第三跳：获取 WS Ticket
-        const ticketRes = await fetchWithTimeout(`${baseUrl}/api/auth/ws-ticket`, {
-          method: 'POST',
-          headers: {
-            Accept: 'application/json',
-            Origin: baseUrl,
-          },
+        // 第三跳：获取 WS Ticket (deadline 覆盖 headers + 403/JSON 响应体消费)
+        const ticketOutcome = await runWithDeadline(effectiveTimeoutMs, async (signal) => {
+          const ticketRes = await fetchAuth(`${baseUrl}/api/auth/ws-ticket`, {
+            method: 'POST',
+            headers: { Accept: 'application/json', Origin: baseUrl },
+          }, signal);
+          if (!ticketRes.ok) {
+            return {
+              failed: await buildGatewayAuthHttpFailureResult(ticketRes, 'ticket', latency, undefined, {
+                signal,
+                timeoutMs: effectiveTimeoutMs,
+              }),
+            };
+          }
+          const ticketData = readJsonObject(await ticketRes.json().catch(() => ({})) as unknown);
+          return { ticket: readOptionalString(ticketData, 'ticket') };
         });
-
-        if (!ticketRes.ok) {
-          return await buildGatewayAuthHttpFailureResult(ticketRes, 'ticket', latency);
-        }
-
-        const ticketData = readJsonObject(await ticketRes.json().catch(() => ({})) as unknown);
-        const ticket = readOptionalString(ticketData, 'ticket');
+        if ('failed' in ticketOutcome && ticketOutcome.failed) return ticketOutcome.failed;
+        const ticket = ticketOutcome.ticket;
         /**
          * 【失败不可静默 (Failure Is Not Empty)】网关回了 200 但没给 ticket 时，
          * 若照样报 ok:true，上层会拿着 undefined 去握手，报错落在几十行之外的
