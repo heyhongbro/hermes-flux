@@ -30,16 +30,27 @@ export interface WorkspaceDirEntry {
   modifiedAt?: number;
 }
 
+export type GatewayVersionSource = 'status' | 'fallback';
+
+export interface GatewayVerifiedStatusMetadata {
+  readonly fsRename?: boolean;
+  readonly fsRenamePending?: boolean;
+  readonly configUnset?: readonly string[];
+}
+
 export interface GatewayAuthResult {
   ok: boolean;
   message: string;
   latency: number;
   ticket?: string;
   version?: string;
+  rawVersion?: string | null;
+  versionSource?: GatewayVersionSource;
   installId?: string;
   authError?: boolean;
   authRequired?: boolean;
   hasReusableSession?: boolean;
+  statusMetadata?: GatewayVerifiedStatusMetadata;
 }
 
 export interface GatewayProcessStatus {

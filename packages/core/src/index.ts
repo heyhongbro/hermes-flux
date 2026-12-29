@@ -14,6 +14,7 @@ export * from './rpc/socket.js';
 export * from './rpc/gatewayProtocol.js';
 export * from './rpc/client.js';
 export * from './gateway/types.js';
+export * from './gateway/statusSnapshot.js';
 export * from './gateway/credential.js';
 export * from './gateway/GatewayConnectionPool.js';
 export * from './gateway/MultiGatewayAggregator.js';

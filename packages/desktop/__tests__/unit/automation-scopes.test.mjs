@@ -309,7 +309,7 @@ test('catalog normalizes mixed options, sends profile without run limits and rej
   assert.equal(skills[1].status, undefined);
   assert.deepEqual(requests[0].params, { profile: 'bot' });
   await assert.rejects(client.readOptions('tools', 'bot'), /toolsets/);
-  await assert.rejects(restFixture(() => null).client.readOptions('model', 'bot'), /models/);
+  await assert.rejects(restFixture(() => null).client.readOptions('model', 'bot'), /model\/options/);
 });
 
 test('plain create, paused staging and pinning only resume fully configured jobs', async () => {

@@ -7,10 +7,10 @@
 | Item | Value |
 | --- | --- |
 | Contract source | `apps/shared/src/gateway-contract.generated.ts` (generated from gateway Pydantic models) |
-| Contract fingerprint | `2ba72633cad0a3ce…` |
-| Synced at | 2026-12-18T13:54:18.483Z |
-| Total contract methods | 307 (93 used in this repo; only used methods are documented) |
-| Total contract events | 78 |
+| Contract fingerprint | `f6238e63c793789c…` |
+| Synced at | 2026-12-29T08:46:06.158Z |
+| Total contract methods | 316 (93 used in this repo; only used methods are documented) |
+| Total contract events | 83 |
 | Probed gateway version | 0.22.5 |
 | Probe recorded at | 2026-11-01T01:59:35.303Z |
 
@@ -28,7 +28,7 @@
 | Prompt Submission & Side Channels | 11 | 2 | [prompt.md](./prompt.md) |
 | Extensions (MCP / Skills / Provider Credentials) | 9 | 3 | [extensions.md](./extensions.md) |
 | Memory & Learning Graph | 4 | 2 | [learning.md](./learning.md) |
-| Downstream Events | 78 events | — | [events.md](./events.md) |
+| Downstream Events | 83 events | — | [events.md](./events.md) |
 
 ## Usage Rules
 

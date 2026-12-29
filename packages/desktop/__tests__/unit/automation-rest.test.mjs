@@ -67,10 +67,13 @@ test('runJob posts encoded job id and handles null/non-object envelopes cleanly'
 
   await rest.runJob('job/with space', 'coder');
   assert.equal(calls[0].method, 'POST');
-  assert.equal(calls[0].path, '/api/cron/jobs/job%2Fwith%20space/run');
-  assert.deepEqual(calls[0].body, { profile: 'coder' });
+  assert.equal(calls[0].path, '/api/cron/jobs/job%2Fwith%20space/trigger');
+  assert.deepEqual(calls[0].params, { profile: 'coder' });
+  assert.equal(calls[0].body, undefined);
 
   await rest.runJob('plain-job', 'all');
+  assert.equal(calls[1].path, '/api/cron/jobs/plain-job/trigger');
+  assert.equal(calls[1].params, undefined);
   assert.equal(calls[1].body, undefined);
 
   assert.equal((await rest.fetchJobs()).jobs[0].job_id, 'from-items');

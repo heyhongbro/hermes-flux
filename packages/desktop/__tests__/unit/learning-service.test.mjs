@@ -1132,7 +1132,7 @@ test('Stryker 契约强化：learningRest 参数完整性、多行错误解析�
     method: 'DELETE',
     ticket: 'tk-strict',
     params: { profile: 'arch', id: 'n-1' },
-    body: undefined,
+    body: { id: 'n-1', profile: 'arch' },
   });
 
   // 2. learningService render 计数、WS exact RPC 参数、profiles matched metadata 透传、cache/detailGen 围栏与 edit/delete 返回码

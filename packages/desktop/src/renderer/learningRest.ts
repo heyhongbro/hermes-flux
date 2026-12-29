@@ -167,9 +167,11 @@ export function createLearningRest(deps: LearningRestDeps): LearningRest {
     },
 
     async deleteNode(profile: string, id: string): Promise<LearningMutationResult> {
+      const trimmedProfile = typeof profile === 'string' ? profile.trim() : '';
       const payload = await call('/api/learning/node', {
         method: 'DELETE',
-        params: { profile, id },
+        params: trimmedProfile ? { profile: trimmedProfile, id } : { id },
+        body: trimmedProfile ? { id, profile: trimmedProfile } : { id },
       });
       const root = asRecord(payload);
       if (!root) return { ok: true };

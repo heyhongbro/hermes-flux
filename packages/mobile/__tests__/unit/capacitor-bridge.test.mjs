@@ -981,7 +981,7 @@ test('Capacitor Network 原生网络切换监听、getNetworkStatus 降级与鉴
     assert.equal(authRes.ok, false);
     assert.match(authRes.message, /auth fetch aborted/);
 
-    // 3 跳完整鉴权成功闭环（覆蓋 login + ws-ticket 正常响应路径）
+    // 4 跳完整鉴权成功闭环（pre-login status -> login -> ws-ticket -> authenticated status refresh）
     let hop = 0;
     globalThis.fetch = async (reqUrl) => {
       hop += 1;
@@ -1002,9 +1002,11 @@ test('Capacitor Network 原生网络切换监听、getNetworkStatus 降级与鉴
       username: 'u',
       password: 'p',
     });
-    assert.equal(hop, 3);
+    assert.equal(hop, 4);
     assert.equal(okAuth.ok, true);
     assert.equal(okAuth.ticket, 'mobile-ticket-1');
+    assert.equal(okAuth.version, '0.24.0');
+    assert.equal(okAuth.versionSource, 'status');
 
     // httpProxy 必须强制超时中止悬空请求，避免后台恢复后半开通道永久卡死
     const proxyTimeoutBridge = createCapacitorPlatformBridge({
