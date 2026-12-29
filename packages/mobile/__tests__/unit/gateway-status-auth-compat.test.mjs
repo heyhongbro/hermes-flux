@@ -593,3 +593,72 @@ test('Mobile authenticateGateway surfaces login 403 originRejected & non-ok fail
     globalThis.fetch = prevFetch;
   }
 });
+
+test('Mobile direct cookie guard invokes native CapacitorCookies.clearCookies, degrades safely on plugin error, handles invalid origins, and clears on login throw', async () => {
+  const prevFetch = globalThis.fetch;
+  try {
+    const clearedUrls = [];
+    let shouldThrowClear = false;
+    const bridge = createCapacitorPlatformBridge({
+      platform: 'android',
+      isPluginAvailable: () => false,
+      cookies: {
+        async clearCookies(opts) {
+          clearedUrls.push(opts?.url ?? null);
+          if (shouldThrowClear) throw new Error('native cookie store busy');
+        },
+      },
+    });
+
+    // Invalid and non-HTTP URLs return false without invoking native clearCookies
+    assert.equal(await bridge.clearGatewayCookie('not-a-valid-url'), false);
+    assert.equal(await bridge.clearGatewayCookie('ftp://gw.example/path'), false);
+    assert.deepEqual(clearedUrls, []);
+
+    // Explicit clearGatewayCookie on direct origin invokes native clearCookies and taints subsequent httpProxy
+    assert.equal(await bridge.clearGatewayCookie('HTTPS://Direct-GW.Example:8443/api/sessions'), true);
+    assert.deepEqual(clearedUrls, ['https://direct-gw.example:8443']);
+
+    const seenCredentials = [];
+    globalThis.fetch = async (url, init) => {
+      seenCredentials.push({ url: String(url), credentials: init?.credentials });
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    await bridge.httpProxy({ baseUrl: 'https://direct-gw.example:8443', path: '/api/sessions', method: 'GET' });
+    assert.equal(seenCredentials[0].credentials, 'omit');
+
+    // Login network throw after native clearCookies error still taints origin safely
+    shouldThrowClear = true;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.endsWith('/api/status')) {
+        return new Response(JSON.stringify({ auth_required: true, version: '1.1.2' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (u.endsWith('/auth/password-login')) {
+        throw new Error('connection reset during login');
+      }
+      seenCredentials.push({ url: u, credentials: init?.credentials });
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    const thrownRes = await bridge.authenticateGateway({
+      url: 'https://throw-gw.example',
+      username: 'u',
+      password: 'p',
+    });
+    assert.equal(thrownRes.ok, false);
+    assert.equal(clearedUrls.includes('https://throw-gw.example'), true);
+    await bridge.httpProxy({ baseUrl: 'https://throw-gw.example', path: '/api/sessions', method: 'GET' });
+    assert.equal(seenCredentials[seenCredentials.length - 1].credentials, 'omit');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});

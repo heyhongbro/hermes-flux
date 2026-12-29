@@ -261,6 +261,7 @@ async function runManifestFile(manifestPath) {
 
   const stream = run(runOpts);
   let hadFailure = false;
+  let finalSummarySuccess = null;
 
   const tapInput = new PassThrough({ objectMode: true });
   const lcovInput = lcovOut ? new PassThrough({ objectMode: true }) : null;
@@ -285,7 +286,12 @@ async function runManifestFile(manifestPath) {
 
   stream.on('data', (event) => {
     if (event?.type === 'test:fail') {
-      hadFailure = true;
+      const isTodoFailure = event.data?.todo !== undefined && event.data?.todo !== false;
+      if (!isTodoFailure) {
+        hadFailure = true;
+      }
+    } else if (event?.type === 'test:summary' && event.data?.file === undefined) {
+      finalSummarySuccess = event.data?.success === true;
     }
     tapInput.write(event);
     if (lcovInput) lcovInput.write(event);
@@ -301,7 +307,7 @@ async function runManifestFile(manifestPath) {
   });
 
   await Promise.all([tapDone, lcovDone]);
-  if (hadFailure) process.exitCode = 1;
+  if (hadFailure || finalSummarySuccess === false) process.exitCode = 1;
 }
 
 /**

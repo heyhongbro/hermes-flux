@@ -599,7 +599,23 @@ export async function verifyCompletedLoginResponse(
   const trimmed = bodyOutcome.text.trim();
   if (contentType && JSON_CONTENT_TYPE_RE.test(contentType) && trimmed.length > 0) {
     try {
-      JSON.parse(trimmed);
+      const parsed: unknown = JSON.parse(trimmed);
+      const isPlainObject = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+      const isCapacitorEmptyJsonBody = parsed === '';
+      if (!isPlainObject && !isCapacitorEmptyJsonBody) {
+        return {
+          ok: false,
+          result: {
+            ok: false,
+            message: coreT(
+              'gateway.networkFailed',
+              { error: 'Incomplete JSON login response' },
+              lang,
+            ),
+            latency,
+          },
+        };
+      }
     // gate-degrade: 声明为 JSON 的非空登录响应若截断或损坏，显式返回失败，严禁继续签发票据或写入 Cookie
     } catch {
       return {
