@@ -137,16 +137,20 @@ function partitionActiveAndDuplicateSlices(slices: readonly GatewaySnapshotSlice
           continue;
         }
       }
-      if (!isCloneCollision && origin) {
+      if (origin) {
         const existingByUrl = primaryByOrigin.get(origin);
         if (existingByUrl) {
-          collisions.push({
-            kind: 'duplicate-gateway',
-            installId: existingByUrl.installId || installId,
-            primaryGatewayId: existingByUrl.gatewayId,
-            collidingGatewayId: slice.gatewayId,
-          });
-          continue;
+          const existingFp = (existingByUrl.fingerprint || '').trim();
+          const conflictsWithOriginPrimary = Boolean(fp && existingFp && existingFp !== fp);
+          if (!conflictsWithOriginPrimary) {
+            collisions.push({
+              kind: 'duplicate-gateway',
+              installId: existingByUrl.installId || installId,
+              primaryGatewayId: existingByUrl.gatewayId,
+              collidingGatewayId: slice.gatewayId,
+            });
+            continue;
+          }
         }
       }
       if (fp) {

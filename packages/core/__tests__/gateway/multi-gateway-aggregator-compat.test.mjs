@@ -11,17 +11,19 @@ import {
   detectCloneCollisions,
 } from '../../dist/index.js';
 
-function makeSlice({ id, url, installId, fingerprint, profileName, sessionId }) {
+function makeSlice({ id, url, installId, fingerprint, routeKind, profileName, sessionId, timestamp }) {
+  const ts = timestamp ?? (id === 'gw-a' ? 200 : 100);
   return {
     gatewayId: id,
     name: `GW ${id}`,
     url,
+    ...(routeKind !== undefined ? { routeKind } : {}),
     ...(installId !== undefined ? { installId } : {}),
     ...(fingerprint !== undefined ? { fingerprint } : {}),
     connected: true,
     offline: false,
-    profiles: [{ name: profileName, displayName: profileName, timestamp: id === 'gw-a' ? 200 : 100 }],
-    sessions: [{ id: sessionId, title: sessionId, timestamp: id === 'gw-a' ? 200 : 100 }],
+    profiles: [{ name: profileName, displayName: profileName, timestamp: ts }],
+    sessions: [{ id: sessionId, title: sessionId, timestamp: ts }],
     groups: [],
   };
 }
@@ -78,4 +80,96 @@ test('aggregateMultiGatewaySnapshots requires positive fingerprint evidence befo
     makeSlice({ id: 'gw-b', url: 'https://b.example', installId: 'cloned-inst', fingerprint: 'fp-b', profileName: 'bot-b', sessionId: 'sess-b' }),
   ]);
   assert.equal(threeWayCollisions.some((c) => c.kind === 'clone-collision'), true);
+});
+
+test('three-slot mixed-fingerprint alias deduplicates against unfingerprinted same-origin primary while preserving clone-collision against distinct origin', () => {
+  // a (direct, no fp) + b (direct, fp=1) + c (lan same normalized origin as a, fp=2), all sharing install_id
+  const mixedThree = aggregateMultiGatewaySnapshots([
+    makeSlice({
+      id: 'gw-a',
+      url: 'https://a.example',
+      routeKind: 'direct',
+      installId: 'cloned-inst',
+      profileName: 'a',
+      sessionId: 'a',
+      timestamp: 300,
+    }),
+    makeSlice({
+      id: 'gw-b',
+      url: 'https://b.example',
+      routeKind: 'direct',
+      installId: 'cloned-inst',
+      fingerprint: '1',
+      profileName: 'b',
+      sessionId: 'b',
+      timestamp: 200,
+    }),
+    makeSlice({
+      id: 'gw-c',
+      url: 'https://A.example:443/',
+      routeKind: 'lan',
+      installId: 'cloned-inst',
+      fingerprint: '2',
+      profileName: 'a',
+      sessionId: 'a',
+      timestamp: 100,
+    }),
+  ]);
+
+  assert.equal(mixedThree.effectiveGatewayCount, 2);
+  assert.deepEqual(mixedThree.profiles.map((p) => p.name), ['a', 'b']);
+  assert.deepEqual(mixedThree.sessions.map((s) => s.id), ['a', 'b']);
+  assert.deepEqual(
+    mixedThree.collisions.find((c) => c.kind === 'duplicate-gateway'),
+    {
+      kind: 'duplicate-gateway',
+      installId: 'cloned-inst',
+      primaryGatewayId: 'gw-a',
+      collidingGatewayId: 'gw-c',
+    },
+  );
+  assert.deepEqual(
+    mixedThree.collisions.find((c) => c.kind === 'clone-collision'),
+    {
+      kind: 'clone-collision',
+      installId: 'cloned-inst',
+      primaryGatewayId: 'gw-b',
+      collidingGatewayId: 'gw-c',
+    },
+  );
+
+  // Two same-origin slots with distinct non-empty fingerprints must still stay isolated with clone-collision
+  const sameOriginDistinctFp = aggregateMultiGatewaySnapshots([
+    makeSlice({
+      id: 'gw-a',
+      url: 'https://a.example',
+      routeKind: 'direct',
+      installId: 'cloned-inst',
+      fingerprint: 'fp-a',
+      profileName: 'a',
+      sessionId: 'a',
+      timestamp: 200,
+    }),
+    makeSlice({
+      id: 'gw-b',
+      url: 'https://A.example:443/',
+      routeKind: 'lan',
+      installId: 'cloned-inst',
+      fingerprint: 'fp-b',
+      profileName: 'b',
+      sessionId: 'b',
+      timestamp: 100,
+    }),
+  ]);
+  assert.equal(sameOriginDistinctFp.effectiveGatewayCount, 2);
+  assert.deepEqual(sameOriginDistinctFp.profiles.map((p) => p.name), ['a', 'b']);
+  assert.deepEqual(sameOriginDistinctFp.sessions.map((s) => s.id), ['a', 'b']);
+  assert.deepEqual(sameOriginDistinctFp.collisions, [
+    {
+      kind: 'clone-collision',
+      installId: 'cloned-inst',
+      primaryGatewayId: 'gw-a',
+      collidingGatewayId: 'gw-b',
+    },
+  ]);
 });

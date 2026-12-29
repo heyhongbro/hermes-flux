@@ -107,7 +107,13 @@ function createHandshakeSocketFactory() {
   };
 }
 
-async function runMatrixScenario({ bridgeName, authenticateGateway, configs, refreshedInstallId }) {
+async function runMatrixScenario({
+  bridgeName,
+  authenticateGateway,
+  configs,
+  refreshedInstallId,
+  slicesById,
+}) {
   const prevFetch = globalThis.fetch;
   const loggedInOrigins = new Set();
   globalThis.fetch = async (url, init) => {
@@ -159,16 +165,22 @@ async function runMatrixScenario({ bridgeName, authenticateGateway, configs, ref
       assert.equal(slot.installId, refreshedInstallId, `${bridgeName}: slot ${cfg.id} must receive refreshed install_id`);
     }
 
-    runtime.setSlotSlice('gw-a', {
-      profiles: [{ name: 'a', displayName: 'Bot A', timestamp: 200 }],
-      sessions: [{ id: 'a', title: 'Session A', timestamp: 200 }],
-      groups: [],
-    });
-    runtime.setSlotSlice('gw-b', {
-      profiles: [{ name: 'b', displayName: 'Bot B', timestamp: 100 }],
-      sessions: [{ id: 'b', title: 'Session B', timestamp: 100 }],
-      groups: [],
-    });
+    if (slicesById) {
+      for (const [slotId, slice] of Object.entries(slicesById)) {
+        runtime.setSlotSlice(slotId, slice);
+      }
+    } else {
+      runtime.setSlotSlice('gw-a', {
+        profiles: [{ name: 'a', displayName: 'Bot A', timestamp: 200 }],
+        sessions: [{ id: 'a', title: 'Session A', timestamp: 200 }],
+        groups: [],
+      });
+      runtime.setSlotSlice('gw-b', {
+        profiles: [{ name: 'b', displayName: 'Bot B', timestamp: 100 }],
+        sessions: [{ id: 'b', title: 'Session B', timestamp: 100 }],
+        groups: [],
+      });
+    }
 
     return runtime.buildAggregatedView();
   } finally {
@@ -258,5 +270,77 @@ test('createMultiGatewayRuntime + Desktop IPC & Mobile auth preserve distinct cl
     assert.equal(equalFp.collisions[0].kind, 'duplicate-gateway');
     assert.deepEqual(equalFp.profiles.map((p) => p.name), ['a']);
     assert.deepEqual(equalFp.sessions.map((s) => s.id), ['a']);
+
+    // 5. Three-slot mixed-fingerprint case: a (direct, no fp), b (direct, fp=1), c (lan same normalized origin as a, fp=2)
+    const mixedThree = await runMatrixScenario({
+      bridgeName,
+      authenticateGateway,
+      refreshedInstallId: 'inst-cloned-v112',
+      configs: [
+        { id: 'gw-a', name: 'GW A', url: 'https://a.example', routeKind: 'direct', username: 'u', enabled: true },
+        { id: 'gw-b', name: 'GW B', url: 'https://b.example', routeKind: 'direct', username: 'u', fingerprint: '1', enabled: true },
+        { id: 'gw-c', name: 'GW C', url: 'https://A.example:443/', routeKind: 'lan', username: 'u', fingerprint: '2', enabled: true },
+      ],
+      slicesById: {
+        'gw-a': {
+          profiles: [{ name: 'a', displayName: 'Bot A', timestamp: 300 }],
+          sessions: [{ id: 'a', title: 'Session A', timestamp: 300 }],
+          groups: [],
+        },
+        'gw-b': {
+          profiles: [{ name: 'b', displayName: 'Bot B', timestamp: 200 }],
+          sessions: [{ id: 'b', title: 'Session B', timestamp: 200 }],
+          groups: [],
+        },
+        'gw-c': {
+          profiles: [{ name: 'a', displayName: 'Bot A Alias', timestamp: 100 }],
+          sessions: [{ id: 'a', title: 'Session A Alias', timestamp: 100 }],
+          groups: [],
+        },
+      },
+    });
+    assert.equal(mixedThree.effectiveGatewayCount, 2, `${bridgeName}: same-origin alias c must dedup against unfingerprinted a`);
+    assert.deepEqual(mixedThree.profiles.map((p) => p.name), ['a', 'b']);
+    assert.deepEqual(mixedThree.sessions.map((s) => s.id), ['a', 'b']);
+    assert.deepEqual(
+      mixedThree.collisions.find((c) => c.kind === 'duplicate-gateway'),
+      {
+        kind: 'duplicate-gateway',
+        installId: 'inst-cloned-v112',
+        primaryGatewayId: 'gw-a',
+        collidingGatewayId: 'gw-c',
+      },
+    );
+    assert.deepEqual(
+      mixedThree.collisions.find((c) => c.kind === 'clone-collision'),
+      {
+        kind: 'clone-collision',
+        installId: 'inst-cloned-v112',
+        primaryGatewayId: 'gw-b',
+        collidingGatewayId: 'gw-c',
+      },
+    );
+
+    // 6. Same normalized origin with two distinct non-empty fingerprints must still stay isolated with clone-collision
+    const sameOriginDistinctFp = await runMatrixScenario({
+      bridgeName,
+      authenticateGateway,
+      refreshedInstallId: 'inst-cloned-v112',
+      configs: [
+        { id: 'gw-a', name: 'GW A', url: 'https://a.example', routeKind: 'direct', username: 'u', fingerprint: 'fp-a', enabled: true },
+        { id: 'gw-b', name: 'GW B', url: 'https://A.example:443/', routeKind: 'lan', username: 'u', fingerprint: 'fp-b', enabled: true },
+      ],
+    });
+    assert.equal(sameOriginDistinctFp.effectiveGatewayCount, 2, `${bridgeName}: distinct fingerprints on same origin must stay isolated`);
+    assert.deepEqual(sameOriginDistinctFp.profiles.map((p) => p.name), ['a', 'b']);
+    assert.deepEqual(sameOriginDistinctFp.sessions.map((s) => s.id), ['a', 'b']);
+    assert.deepEqual(sameOriginDistinctFp.collisions, [
+      {
+        kind: 'clone-collision',
+        installId: 'inst-cloned-v112',
+        primaryGatewayId: 'gw-a',
+        collidingGatewayId: 'gw-b',
+      },
+    ]);
   }
 });
