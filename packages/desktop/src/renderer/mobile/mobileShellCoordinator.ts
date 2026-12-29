@@ -25,7 +25,6 @@
 import {
   DEFAULT_MOBILE_SECTIONS_COLLAPSED,
   buildMobileHomeModel,
-  buildDeliverableListItems,
   filterProfilesForGateway,
   inferMobileAppearanceFromTheme,
   mountMobileWorkspaceShell,
@@ -44,7 +43,6 @@ import {
   type MobileAppearancePreference,
   type MobileBotSubpage,
   type MobileHomeTab,
-  type MobileInspectorArtifactItem,
   type MobileInspectorReaderItem,
   type MobileInspectorTab,
   type MobileMediaLightboxState,
@@ -63,7 +61,6 @@ import {
 import type { AutomationDashboardActions, AutomationDashboardSnapshot, KanbanWorkspaceActions, KanbanWorkspaceSnapshot } from '@hermes-flux/ui';
 import {
   extractPathBasename,
-  extractSessionDeliverables,
   formatFileSize,
   isImageExtension,
   isVideoExtension,
@@ -77,6 +74,7 @@ import { openBrowserAttachmentPicker } from '../events/inputAttachmentPicker.js'
 import { resolveActiveWorkspaceCwd, type AppState } from '../state/appState.js';
 import { sendNewChatMessage, buildMobileSnapshotModelDetails, createNewChatModels, toggleMobileFavoriteModel } from './mobileModelHelper.js';
 import { createMobileComposerCompletionHandlers } from './mobileComposerCompletion.js';
+import { buildMobileArtifactsList, formatQuotedComposerDraft, type MobileInspectorStatusBridge } from './mobileInspectorStatusBridge.js';
 import type { ActiveViewContext } from '../services/foregroundSyncCoordinator.js';
 import { buildOpenFileTabKey } from '../services/mediaScope.js';
 
@@ -198,7 +196,9 @@ export interface MobileShellCoordinatorDeps {
     actions: MobileWorkspaceActions,
   ) => MobileWorkspaceMount;
   now?: () => number;
-  automationBridge?: { getSnapshot: () => AutomationDashboardSnapshot; getActions: () => AutomationDashboardActions; ensureLoaded: () => void; setProfileFilter: (profile: string) => void }; kanbanBridge?: { getSnapshot: () => KanbanWorkspaceSnapshot; getActions: () => KanbanWorkspaceActions; ensureLoaded: () => void };
+  automationBridge?: { getSnapshot: () => AutomationDashboardSnapshot; getActions: () => AutomationDashboardActions; ensureLoaded: () => void; setProfileFilter: (profile: string) => void };
+  inspectorStatusBridge?: MobileInspectorStatusBridge;
+  kanbanBridge?: { getSnapshot: () => KanbanWorkspaceSnapshot; getActions: () => KanbanWorkspaceActions; ensureLoaded: () => void };
   getRelaySessionOverlay?: () => Pick<MobileWorkspaceSnapshot, 'relaySessionBar' | 'relayLimitModal'>;
 }
 
@@ -289,7 +289,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       (!newChatGatewayId || !p.gatewayId || p.gatewayId === newChatGatewayId))?.id;
   let settingsSubpage: MobileSettingsSubpage = null;
   let botSubpage: MobileBotSubpage = null;
-  let inspectorTab: MobileInspectorTab = 'artifacts';
+  let inspectorTab: MobileInspectorTab = 'subagents';
   let inspectorReaderOpen = false;
   let inspectorReaderItem: MobileInspectorReaderItem | null = null;
   let openFileGen = 0;
@@ -423,41 +423,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
     });
   };
 
-  const buildArtifactsList = (state: AppState): MobileInspectorArtifactItem[] => {
-    const derived = deps.getSessionDeliverables
-      ? deps.getSessionDeliverables()
-      : extractSessionDeliverables(
-          state.messages.map((m) => ({
-            id: m.id,
-            ...(m.gatewayId ? { gatewayId: m.gatewayId } : {}),
-            role: m.role,
-            content: m.content,
-            ...(m.rawTimestamp !== undefined ? { rawTimestamp: m.rawTimestamp } : {}),
-            ...(m.timestamp !== undefined ? { timestamp: m.timestamp } : {}),
-            toolCalls: m.toolCalls?.map((tc) => ({
-              id: tc.id,
-              name: tc.name,
-              status: tc.status,
-              args: tc.args,
-              rawArgs: tc.rawArgs,
-              output: tc.output,
-              imagePath: tc.imagePath,
-              inlineDiff: tc.inlineDiff,
-            })),
-            attachments: m.attachments?.map((att) => ({
-              id: att.id,
-              name: att.name,
-              type: att.type,
-              previewUrl: att.previewUrl,
-            })),
-          })),
-          {
-            verifiedExistingPaths: deps.getVerifiedDeliverablePaths?.(),
-            subagentWrittenPaths: deps.getSubagentWrittenPaths?.(),
-          },
-        );
-    return buildDeliverableListItems(derived);
-  };
+  const buildArtifactsList = (state: AppState) => buildMobileArtifactsList(state, deps);
 
   const resolveNewChatStats = (state: AppState): MobileWorkspaceSnapshot['newChatStats'] => {
     const mcpCount = state.settingsMcp.status === 'ready' ? state.settingsMcp.data.length : undefined;
@@ -521,6 +487,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       allProfiles.find((p) => p.name.toLowerCase() === inspectorBotProfile.toLowerCase());
 
     const draftModels = newChatOpen && newChatTargetKind === 'bot' ? newModels.snapshot() : undefined;
+    const subagentStatus = deps.inspectorStatusBridge?.getSnapshot() ?? null;
 
     return {
       platform: state.platform,
@@ -584,6 +551,8 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       attachments: state.attachments,
       dockNotice: state.dockNotice,
       inspectorTab,
+      inspectorSubagentOpen: Boolean(activePane === 'inspector' && inspectorTab === 'subagents' && state.activeFocus.type !== 'group' && subagentStatus?.rightPodMode.kind === 'subagent' && subagentStatus.selectedSubagent),
+      subagentStatus,
       inspectorReaderOpen,
       inspectorReaderItem: (() => {
         if (!inspectorReaderItem?.filePath) return inspectorReaderItem;
@@ -660,11 +629,8 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
 
   const ensureInspectorTabData = (tab: MobileInspectorTab): void => {
     const state = deps.getState();
-    if (tab === 'files') {
-      void deps.loadFileTree?.(false);
-    } else if (tab === 'memory' && state.activeFocus.type !== 'group') {
-      void deps.loadLearningGraph?.({ profile: resolveInspectorBotProfile(state), force: false });
-    }
+    if (tab === 'files') void deps.loadFileTree?.(false);
+    else if (tab === 'subagents' && state.activeFocus.type === 'group' && state.activeFocus.roomId) void deps.inspectorStatusBridge?.refreshGroupActivity(state.activeFocus.roomId, state.activeFocus.gatewayId);
   };
 
   const resolveActiveLearningProfile = (explicitProfile?: string): string => {
@@ -681,14 +647,13 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
 
   const actions: MobileWorkspaceActions = {
     onSelectPane: (pane) => {
-      const prevPane = activePane;
-      activePane = pane;
-      inspectorReaderOpen = false;
-      openFileGen += 1;
+      const prevPane = activePane; activePane = pane; inspectorReaderOpen = false; openFileGen += 1;
       if (pane === 'inspector') {
+        if (prevPane !== 'inspector') { inspectorTab = 'subagents'; deps.inspectorStatusBridge?.closeSubagentDetail(); }
         ensureInspectorTabData(inspectorTab);
-      } else if (pane === 'stage' && prevPane !== 'stage') {
-        deps.onEnterStage?.();
+      } else {
+        if (prevPane === 'inspector') deps.inspectorStatusBridge?.closeSubagentDetail();
+        if (pane === 'stage' && prevPane !== 'stage') deps.onEnterStage?.();
       }
       deps.render();
     },
@@ -1085,6 +1050,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       deps.interactivePromptService?.setActivePromptKeyForCurrentFocus(canonicalKey);
     },
     onSelectWaitingSummary: (summary) => {
+      deps.inspectorStatusBridge?.closeSubagentDetail();
       stageComposerDraft = null; composerCompletion.clearOnSend(); activePane = 'stage';
       deps.onSelectWaitingSummary?.(summary);
       deps.render();
@@ -1119,11 +1085,25 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       deps.syncAgentPresence?.();
     },
     onSelectInspectorTab: (tab) => {
-      openFileGen += 1;
-      inspectorTab = tab;
-      inspectorReaderOpen = false;
-      ensureInspectorTabData(tab);
-      deps.render();
+      openFileGen += 1; inspectorTab = tab; inspectorReaderOpen = false;
+      if (tab !== 'subagents') deps.inspectorStatusBridge?.closeSubagentDetail();
+      ensureInspectorTabData(tab); deps.render();
+    },
+    onOpenInspectorSubagent: (subagentId) => { openFileGen += 1; deps.inspectorStatusBridge?.openSubagent(subagentId); deps.render(); },
+    onCloseInspectorSubagent: () => { openFileGen += 1; deps.inspectorStatusBridge?.closeSubagentDetail(); deps.render(); },
+    onInterruptInspectorSubagent: (subagentId) => { deps.inspectorStatusBridge?.interruptSubagent(subagentId); },
+    onSteerInspectorSubagent: (subagentId, instruction) => deps.inspectorStatusBridge?.steerSubagent(subagentId, instruction),
+    onCopyInspectorSubagentText: (text) => (deps.inspectorStatusBridge ? deps.inspectorStatusBridge.copyText(text) : deps.copyText(text)),
+    onQuoteSubagentToMain: (text) => {
+      const liveDraft = typeof document !== 'undefined' ? (document.getElementById('mobile-stage-prompt-input') as HTMLTextAreaElement | null)?.value : undefined;
+      const nextDraft = formatQuotedComposerDraft(liveDraft ?? stageComposerDraft?.text ?? '', text);
+      if (!nextDraft) return;
+      deps.inspectorStatusBridge?.closeSubagentDetail(); refillStageComposer(nextDraft);
+    },
+    onOpenSubagentFile: (filePath) => {
+      const clean = (filePath || '').trim(); if (!clean) return;
+      if (isImageExtension(clean)) { const title = extractPathBasename(clean) || clean; openMediaLightbox([{ id: `mobile-img-${clean}`, src: clean, path: clean, name: title, alt: title }], 0); return; }
+      void loadAndOpenReader(clean, { switchToInspector: false, allowArtifactsTab: false, allowSubagentsTab: true });
     },
     onOpenInspectorItem: (item) => {
       openFileGen += 1;
@@ -1288,7 +1268,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
 
   async function loadAndOpenReader(
     filePath: string,
-    opts: { switchToInspector: boolean; allowArtifactsTab: boolean },
+    opts: { switchToInspector: boolean; allowArtifactsTab: boolean; allowSubagentsTab?: boolean },
   ): Promise<void> {
     const cleanPath = (filePath || '').trim();
     if (!cleanPath) return;
@@ -1316,11 +1296,12 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
     if (opts.switchToInspector) {
       activePane = 'inspector';
       if (inspectorTab !== 'artifacts' && inspectorTab !== 'files') {
+        if (inspectorTab === 'subagents') deps.inspectorStatusBridge?.closeSubagentDetail();
         inspectorTab = 'files';
       }
     }
     const tabAllowedBeforeAwait =
-      inspectorTab === 'files' || (opts.allowArtifactsTab && inspectorTab === 'artifacts');
+      inspectorTab === 'files' || (opts.allowArtifactsTab && inspectorTab === 'artifacts') || (opts.allowSubagentsTab && inspectorTab === 'subagents');
     if (activePane !== 'inspector' || !tabAllowedBeforeAwait) {
       return;
     }
@@ -1365,7 +1346,7 @@ export function createMobileShellCoordinator(deps: MobileShellCoordinatorDeps): 
       openFailed = true;
       console.warn('[MobileShellCoordinator] openWorkspaceFile failed:', err);
     }
-    const tabAllowed = inspectorTab === 'files' || (opts.allowArtifactsTab && inspectorTab === 'artifacts');
+    const tabAllowed = inspectorTab === 'files' || (opts.allowArtifactsTab && inspectorTab === 'artifacts') || (opts.allowSubagentsTab && inspectorTab === 'subagents');
     // 规则: 若异步加载期间离开了检查舱、切换了非授权 Tab 或发起更新的文件请求，丢弃过期结果
     if (expectedGen !== openFileGen || activePane !== 'inspector' || !tabAllowed) {
       return;

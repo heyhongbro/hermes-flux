@@ -168,6 +168,10 @@ test.describe('L3 19b · Mobile Inspector Option A2, Radix Menu Filter & Reusabl
       // Strictly 1 role="tablist" globally inside inspector, 0 in toolbar
       expect(await pane.locator('[role="tablist"]').count()).toBe(1);
       expect(await pane.locator('.m-artifacts-toolbar [role="tablist"]').count()).toBe(0);
+      await expect(pane.locator('[role="tab"]').nth(0)).toHaveAttribute('aria-selected', 'true');
+      await expect(pane.locator('[role="tab"]').nth(0)).toContainText(/子代理|Agents/);
+      await pane.locator('[role="tab"]').nth(1).click();
+      await expect(pane.locator('[role="tab"]').nth(1)).toHaveAttribute('aria-selected', 'true');
 
       // 2. Geometry & label-fitted glider across 390x844, 320x740, 430x932
       for (const vp of [
@@ -232,8 +236,18 @@ test.describe('L3 19b · Mobile Inspector Option A2, Radix Menu Filter & Reusabl
 
       // 3. Keyboard navigation ArrowRight / End / Home updates active tab, glider & non-overlapping panel body
       const topBottom = await pane.locator('.m-inspector__seg-wrap').evaluate((el) => el.getBoundingClientRect().bottom);
-      const beforeGlider = await pane.locator('[data-tabs-glider="true"]').boundingBox();
       await pane.locator('[role="tab"]').first().focus();
+      await page.keyboard.press('Home');
+      await expect(pane.locator('[role="tab"]').nth(0)).toHaveAttribute('aria-selected', 'true');
+      await expect(pane.locator('[role="tab"]').nth(0)).toBeFocused();
+      await expect(async () => {
+        const glider = await pane.locator('[data-tabs-glider="true"]').boundingBox();
+        const label = await pane.locator('[role="tab"]').nth(0).locator('[data-tab-label="true"]').boundingBox();
+        expect(glider).not.toBeNull();
+        expect(label).not.toBeNull();
+        expect(Math.abs(glider.x + glider.width / 2 - label.x - label.width / 2)).toBeLessThanOrEqual(2);
+      }).toPass({ timeout: 5_000 });
+      const beforeGlider = await pane.locator('[data-tabs-glider="true"]').boundingBox();
       await page.keyboard.press('ArrowRight');
       await expect(pane.locator('[role="tab"]').nth(1)).toHaveAttribute('aria-selected', 'true');
       // Selection updates before the underline's CSS transition has finished.
@@ -243,21 +257,24 @@ test.describe('L3 19b · Mobile Inspector Option A2, Radix Menu Filter & Reusabl
         expect(glider.x).toBeGreaterThan(beforeGlider.x + 20);
         expect(Math.abs(glider.x + glider.width / 2 - label.x - label.width / 2)).toBeLessThanOrEqual(2);
       }).toPass({ timeout: 5_000 });
-      const diffsBodyTop = await pane.locator('.m-inspector__list-scroll > *:first-child').evaluate((el) => el.getBoundingClientRect().top);
-      expect(diffsBodyTop).toBeGreaterThanOrEqual(topBottom - 1);
+      const artifactsBodyTop = await pane.locator('.m-inspector__list-scroll > *:first-child').evaluate((el) => el.getBoundingClientRect().top);
+      expect(artifactsBodyTop).toBeGreaterThanOrEqual(topBottom - 1);
 
       await page.keyboard.press('ArrowRight');
       await expect(pane.locator('[role="tab"]').nth(2)).toHaveAttribute('aria-selected', 'true');
-      const filesBodyTop = await pane.locator('.m-inspector__list-scroll > *:first-child').evaluate((el) => el.getBoundingClientRect().top);
-      expect(filesBodyTop).toBeGreaterThanOrEqual(topBottom - 1);
+      const diffsBodyTop = await pane.locator('.m-inspector__list-scroll > *:first-child').evaluate((el) => el.getBoundingClientRect().top);
+      expect(diffsBodyTop).toBeGreaterThanOrEqual(topBottom - 1);
 
       await page.keyboard.press('End');
       await expect(pane.locator('[role="tab"]').nth(3)).toHaveAttribute('aria-selected', 'true');
-      const memoryBodyTop = await pane.locator('.m-inspector__list-scroll > *:first-child').evaluate((el) => el.getBoundingClientRect().top);
-      expect(memoryBodyTop).toBeGreaterThanOrEqual(topBottom - 1);
+      const filesBodyTop = await pane.locator('.m-inspector__list-scroll > *:first-child').evaluate((el) => el.getBoundingClientRect().top);
+      expect(filesBodyTop).toBeGreaterThanOrEqual(topBottom - 1);
 
       await page.keyboard.press('Home');
-      await expect(pane.locator('[role="tab"]').first()).toHaveAttribute('aria-selected', 'true');
+      await expect(pane.locator('[role="tab"]').nth(0)).toHaveAttribute('aria-selected', 'true');
+      await expect(pane.locator('[role="tab"]').nth(0)).toBeFocused();
+      await page.keyboard.press('ArrowRight');
+      await expect(pane.locator('[role="tab"]').nth(1)).toHaveAttribute('aria-selected', 'true');
 
       // 4. Real Radix DropdownMenu filter (`presentation="menu"`): radio items (>= 44px), counts, tinted trigger & reset
       const trigger = page.getByTestId('mobile-artifacts-filter-trigger');
@@ -319,6 +336,7 @@ test.describe('L3 19b · Mobile Inspector Option A2, Radix Menu Filter & Reusabl
       await expect(shell).toHaveAttribute('data-active-pane', 'stage');
       await page.getByTestId('mobile-stage-open-inspector').click();
       await expect(shell).toHaveAttribute('data-active-pane', 'inspector');
+      await pane.locator('[role="tab"]').nth(1).click();
       await page.getByTestId('mobile-artifacts-filter-trigger').click();
       expect(await page.locator('[role="menu"] [role="menuitemradio"]').count()).toBe(3);
       await page.keyboard.press('Escape');
@@ -332,10 +350,11 @@ test.describe('L3 19b · Mobile Inspector Option A2, Radix Menu Filter & Reusabl
       await expect(shell).toHaveAttribute('data-active-pane', 'stage');
       await page.getByTestId('mobile-stage-open-inspector').click();
       await expect(shell).toHaveAttribute('data-active-pane', 'inspector');
+      await pane.locator('[role="tab"]').nth(1).click();
       await expect(page.getByTestId('mobile-artifacts-filter-trigger')).toHaveCount(0);
       await expect(page.getByTestId('mobile-artifacts-select-toggle')).toHaveCount(0);
 
-      // 8. Group chat check: 4th top tab becomes 成员 / Members
+      // 8. Group chat check: 1st top tab becomes 成员 / Members
       await page.evaluate(() => window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true })));
       await page.evaluate(() => window.dispatchEvent(new CustomEvent('hermes-mobile-back', { cancelable: true })));
       await expect(shell).toHaveAttribute('data-active-pane', 'home');
@@ -353,9 +372,8 @@ test.describe('L3 19b · Mobile Inspector Option A2, Radix Menu Filter & Reusabl
       await expect(shell).toHaveAttribute('data-active-pane', 'stage', { timeout: 10_000 });
       await page.getByTestId('mobile-stage-open-inspector').click();
       await expect(shell).toHaveAttribute('data-active-pane', 'inspector');
-      const membersTab = pane.locator('[role="tab"]').nth(3);
+      const membersTab = pane.locator('[role="tab"]').nth(0);
       await expect(membersTab).toContainText(/成员|Members/);
-      await membersTab.click();
       await expect(membersTab).toHaveAttribute('aria-selected', 'true');
       await expect(async () => {
         const groupMetrics = await pane.evaluate(() => {

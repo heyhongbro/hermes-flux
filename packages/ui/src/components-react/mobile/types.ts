@@ -43,6 +43,7 @@ import type {
   MobileSettingsSubpage,
 } from './mobileShellModel.js';
 import type { AutomationDashboardActions, AutomationDashboardSnapshot } from '../automation/types.js';
+import type { RightPodSnapshot } from '../status/types.js';
 import type { KanbanWorkspaceActions, KanbanWorkspaceSnapshot } from '../kanban/types.js';
 
 export interface MobileModelOption {
@@ -193,8 +194,10 @@ export interface MobileWorkspaceSnapshot {
   attachments: InputAttachmentItem[];
   dockNotice: string;
   inspectorTab: MobileInspectorTab;
+  inspectorSubagentOpen?: boolean;
   inspectorReaderOpen: boolean;
   inspectorReaderItem: MobileInspectorReaderItem | null;
+  subagentStatus?: RightPodSnapshot | null;
   artifacts: MobileInspectorArtifactItem[];
   gitDiffs: Array<{ file: string; additions: number; deletions: number; patch?: string }>;
   openFiles: OpenFileItem[];
@@ -299,6 +302,13 @@ export interface MobileWorkspaceActions {
   onStageReady?: () => void;
 
   onSelectInspectorTab: (tab: MobileInspectorTab) => void;
+  onOpenInspectorSubagent?: (subagentId: string) => void;
+  onCloseInspectorSubagent?: () => void;
+  onInterruptInspectorSubagent?: (subagentId: string) => void;
+  onSteerInspectorSubagent?: (subagentId: string, instruction: string) => Promise<boolean | void> | boolean | void;
+  onCopyInspectorSubagentText?: (text: string) => Promise<boolean | void> | boolean | void;
+  onQuoteSubagentToMain?: (text: string) => void;
+  onOpenSubagentFile?: (filePath: string) => void;
   onOpenInspectorItem: (item: MobileInspectorReaderItem) => void;
   onCloseInspectorReader: () => void;
   onCopyInspectorText: (text: string) => void;

@@ -9,13 +9,16 @@
  */
 
 import * as React from 'react';
+import { ChevronLeft } from 'lucide-react';
 import { isSyntheticSubagentId } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { ConversationMessageList } from '../conversation/ConversationMessageList.js';
 import { useNow } from '../conversation/useNow.js';
+import { Badge, type BadgeProps } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { RightInspectorShell } from '../patterns/RightInspectorShell.js';
+import type { SubagentRowTone } from './SubagentRow.js';
 import {
   formatTokenShort,
   isActiveLifecycleStatus,
@@ -35,12 +38,34 @@ function shortFileName(filePath: string): string {
   return parts.length > 0 ? parts[parts.length - 1] : filePath;
 }
 
+function badgeVariantForTone(tone: SubagentRowTone): BadgeProps['variant'] {
+  switch (tone) {
+    case 'running':
+      return 'info';
+    case 'queued':
+      return 'default';
+    case 'success':
+      return 'success';
+    case 'danger':
+      return 'destructive';
+    case 'muted':
+    default:
+      return 'secondary';
+  }
+}
+
 export interface SubagentDetailViewProps {
   snapshot: RightPodSnapshot;
   actions: RightPodActions;
+  density?: 'desktop' | 'mobile';
 }
 
-export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProps): React.ReactElement {
+export function SubagentDetailView({
+  snapshot,
+  actions,
+  density = 'desktop',
+}: SubagentDetailViewProps): React.ReactElement {
+  const isMobile = density === 'mobile';
   const task = snapshot.selectedSubagent;
   const isActive = Boolean(task && isActiveLifecycleStatus(task.lifecycleStatus));
   const now = useNow(isActive);
@@ -162,24 +187,40 @@ export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProp
   return (
     <RightInspectorShell
       height="full"
+      bordered={!isMobile}
       headerMode="custom"
       data-testid="subagent-detail-view"
-      className="status-pod-window subagent-detail-window"
+      className={isMobile ? 'status-pod-window subagent-detail-window subagent-detail-window--mobile' : 'status-pod-window subagent-detail-window'}
       bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden"
       customHeader={(
-      <header className="subagent-detail-topbar">
-        <button
-          type="button"
-          className="icon-btn subagent-btn-back"
-          data-testid="subagent-back-btn"
-          onClick={actions.onBackToStatus}
-          title={t('statusPod.backToStatus')}
-          aria-label={t('statusPod.backToStatus')}
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <polyline points="15 18 9 12 15 6" />
-          </svg>
-        </button>
+      <header className={isMobile ? 'subagent-detail-topbar subagent-detail-topbar--mobile' : 'subagent-detail-topbar'} data-density={density}>
+        {isMobile ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            density="mobile"
+            className="subagent-btn-back shrink-0"
+            data-testid="subagent-back-btn"
+            aria-label={t('mobile.inspector.backToList')}
+            onClick={actions.onBackToStatus}
+          >
+            <ChevronLeft size={20} strokeWidth={2} aria-hidden="true" />
+          </Button>
+        ) : (
+          <button
+            type="button"
+            className="icon-btn subagent-btn-back"
+            data-testid="subagent-back-btn"
+            onClick={actions.onBackToStatus}
+            title={t('statusPod.backToStatus')}
+            aria-label={t('statusPod.backToStatus')}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <polyline points="15 18 9 12 15 6" />
+            </svg>
+          </button>
+        )}
 
         <div className="subagent-switcher" ref={switcherRef} onKeyDown={handleSwitcherKeyDown}>
           <button
@@ -230,6 +271,7 @@ export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProp
           ) : null}
         </div>
 
+        {!isMobile ? (
         <div className="subagent-detail-topbar__controls">
           <button
             type="button"
@@ -267,18 +309,25 @@ export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProp
             </svg>
           </button>
         </div>
+        ) : null}
       </header>
       )}
     >
 
       {/* 遥测摘要与可点击单色文件标签 */}
       {task && taskStatusMeta ? (
-        <section className="subagent-detail-telemetry">
+        <section className={isMobile ? 'subagent-detail-telemetry subagent-detail-telemetry--mobile' : 'subagent-detail-telemetry'}>
           <div className="subagent-telemetry-pills">
-            <span className="subagent-status-inline">
-              <span className="dot-inline" data-tone={taskStatusMeta.tone} aria-hidden="true" />
-              <span>{taskStatusMeta.label}</span>
-            </span>
+            {isMobile ? (
+              <Badge size="status" variant={badgeVariantForTone(taskStatusMeta.tone)}>
+                {taskStatusMeta.label}
+              </Badge>
+            ) : (
+              <span className="subagent-status-inline">
+                <span className="dot-inline" data-tone={taskStatusMeta.tone} aria-hidden="true" />
+                <span>{taskStatusMeta.label}</span>
+              </span>
+            )}
             {elapsed ? (
               <>
                 <span aria-hidden="true">·</span>
@@ -338,7 +387,12 @@ export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProp
       ) : null}
 
       {/* 中部：复用主对话消息流（只读严格隔离），并在降级态渲染尾部日志 */}
-      <div className="subagent-stream-canvas" onClick={handleStreamClick} data-testid="subagent-stream-canvas">
+      <div
+        className="subagent-stream-canvas"
+        onClick={handleStreamClick}
+        data-testid="subagent-stream-canvas"
+        data-gesture-ignore={isMobile ? 'pan-x' : undefined}
+      >
         {transcript?.status === 'degraded_tail' ? (
           <>
             <div className="subagent-degraded-banner">{t('statusPod.subagentDegradedBanner')}</div>
@@ -377,6 +431,7 @@ export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProp
                 isStreaming: isActive,
                 locale: snapshot.locale,
                 emptyTitle: t('statusPod.subagentStreamEmpty'),
+                ...(isMobile ? { compactTrace: true } : {}),
               }}
               readOnly
               onCopyMessage={(content) => {
@@ -390,7 +445,7 @@ export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProp
       {/* 底栏：紧凑单色极简按钮（无刺眼红绿边框底色） */}
       {task ? (
         isActive ? (
-          <footer className="subagent-detail-footer" data-testid="subagent-footer-active">
+          <footer className={isMobile ? 'subagent-detail-footer subagent-detail-footer--mobile' : 'subagent-detail-footer'} data-testid="subagent-footer-active">
             {snapshot.steerFeedback && snapshot.steerFeedback.subagentId === task.subagentId ? (
               <div className="subagent-steer-feedback" data-status={snapshot.steerFeedback.status}>
                 {snapshot.steerFeedback.message}
@@ -401,56 +456,104 @@ export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProp
                 {isSynthetic ? t('statusPod.subagentIdPending') : t('statusPod.steerNotAccepting')}
               </div>
             ) : null}
-            <form className="subagent-steer-form" onSubmit={(e) => void handleSteerSubmit(e)}>
-              <Input
-                type="text"
-                size="xs"
-                className="subagent-steer__input"
-                data-testid="subagent-steer-input"
-                disabled={steerDisabled}
-                value={steerInput}
-                onChange={(e) => setSteerInput(e.target.value)}
-                placeholder={
-                  isSynthetic
-                    ? t('statusPod.subagentIdPending')
-                    : steerDisabled
-                    ? t('statusPod.steerNotAccepting')
-                    : t('statusPod.steerPlaceholder')
-                }
-              />
-              <Button
-                type="submit"
-                size="xs"
-                variant="default"
-                className="shrink-0 whitespace-nowrap"
-                data-testid="subagent-steer-submit"
-                disabled={steerDisabled || isSubmittingSteer || !steerInput.trim()}
-              >
-                {t('statusPod.steerSend')}
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                className="shrink-0 whitespace-nowrap"
-                data-testid="subagent-detail-interrupt-btn"
-                disabled={interruptDisabled}
-                title={isSynthetic ? t('statusPod.subagentIdPending') : task.interruptPending ? t('statusPod.interrupting') : t('statusPod.interrupt')}
-                onClick={() => actions.onInterruptSubagent(task.subagentId)}
-              >
-                {task.interruptPending ? t('statusPod.interrupting') : t('statusPod.interrupt')}
-              </Button>
-            </form>
+            {isMobile ? (
+              <form className="subagent-steer-form subagent-steer-form--mobile" onSubmit={(e) => void handleSteerSubmit(e)}>
+                <Input
+                  type="text"
+                  density="mobile"
+                  className="w-full min-w-0"
+                  data-testid="subagent-steer-input"
+                  disabled={steerDisabled}
+                  value={steerInput}
+                  onChange={(e) => setSteerInput(e.target.value)}
+                  placeholder={
+                    isSynthetic
+                      ? t('statusPod.subagentIdPending')
+                      : steerDisabled
+                      ? t('statusPod.steerNotAccepting')
+                      : t('statusPod.steerPlaceholder')
+                  }
+                />
+                <div className="subagent-steer-actions-mobile">
+                  <Button
+                    type="button"
+                    size="action"
+                    density="mobile"
+                    variant="outline"
+                    className="shrink-0 whitespace-nowrap"
+                    data-testid="subagent-detail-interrupt-btn"
+                    disabled={interruptDisabled}
+                    title={isSynthetic ? t('statusPod.subagentIdPending') : task.interruptPending ? t('statusPod.interrupting') : t('statusPod.interrupt')}
+                    onClick={() => actions.onInterruptSubagent(task.subagentId)}
+                  >
+                    {task.interruptPending ? t('statusPod.interrupting') : t('statusPod.interrupt')}
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="action"
+                    density="mobile"
+                    variant="default"
+                    className="shrink-0 whitespace-nowrap"
+                    data-testid="subagent-steer-submit"
+                    disabled={steerDisabled || isSubmittingSteer || !steerInput.trim()}
+                  >
+                    {t('statusPod.steerSend')}
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <form className="subagent-steer-form" onSubmit={(e) => void handleSteerSubmit(e)}>
+                <Input
+                  type="text"
+                  size="xs"
+                  className="subagent-steer__input"
+                  data-testid="subagent-steer-input"
+                  disabled={steerDisabled}
+                  value={steerInput}
+                  onChange={(e) => setSteerInput(e.target.value)}
+                  placeholder={
+                    isSynthetic
+                      ? t('statusPod.subagentIdPending')
+                      : steerDisabled
+                      ? t('statusPod.steerNotAccepting')
+                      : t('statusPod.steerPlaceholder')
+                  }
+                />
+                <Button
+                  type="submit"
+                  size="xs"
+                  variant="default"
+                  className="shrink-0 whitespace-nowrap"
+                  data-testid="subagent-steer-submit"
+                  disabled={steerDisabled || isSubmittingSteer || !steerInput.trim()}
+                >
+                  {t('statusPod.steerSend')}
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="shrink-0 whitespace-nowrap"
+                  data-testid="subagent-detail-interrupt-btn"
+                  disabled={interruptDisabled}
+                  title={isSynthetic ? t('statusPod.subagentIdPending') : task.interruptPending ? t('statusPod.interrupting') : t('statusPod.interrupt')}
+                  onClick={() => actions.onInterruptSubagent(task.subagentId)}
+                >
+                  {task.interruptPending ? t('statusPod.interrupting') : t('statusPod.interrupt')}
+                </Button>
+              </form>
+            )}
           </footer>
         ) : (
-          <footer className="subagent-detail-footer subagent-detail-footer--terminal" data-testid="subagent-footer-terminal">
+          <footer className={isMobile ? 'subagent-detail-footer subagent-detail-footer--terminal subagent-detail-footer--mobile' : 'subagent-detail-footer subagent-detail-footer--terminal'} data-testid="subagent-footer-terminal">
             <span className="subagent-terminal-stamp">
               {t('statusPod.finishedAt', { time: formatFinishClock(task.completedAt ?? task.updatedAt) })}
             </span>
-            <div className="subagent-terminal-actions">
+            <div className={isMobile ? 'subagent-terminal-actions subagent-terminal-actions--mobile' : 'subagent-terminal-actions'}>
               <Button
                 type="button"
-                size="xs"
+                size={isMobile ? 'action' : 'xs'}
+                density={density}
                 variant="outline"
                 className="shrink-0 whitespace-nowrap"
                 data-testid="subagent-copy-summary-btn"
@@ -466,7 +569,8 @@ export function SubagentDetailView({ snapshot, actions }: SubagentDetailViewProp
               </Button>
               <Button
                 type="button"
-                size="xs"
+                size={isMobile ? 'action' : 'xs'}
+                density={density}
                 variant="default"
                 className="shrink-0 whitespace-nowrap"
                 data-testid="subagent-quote-btn"

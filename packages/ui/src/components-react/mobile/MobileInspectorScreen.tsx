@@ -3,12 +3,12 @@
  *
  * 【设计意图 (Why)】
  *   提供与桌面右栏同源的产出检视能力，并按竖屏体验极简化：
- *   1. 无顶栏，顶部悬浮单排四栏等分下划线 Tab（基于 primitives/Tabs：`成果物 | 变更 | 文件 | 记忆/成员`）占满全宽，
+ *   1. 无顶栏，顶部悬浮单排四栏等分下划线 Tab（基于 primitives/Tabs：`子代理/成员 | 成果物 | 变更 | 文件`）占满全宽，
  *      搭配可复用 CollectionFilterBar 轻量下拉菜单筛选，支持任意空白区右滑或系统返回手势切回对话舞台；
- *   2. `文件` Tab 直接与桌面 `InspectionPod` 对齐，复用 `@hermes-flux/core` 工作区文件树过滤与懒加载，
+ *   2. `子代理` Tab 直接与桌面 `SubagentStore` 同源，支持运行中置顶、已结束折叠及全屏执行流详情页；
+ *      群聊聚焦下展示实时群成员活跃清单（缺省回退静态成员）；
+ *   3. `文件` Tab 直接与桌面 `InspectionPod` 对齐，复用 `@hermes-flux/core` 工作区文件树过滤与懒加载，
  *      点按目录展开、点按文件滑入全屏阅读器（支持代码/Markdown/图片预览、复制与导出下载）；
- *   3. `记忆` Tab（非群聊下）挂载对标官方 App 的认知星图 `MobileConstellationPanel`，
- *      群聊聚焦下保持展示群成员清单；
  *   4. 代码与 Diff 横向滚动区显式声明 `data-gesture-ignore="pan-x"`，避免左右阅读长代码时
  *      误触发三屏手势返回对话舞台。
  */
@@ -33,7 +33,6 @@ import {
   Search,
   Share2,
   Sparkles,
-  Users,
 } from 'lucide-react';
 import {
   detectPreviewAssetMime,
@@ -54,8 +53,10 @@ import { t } from '../../i18n/index.js';
 import type { LeftRailActiveFocus } from '../leftRailModel.js';
 import type { SettingsActions } from '../settings/settingsModel.js';
 import type { MobileInspectorTab } from './mobileShellModel.js';
-import { MobileConstellationPanel } from './MobileConstellationPanel.js';
+import { MobileInspectorSubagentsPane } from './MobileInspectorSubagentsPane.js';
 import { MobileFloatingBackBar } from './MobileMenuPrimitives.js';
+import { SubagentDetailView } from '../status/SubagentDetailView.js';
+import type { RightPodActions, RightPodSnapshot } from '../status/types.js';
 import type { OpenFileItem } from '../../lib/inspectorViewHelpers.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
@@ -76,6 +77,8 @@ import { resolveDeliverableDisplayName } from '../../lib/deliverableViewModel.js
 export interface MobileInspectorScreenProps {
   activeFocus: LeftRailActiveFocus;
   activeTab: MobileInspectorTab;
+  subagentDetailOpen?: boolean;
+  subagentStatus?: RightPodSnapshot | null;
   readerOpen: boolean;
   readerItem: MobileInspectorReaderItem | null;
   artifacts: MobileInspectorArtifactItem[];
@@ -88,13 +91,20 @@ export interface MobileInspectorScreenProps {
   workspaceRoot?: string;
   workspaceRootName?: string;
   resolveMediaUrl?: (pathOrUrl: string) => Promise<string | null>;
-  memories: Array<{ category: string; content: string; updated?: string }>;
+  memories?: Array<{ category: string; content: string; updated?: string }>;
   inspectorBotProfile?: string;
   inspectorBotLabel?: string;
-  learningState: LearningLoadState;
-  learningDetail: LearningDetailState;
+  learningState?: LearningLoadState;
+  learningDetail?: LearningDetailState;
   groupMembers: Array<{ name: string; displayName: string; avatar?: string }>;
   onSelectTab: (tab: MobileInspectorTab) => void;
+  onOpenSubagent?: (subagentId: string) => void;
+  onCloseSubagentDetail?: () => void;
+  onInterruptSubagent?: (subagentId: string) => void;
+  onSteerSubagent?: (subagentId: string, instruction: string) => Promise<boolean | void> | boolean | void;
+  onCopySubagentText?: (text: string) => Promise<boolean | void> | boolean | void;
+  onQuoteSubagentToMain?: (text: string) => void;
+  onOpenSubagentFile?: (filePath: string) => void;
   onOpenItem: (item: MobileInspectorReaderItem) => void;
   onCloseReader: () => void;
   onCopyText: (text: string) => void;
@@ -110,8 +120,8 @@ export interface MobileInspectorScreenProps {
   onShareArtifacts?: (items: readonly MobileInspectorArtifactItem[]) => void;
   onOpenMediaLightbox?: (items: readonly MediaLightboxItem[], initialIndex: number) => void;
   onEnsureLearning?: (profile: string) => void;
-  onRefreshLearning: (profile?: string) => void;
-  onLoadLearningDetail: (id: string, profile?: string) => void;
+  onRefreshLearning?: (profile?: string) => void;
+  onLoadLearningDetail?: (id: string, profile?: string) => void;
   onEditLearningNode?: (id: string, content: string, profile?: string) => Promise<{ ok: boolean; message?: string }>;
   onDeleteLearningNode?: (id: string, profile?: string) => Promise<{ ok: boolean; message?: string }>;
   onInspectSkill?: SettingsActions['onInspectSkill'];
@@ -127,6 +137,8 @@ function isDirectMobileMediaUrl(url?: string): boolean {
 export function MobileInspectorScreen({
   activeFocus,
   activeTab,
+  subagentDetailOpen = false,
+  subagentStatus = null,
   readerOpen,
   readerItem,
   artifacts = [],
@@ -139,12 +151,15 @@ export function MobileInspectorScreen({
   workspaceRoot,
   workspaceRootName,
   resolveMediaUrl,
-  inspectorBotProfile,
-  inspectorBotLabel,
-  learningState,
-  learningDetail,
   groupMembers,
   onSelectTab,
+  onOpenSubagent,
+  onCloseSubagentDetail,
+  onInterruptSubagent,
+  onSteerSubagent,
+  onCopySubagentText,
+  onQuoteSubagentToMain,
+  onOpenSubagentFile,
   onOpenItem,
   onCloseReader,
   onCopyText,
@@ -158,13 +173,6 @@ export function MobileInspectorScreen({
   onDownloadArtifacts,
   onShareArtifacts,
   onOpenMediaLightbox,
-  onEnsureLearning,
-  onRefreshLearning,
-  onLoadLearningDetail,
-  onEditLearningNode,
-  onDeleteLearningNode,
-  onInspectSkill,
-  onNotify,
 }: MobileInspectorScreenProps): React.ReactElement {
   const [readerViewMode, setReaderViewMode] = React.useState<'rendered' | 'raw'>('rendered');
   const [artifactCategory, setArtifactCategory] = React.useState<'all' | 'image' | 'doc' | 'video'>('all');
@@ -236,11 +244,46 @@ export function MobileInspectorScreen({
 
   const isGroup = activeFocus.type === 'group';
   const tabs: Array<{ id: MobileInspectorTab; label: string }> = [
+    { id: 'subagents', label: isGroup ? t('mobile.inspector.tabMembers') : t('mobile.inspector.tabSubagents') },
     { id: 'artifacts', label: t('mobile.inspector.tabArtifacts') },
     { id: 'diffs', label: t('mobile.inspector.tabDiffs') },
     { id: 'files', label: t('mobile.inspector.tabFiles') },
-    { id: 'memory', label: isGroup ? t('mobile.inspector.tabMembers') : t('mobile.inspector.tabMemory') },
   ];
+
+  const subagentDetailActions = React.useMemo<RightPodActions>(
+    () => ({
+      onClose: () => onCloseSubagentDetail?.(),
+      onToggleFullscreen: () => {},
+      onOpenFilesAtPath: (filePath?: string) => {
+        if (!filePath) return;
+        if (onOpenSubagentFile) {
+          onOpenSubagentFile(filePath);
+        } else {
+          onOpenWorkspaceFile(filePath);
+        }
+      },
+      onOpenSubagent: (subagentId: string) => onOpenSubagent?.(subagentId),
+      onBackToStatus: () => onCloseSubagentDetail?.(),
+      onInterruptSubagent: (subagentId: string) => onInterruptSubagent?.(subagentId),
+      onSteerSubagent: (subagentId: string, instruction: string) =>
+        onSteerSubagent?.(subagentId, instruction),
+      onLoadBreakdown: () => {},
+      onCopyText: (text: string) =>
+        onCopySubagentText ? onCopySubagentText(text) : onCopyText(text),
+      onQuoteToMain: (text: string) => onQuoteSubagentToMain?.(text),
+    }),
+    [
+      onCloseSubagentDetail,
+      onCopySubagentText,
+      onCopyText,
+      onInterruptSubagent,
+      onOpenSubagent,
+      onOpenSubagentFile,
+      onOpenWorkspaceFile,
+      onQuoteSubagentToMain,
+      onSteerSubagent,
+    ],
+  );
 
   const expandedSet = React.useMemo(
     () => new Set(fileTreeExpandedPaths.map((p) => normalizeWorkspacePath(p))),
@@ -755,45 +798,14 @@ export function MobileInspectorScreen({
       return renderFilesTab();
     }
 
-    if (isGroup) {
-      if (groupMembers.length === 0) {
-        return <EmptyState size="compact" title={t('mobile.inspector.emptyMembers')} />;
-      }
-      return (
-        <div className="m-inspector__cards">
-          {groupMembers.map((member) => (
-            <div key={member.name} className="m-inspector-card m-inspector-card--static">
-              <Users size={16} className="m-inspector-card__icon" aria-hidden="true" />
-              <span className="m-inspector-card__body">
-                <span className="m-inspector-card__title">{member.displayName}</span>
-                <span className="m-inspector-card__meta">{member.name}</span>
-              </span>
-            </div>
-          ))}
-        </div>
-      );
-    }
-
-    const resolvedBotProfile =
-      inspectorBotProfile ||
-      (activeFocus.type === 'bot' ? activeFocus.botName : '') ||
-      'default';
-
     return (
-      <MobileConstellationPanel
-        targetProfile={resolvedBotProfile}
-        targetBotLabel={inspectorBotLabel}
-        learningState={learningState}
-        learningDetail={learningDetail}
-        onEnsureLoaded={onEnsureLearning}
-        onRefresh={onRefreshLearning}
-        onSelectNodeDetail={onLoadLearningDetail}
-        onSaveEdit={onEditLearningNode}
-        onDeleteNode={onDeleteLearningNode}
-        onInspectSkill={onInspectSkill}
-        onCopyText={onCopyText}
-        onNotify={onNotify}
-        footerHint={t('mobile.memory.footerHint')}
+      <MobileInspectorSubagentsPane
+        focusKey={focusKey}
+        isGroup={isGroup}
+        statusSnapshot={subagentStatus}
+        groupMembers={groupMembers}
+        onOpenSubagent={onOpenSubagent}
+        onInterruptSubagent={onInterruptSubagent}
       />
     );
   };
@@ -1083,15 +1095,19 @@ export function MobileInspectorScreen({
     !readerItem?.isDiff &&
     (readerExt === 'html' || readerExt === 'htm' || readerExt === 'md' || readerExt === 'markdown' || isRawSvgText);
 
+  const showSubagentDetail = Boolean(
+    subagentDetailOpen && !isGroup && subagentStatus && subagentStatus.selectedSubagent,
+  );
+
   return (
     <section
       className="m-pane m-inspector"
       data-testid="mobile-inspector-pane"
-      aria-label={t('mobile.inspector.tabFiles')}
+      aria-label={t('mobile.stage.openInspectorAria')}
     >
       <div className="m-inspector__seg-wrap m-no-swipe">
         <FilterTabs
-          ariaLabel={t('mobile.inspector.tabFiles')}
+          ariaLabel={t('mobile.stage.openInspectorAria')}
           variant="underline"
           align="equal"
           indicator="label"
@@ -1106,6 +1122,20 @@ export function MobileInspectorScreen({
 
       <div className="m-inspector__viewport">
         <div className="m-inspector__list-scroll">{renderListBody()}</div>
+      </div>
+
+      <div
+        className="m-inspector__subagent-detail m-no-swipe"
+        data-testid="mobile-inspector-subagent-detail"
+        data-open={showSubagentDetail ? 'true' : 'false'}
+      >
+        {showSubagentDetail && subagentStatus ? (
+          <SubagentDetailView
+            density="mobile"
+            snapshot={subagentStatus}
+            actions={subagentDetailActions}
+          />
+        ) : null}
       </div>
 
       <div className="m-inspector__reader m-no-swipe" data-open={readerOpen ? 'true' : 'false'}>

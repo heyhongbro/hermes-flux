@@ -75,7 +75,7 @@ export const zhMobile = {
   'mobile.stage.emptyHint': '输入第一句话即可开始交流',
   'mobile.stage.offlineHint': '连接网关后即可恢复历史并开始对话',
   'mobile.stage.openSettings': '连接网关',
-  'mobile.stage.openInspectorAria': '打开工作区与记忆面板',
+  'mobile.stage.openInspectorAria': '打开检查舱（子代理、成果物与文件）',
 
   'mobile.trace.subagentSingle': '已调用子代理 · {name}',
   'mobile.trace.subagentMulti': '协同 {count} 个子代理任务',
@@ -86,6 +86,10 @@ export const zhMobile = {
   'mobile.trace.subagentStatusFailed': '已失败',
   'mobile.trace.subagentInterrupt': '中断当前回合',
 
+  'mobile.inspector.tabSubagents': '子代理',
+  'mobile.inspector.subagentsRunningHeading': '运行中',
+  'mobile.inspector.subagentsCompletedHeading': '已结束 ({count})',
+  'mobile.inspector.emptySubagentsHint': '当前对话派发子代理任务后，可在此实时追踪执行流、纠偏或终止',
   'mobile.inspector.tabArtifacts': '成果物',
   'mobile.inspector.tabDiffs': '变更',
   'mobile.inspector.tabFiles': '文件',
@@ -542,7 +546,7 @@ export const enMobile = {
   'mobile.stage.emptyHint': 'Send a message below to begin',
   'mobile.stage.offlineHint': 'Connect to a gateway in Settings to load history and chat',
   'mobile.stage.openSettings': 'Connect Gateway',
-  'mobile.stage.openInspectorAria': 'Open workspace and memory inspector',
+  'mobile.stage.openInspectorAria': 'Open inspector (subagents, outputs, and files)',
 
   'mobile.trace.subagentSingle': 'Subagent · {name}',
   'mobile.trace.subagentMulti': '{count} subagent tasks',
@@ -553,6 +557,10 @@ export const enMobile = {
   'mobile.trace.subagentStatusFailed': 'Failed',
   'mobile.trace.subagentInterrupt': 'Interrupt Turn',
 
+  'mobile.inspector.tabSubagents': 'Agents',
+  'mobile.inspector.subagentsRunningHeading': 'Running',
+  'mobile.inspector.subagentsCompletedHeading': 'Completed ({count})',
+  'mobile.inspector.emptySubagentsHint': 'Delegated subagent tasks in this conversation appear here for live inspection, steering, or interruption',
   'mobile.inspector.tabArtifacts': 'Outputs',
   'mobile.inspector.tabDiffs': 'Diffs',
   'mobile.inspector.tabFiles': 'Files',

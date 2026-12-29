@@ -382,7 +382,39 @@ async function checkPage(page, dir, scenario) {
   }
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
-  if (mobile) await page.emulateMedia({ reducedMotion: 'no-preference' });
+  if (mobile) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 568 });
+    await open('mobile-inspector-subagents');
+    const pane = id('mobile-inspector-pane');
+    await pane.waitFor();
+    const tabMetrics = await pane.evaluate((el) => {
+      const tabs = Array.from(el.querySelectorAll('[role="tab"]'));
+      const widths = tabs.map((t) => t.getBoundingClientRect().width);
+      const active = el.querySelector('[role="tab"][aria-selected="true"]');
+      const label = active?.querySelector('[data-tab-label="true"]');
+      const glider = el.querySelector('[data-tabs-glider="true"]');
+      return {
+        count: tabs.length,
+        selected: tabs[0]?.getAttribute('aria-selected'),
+        diff: Math.max(...widths) - Math.min(...widths),
+        gliderDiff: glider && label ? Math.abs(glider.getBoundingClientRect().width - label.getBoundingClientRect().width) : 99,
+        overflow: document.documentElement.scrollWidth - innerWidth,
+      };
+    });
+    assert.equal(tabMetrics.count, 4, JSON.stringify(tabMetrics));
+    assert.equal(tabMetrics.selected, 'true', JSON.stringify(tabMetrics));
+    assert.ok(tabMetrics.diff <= 2 && tabMetrics.overflow <= 1, JSON.stringify(tabMetrics));
+    assert.ok(tabMetrics.gliderDiff <= 4, JSON.stringify(tabMetrics));
+    await checkAction(id('subagent-row-interrupt-btn'), 'outline', width, scale, 'tool');
+    await id('mobile-subagents-terminal-toggle').tap();
+    await capture('mobile-inspector-subagents');
+    await pane.locator('[data-subagent-id="sub-run-1"] button.status-row__main--mobile').tap();
+    await id('mobile-inspector-subagent-detail').waitFor();
+    await checkAction(id('subagent-detail-interrupt-btn'), 'outline', width, scale, 'action');
+    await capture('mobile-inspector-subagent-detail');
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+  }
   await open('new-chat-offline');
   await id(mobile ? 'mobile-new-chat-offline-hint' : 'new-chat-offline-hint').waitFor();
   if (mobile) {

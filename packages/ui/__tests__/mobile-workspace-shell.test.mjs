@@ -1210,7 +1210,7 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     findAll(view.tree, (n) => n.props?.variant === 'destructive' && n.props?.density === 'mobile')[0]?.props.onClick();
 
     // 6. 检查舱 4 Tab + 源码阅读器
-    for (const tab of ['artifacts', 'diffs', 'files', 'memory']) {
+    for (const tab of ['subagents', 'artifacts', 'diffs', 'files']) {
       snapshot.inspectorTab = tab;
       snapshot.inspectorReaderOpen = tab === 'files';
       snapshot.inspectorReaderItem = tab === 'files' ? { kind: 'files', title: 'src/main.ts', subtitle: 'ts', content: 'code' } : null;
@@ -1354,7 +1354,7 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     const emptyInspectorHtml = renderToStaticMarkup(
       React.createElement(MobileInspectorScreen, {
         activeFocus: { type: 'group', roomId: 'r1' },
-        activeTab: 'memory',
+        activeTab: 'subagents',
         readerOpen: false,
         readerItem: null,
         artifacts: [],
@@ -1443,7 +1443,7 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     assert.ok(groupConvHtml.includes('仅有问题'));
 
     // MobileInspectorScreen 四栏空态 + 群成员列表有值分支 + 未命名条目字段分支
-    for (const tab of ['artifacts', 'diffs', 'files', 'memory']) {
+    for (const tab of ['subagents', 'artifacts', 'diffs', 'files']) {
       const html = renderToStaticMarkup(
         React.createElement(MobileInspectorScreen, {
           activeFocus: { type: 'session', sessionId: 's1' },
@@ -1481,7 +1481,7 @@ test('MobileWorkspaceShell 全三屏手势、返回键 10 级栈、新建/子代
     const membersHtml = renderToStaticMarkup(
       React.createElement(MobileInspectorScreen, {
         activeFocus: { type: 'group', roomId: 'r1' },
-        activeTab: 'memory',
+        activeTab: 'subagents',
         readerOpen: false,
         readerItem: null,
         artifacts: [{ id: 'a', name: 'x', type: 'md', size: '1K' }],
@@ -5211,7 +5211,7 @@ test('记忆图谱组件全分支补充：ResizeObserver/拖拽/捏合、清单�
     assert.ok(subFallback.includes('fallback-bot'));
 
     const inspBaseProps = {
-      activeTab: 'memory',
+      activeTab: 'subagents',
       readerOpen: false,
       readerItem: null,
       artifacts: [],
@@ -5243,22 +5243,21 @@ test('记忆图谱组件全分支补充：ResizeObserver/拖拽/捏合、清单�
         activeFocus: { type: 'session', sessionId: 's1' },
       }),
     );
-    assert.ok(inspSessionFallback.includes('data-profile="default"'));
+    assert.ok(inspSessionFallback.includes('data-testid="mobile-subagents-empty"'));
     const inspBotNamed = renderToStaticMarkup(
       React.createElement(MobileInspectorScreen, {
         ...inspBaseProps,
         activeFocus: { type: 'bot', botName: 'bot-a' },
-        learningState: { status: 'ready', profile: 'bot-a', graph: { profile: 'bot-a', source: 'rest-graph', nodes: baseLayout.nodes, edges: [], summary: [], totalSkills: 2, totalMemories: 0, totalSkillLinks: 1, axisStart: '', axisEnd: '' } },
       }),
     );
-    assert.ok(inspBotNamed.includes('data-profile="bot-a"'));
+    assert.ok(inspBotNamed.includes('data-testid="mobile-subagents-empty"'));
     const inspBotEmpty = renderToStaticMarkup(
       React.createElement(MobileInspectorScreen, {
         ...inspBaseProps,
         activeFocus: { type: 'bot', botName: '' },
       }),
     );
-    assert.ok(inspBotEmpty.includes('data-profile="default"'));
+    assert.ok(inspBotEmpty.includes('data-testid="mobile-subagents-empty"'));
   } finally {
     globalThis.document = origDoc;
     globalThis.Element = origEl;

@@ -34,20 +34,22 @@ const mobileWorkspaceScene = {
     await smoothClick(page, targetEntity);
     await smoothClick(page, page.getByTestId('mobile-stage-open-inspector'));
     await page.getByTestId('mobile-inspector-pane').waitFor({ state: 'visible', timeout: 10_000 });
-    const memoryTab = page.locator('[role="tab"]').filter({ hasText: /记忆|Memory/i }).first();
-    await smoothClick(page, memoryTab);
     await page.waitForFunction(() => {
-      const panel = document.querySelector('.constellation-panel');
-      if (!panel) return false;
-      const r = panel.getBoundingClientRect();
+      const firstTab = document.querySelector('[data-testid="mobile-inspector-pane"] [role="tab"]');
+      if (!firstTab) return false;
+      const label = (firstTab.textContent || '').trim();
+      const isSelected = firstTab.getAttribute('aria-selected') === 'true';
+      const pane = document.querySelector('[data-testid="mobile-subagents-pane"]');
+      if (!isSelected || !/(?:子代理|Agents)/i.test(label) || !pane) return false;
+      const r = pane.getBoundingClientRect();
       return r.width > 100 && r.left >= -1 && r.right <= window.innerWidth + 1;
     }, null, { timeout: 15_000 });
     await waitForStableLayout(page, 'mobile-inspector-pane', 36);
     await capture({
-      shotId: 'memory',
-      label: 'Mobile Memory Constellation',
-      level: 'L3',
-      bilingual: false,
+      shotId: 'subagents',
+      label: 'Mobile Inspector Subagents',
+      level: 'L2',
+      bilingual: true,
       testId: 'mobile-inspector-pane',
     });
 

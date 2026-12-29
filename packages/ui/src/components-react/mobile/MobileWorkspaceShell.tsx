@@ -213,6 +213,7 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
         botSubpage: snapshot.botSubpage,
         botNestedBack: hasBotNestedBack,
         automationOverlayOpen: Boolean(automationOverlay),
+        inspectorSubagentOpen: Boolean(snapshot.inspectorSubagentOpen),
         kanbanOverlayOpen: snapshot.activePane === 'home' && Boolean(kanbanOverlay),
         inspectorReaderOpen: snapshot.inspectorReaderOpen,
       });
@@ -283,6 +284,9 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
           break;
         case 'closeAutomationOverlay':
           setAutomationOverlay(current=>current?.picker?{...current,picker:undefined}:current?.previous??null);
+          break;
+        case 'closeInspectorSubagent':
+          actions.onCloseInspectorSubagent?.();
           break;
         case 'closeKanbanOverlay':
           setKanbanOverlay(null);
@@ -574,6 +578,8 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
           <MobileInspectorScreen
             activeFocus={snapshot.activeFocus}
             activeTab={snapshot.inspectorTab}
+            subagentDetailOpen={snapshot.inspectorSubagentOpen}
+            subagentStatus={snapshot.subagentStatus}
             readerOpen={snapshot.inspectorReaderOpen}
             readerItem={snapshot.inspectorReaderItem}
             artifacts={snapshot.artifacts}
@@ -593,6 +599,13 @@ export function MobileWorkspaceShell({ snapshot, actions }: MobileWorkspaceShell
             learningDetail={snapshot.learningDetail}
             groupMembers={snapshot.groupMembers}
             onSelectTab={actions.onSelectInspectorTab}
+            onOpenSubagent={actions.onOpenInspectorSubagent}
+            onCloseSubagentDetail={actions.onCloseInspectorSubagent}
+            onInterruptSubagent={actions.onInterruptInspectorSubagent}
+            onSteerSubagent={actions.onSteerInspectorSubagent}
+            onCopySubagentText={actions.onCopyInspectorSubagentText}
+            onQuoteSubagentToMain={actions.onQuoteSubagentToMain}
+            onOpenSubagentFile={actions.onOpenSubagentFile}
             onOpenItem={actions.onOpenInspectorItem}
             onCloseReader={actions.onCloseInspectorReader}
             onCopyText={actions.onCopyInspectorText}

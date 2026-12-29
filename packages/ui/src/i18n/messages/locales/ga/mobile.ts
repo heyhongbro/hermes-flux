@@ -70,7 +70,7 @@ export const mobile: Record<keyof typeof enMobile, string> = {
   'mobile.stage.emptyHint': 'Seol teachtaireacht thíos chun tosú',
   'mobile.stage.offlineHint': 'Ceangail le Gateway sna Socruithe chun stair a lódáil agus comhrá a dhéanamh',
   'mobile.stage.openSettings': 'Ceangail Gateway',
-  'mobile.stage.openInspectorAria': 'Oscail cigire an spáis oibre agus na cuimhne',
+  'mobile.stage.openInspectorAria': 'Oscail an cigire (foghníomhairí, aschuir agus comhaid)',
 
   'mobile.trace.subagentSingle': 'Foghníomhaire · {name}',
   'mobile.trace.subagentMulti': '{count} tasc foghníomhaire',
@@ -81,6 +81,10 @@ export const mobile: Record<keyof typeof enMobile, string> = {
   'mobile.trace.subagentStatusFailed': 'Teipthe',
   'mobile.trace.subagentInterrupt': 'Stop an babhta',
 
+  'mobile.inspector.tabSubagents': 'Gníomh.',
+  'mobile.inspector.subagentsRunningHeading': 'Ag rith',
+  'mobile.inspector.subagentsCompletedHeading': 'Críochnaithe ({count})',
+  'mobile.inspector.emptySubagentsHint': 'Taispeánfar tascanna foghníomhaire sa chomhrá seo anseo le haghaidh faire beo, stiúrtha nó stop',
   'mobile.inspector.tabArtifacts': 'Aschuir',
   'mobile.inspector.tabDiffs': 'Athruithe',
   'mobile.inspector.tabFiles': 'Comhaid',
