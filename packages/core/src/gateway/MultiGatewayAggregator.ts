@@ -146,12 +146,15 @@ function partitionActiveAndDuplicateSlices(slices: readonly GatewaySnapshotSlice
           const originKey = `${installId}::origin:${origin}`;
           const existingFp =
             (existingByUrl.fingerprint || '').trim() ||
-            (sameInstall ? effectiveOriginFpByKey.get(originKey) || '' : '');
+            effectiveOriginFpByKey.get(originKey) ||
+            '';
           const conflictsWithOriginPrimary = Boolean(fp && existingFp && existingFp !== fp);
           if (!conflictsWithOriginPrimary) {
-            if (sameInstall && fp && !existingFp) {
+            if (fp && !existingFp) {
               effectiveOriginFpByKey.set(originKey, fp);
-              primaryByIdentityKey.set(`${installId}::fp:${fp}`, existingByUrl);
+              if (sameInstall) {
+                primaryByIdentityKey.set(`${installId}::fp:${fp}`, existingByUrl);
+              }
             }
             collisions.push({
               kind: 'duplicate-gateway',

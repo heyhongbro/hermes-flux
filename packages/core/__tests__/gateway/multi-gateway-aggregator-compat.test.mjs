@@ -390,3 +390,117 @@ test('same-origin alias with different or missing install_id never transfers fin
     ]);
   }
 });
+
+test('same-origin clones remain isolated even when display primary has missing or different install_id', () => {
+  const perms = [
+    [0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0],
+  ];
+
+  // 1. Primary gw-a has missing install_id (e.g., 503 status refresh), same-origin clones gw-b (fp=1) and gw-c (fp=2) share previous-install
+  const missingPrimaryInstallSlices = [
+    makeSlice({
+      id: 'gw-a',
+      url: 'https://a.example',
+      routeKind: 'direct',
+      installId: '',
+      profileName: 'a',
+      sessionId: 'a',
+      timestamp: 300,
+    }),
+    makeSlice({
+      id: 'gw-b',
+      url: 'https://A.example:443/',
+      routeKind: 'lan',
+      installId: 'previous-install',
+      fingerprint: '1',
+      profileName: 'a',
+      sessionId: 'a',
+      timestamp: 200,
+    }),
+    makeSlice({
+      id: 'gw-c',
+      url: 'https://a.example',
+      routeKind: 'lan',
+      installId: 'previous-install',
+      fingerprint: '2',
+      profileName: 'b',
+      sessionId: 'b',
+      timestamp: 100,
+    }),
+  ];
+
+  for (const order of perms) {
+    const view = aggregateMultiGatewaySnapshots(order.map((idx) => missingPrimaryInstallSlices[idx]));
+    assert.equal(view.effectiveGatewayCount, 2);
+    assert.deepEqual(view.profiles.map((p) => p.name), ['a', 'b']);
+    assert.deepEqual(view.sessions.map((s) => s.id), ['a', 'b']);
+    assert.deepEqual(view.collisions, [
+      {
+        kind: 'duplicate-gateway',
+        installId: 'previous-install',
+        primaryGatewayId: 'gw-a',
+        collidingGatewayId: 'gw-b',
+      },
+      {
+        kind: 'clone-collision',
+        installId: 'previous-install',
+        primaryGatewayId: 'gw-b',
+        collidingGatewayId: 'gw-c',
+      },
+    ]);
+  }
+
+  // 2. Primary gw-a has different install_id (new-install), same-origin clones gw-b (fp=1) and gw-c (fp=2) share previous-install
+  const differentPrimaryInstallSlices = [
+    makeSlice({
+      id: 'gw-a',
+      url: 'https://a.example',
+      routeKind: 'direct',
+      installId: 'new-install',
+      profileName: 'a',
+      sessionId: 'a',
+      timestamp: 300,
+    }),
+    makeSlice({
+      id: 'gw-b',
+      url: 'https://A.example:443/',
+      routeKind: 'lan',
+      installId: 'previous-install',
+      fingerprint: '1',
+      profileName: 'a',
+      sessionId: 'a',
+      timestamp: 200,
+    }),
+    makeSlice({
+      id: 'gw-c',
+      url: 'https://a.example',
+      routeKind: 'lan',
+      installId: 'previous-install',
+      fingerprint: '2',
+      profileName: 'b',
+      sessionId: 'b',
+      timestamp: 100,
+    }),
+  ];
+
+  for (const order of perms) {
+    const view = aggregateMultiGatewaySnapshots(order.map((idx) => differentPrimaryInstallSlices[idx]));
+    assert.equal(view.effectiveGatewayCount, 2);
+    assert.deepEqual(view.profiles.map((p) => p.name), ['a', 'b']);
+    assert.deepEqual(view.sessions.map((s) => s.id), ['a', 'b']);
+    assert.deepEqual(view.collisions, [
+      {
+        kind: 'duplicate-gateway',
+        installId: 'new-install',
+        primaryGatewayId: 'gw-a',
+        collidingGatewayId: 'gw-b',
+      },
+      {
+        kind: 'clone-collision',
+        installId: 'previous-install',
+        primaryGatewayId: 'gw-b',
+        collidingGatewayId: 'gw-c',
+      },
+    ]);
+  }
+});

@@ -667,3 +667,120 @@ test('createMultiGatewayRuntime + Desktop IPC & Mobile auth do not transfer cach
     ]);
   }
 });
+
+test('createMultiGatewayRuntime + Desktop IPC & Mobile auth keep same-origin clones isolated when primary install_id is missing or differs', async () => {
+  const desktopAuth = loadDesktopAuthHandler();
+  const mobileBridge = createCapacitorPlatformBridge({
+    platform: 'android',
+    isPluginAvailable: () => false,
+  });
+
+  const bridges = [
+    {
+      bridgeName: 'desktop-ipc',
+      authenticateGateway: (opts) => desktopAuth({}, opts),
+    },
+    {
+      bridgeName: 'mobile-capacitor',
+      authenticateGateway: (opts) => mobileBridge.authenticateGateway(opts),
+    },
+  ];
+
+  const sameOriginCloneSlices = {
+    'gw-a': {
+      profiles: [{ name: 'a', displayName: 'Bot A', timestamp: 300 }],
+      sessions: [{ id: 'a', title: 'Session A', timestamp: 300 }],
+      groups: [],
+    },
+    'gw-b': {
+      profiles: [{ name: 'a', displayName: 'Bot A Alias', timestamp: 200 }],
+      sessions: [{ id: 'a', title: 'Session A Alias', timestamp: 200 }],
+      groups: [],
+    },
+    'gw-c': {
+      profiles: [{ name: 'b', displayName: 'Bot B Clone', timestamp: 100 }],
+      sessions: [{ id: 'b', title: 'Session B Clone', timestamp: 100 }],
+      groups: [],
+    },
+  };
+
+  for (const { bridgeName, authenticateGateway } of bridges) {
+    // 1. Primary gw-a returns 503 on post-login refresh (install_id absent), while same-origin clones gw-b (fp=1) and gw-c (fp=2) refresh previous-install
+    const missingPrimaryId = await runMixedInstallScenario({
+      bridgeName,
+      authenticateGateway,
+      configs: [
+        { id: 'gw-a', name: 'GW A', url: 'https://a.example', routeKind: 'direct', username: 'u-a', enabled: true },
+        { id: 'gw-b', name: 'GW B', url: 'https://A.example:443/', routeKind: 'lan', username: 'u-b', fingerprint: '1', enabled: true },
+        { id: 'gw-c', name: 'GW C', url: 'https://a.example', routeKind: 'lan', username: 'u-c', fingerprint: '2', enabled: true },
+      ],
+      authStatusByUsername: {
+        'u-a': { status: 503 },
+        'u-b': { status: 200, installId: 'previous-install' },
+        'u-c': { status: 200, installId: 'previous-install' },
+      },
+      expectedInstallIdById: {
+        'gw-a': '',
+        'gw-b': 'previous-install',
+        'gw-c': 'previous-install',
+      },
+      slicesById: sameOriginCloneSlices,
+    });
+    assert.equal(missingPrimaryId.effectiveGatewayCount, 2, `${bridgeName}: missing primary installId must not hide fp=2 same-origin clone`);
+    assert.deepEqual(missingPrimaryId.profiles.map((p) => p.name), ['a', 'b']);
+    assert.deepEqual(missingPrimaryId.sessions.map((s) => s.id), ['a', 'b']);
+    assert.deepEqual(missingPrimaryId.collisions, [
+      {
+        kind: 'duplicate-gateway',
+        installId: 'previous-install',
+        primaryGatewayId: 'gw-a',
+        collidingGatewayId: 'gw-b',
+      },
+      {
+        kind: 'clone-collision',
+        installId: 'previous-install',
+        primaryGatewayId: 'gw-b',
+        collidingGatewayId: 'gw-c',
+      },
+    ]);
+
+    // 2. Primary gw-a returns 200 with new-install, while same-origin clones gw-b (fp=1) and gw-c (fp=2) refresh previous-install
+    const differentPrimaryId = await runMixedInstallScenario({
+      bridgeName,
+      authenticateGateway,
+      configs: [
+        { id: 'gw-a', name: 'GW A', url: 'https://a.example', routeKind: 'direct', username: 'u-a', enabled: true },
+        { id: 'gw-b', name: 'GW B', url: 'https://A.example:443/', routeKind: 'lan', username: 'u-b', fingerprint: '1', enabled: true },
+        { id: 'gw-c', name: 'GW C', url: 'https://a.example', routeKind: 'lan', username: 'u-c', fingerprint: '2', enabled: true },
+      ],
+      authStatusByUsername: {
+        'u-a': { status: 200, installId: 'new-install' },
+        'u-b': { status: 200, installId: 'previous-install' },
+        'u-c': { status: 200, installId: 'previous-install' },
+      },
+      expectedInstallIdById: {
+        'gw-a': 'new-install',
+        'gw-b': 'previous-install',
+        'gw-c': 'previous-install',
+      },
+      slicesById: sameOriginCloneSlices,
+    });
+    assert.equal(differentPrimaryId.effectiveGatewayCount, 2, `${bridgeName}: different primary installId must not hide fp=2 same-origin clone`);
+    assert.deepEqual(differentPrimaryId.profiles.map((p) => p.name), ['a', 'b']);
+    assert.deepEqual(differentPrimaryId.sessions.map((s) => s.id), ['a', 'b']);
+    assert.deepEqual(differentPrimaryId.collisions, [
+      {
+        kind: 'duplicate-gateway',
+        installId: 'new-install',
+        primaryGatewayId: 'gw-a',
+        collidingGatewayId: 'gw-b',
+      },
+      {
+        kind: 'clone-collision',
+        installId: 'previous-install',
+        primaryGatewayId: 'gw-b',
+        collidingGatewayId: 'gw-c',
+      },
+    ]);
+  }
+});
