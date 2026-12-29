@@ -456,8 +456,10 @@ export function ProjectDirectoryPicker({
     const targetEditPath =
       inlineMode.type === 'rename' ? inlineMode.targetPath : inlineMode.parentPath;
     const reqSeq = ++inlineSeqRef.current;
+    const isPostCommitStale = (): boolean =>
+      !mountedRef.current || scopeKeyRef.current !== targetScope || inlineSeqRef.current !== reqSeq;
     const isStale = (): boolean => {
-      if (!mountedRef.current || scopeKeyRef.current !== targetScope || inlineSeqRef.current !== reqSeq) {
+      if (isPostCommitStale()) {
         return true;
       }
       const curMode = inlineModeRef.current;
@@ -488,7 +490,7 @@ export function ProjectDirectoryPicker({
         setInlineMode(null);
         setInlineDraft('');
         await loadDirectory(inlineMode.parentPath, { expand: true });
-        if (isStale()) return;
+        if (isPostCommitStale()) return;
         onSelectPath(res.path, check.name);
       } else {
         if (!onRenameDirectory) return;
@@ -532,7 +534,7 @@ export function ProjectDirectoryPicker({
         setInlineMode(null);
         setInlineDraft('');
         await loadDirectory(parentPath, { expand: true });
-        if (isStale()) return;
+        if (isPostCommitStale()) return;
         onPathRenamed?.(oldPath, newPath);
       }
     } finally {

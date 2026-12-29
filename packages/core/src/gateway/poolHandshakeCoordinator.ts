@@ -129,6 +129,7 @@ export async function runHandshakeRejectionFlow(
     }
   }
 
+  const inspectionStartInvVer = capabilityStore.getInvalidationVersion(gatewayId);
   let statusProbe: WsHandshakeStatusProbe | null = null;
   if (args.inspectHandshakeRejection) {
     try {
@@ -142,6 +143,25 @@ export async function runHandshakeRejectionFlow(
     }
   }
   if (!isStillCurrent()) return;
+
+  const currentAfterInspectInvVer = capabilityStore.getInvalidationVersion(gatewayId);
+  const invalidatedBeforeOrDuringInspection =
+    currentAfterInspectInvVer !== postCloseInvalidationVersion ||
+    currentAfterInspectInvVer !== inspectionStartInvVer;
+
+  if (invalidatedBeforeOrDuringInspection) {
+    reusableCachedSnapshot = undefined;
+    state.lastVerifiedStatusSnapshot = undefined;
+  } else if (statusProbe?.versionExplicitlyCleared === true) {
+    reusableCachedSnapshot = undefined;
+    state.lastVerifiedStatusSnapshot = undefined;
+    capabilityStore.applyStatusSnapshot(gatewayId, {
+      rawVersion: null,
+      verified: false,
+      ...(statusProbe.authRequired !== undefined ? { authRequired: statusProbe.authRequired } : {}),
+    });
+  }
+  const expectedInvVerBeforeTicket = capabilityStore.getInvalidationVersion(gatewayId);
 
   const inspectFailed = !statusProbe || (!statusProbe.ok && !statusProbe.originRejected);
   if (inspectFailed) {
@@ -194,17 +214,27 @@ export async function runHandshakeRejectionFlow(
     if (!isStillCurrent()) return;
 
     if (refreshStatus === 200 && nextTicket) {
-      // 探针/票据刷新期间若再次发生外部失效（如重启），严禁使用旧缓存快照复活
+      // 探针或票据刷新期间若发生外部失效（如重启），严格拒绝探针快照与旧缓存快照，绝不复活 legacy
       const noExternalInvalidation =
-        capabilityStore.getInvalidationVersion(gatewayId) === postCloseInvalidationVersion;
-      const hydrateSnapshot =
-        statusProbe?.statusSnapshot?.verified === true
-          ? statusProbe.statusSnapshot
-          : noExternalInvalidation
-            ? reusableCachedSnapshot
-            : undefined;
+        !invalidatedBeforeOrDuringInspection &&
+        capabilityStore.getInvalidationVersion(gatewayId) === expectedInvVerBeforeTicket;
+      let hydrateSnapshot: GatewayStatusCapabilityInput | undefined;
       if (!noExternalInvalidation) {
         state.lastVerifiedStatusSnapshot = undefined;
+        hydrateSnapshot = undefined;
+      } else if (statusProbe?.statusSnapshot?.verified === true) {
+        hydrateSnapshot = statusProbe.statusSnapshot;
+      } else if (statusProbe?.versionExplicitlyCleared === true) {
+        state.lastVerifiedStatusSnapshot = undefined;
+        hydrateSnapshot = {
+          rawVersion: null,
+          verified: false,
+          ...(statusProbe.authRequired !== undefined
+            ? { authRequired: statusProbe.authRequired }
+            : {}),
+        };
+      } else {
+        hydrateSnapshot = reusableCachedSnapshot;
       }
       const transportKind = resolveTransportKind(routeCtx.effectiveUrl, routeCtx.effectiveRoute);
       if (args.onReconnectWithTicket(nextTicket, hydrateSnapshot, transportKind)) {

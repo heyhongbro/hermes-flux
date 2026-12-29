@@ -126,6 +126,7 @@ export function createProductionHandshakeInspector(deps: {
           privateLaunch: snap.statusExtras?.privateLaunch,
           launchLink: snap.statusExtras?.launchLink,
           boundHost: snap.statusExtras?.boundHost,
+          ...(snap.versionExplicitlyCleared ? { versionExplicitlyCleared: true } : {}),
           ...(credible
             ? {
                 statusSnapshot: {

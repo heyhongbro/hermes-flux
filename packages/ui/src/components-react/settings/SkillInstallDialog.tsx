@@ -116,6 +116,7 @@ export function SkillInstallDialog({
 }: SkillInstallDialogProps): React.ReactElement | null {
   const isPage = presentation === 'page';
   const controlDensity = isPage ? pageDensity : 'desktop';
+  const scopeKey = `${gatewayId?.trim() || 'default'}::${targetProfile.trim() || 'default'}`;
   const [query, setQuery] = React.useState('');
   const [page, setPage] = React.useState(1);
   const [state, setState] = React.useState<{
@@ -131,6 +132,9 @@ export function SkillInstallDialog({
   const [sessionInstalled, setSessionInstalled] = React.useState<Set<string>>(() => new Set());
   const seqRef = React.useRef(0);
   const wasOpenRef = React.useRef(false);
+  const scopeKeyRef = React.useRef(scopeKey);
+  const queryRef = React.useRef(query);
+  queryRef.current = query;
   const onBusyChangeRef = React.useRef(onBusyChange);
   onBusyChangeRef.current = onBusyChange;
   const busyRef = React.useRef(false);
@@ -144,20 +148,22 @@ export function SkillInstallDialog({
   const runSearch = React.useCallback(
     async (nextQuery: string, nextPage: number) => {
       if (!onSearchSkills) return;
+      const targetScope = scopeKeyRef.current;
       const seq = ++seqRef.current;
       setState((prev) => ({ ...prev, loading: true, error: undefined, capabilityNotice: undefined }));
       try {
         const result = await onSearchSkills(targetProfile, nextQuery, nextPage);
-        if (seq !== seqRef.current) return;
+        if (seq !== seqRef.current || scopeKeyRef.current !== targetScope) return;
         if (!result.ok || !result.data) {
           const notice = buildSkillsCapabilityNotice(result.skillsError, {
             gatewayId,
             currentVersion: gatewayVersion,
           });
+          const safeError = sanitizeCapabilityNoticeText(result.message) || t('settings.loadFailed');
           setState((prev) => ({
             ...prev,
             loading: false,
-            error: notice ? undefined : result.message || t('settings.loadFailed'),
+            error: notice ? undefined : safeError,
             capabilityNotice: notice,
           }));
           return;
@@ -165,11 +171,14 @@ export function SkillInstallDialog({
         setPage(result.data.page);
         setState({ loading: false, data: result.data });
       } catch (err) {
-        if (seq !== seqRef.current) return;
+        if (seq !== seqRef.current || scopeKeyRef.current !== targetScope) return;
+        const safeError =
+          sanitizeCapabilityNoticeText(err instanceof Error ? err.message : undefined) ||
+          t('settings.loadFailed');
         setState((prev) => ({
           ...prev,
           loading: false,
-          error: err instanceof Error && err.message ? err.message : t('settings.loadFailed'),
+          error: safeError,
         }));
       }
     },
@@ -185,15 +194,38 @@ export function SkillInstallDialog({
       notifyBusy(false);
       return;
     }
-    if (wasOpenRef.current) return;
-    wasOpenRef.current = true;
-    setQuery('');
-    setPage(1);
-    setSessionInstalled(new Set());
-    setInstallingId(null);
-    notifyBusy(false);
-    void runSearch('', 1);
-  }, [open, runSearch]);
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      scopeKeyRef.current = scopeKey;
+      setQuery('');
+      setPage(1);
+      setSessionInstalled(new Set());
+      setInstallingId(null);
+      notifyBusy(false);
+      setState({
+        loading: Boolean(onSearchSkills),
+        data: { rows: [], page: 1, totalPages: 1, total: 0 },
+      });
+      void runSearch('', 1);
+      return;
+    }
+    if (scopeKeyRef.current !== scopeKey) {
+      scopeKeyRef.current = scopeKey;
+      seqRef.current += 1;
+      installSeqRef.current += 1;
+      setPage(1);
+      setSessionInstalled(new Set());
+      setInstallingId(null);
+      notifyBusy(false);
+      setState({
+        loading: Boolean(onSearchSkills),
+        data: { rows: [], page: 1, totalPages: 1, total: 0 },
+        error: undefined,
+        capabilityNotice: undefined,
+      });
+      void runSearch(queryRef.current, 1);
+    }
+  }, [open, scopeKey, onSearchSkills, runSearch, notifyBusy]);
 
   React.useEffect(() => () => {
     seqRef.current += 1;
@@ -204,23 +236,23 @@ export function SkillInstallDialog({
   if (!open) return null;
 
   const handleInstall = async (skillRef: string, displayName: string): Promise<void> => {
-    if (!onInstallSkill || installingId) return;
+    if (!onInstallSkill || installingId || state.loading) return;
+    const targetScope = scopeKeyRef.current;
     const installSeq = ++installSeqRef.current;
     setInstallingId(skillRef);
     notifyBusy(true);
     try {
       const result = await onInstallSkill(targetProfile, skillRef);
-      if (installSeq !== installSeqRef.current) return;
+      if (installSeq !== installSeqRef.current || scopeKeyRef.current !== targetScope) return;
       if (!result.ok) {
         const notice = buildSkillsCapabilityNotice(result.skillsError, {
           gatewayId,
           currentVersion: gatewayVersion,
         });
+        const safeError = sanitizeCapabilityNoticeText(result.message) || t('settings.loadFailed');
         setState((prev) => ({
           ...prev,
-          error: notice
-            ? undefined
-            : t('bot.skillInstallFailed', { message: result.message || t('settings.loadFailed') }),
+          error: notice ? undefined : t('bot.skillInstallFailed', { message: safeError }),
           capabilityNotice: notice,
         }));
         return;
@@ -233,16 +265,17 @@ export function SkillInstallDialog({
       });
       onNotify(t('bot.skillInstalled', { name: displayName }));
     } catch (err) {
-      if (installSeq !== installSeqRef.current) return;
+      if (installSeq !== installSeqRef.current || scopeKeyRef.current !== targetScope) return;
+      const safeError =
+        sanitizeCapabilityNoticeText(err instanceof Error ? err.message : undefined) ||
+        t('settings.loadFailed');
       setState((prev) => ({
         ...prev,
-        error: t('bot.skillInstallFailed', {
-          message: err instanceof Error && err.message ? err.message : t('settings.loadFailed'),
-        }),
+        error: t('bot.skillInstallFailed', { message: safeError }),
       }));
     } finally {
       setInstallingId(null);
-      if (installSeq === installSeqRef.current) {
+      if (installSeq === installSeqRef.current && scopeKeyRef.current === targetScope) {
         notifyBusy(false);
       }
     }
@@ -390,7 +423,7 @@ export function SkillInstallDialog({
                   size={isPage ? 'sm' : 'xs'}
                   density={controlDensity}
                   variant={installed ? 'ghost' : 'outline'}
-                  disabled={installed || Boolean(installingId) || !onInstallSkill}
+                  disabled={installed || state.loading || Boolean(installingId) || !onInstallSkill}
                   onClick={() => {
                     void handleInstall(refId, row.name);
                   }}

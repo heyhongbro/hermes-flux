@@ -45,6 +45,7 @@ export interface WsHandshakeStatusProbe {
   readonly launchLink?: boolean;
   readonly boundHost?: string;
   readonly originRejected?: boolean;
+  readonly versionExplicitlyCleared?: boolean;
   readonly errorMessage?: string;
   readonly statusSnapshot?: GatewayStatusCapabilityInput;
 }

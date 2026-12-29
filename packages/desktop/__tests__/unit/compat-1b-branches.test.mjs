@@ -362,4 +362,74 @@ test('gatewayProfileStatusHelper & projectDirectoryActions: covers all error, fa
   assert.equal(ren.ok, false);
   assert.equal(store.getProfileCapabilities('gw-1', 'default').fsRename, 'denied');
   assert.equal(callbackCalled, false);
+
+  // Additional Round 5 branch coverage: pending/unknown mismatch, local-only renameDirectory, string negotiator, and sanitized empty fallback
+  store.applyStatusSnapshot('gw-1', { verified: true, rawVersion: '1.1.2', fsRename: true, profile: 'p-pend' });
+  const pendingSlot = { ...baseSlot, capabilityStore: store };
+  const pendingActions = createProjectDirectoryActions({
+    getState: () => ({ gatewayUrl: 'https://gw.example', gatewayConnected: true, profileName: 'p-pend' }),
+    getSelectedGatewayId: () => 'gw-1',
+    getGatewaySlot: () => pendingSlot,
+    getGatewayClient: () => null,
+    getEffectiveUrl: (u) => u,
+    ensureProfileFsRenameCapability: async () => {
+      store.applyStatusSnapshot('gw-1', { verified: true, rawVersion: '1.1.2', fsRenamePending: true, profile: 'p-pend' });
+      return 'supported';
+    },
+  });
+  const pendRes = await pendingActions.onRenameProjectDirectory('/srv/a', 'b');
+  assert.equal(pendRes.ok, false);
+  assert.equal(pendRes.code, 'FS_RENAME_PENDING');
+
+  // Local-only desktopApi (no httpProxy, no restProxy) renameDirectory wrapper & fence abort
+  let selectedGw = 'gw-local';
+  let localRenCalls = 0;
+  const localActions = createProjectDirectoryActions({
+    getState: () => ({ gatewayUrl: 'http://127.0.0.1:9119', gatewayConnected: true, profileName: 'default' }),
+    getSelectedGatewayId: () => selectedGw,
+    getGatewayClient: () => null,
+    getDesktopApi: () => ({
+      renameDirectory: async (p, n) => {
+        localRenCalls += 1;
+        return { ok: true, path: `${p}-${n}` };
+      },
+    }),
+    getEffectiveUrl: (u) => u,
+  });
+  const okLocalRen = await localActions.onRenameProjectDirectory('/tmp/a', 'b', { source: 'local_fs' });
+  assert.equal(okLocalRen.ok, true);
+  assert.equal(localRenCalls, 1);
+
+  // ensureProfileFsRenameCapability returning non-ok (missing store & failed fetch)
+  const noStoreWiring = createFencedProjectDirectoryWiring({
+    getState: () => ({ gatewayUrl: 'https://gw.example', gatewayConnected: true, profileName: 'default' }),
+    resolveSelectedGatewayId: () => 'gw-ns',
+    resolveTargetProfile: () => 'default',
+    getGatewaySlot: () => ({ gatewayId: 'gw-ns', config: { id: 'gw-ns', name: 'NS', url: 'https://gw.example' }, connected: true }),
+    getGatewayClient: () => null,
+    getGatewayUrl: () => 'https://gw.example',
+    isGatewayConnected: () => true,
+    getEffectiveUrl: (u) => u,
+  });
+  const noStoreRen = await noStoreWiring.onRenameProjectDirectory('/srv/a', 'b');
+  assert.equal(noStoreRen.ok, false);
+
+  const failFetchWiring = createFencedProjectDirectoryWiring({
+    getState: () => ({ gatewayUrl: 'https://gw.example', gatewayConnected: true, profileName: 'default' }),
+    resolveSelectedGatewayId: () => 'gw-ff',
+    resolveTargetProfile: () => 'default',
+    getGatewaySlot: () => ({
+      gatewayId: 'gw-ff',
+      config: { id: 'gw-ff', name: 'FF', url: 'https://gw.example' },
+      connected: true,
+      capabilityStore: createGatewayCapabilityStore(),
+      restProxy: async () => { throw new Error('HTTP 500'); },
+    }),
+    getGatewayClient: () => null,
+    getGatewayUrl: () => 'https://gw.example',
+    isGatewayConnected: () => true,
+    getEffectiveUrl: (u) => u,
+  });
+  const failFetchRen = await failFetchWiring.onRenameProjectDirectory('/srv/a', 'b');
+  assert.equal(failFetchRen.ok, false);
 });

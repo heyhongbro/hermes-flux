@@ -22,6 +22,7 @@ import {
   renameProjectDirectory,
   resolveCapabilityFeedback,
   resolveTransportKind,
+  sanitizeCapabilityNoticeText,
   toGatewayAuthStatusFields,
 } from '../../dist/index.js';
 
@@ -221,6 +222,16 @@ test('capabilityFeedback: exercises all readCapabilityState arms and 4-way edge 
   assert.equal(lowNull.reason, 'low-gateway-version');
   assert.equal(lowNull.currentVersion, null);
   assert.equal(lowNull.bodyKey, 'capability.lowVersionBodyUnknownCurrent');
+
+  // Sanitization preserves trailing sentence punctuation on Windows & POSIX paths
+  assert.equal(
+    sanitizeCapabilityNoticeText('Blocked at C:\\Users\\alice.smith\\skills\\alpha.'),
+    'Blocked.',
+  );
+  assert.equal(
+    sanitizeCapabilityNoticeText('Blocked at /home/用户名/skills, retry later'),
+    'Blocked, retry later',
+  );
 
   // relay-blocked via pluginWs & via relay 502 error
   store.applyStatusSnapshot('gw-rel', {

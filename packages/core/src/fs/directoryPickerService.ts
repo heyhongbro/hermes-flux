@@ -357,6 +357,9 @@ export async function browseProjectDirectory(
       }
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
+      if (lastError === 'GATEWAY_SWITCHED') {
+        return { ok: false, error: 'GATEWAY_SWITCHED' };
+      }
     }
 
     try {
@@ -392,7 +395,11 @@ export async function browseProjectDirectory(
         };
       }
     } catch (err) {
-      if (!lastError) lastError = err instanceof Error ? err.message : String(err);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (errMsg === 'GATEWAY_SWITCHED') {
+        return { ok: false, error: 'GATEWAY_SWITCHED' };
+      }
+      if (!lastError) lastError = errMsg;
     }
   }
 
@@ -496,7 +503,7 @@ export async function createProjectDirectory(
       proxyError = validated.error;
     } catch (err) {
       proxyError = err instanceof Error ? err.message : String(err);
-      if (!isLoopback || !bridge?.createDirectory) {
+      if (proxyError === 'GATEWAY_SWITCHED' || !isLoopback || !bridge?.createDirectory) {
         return { ok: false, error: proxyError };
       }
     }

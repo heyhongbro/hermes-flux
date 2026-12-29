@@ -1276,8 +1276,8 @@ export class GatewayConnectionPool {
           clientInstanceId: record.clientInstanceId,
           socketGeneration: nextSocketGen,
           transportKind,
-          rawVersion: hydrateSnapshot?.rawVersion ?? prevCap.rawVersion,
-          installId: hydrateSnapshot?.installId ?? prevCap.installId,
+          rawVersion: hydrateSnapshot !== undefined ? (hydrateSnapshot.rawVersion ?? null) : null,
+          installId: hydrateSnapshot !== undefined ? (hydrateSnapshot.installId ?? prevCap.installId) : prevCap.installId,
           replayEpoch: prevCap.replayEpoch,
         });
         if (hydrateSnapshot) {
@@ -1287,10 +1287,15 @@ export class GatewayConnectionPool {
             clientInstanceId: record.clientInstanceId,
             socketGeneration: nextSocketGen,
           });
-          record.lastVerifiedStatusSnapshot = {
-            snapshot: hydrateSnapshot,
-            invalidationVersion: this.capabilityStore.getInvalidationVersion(slot.gatewayId),
-          };
+          record.lastVerifiedStatusSnapshot =
+            hydrateSnapshot.verified === true
+              ? {
+                  snapshot: hydrateSnapshot,
+                  invalidationVersion: this.capabilityStore.getInvalidationVersion(slot.gatewayId),
+                }
+              : undefined;
+        } else {
+          record.lastVerifiedStatusSnapshot = undefined;
         }
         slot.client.connect();
         return true;

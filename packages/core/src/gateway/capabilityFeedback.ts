@@ -65,8 +65,8 @@ export interface ResolveCapabilityFeedbackContext {
 export const DEFAULT_GATEWAY_UPGRADE_HINT = 'hermes update';
 
 const RAW_URL_RE = /\b(?:https?|wss?):\/\/\S+/gi;
-const RAW_WIN_PATH_RE = /[A-Za-z]:\\[^\s,.;:!?)'"]+/g;
-const RAW_POSIX_PATH_RE = /(?<![A-Za-z0-9._-])\/(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._-]*/g;
+const RAW_WIN_PATH_RE = /[A-Za-z]:\\[^\s)'"<>]+/g;
+const RAW_POSIX_PATH_RE = /(?<![A-Za-z0-9._-])\/(?:[^\s/)'"<>]+\/)+[^\s)'"<>]*/gu;
 const RAW_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g;
 const RAW_IPV6_RE =
   /\[[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?:%[^\]]+)?\](?::\d{1,5})?|(?:\b[a-z_][a-z0-9_-]*:)?(?<![0-9a-f])(?:(?:[0-9a-f]{1,4}:){1,7}:[0-9a-f]{0,4}(?::[0-9a-f]{1,4}){0,5}|::[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}|(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4})(?:%[a-z0-9._-]+)?(?![0-9a-f:])/gi;
@@ -74,13 +74,18 @@ const RAW_LOCALHOST_RE = /\blocalhost(?::\d{1,5})?(?:\/\S*)?\b/gi;
 const RAW_SINGLE_HOST_PORT_RE = /\b[a-z][a-z0-9-]{0,62}:\d{2,5}(?:\/\S*)?\b/gi;
 const RAW_HOST_RE = /\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::\d+)?(?:\/\S*)?\b/gi;
 
+function keepTrailingPunctuation(match: string): string {
+  const trailing = /[.,;:!?]+$/.exec(match);
+  return trailing ? trailing[0] : '';
+}
+
 /** 清洗能力提示可见文案中的原始 URL、IPv4/IPv6 地址、主机名与本地/远端绝对路径（遵循 DESIGN.md:47）。 */
 export function sanitizeCapabilityNoticeText(raw: string | undefined): string {
   if (!raw) return '';
   const cleaned = raw
     .replace(RAW_URL_RE, '')
-    .replace(RAW_WIN_PATH_RE, '')
-    .replace(RAW_POSIX_PATH_RE, '')
+    .replace(RAW_WIN_PATH_RE, keepTrailingPunctuation)
+    .replace(RAW_POSIX_PATH_RE, keepTrailingPunctuation)
     .replace(RAW_IPV4_RE, '')
     .replace(RAW_IPV6_RE, '')
     .replace(RAW_LOCALHOST_RE, '')

@@ -30,6 +30,8 @@ import { createProjectDirectoryActions } from './projectDirectoryActions.js';
 
 export interface ProfileStatusRefreshResult {
   readonly ok: boolean;
+  readonly aborted?: boolean;
+  readonly fence?: CapabilityWriteFence | null;
   readonly profileCapabilities?: ProfileScopedCapabilities;
   readonly capabilityProfile?: GatewayCapabilityProfile;
   readonly message?: string;
@@ -83,7 +85,7 @@ export async function fetchVerifiedProfileStatus(
   }
 
   if (!store.isFenceValid(fence)) {
-    return { ok: false, message: 'Stale capability fence' };
+    return { ok: false, aborted: true, message: 'Stale capability fence' };
   }
 
   let payload: unknown = raw;
@@ -137,6 +139,7 @@ export async function fetchVerifiedProfileStatus(
 
   return {
     ok: true,
+    fence: store.captureWriteFence(slot.gatewayId, targetProfile),
     profileCapabilities: store.getProfileCapabilities(slot.gatewayId, targetProfile),
     capabilityProfile: updated,
   };
@@ -192,9 +195,18 @@ export function createFencedProjectDirectoryWiring(
     if (!gwId) return { ok: false, message: 'Gateway unavailable' };
     try {
       if (deps.connectGatewayInstance) {
-        await deps.connectGatewayInstance(gwId);
+        const connected = await deps.connectGatewayInstance(gwId);
+        if (connected === false) {
+          return { ok: false, message: 'Gateway reconnection failed' };
+        }
       }
       const statusRes = await refreshCapability({ gatewayId: gwId, profile: options?.profile });
+      if (!statusRes.ok) {
+        return {
+          ok: false,
+          ...(statusRes.message ? { message: statusRes.message } : {}),
+        };
+      }
       return {
         ok: true,
         ...(statusRes.capabilityProfile ? { capabilityProfile: statusRes.capabilityProfile } : {}),
@@ -214,18 +226,28 @@ export function createFencedProjectDirectoryWiring(
     isGatewayConnected: deps.isGatewayConnected,
     getDesktopApi: deps.getDesktopApi,
     getEffectiveUrl: deps.getEffectiveUrl,
-    ensureProfileFsRenameCapability: async (slot, profile): Promise<FsRenameCapabilityState> => {
+    ensureProfileFsRenameCapability: async (slot, profile) => {
       const store = slot.capabilityStore;
-      if (!store) return 'unknown';
+      if (!store) return { fsRename: 'unknown', fence: null };
+      const initialFence = store.captureWriteFence(slot.gatewayId, profile);
       const current = store.getProfileCapabilities(slot.gatewayId, profile).fsRename;
       if (current === 'supported' || current === 'denied' || current === 'legacy') {
-        return current;
+        return { fsRename: current, fence: initialFence };
       }
       const res = await fetchVerifiedProfileStatus(slot, profile, {
         getDesktopApi: deps.getDesktopApi,
         getEffectiveUrl: deps.getEffectiveUrl,
       });
-      return res.profileCapabilities?.fsRename ?? store.getProfileCapabilities(slot.gatewayId, profile).fsRename;
+      if (res.aborted) {
+        return { fsRename: 'unknown', aborted: true, fence: null };
+      }
+      if (!res.ok) {
+        return { fsRename: 'unknown', fence: null };
+      }
+      return {
+        fsRename: res.profileCapabilities?.fsRename ?? 'unknown',
+        fence: res.fence ?? null,
+      };
     },
   });
 
