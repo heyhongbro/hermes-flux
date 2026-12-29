@@ -13,7 +13,7 @@ const mobileWorkspaceScene = {
   isMobile: true,
   locales: ['zh-CN', 'en-US'],
   async run(ctx) {
-    const { page, liveUrl, harness, initialConnect, capture } = ctx;
+    const { page, liveUrl, harness, initialConnect, locale, capture } = ctx;
     if (initialConnect) {
       await connectDirectInUi(page, liveUrl, harness, { mobile: true });
     }
@@ -87,70 +87,88 @@ const mobileWorkspaceScene = {
     await page.getByTestId('create-project-dialog').waitFor({ state: 'visible', timeout: 10_000 });
     const mobileRenameBtn = page.locator('[data-dir-rename="/workspace/reports"]').first();
     await mobileRenameBtn.waitFor({ state: 'visible', timeout: 10_000 });
-    // R11-P2-1: Verify two adjacent mobile folder rows have >=44px non-overlapping vertical/horizontal hit targets
+    // R12-P2-1: Measure both sibling folder rows, sort by rendered top, verify adjacency & shared boundary at 390x844
     const twoRowAudit = await page.evaluate(() => {
-      const r1 = document.querySelector('[data-dir-select="/workspace/reports"]');
-      const r2 = document.querySelector('[data-dir-select="/workspace/charts"]');
-      const exp1 = document.querySelector('[data-dir-expand="/workspace/reports"]');
-      const crt1 = document.querySelector('[data-dir-create="/workspace/reports"]');
-      const ren1 = document.querySelector('[data-dir-rename="/workspace/reports"]');
-      if (!r1 || !r2 || !exp1 || !crt1 || !ren1) return { ok: false, reason: 'missing-row-controls' };
-      const b1 = r1.getBoundingClientRect();
-      const b2 = r2.getBoundingClientRect();
-      const bx = exp1.getBoundingClientRect();
-      const bc = crt1.getBoundingClientRect();
-      const br = ren1.getBoundingClientRect();
-      const afterContents = [r1, r2, exp1, crt1, ren1].map((el) => getComputedStyle(el, '::after').content);
-      const cx = Math.round(b1.left + b1.width / 2);
-      const y1Center = Math.round(b1.top + b1.height / 2);
-      const y1Bottom = Math.floor(b1.bottom) - 1;
-      const y2Top = Math.ceil(b2.top) + 1;
-      const hitBottom = document.elementsFromPoint(cx, y1Bottom);
-      const hitTop = document.elementsFromPoint(cx, y2Top);
+      const candidates = ['/workspace/reports', '/workspace/charts'].map((dirPath) => {
+        const select = document.querySelector(`[data-dir-select="${dirPath}"]`);
+        const expand = document.querySelector(`[data-dir-expand="${dirPath}"]`);
+        const create = document.querySelector(`[data-dir-create="${dirPath}"]`);
+        const rename = document.querySelector(`[data-dir-rename="${dirPath}"]`);
+        if (!select || !expand || !create || !rename) return null;
+        const rect = select.getBoundingClientRect();
+        const bx = expand.getBoundingClientRect();
+        const bc = create.getBoundingClientRect();
+        const br = rename.getBoundingClientRect();
+        return {
+          path: dirPath,
+          el: select,
+          rect: { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width, height: rect.height },
+          gapExpToSel: rect.left - bx.right,
+          gapCrtToRen: br.left - bc.right,
+          afterContents: [select, expand, create, rename].map((el) => getComputedStyle(el, '::after').content),
+        };
+      });
+      if (candidates.some((item) => !item)) return { ok: false, reason: 'missing-row-controls' };
+      const sorted = candidates.sort((a, b) => a.rect.top - b.rect.top);
+      const [upper, lower] = sorted;
+      const centerX = Math.round(upper.rect.left + upper.rect.width / 2);
+      const upperEdgeY = Math.floor(upper.rect.bottom) - 1;
+      const lowerEdgeY = Math.ceil(lower.rect.top) + 1;
+      const upperHit = document.elementsFromPoint(centerX, upperEdgeY);
+      const lowerHit = document.elementsFromPoint(centerX, lowerEdgeY);
+      const isAdjacent =
+        lower.rect.top >= upper.rect.bottom - 1 && lower.rect.top <= upper.rect.bottom + 1;
       return {
         ok: true,
-        h1: b1.height,
-        h2: b2.height,
-        gapExpToSel: b1.left - bx.right,
-        gapCrtToRen: br.left - bc.right,
-        afterContents,
-        cx,
-        y1Center,
-        y1Bottom,
-        y2Top,
-        bottomHitsR1: hitBottom.includes(r1),
-        bottomHitsR2: hitBottom.includes(r2),
-        topHitsR2: hitTop.includes(r2),
-        topHitsR1: hitTop.includes(r1),
+        upperPath: upper.path,
+        lowerPath: lower.path,
+        upperRect: upper.rect,
+        lowerRect: lower.rect,
+        isAdjacent,
+        minGapExpToSel: Math.min(upper.gapExpToSel, lower.gapExpToSel),
+        minGapCrtToRen: Math.min(upper.gapCrtToRen, lower.gapCrtToRen),
+        afterContents: [...upper.afterContents, ...lower.afterContents],
+        centerX,
+        upperEdgeY,
+        lowerEdgeY,
+        upperEdgeHitsUpper: upperHit.includes(upper.el),
+        upperEdgeHitsLower: upperHit.includes(lower.el),
+        lowerEdgeHitsLower: lowerHit.includes(lower.el),
+        lowerEdgeHitsUpper: lowerHit.includes(upper.el),
       };
     });
     if (
       !twoRowAudit.ok ||
-      twoRowAudit.h1 < 44 ||
-      twoRowAudit.h2 < 44 ||
-      twoRowAudit.gapExpToSel < 7.5 ||
-      twoRowAudit.gapCrtToRen < 7.5 ||
+      !twoRowAudit.isAdjacent ||
+      twoRowAudit.upperPath !== '/workspace/charts' ||
+      twoRowAudit.lowerPath !== '/workspace/reports' ||
+      twoRowAudit.upperRect.height < 44 ||
+      twoRowAudit.lowerRect.height < 44 ||
+      twoRowAudit.minGapExpToSel < 7.5 ||
+      twoRowAudit.minGapCrtToRen < 7.5 ||
       twoRowAudit.afterContents.some((c) => c !== 'none') ||
-      !twoRowAudit.bottomHitsR1 ||
-      twoRowAudit.bottomHitsR2 ||
-      !twoRowAudit.topHitsR2 ||
-      twoRowAudit.topHitsR1
+      !twoRowAudit.upperEdgeHitsUpper ||
+      twoRowAudit.upperEdgeHitsLower ||
+      !twoRowAudit.lowerEdgeHitsLower ||
+      twoRowAudit.lowerEdgeHitsUpper
     ) {
-      throw new Error(`[preview] Mobile directory two-row hit audit failed: ${JSON.stringify(twoRowAudit)}`);
+      throw new Error(`[preview] Mobile directory shared-boundary hit audit failed: ${JSON.stringify(twoRowAudit)}`);
     }
-    await page.mouse.click(twoRowAudit.cx, twoRowAudit.y1Bottom);
+    console.log(
+      `[preview] mobile shared-boundary (${locale}): upper=${twoRowAudit.upperPath} [${twoRowAudit.upperRect.top.toFixed(2)}..${twoRowAudit.upperRect.bottom.toFixed(2)}] @y=${twoRowAudit.upperEdgeY}, lower=${twoRowAudit.lowerPath} [${twoRowAudit.lowerRect.top.toFixed(2)}..${twoRowAudit.lowerRect.bottom.toFixed(2)}] @y=${twoRowAudit.lowerEdgeY}, centerX=${twoRowAudit.centerX}`,
+    );
+    await page.mouse.click(twoRowAudit.centerX, twoRowAudit.upperEdgeY);
     await page.waitForFunction(
-      () => (document.querySelector('[data-testid="project-directory-picker"]')?.textContent || '').includes('/workspace/reports'),
-      null,
+      (expected) => document.getElementById('settings-project-path')?.value === expected,
+      twoRowAudit.upperPath,
       { timeout: 5_000 },
     );
-    await page.mouse.click(twoRowAudit.cx, twoRowAudit.y2Top);
+    await page.mouse.click(twoRowAudit.centerX, twoRowAudit.lowerEdgeY);
     await page.waitForFunction(
-      () => (document.querySelector('[data-testid="project-directory-picker"]')?.textContent || '').includes('/workspace/charts'),
-      null,
+      (expected) => document.getElementById('settings-project-path')?.value === expected,
+      twoRowAudit.lowerPath,
       { timeout: 5_000 },
     );
-    await page.mouse.click(twoRowAudit.cx, twoRowAudit.y1Center);
     await smoothClick(page, mobileRenameBtn);
     await smoothFill(page, page.getByTestId('dir-picker-rename-input'), 'reports-mobile');
     await smoothClick(page, page.getByTestId('dir-picker-rename-confirm'));
@@ -291,7 +309,7 @@ const mobileAutomationScene = {
   isMobile: true,
   locales: ['zh-CN', 'en-US'],
   async run(ctx) {
-    const { page, liveUrl, harness, initialConnect, capture } = ctx;
+    const { page, liveUrl, harness, initialConnect, locale, capture } = ctx;
     if (initialConnect) {
       await connectDirectInUi(page, liveUrl, harness, { mobile: true });
     }
