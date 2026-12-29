@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../../..');
@@ -39,6 +39,7 @@ function resolveAdbBinary() {
 }
 
 function resolveDebugApk() {
+  if (process.env.E2E_APK_PATH) return process.env.E2E_APK_PATH;
   const candidates = [
     path.join(REPO_ROOT, `packages/mobile/release/Hermes-Flux-${appVersion}-debug.apk`),
     path.join(REPO_ROOT, 'packages/mobile/android/app/build/outputs/apk/debug/app-debug.apk'),
@@ -243,11 +244,18 @@ async function connectCdpPage(cdpPort) {
 }
 
 async function waitForCondition(cdpClient, expr, desc, timeoutMs = 20_000) {
+  if (timeoutMs === 0) {
+    const ok = await cdpClient.evalExpr(`Boolean(${expr})`);
+    if (ok) return;
+    throw new Error(`Timed out after ${timeoutMs}ms waiting for: ${desc}`);
+  }
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const ok = await cdpClient.evalExpr(`Boolean(${expr})`);
     if (ok) return;
-    await sleep(250);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await sleep(Math.min(250, remaining));
   }
   throw new Error(`Timed out after ${timeoutMs}ms waiting for: ${desc}`);
 }
@@ -264,6 +272,23 @@ async function clickSelector(cdpClient, selector, timeoutMs = 15_000) {
     el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     el.click();
   })()`);
+}
+
+export const CLOUD_ENTRY_SELECTOR = '[data-testid="onboard-cloud-entry-btn"]';
+export const CLOUD_PASSWORD_MODE_SELECTOR =
+  '[data-testid="onboard-toggle-auth-mode"], [data-testid="onboard-switch-pass-btn"]';
+export const CLOUD_OTP_SWITCH_PASS_SELECTOR = '[data-testid="onboard-switch-pass-btn"]';
+
+export async function openCloudPasswordLoginStep(
+  cdpClient,
+  { useRealBackend = false, timeoutMs = 15_000 } = {},
+) {
+  if (useRealBackend) {
+    await clickSelector(cdpClient, CLOUD_ENTRY_SELECTOR, timeoutMs);
+    await clickSelector(cdpClient, CLOUD_PASSWORD_MODE_SELECTOR, timeoutMs);
+    return;
+  }
+  await clickSelector(cdpClient, CLOUD_OTP_SWITCH_PASS_SELECTOR, timeoutMs);
 }
 
 async function fillInputSelector(cdpClient, selector, value, isTextarea = false) {
@@ -617,7 +642,7 @@ async function runRelayWebViewE2E(deviceId) {
     );
 
     // 2. Full real Android WebView UI Relay-Only E2E: Cloud login -> Gateway credential auth -> Send message -> Stream echo
-    await clickSelector(cdpClient, '[data-testid="onboard-switch-pass-btn"]');
+    await openCloudPasswordLoginStep(cdpClient, { useRealBackend });
     await fillInputSelector(cdpClient, '[data-testid="onboard-cloud-email-input"]', stack.email);
     await fillInputSelector(cdpClient, '[data-testid="onboard-cloud-password-input"]', stack.password);
     await clickSelector(cdpClient, '[data-testid="onboard-cloud-login-btn"]');
@@ -1207,7 +1232,20 @@ async function main() {
   console.log('======================================================\n');
 }
 
-main().catch((err) => {
-  console.error('✖ Android Emulator Verification failed:', err);
-  process.exit(1);
-});
+function resolveIsMainEntry() {
+  if (typeof import.meta.main === 'boolean') return import.meta.main;
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(path.resolve(process.argv[1]));
+  } catch {
+    // gate-degrade: fallback to lexical URL comparison when realpath cannot resolve argv[1]
+    return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+  }
+}
+
+if (resolveIsMainEntry()) {
+  main().catch((err) => {
+    console.error('✖ Android Emulator Verification failed:', err);
+    process.exit(1);
+  });
+}
