@@ -135,12 +135,17 @@ test.describe('L3 16b · Mobile 390x844 Composer: Slash Commands, Slash Skills &
       await expect(page.locator('.m-stage__notice')).toContainText('Mobile Usage: 888 tokens', { timeout: 10_000 });
 
       // send
+      const resumeBeforePlanTurn = gw.getRequestCounts().rpcCalls.filter((m) => m === 'session.resume').length;
       await input.click();
       await input.fill('/plan mobile');
       await sendBtn.click();
       await expect(page.locator('#conversation-stream')).toContainText('L3 Echo [CMP-M1]: Expanded mobile plan prompt', {
         timeout: 10_000,
       });
+      await expect(page.locator('.m-composer__send-btn--stop')).toHaveCount(0, { timeout: 10_000 });
+      await expect
+        .poll(() => gw.getRequestCounts().rpcCalls.filter((m) => m === 'session.resume').length, { timeout: 10_000 })
+        .toBeGreaterThan(resumeBeforePlanTurn);
 
       // prefill must refill #mobile-stage-prompt-input and unlock mobile send button!
       const resumeBeforePrefillTurn = gw.getRequestCounts().rpcCalls.filter((m) => m === 'session.resume').length;

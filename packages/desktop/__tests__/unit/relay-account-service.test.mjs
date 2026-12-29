@@ -1449,3 +1449,47 @@ test('createSettingsRelayController handles OTP, bindingCode, rename, unbind, re
   assert.equal(snap.status, 'signed_out');
   assert.equal(snap.bindingCode, null);
 });
+
+test('DesktopRelayAccountService locks 4003 DEVICE_REVOKED against ensureConnected/connectInstance/openRpcSocket without rotating identity until reauthorizeThisDevice', async () => {
+  const store = createMemorySecretStore();
+  const gwPubKeyHex = '44'.repeat(32);
+  let activeClients = 0; let revoked = false; let regCfg = null; let clientObj = null;
+  const authCalls = []; const assignCalls = [];
+  const uObj = { userId: 'u_rev', email: 'r@test.com', displayName: 'R', policyId: 'default', disabled: false, hasPassword: true, createdAtMs: 1 };
+  const accountClient = createRelayAccountClient({
+    fetchImpl: async (url, init) => {
+      const u = String(url);
+      if (u.endsWith('/v1/auth/login')) return new Response(JSON.stringify({ ok: true, user: uObj, sessionToken: 'tok_r', expiresAtMs: Date.now() + 60_000 }), { status: 200 });
+      if (u.endsWith('/v1/me')) {
+        const stored = JSON.parse((await store.getSecret('relay:client-identity:v2:u_rev')) || 'null');
+        const devs = stored ? [{ deviceId: stored.deviceId, userId: 'u_rev', instanceId: 'inst_rev', clientPubKeyHex: stored.pubKeyHex, label: 'win', revokedAtMs: revoked && stored.deviceId === authCalls[0] ? 1234 : null, revocationEpoch: revoked ? 1 : 0 }] : [];
+        return new Response(JSON.stringify({ ok: true, user: uObj, quotaPolicy: {}, instances: [{ instanceId: 'inst_rev', hostname: 'gw-r', gwPubKeyHex, keyEpoch: 1, activePopId: 'pop-1', standbyPopId: null, activePopRegion: 'us', activePopHealthy: true, hasRelay: true, devices: devs }], devices: devs }), { status: 200 });
+      }
+      if (u.includes('/devices')) { const b = JSON.parse(String(init?.body || '{}')); authCalls.push(b.device_id); return new Response(JSON.stringify({ ok: true, device: { deviceId: b.device_id } }), { status: 200 }); }
+      if (u.endsWith('/v1/scheduler/assign')) { const b = JSON.parse(String(init?.body || '{}')); assignCalls.push(b.device_id); return new Response(JSON.stringify({ primaryPop: { popId: 'pop-1', wsUrl: 'wss://pop1.example/ws', regionId: 'us' }, standbyPop: null, popTicketB64: 'AQID', popManifestB64: 'BAUG' }), { status: 200 }); }
+      throw new RelayAccountError('unexpected', 500, 'ERR');
+    },
+  });
+  const svc = createDesktopRelayAccountService({
+    relayBridge: {
+      manager: { getClient: () => clientObj, openRpcSocketForUrl: () => ({ readyState: 1, send() {}, close() {} }), disposeSession: () => { clientObj = null; activeClients = 0; return true; } },
+      fetchImpl: globalThis.fetch, isRelayUrl: () => true, disposeAll: () => { clientObj = null; activeClients = 0; },
+      registerSession: (cfg) => { regCfg = cfg; clientObj = { isConnected: () => !revoked && activeClients > 0, isRevoked: () => revoked, isDisplaced: () => false, connect: async () => { activeClients = 1; } }; return clientObj; },
+    },
+    getSecretStore: () => store, accountClient, hostname: 'win-rev',
+  });
+  const d1 = (await svc.login({ email: 'r@test.com', password: 'pw' })).status.deviceId;
+  assert.equal((await svc.connectInstance({ instanceId: 'inst_rev', gwPubKeyHex })).ok, true);
+  revoked = true; activeClients = 0; regCfg.onRevoked();
+  assert.match((await svc.ensureConnected('https://inst_rev.relay.hermes.internal/api/model/options')).error || '', /DEVICE_REVOKED/);
+  const connRes = await svc.connectInstance({ instanceId: 'inst_rev' });
+  assert.equal(connRes.ok, false); assert.equal(connRes.code, 'DEVICE_REVOKED'); assert.equal(connRes.status, 403);
+  assert.equal((await svc.connectInstance({ instanceId: 'inst_rev', forceRefreshPop: true })).code, 'DEVICE_REVOKED');
+  const rpcEvents = []; svc.openRpcSocket('wss://inst_rev.relay.hermes.internal/api/ws', (ev) => rpcEvents.push(ev));
+  await new Promise((r) => queueMicrotask(r));
+  assert.ok(rpcEvents.some((e) => e.kind === 'close' && e.code === 4003 && e.reason === 'DEVICE_REVOKED'));
+  assert.equal((await svc.getStatus()).deviceId, d1); assert.equal(JSON.parse(await store.getSecret('relay:client-identity:v2:u_rev')).deviceId, d1);
+  assert.equal(activeClients, 0); assert.deepEqual(authCalls, [d1]); assert.deepEqual(assignCalls, [d1]);
+  const reauth = await svc.reauthorizeThisDevice(); assert.equal(reauth.ok, true); assert.notEqual(reauth.status.deviceId, d1); revoked = false;
+  assert.equal((await svc.connectInstance({ instanceId: 'inst_rev' })).ok, true); assert.equal(assignCalls.at(-1), reauth.status.deviceId);
+});

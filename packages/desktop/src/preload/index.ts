@@ -221,6 +221,7 @@ export interface HermesDesktopBridge extends IPlatformBridge {
     keyEpoch?: number;
     label?: string;
     forceRefreshPop?: boolean;
+    allowDisplacedReclaim?: boolean;
   }) => Promise<import('../main/relayAccountService.js').RelayConnectResult>;
   relayDisconnectInstance?: (instanceId: string) => Promise<boolean>;
   relayIsTunnelConnected?: (instanceId: string) => Promise<boolean> | boolean;

@@ -1171,3 +1171,184 @@ test('createRelayBrowserBridge handles /__relay/* HTTP routes and custom WS upgr
     await new Promise((r) => srv.close(r));
   }
 });
+
+test('createRelayBrowserBridge blocks post-4003 DEVICE_REVOKED and post-4009 SESSION_DISPLACED reconnects with zero rotation until explicit reauth', async () => {
+  const { createDesktopRelayAccountService } = await import('../../packages/desktop/dist/main/relayAccountService.mjs');
+  const { createRelayAccountClient } = await import('@hermes-flux/core');
+  const gwPubKeyHex = '55'.repeat(32);
+  const storeMap = new Map();
+  const secretStore = {
+    async setSecret(k, v) { storeMap.set(k, v); return true; },
+    async getSecret(k) { return storeMap.get(k) ?? null; },
+    async getSecretWithStatus(k) { return storeMap.has(k) ? { status: 'ok', value: storeMap.get(k) } : { status: 'missing' }; },
+    getFailedDecryptKeys() { return []; },
+    async deleteSecret(k) { return storeMap.delete(k); },
+    async hasSecret(k) { return storeMap.has(k); },
+    async listSecretKeys() { return Array.from(storeMap.keys()); },
+  };
+
+  let revoked = false;
+  let displaced = false;
+  let activeClients = 0;
+  let regCfg = null;
+  let clientObj = null;
+  const authCalls = [];
+  const assignCalls = [];
+
+  const accountClient = createRelayAccountClient({
+    fetchImpl: async (url, init) => {
+      const u = String(url);
+      if (u.endsWith('/v1/auth/login')) {
+        return new Response(JSON.stringify({
+          ok: true,
+          user: { userId: 'u_br', email: 'br@test.com', displayName: 'BR', policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 },
+          sessionToken: 'tok_br',
+          expiresAtMs: Date.now() + 60_000,
+        }), { status: 200 });
+      }
+      if (u.endsWith('/v1/me')) {
+        const stored = JSON.parse(storeMap.get('relay:client-identity:v2:u_br') || 'null');
+        const devs = stored ? [{
+          deviceId: stored.deviceId,
+          userId: 'u_br',
+          instanceId: 'inst_br',
+          clientPubKeyHex: stored.pubKeyHex,
+          label: 'Web',
+          revokedAtMs: revoked && stored.deviceId === authCalls[0] ? 5555 : null,
+          revocationEpoch: revoked ? 1 : 0,
+        }] : [];
+        return new Response(JSON.stringify({
+          ok: true,
+          user: { userId: 'u_br', email: 'br@test.com', displayName: 'BR', policyId: 'pro', disabled: false, hasPassword: true, createdAtMs: 1 },
+          quotaPolicy: {},
+          instances: [{
+            instanceId: 'inst_br',
+            hostname: 'gw-br',
+            gwPubKeyHex,
+            keyEpoch: 1,
+            activePopId: 'pop-1',
+            standbyPopId: null,
+            activePopRegion: 'us',
+            activePopHealthy: true,
+            hasRelay: true,
+            devices: devs,
+          }],
+          devices: devs,
+        }), { status: 200 });
+      }
+      if (u.includes('/devices')) {
+        const b = JSON.parse(String(init?.body || '{}'));
+        authCalls.push(b.device_id);
+        return new Response(JSON.stringify({ ok: true, device: { deviceId: b.device_id } }), { status: 200 });
+      }
+      if (u.endsWith('/v1/scheduler/assign')) {
+        const b = JSON.parse(String(init?.body || '{}'));
+        assignCalls.push(b.device_id);
+        return new Response(JSON.stringify({
+          primaryPop: { popId: 'pop-1', wsUrl: 'wss://pop1.example/ws', regionId: 'us' },
+          standbyPop: null,
+          popTicketB64: 'AQID',
+          popManifestB64: 'BAUG',
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: 'NOT_FOUND' }), { status: 404 });
+    },
+  });
+
+  const relayBridge = {
+    manager: {
+      getClient: () => clientObj,
+      openRpcSocketForUrl: () => ({ readyState: 1, send() {}, close() {} }),
+      disposeSession: () => { clientObj = null; activeClients = 0; return true; },
+    },
+    fetchImpl: async () => new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    registerSession: (cfg) => {
+      regCfg = cfg;
+      clientObj = {
+        isConnected: () => activeClients > 0 && !revoked && !displaced,
+        isRevoked: () => revoked,
+        isDisplaced: () => displaced,
+        connect: async () => { activeClients = 1; },
+      };
+      return clientObj;
+    },
+    isRelayUrl: () => true,
+    disposeAll: () => { clientObj = null; activeClients = 0; },
+  };
+
+  const svc = createDesktopRelayAccountService({
+    relayBridge,
+    getSecretStore: () => secretStore,
+    accountClient,
+    hostname: 'browser-live',
+    platform: 'web',
+    labelSuffix: 'Web',
+  });
+  const browserBridge = createRelayBrowserBridge({ serviceOverride: { relayBridge, svc } });
+
+  const loginRes = await svc.login({ email: 'br@test.com', password: 'pw' });
+  const d1 = loginRes.status.deviceId;
+  assert.equal((await svc.connectInstance({ instanceId: 'inst_br', gwPubKeyHex })).ok, true);
+  assert.deepEqual(authCalls, [d1]);
+  assert.deepEqual(assignCalls, [d1]);
+
+  // Simulate 4003 DEVICE_REVOKED from POP -> REST fallback via ensureRelayTunnelForUrl & fetchImpl MUST fail closed
+  revoked = true;
+  activeClients = 0;
+  regCfg.onRevoked();
+  await assert.rejects(
+    () => browserBridge.ensureRelayTunnelForUrl('https://inst_br.relay.hermes.internal/api/model/options'),
+    /4003 DEVICE_REVOKED/,
+  );
+  await assert.rejects(
+    () => browserBridge.fetchImpl('https://inst_br.relay.hermes.internal/api/model/options', { method: 'GET' }),
+    /4003 DEVICE_REVOKED/,
+  );
+  assert.equal(activeClients, 0);
+  assert.equal(JSON.parse(storeMap.get('relay:client-identity:v2:u_br')).deviceId, d1);
+  assert.deepEqual(authCalls, [d1]);
+  assert.deepEqual(assignCalls, [d1]);
+
+  // Explicit /__relay/reauthorize-device rotates D1->D2 and unlocks tunnel
+  let reauthOut = null;
+  await browserBridge.handleHttpRoute('/__relay/reauthorize-device', {}, (o) => { reauthOut = o; });
+  assert.equal(reauthOut.ok, true);
+  assert.notEqual(reauthOut.status.deviceId, d1);
+  revoked = false;
+  await browserBridge.ensureRelayTunnelForUrl('https://inst_br.relay.hermes.internal/api/model/options');
+  assert.equal(activeClients, 1);
+
+  // Simulate 4009 SESSION_DISPLACED -> ensureRelayTunnelForUrl & fetchImpl fail closed without auto-reconnect
+  const authBefore4009 = authCalls.length;
+  const assignBefore4009 = assignCalls.length;
+  displaced = true;
+  activeClients = 0;
+  regCfg.onDisplaced();
+  await assert.rejects(
+    () => browserBridge.ensureRelayTunnelForUrl('https://inst_br.relay.hermes.internal/api/model/options'),
+    /4009 SESSION_DISPLACED/,
+  );
+  await assert.rejects(
+    () => browserBridge.fetchImpl('https://inst_br.relay.hermes.internal/api/model/options', { method: 'GET' }),
+    /4009 SESSION_DISPLACED/,
+  );
+  assert.equal(authCalls.length, authBefore4009);
+  assert.equal(assignCalls.length, assignBefore4009);
+
+  // R2-1: Connected tunnel whose revocation is observed via passive getStatus() BEFORE POP WS close arrives -> 0 transport fetchImpl calls
+  displaced = false;
+  assert.equal((await svc.connectInstance({ instanceId: 'inst_br', gwPubKeyHex })).ok, true);
+  assert.equal(activeClients, 1);
+  let transportFetchCalls = 0;
+  relayBridge.fetchImpl = async () => { transportFetchCalls += 1; return new Response('ok', { status: 200 }); };
+  // Make /v1/me report current deviceId as revoked while activeClients is still 1 (WS close not yet delivered)
+  const currDev = JSON.parse(storeMap.get('relay:client-identity:v2:u_br')).deviceId;
+  authCalls[0] = currDev;
+  revoked = true;
+  await svc.getStatus();
+  await assert.rejects(
+    () => browserBridge.fetchImpl('https://inst_br.relay.hermes.internal/api/status', { method: 'GET' }),
+    /4003 DEVICE_REVOKED/,
+  );
+  assert.equal(transportFetchCalls, 0);
+});

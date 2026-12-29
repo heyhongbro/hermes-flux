@@ -68,6 +68,7 @@ export interface SettingsGatewayActionsDeps {
     configs?: readonly GatewayInstanceConfig[];
     connectIds?: readonly string[];
     disconnectIds?: readonly string[];
+    allowDisplacedReclaim?: boolean;
   }) => Promise<void>;
   readonly connectGatewayInstance?: (gatewayId: string) => Promise<boolean>;
   readonly disconnectGatewayInstance?: (gatewayId: string) => boolean;
@@ -797,11 +798,11 @@ export function createSettingsGatewayController(
           const configs = await ensureSeedPrimaryConfig(deps.getGatewayConfigs());
           const missingSlot = Boolean(deps.getGatewaySlot) && !deps.getGatewaySlot?.(gatewayId);
           if (deps.syncConfiguredGateways && (!deps.getGatewaySlot || missingSlot)) {
-            await deps.syncConfiguredGateways({ configs, connectIds: [gatewayId] });
+            await deps.syncConfiguredGateways({ configs, connectIds: [gatewayId], allowDisplacedReclaim: true });
           } else if (deps.connectGatewayInstance) {
             await deps.connectGatewayInstance(gatewayId);
           } else if (deps.syncConfiguredGateways) {
-            await deps.syncConfiguredGateways({ configs, connectIds: [gatewayId] });
+            await deps.syncConfiguredGateways({ configs, connectIds: [gatewayId], allowDisplacedReclaim: true });
           } else {
             await deps.connect();
           }

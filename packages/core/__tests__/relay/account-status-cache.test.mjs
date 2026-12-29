@@ -447,3 +447,256 @@ test('TC-RLY-U-06: core deviceIdentity helpers handle instances[*].devices revoc
   assert.equal(emptyThrow.ok, false);
   assert.equal(emptyThrow.error, 'Relay device authorization failed');
 });
+
+test('createRelayInstanceAccessLock enforces 4003 revoked and 4009 displaced lock transitions', async () => {
+  const core = await import('../../dist/index.js');
+  const lock = core.createRelayInstanceAccessLock();
+  assert.equal(lock.hasAnyRevoked(), false);
+  assert.deepEqual(lock.checkAutoConnectAllowed('inst_1'), { ok: true });
+
+  // Empty instanceId is ignored safely
+  lock.markRevoked('   ');
+  lock.markDisplaced('   ');
+  assert.equal(lock.hasAnyRevoked(), false);
+
+  // 4009 displaced blocks auto-connect and clears on clearDisplaced
+  lock.markDisplaced(' INST_1 ');
+  assert.equal(lock.isDisplaced('inst_1'), true);
+  assert.equal(lock.isRevoked('inst_1'), false);
+  assert.deepEqual(lock.checkAutoConnectAllowed('inst_1'), {
+    ok: false,
+    error: core.RELAY_SESSION_DISPLACED_ERROR,
+    code: 'SESSION_DISPLACED',
+    closeCode: 4009,
+    closeReason: 'SESSION_DISPLACED',
+  });
+  lock.clearDisplaced('inst_1');
+  assert.deepEqual(lock.checkAutoConnectAllowed('inst_1'), { ok: true });
+
+  // 4003 revoked supersedes 4009 displaced and survives client disposal
+  lock.markDisplaced('inst_1');
+  lock.markRevoked('inst_1');
+  assert.equal(lock.hasAnyRevoked(), true);
+  assert.equal(lock.isRevoked('inst_1'), true);
+  assert.equal(lock.isDisplaced('inst_1'), false);
+  assert.deepEqual(lock.revokedConnectResult(), {
+    ok: false,
+    error: core.RELAY_DEVICE_REVOKED_ERROR,
+    code: 'DEVICE_REVOKED',
+    status: 403,
+  });
+  assert.deepEqual(lock.displacedConnectResult(), {
+    ok: false,
+    error: core.RELAY_SESSION_DISPLACED_ERROR,
+    code: 'SESSION_DISPLACED',
+    status: 409,
+  });
+  assert.deepEqual(
+    core.findRevokedInstanceIdsInOverview({ deviceId: '', pubKeyHex: '' }, { instances: [{ instanceId: 'a' }] }),
+    [],
+  );
+  assert.deepEqual(
+    core.findRevokedInstanceIdsInOverview(
+      { deviceId: 'aa'.repeat(12), pubKeyHex: 'bb'.repeat(32) },
+      { instances: [] },
+    ),
+    [],
+  );
+  const partialRevoked = lock.recordRevocationsFromOverview(
+    { deviceId: 'aa'.repeat(12), pubKeyHex: 'bb'.repeat(32) },
+    {
+      devices: [],
+      instances: [
+        { instanceId: ' ', devices: [] },
+        { instanceId: 'Inst_A', devices: [{ deviceId: 'aa'.repeat(12), clientPubKeyHex: 'bb'.repeat(32), revokedAtMs: 100 }] },
+        { instanceId: 'inst_a', devices: [{ deviceId: 'aa'.repeat(12), clientPubKeyHex: 'bb'.repeat(32), revokedAtMs: 100 }] },
+        { instanceId: 'Inst_B', devices: [{ deviceId: 'aa'.repeat(12), clientPubKeyHex: 'bb'.repeat(32), revokedAtMs: null }] },
+      ],
+    },
+  );
+  assert.deepEqual(partialRevoked, ['inst_a']);
+  assert.equal(lock.isRevoked('inst_a'), true);
+  assert.equal(lock.isRevoked('inst_b'), false);
+  lock.clearInstance('inst_a');
+  assert.deepEqual(lock.checkAutoConnectAllowed('inst_1'), {
+    ok: false,
+    error: core.RELAY_DEVICE_REVOKED_ERROR,
+    code: 'DEVICE_REVOKED',
+    closeCode: 4003,
+    closeReason: 'DEVICE_REVOKED',
+  });
+
+  // Client state flags (isRevoked / isDisplaced) also latch into lock tracker
+  assert.equal(lock.isRevoked('inst_2', { isRevoked: () => true }), true);
+  assert.equal(lock.checkAutoConnectAllowed('inst_2', { isRevoked: () => true }).closeCode, 4003);
+  assert.equal(lock.isRevoked('inst_2'), true);
+  assert.equal(lock.isDisplaced('inst_3', { isDisplaced: () => true }), true);
+  assert.equal(lock.checkAutoConnectAllowed('inst_3', { isDisplaced: () => true }).closeCode, 4009);
+  assert.equal(lock.isDisplaced('inst_3'), true);
+  assert.equal(lock.checkAutoConnectAllowed('', { isRevoked: () => true }).closeCode, 4003);
+  assert.equal(lock.checkAutoConnectAllowed('', { isDisplaced: () => true }).closeCode, 4009);
+
+  // clearInstance removes one instance; clearAll disposes remaining tracked instances
+  lock.clearInstance('inst_2');
+  assert.equal(lock.isRevoked('inst_2'), false);
+  const disposed = [];
+  lock.clearAll((id) => disposed.push(id));
+  assert.deepEqual(disposed.sort(), ['inst_1', 'inst_3']);
+  assert.equal(lock.hasAnyRevoked(), false);
+  assert.deepEqual(lock.checkAutoConnectAllowed('inst_1'), { ok: true });
+  assert.deepEqual(lock.checkAutoConnectAllowed('inst_3'), { ok: true });
+
+  // Session epoch, instanceEpoch, client ownership & continuation validation + shared pin/storage/error helpers
+  const snap = lock.captureContinuation('inst_1');
+  assert.equal(lock.validateContinuation('inst_1', snap), null);
+  lock.clearInstance('inst_1');
+  assert.equal(lock.validateContinuation('inst_1', snap)?.code, 'INSTANCE_INVALIDATED');
+
+  lock.markDisplaced('inst_1');
+  const reclaimSnap = lock.captureContinuation('inst_1');
+  assert.equal(lock.validateContinuation('inst_1', reclaimSnap, { allowDisplacedReclaim: true }), null);
+  assert.equal(lock.validateContinuation('inst_1', reclaimSnap, { allowDisplacedReclaim: false })?.code, 'SESSION_DISPLACED');
+  lock.markRevoked('inst_1');
+  assert.equal(lock.validateContinuation('inst_1', reclaimSnap, { allowDisplacedReclaim: true })?.code, 'DEVICE_REVOKED');
+  const epochBefore = lock.getSessionEpoch();
+  const epochAfter = lock.bumpSessionEpoch();
+  assert.equal(epochAfter, epochBefore + 1);
+  assert.equal(lock.isSessionCurrent(epochBefore), false);
+  assert.equal(lock.isSessionCurrent(epochAfter), true);
+  assert.equal(lock.validateContinuation('inst_1', reclaimSnap)?.code, 'SESSION_INVALIDATED');
+  assert.equal(lock.sessionInvalidatedConnectResult().code, 'SESSION_INVALIDATED');
+  assert.equal(lock.instanceInvalidatedConnectResult().code, 'INSTANCE_INVALIDATED');
+
+  // Epoch-bound auth transition barrier defers passive callers via waitForAuthTransition and clears on bump/end
+  const tSnap = lock.captureContinuation('inst_t');
+  const endT1 = lock.beginAuthTransition(epochAfter);
+  assert.equal(lock.isAuthTransitionActive(), true);
+  assert.equal(lock.validateContinuation('inst_t', tSnap)?.code, 'SESSION_INVALIDATED');
+  let waiterDone = false;
+  const waiter = lock.waitForAuthTransition().then(() => { waiterDone = true; });
+  await Promise.resolve();
+  assert.equal(waiterDone, false);
+  lock.bumpSessionEpoch();
+  assert.equal(lock.isAuthTransitionActive(), false);
+  await waiter;
+  assert.equal(waiterDone, true);
+  endT1();
+  const endT2 = lock.beginAuthTransition();
+  assert.equal(lock.isAuthTransitionActive(), true);
+  endT2();
+  endT2();
+  assert.equal(lock.isAuthTransitionActive(), false);
+  const op1 = lock.beginAuthOp();
+  assert.equal(lock.isAuthOpCurrent(op1), true);
+  const op2 = lock.beginAuthOp();
+  assert.equal(lock.isAuthOpCurrent(op1), false);
+  assert.equal(lock.isAuthOpCurrent(op2), true);
+
+  const currentEpoch = lock.getSessionEpoch();
+  const c1 = { id: 'c1' };
+  const c2 = { id: 'c2' };
+  lock.registerClient('inst_own', c1);
+  assert.equal(lock.isClientCurrent('inst_own', currentEpoch, c1, c1, true), true);
+  assert.equal(lock.isClientCurrent('inst_own', currentEpoch, c1, c2, true), false);
+  assert.equal(lock.isClientCurrent('inst_own', currentEpoch, c1, undefined, false), true);
+  assert.equal(lock.isClientCurrent('inst_own', epochBefore, c1, c1, true), false);
+  lock.clearClient('inst_own', c2);
+  assert.equal(lock.isClientCurrent('inst_own', currentEpoch, c1, c1, true), true);
+  lock.clearClient('inst_own', c1);
+  assert.equal(lock.isClientCurrent('inst_own', currentEpoch, c1, c1, true), false);
+  lock.registerClient('inst_retire', c2);
+  const retired = [];
+  lock.clearAll((id) => retired.push(id));
+  assert.ok(retired.includes('inst_retire'));
+
+  const freshLock = core.createRelayInstanceAccessLock();
+  const freshEpoch = freshLock.getSessionEpoch();
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_x', { isRevoked: () => false, isDisplaced: () => false }, freshEpoch, 0), null);
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_x', { isDisplaced: () => true }, freshEpoch, 0)?.code, 'SESSION_DISPLACED');
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_y', { isRevoked: () => true }, freshEpoch, 0)?.code, 'DEVICE_REVOKED');
+  // Stale expectedInstanceEpoch after clearInstance leaves instance unlocked and returns INSTANCE_INVALIDATED
+  const unbindSnap = freshLock.captureContinuation('inst_u');
+  freshLock.clearInstance('inst_u');
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_u', { isRevoked: () => true }, freshEpoch, unbindSnap.instanceEpoch)?.code, 'INSTANCE_INVALIDATED');
+  assert.equal(freshLock.isRevoked('inst_u'), false);
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_y', { isRevoked: () => true }, freshEpoch, 0)?.code, 'DEVICE_REVOKED');
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_x', { isDisplaced: () => true }, freshEpoch, 0)?.code, 'SESSION_DISPLACED');
+  freshLock.bumpSessionEpoch();
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_z', { isRevoked: () => true }, freshEpoch)?.code, 'SESSION_INVALIDATED');
+  assert.equal(freshLock.isRevoked('inst_z'), false);
+
+  assert.equal(core.resolveRelayRpcTerminalError(4003, 'DEVICE_REVOKED'), core.RELAY_DEVICE_REVOKED_ERROR);
+  assert.equal(core.resolveRelayRpcTerminalError(4009, 'SESSION_DISPLACED'), core.RELAY_SESSION_DISPLACED_ERROR);
+  assert.equal(core.resolveRelayRpcTerminalError(1006, 'net'), 'net');
+  assert.equal(core.resolveRelayRpcTerminalError(1006, ''), 'Relay tunnel connect failed');
+  assert.equal(core.resolveRelayRpcTerminalError(4003, 'DEVICE_REVOKED', 'explicit'), 'explicit');
+
+  const pinDb = new Map();
+  const pinStore = core.createPinnedRelayGwKeyStore({
+    readSecret: async () => pinDb.get('pins') ?? null,
+    writeSecret: async (v) => { pinDb.set('pins', v); },
+  });
+  assert.deepEqual(await pinStore.readAll(), Object.create(null));
+  pinDb.set('pins', '{broken-json');
+  assert.deepEqual(await pinStore.readAll(), Object.create(null));
+  await pinStore.commit('inst_a', 'aa'.repeat(32), 1);
+  assert.equal((await pinStore.readAll()).inst_a.gwPubKeyHex, 'aa'.repeat(32));
+  await assert.rejects(() => pinStore.commit('inst_a', 'bb'.repeat(32), 1), /MITM/);
+  await pinStore.commit('inst_a', 'bb'.repeat(32), 2);
+  assert.equal((await pinStore.readAll()).inst_a.keyEpoch, 2);
+  await pinStore.remove('inst_missing');
+  await pinStore.remove('inst_a');
+  assert.equal((await pinStore.readAll()).inst_a, undefined);
+
+  const secDb = new Map([['sess', '{bad-json']]);
+  const storage = core.createRelayAccountStorageAdapter({
+    getStore: () => ({
+      getSecret: async (k) => secDb.get(k) ?? null,
+      setSecret: async (k, v) => { secDb.set(k, v); },
+    }),
+    generateFreshIdentity: async () => ({ deviceId: 'a'.repeat(24), privKeyHex: '1'.repeat(64), pubKeyHex: '2'.repeat(64) }),
+    identityV1Key: 'v1',
+    identityV2Prefix: 'v2:',
+    sessionKey: 'sess',
+    emptyIdentity: { deviceId: '', privKeyHex: '', pubKeyHex: '' },
+  });
+  assert.equal(await storage.readStoredSession(), null);
+  assert.equal((await storage.readIdentityIfPresentForUser(undefined)).deviceId, '');
+  const savedSess = await storage.saveAccountSession('https://cp.example', {
+    sessionToken: 't1',
+    expiresAtMs: 999,
+    user: { userId: 'u1', email: 'u@example', displayName: 'U', policyId: 'p' },
+  });
+  assert.equal(savedSess.sessionToken, 't1');
+  assert.equal((await storage.readStoredSession())?.userId, 'u1');
+  assert.equal((await storage.ensureClientIdentityForUser('u1')).deviceId, 'a'.repeat(24));
+  assert.equal((await storage.readIdentityIfPresentForUser('u1')).deviceId, 'a'.repeat(24));
+  assert.equal((await storage.ensureClientIdentityForUser('u2', undefined, { canPersist: () => false })).deviceId, '');
+  assert.equal(secDb.has('v2:u2'), false);
+  assert.equal(await storage.persistClientIdentityForUser('u2', { deviceId: 'b'.repeat(24), privKeyHex: '1'.repeat(64), pubKeyHex: '2'.repeat(64) }, { canPersist: () => false }), false);
+  assert.equal(await storage.persistClientIdentityForUser('u2', { deviceId: 'b'.repeat(24), privKeyHex: '1'.repeat(64), pubKeyHex: '2'.repeat(64) }, { canPersist: () => true }), true);
+  assert.equal((await storage.readIdentityIfPresentForUser('u2')).deviceId, 'b'.repeat(24));
+  await storage.writeStoredAccountCache({
+    loggedIn: true,
+    controlPlaneUrl: 'https://cp.example',
+    deviceId: 'a'.repeat(24),
+    clientPubKeyHex: '2'.repeat(64),
+    user: { userId: 'u1', email: 'u@example', displayName: 'U', policyId: 'p', disabled: false, createdAtMs: 1 },
+    instances: [],
+    devices: [],
+  }, 'u1');
+  assert.equal((await storage.readStoredAccountCache())?.userId, 'u1');
+
+  assert.deepEqual(core.parsePinnedRelayGwKeys(null), Object.create(null));
+  assert.deepEqual(core.parsePinnedRelayGwKeys([]), Object.create(null));
+  const pins = core.parsePinnedRelayGwKeys({
+    Inst_A: 'aa'.repeat(32),
+    Inst_B: { gwPubKeyHex: 'BB'.repeat(32), keyEpoch: 3 },
+    Inst_Bad: { gwPubKeyHex: 'not-hex', keyEpoch: Number.NaN },
+  });
+  assert.deepEqual(pins.inst_a, { gwPubKeyHex: 'aa'.repeat(32), keyEpoch: 1 });
+  assert.deepEqual(pins.inst_b, { gwPubKeyHex: 'bb'.repeat(32), keyEpoch: 3 });
+  assert.equal(pins.inst_bad, undefined);
+  assert.equal(core.isUnauthorizedRelayAccountError({ name: 'RelayAccountError', status: 401, code: 'UNAUTH' }), true);
+  assert.deepEqual(core.readRelayAccountErrorMeta(new Error('plain')), {});
+});

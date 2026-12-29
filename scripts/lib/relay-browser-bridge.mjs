@@ -160,7 +160,21 @@ export function createRelayBrowserBridge({ secretStore, serviceOverride } = {}) 
     const parsed = parseRelaySyntheticOrigin(rawUrl);
     if (!parsed) return;
     const { relayBridge, svc } = await ensureRuntime();
-    if (!opts.forceRefreshPop && relayBridge.manager.getClient(parsed.instanceId)?.isConnected()) return;
+    const existing = relayBridge.manager?.getClient?.(parsed.instanceId);
+    if (existing?.isRevoked?.()) {
+      throw new Error('4003 DEVICE_REVOKED: Relay device revoked');
+    }
+    if (existing?.isDisplaced?.()) {
+      throw new Error('4009 SESSION_DISPLACED: Relay session displaced by newer device');
+    }
+    if (typeof svc.ensureConnected === 'function') {
+      const res = await svc.ensureConnected(rawUrl, opts);
+      if (!res.ok) {
+        throw new Error(res.error || 'Relay tunnel connect failed');
+      }
+      return;
+    }
+    if (!opts.forceRefreshPop && existing?.isConnected()) return;
     const res = await svc.connectInstance({
       instanceId: parsed.instanceId,
       ...(opts.forceRefreshPop ? { forceRefreshPop: true } : {}),

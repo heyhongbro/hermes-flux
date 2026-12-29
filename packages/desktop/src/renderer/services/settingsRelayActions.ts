@@ -47,6 +47,7 @@ export interface SettingsRelayControllerDeps {
     configs?: readonly GatewayInstanceConfig[];
     connectIds?: readonly string[];
     disconnectIds?: readonly string[];
+    allowDisplacedReclaim?: boolean;
   }) => Promise<void>;
   readonly connect?: () => Promise<void> | void;
   readonly render: () => void;
@@ -648,6 +649,9 @@ export function createSettingsRelayController(
     snapshot = { ...snapshot, busy: true, error: undefined };
     deps.render();
     const res = await authFn();
+    if (runGen !== authGeneration) {
+      return { ok: false, message: res.error || deps.t(fallbackErrorKey) };
+    }
     if (!res.ok || !res.status) {
       statusVersion += 1;
       const msg = res.error || deps.t(fallbackErrorKey);
@@ -660,6 +664,9 @@ export function createSettingsRelayController(
     const reconciled = await reconcileCloudInstancesLocally(res.status.instances, {
       autoConnect: true,
     });
+    if (runGen !== authGeneration) {
+      return { ok: false, message: deps.t(fallbackErrorKey) };
+    }
     deps.render();
     void runPostAuthBackgroundSync(runGen, res.status, reconciled);
     return { ok: true };
@@ -1122,10 +1129,15 @@ export function createSettingsRelayController(
         if (!reauthorizeFn) {
           return { ok: false, message: 'Relay bridge unavailable' };
         }
+        const runGen = ++authGeneration;
+        statusVersion += 1;
         snapshot = { ...snapshot, busy: true, error: undefined };
         deps.render();
         try {
           const res = await reauthorizeFn();
+          if (runGen !== authGeneration) {
+            return { ok: false, message: res.error || deps.t('settings.cloudActionFailed') };
+          }
           if (!res.ok || !res.status) {
             const msg = res.error || deps.t('settings.cloudActionFailed');
             if (res.status) {
@@ -1139,9 +1151,15 @@ export function createSettingsRelayController(
           if (res.status.loggedIn) {
             await syncCloudInstancesToGateways(res.status.instances, { autoConnect: true });
           }
+          if (runGen !== authGeneration) {
+            return { ok: false, message: deps.t('settings.cloudActionFailed') };
+          }
           deps.render();
           return { ok: true };
         } catch (err) {
+          if (runGen !== authGeneration) {
+            return { ok: false, message: err instanceof Error ? err.message : String(err) };
+          }
           const msg = err instanceof Error ? err.message : String(err);
           snapshot = { ...snapshot, busy: false, error: msg };
           deps.render();
@@ -1150,11 +1168,12 @@ export function createSettingsRelayController(
       },
 
       onRelayLogout: async () => {
-        authGeneration += 1;
+        const runGen = ++authGeneration;
         statusVersion += 1;
         bindingRequest += 1;
         const desktopApi = deps.getDesktopApi();
         await desktopApi?.relayLogout?.();
+        if (runGen !== authGeneration) return;
         const current = deps.getGatewayConfigs();
         const isCloudSynced = (c: GatewayInstanceConfig): boolean =>
           c.routeKind === 'relay' || c.id.startsWith('relay_');
@@ -1175,15 +1194,18 @@ export function createSettingsRelayController(
               await desktopApi?.clearGatewayCookie?.(cfg.url);
             }
           }
+          if (runGen !== authGeneration) return;
           reportStorageFailure(deps, 'gateway', deps.saveGatewayConfigs(remaining));
           await deps.syncConfiguredGateways?.({
             configs: remaining,
             disconnectIds: removedIds,
           });
+          if (runGen !== authGeneration) return;
           if (remaining.length === 0) {
             resetStateForZeroGateways(deps.getState());
           }
         }
+        if (runGen !== authGeneration) return;
         statusVersion += 1;
         bindingRequest += 1;
         bindingCode = null;
@@ -1201,12 +1223,15 @@ export function createSettingsRelayController(
       onRelayRefreshInstances: async () => {
         const desktopApi = deps.getDesktopApi();
         if (!desktopApi?.relayRefreshInstances) return;
+        let expectedVersion = statusVersion;
         snapshot = { ...snapshot, busy: true, error: undefined };
         deps.render();
         try {
           const res = await desktopApi.relayRefreshInstances();
+          if (statusVersion !== expectedVersion) return;
           if (res.status) {
             applyStatusView(res.status);
+            expectedVersion = statusVersion;
             if (res.status.loggedIn) {
               await syncCloudInstancesToGateways(res.status.instances, { autoConnect: true });
             }
@@ -1214,8 +1239,10 @@ export function createSettingsRelayController(
             snapshot = { ...snapshot, busy: false, error: res.error };
           }
         } catch (err) {
+          if (statusVersion !== expectedVersion) return;
           snapshot = { ...snapshot, busy: false, error: err instanceof Error ? err.message : String(err) };
         }
+        if (statusVersion !== expectedVersion) return;
         deps.render();
       },
 
@@ -1267,6 +1294,7 @@ export function createSettingsRelayController(
           await deps.syncConfiguredGateways({
             configs: nextConfigs,
             connectIds: [entryId],
+            allowDisplacedReclaim: true,
           });
         } else {
           await deps.connect?.();

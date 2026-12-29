@@ -86,6 +86,33 @@ test('isProtectedIslandFocus & scheduleRestoreComposerFocus 精确保护交互�
     scheduleRestoreComposerFocus();
     t.mock.timers.tick(30);
     assert.equal(dockInput.focused, false);
+
+    // 延迟期间用户已聚焦左轨搜索框等其他可编辑控件时，严禁抢焦回 #dock-prompt-input（L3 14A 根因回归）
+    for (const otherEditable of [
+      { ...makeDomEl(), tagName: 'INPUT', type: 'text', id: 'session-search-input' },
+      { ...makeDomEl(), tagName: 'TEXTAREA', id: 'other-textarea' },
+      { ...makeDomEl(), tagName: 'SELECT', id: 'other-select' },
+      { ...makeDomEl(), tagName: 'DIV', isContentEditable: true },
+    ]) {
+      globalThis.document = {
+        activeElement: otherEditable,
+        getElementById: (id) => (id === 'dock-prompt-input' ? dockInput : null),
+      };
+      dockInput.focused = false;
+      scheduleRestoreComposerFocus();
+      t.mock.timers.tick(30);
+      assert.equal(dockInput.focused, false, `must not steal focus from ${otherEditable.tagName}`);
+    }
+
+    // 弹窗刚关闭时已卸载（isConnected === false）的旧输入框不应阻止焦点恢复
+    globalThis.document = {
+      activeElement: { ...makeDomEl({ isConnected: false }), tagName: 'INPUT', type: 'text' },
+      getElementById: (id) => (id === 'dock-prompt-input' ? dockInput : null),
+    };
+    dockInput.focused = false;
+    scheduleRestoreComposerFocus();
+    t.mock.timers.tick(30);
+    assert.equal(dockInput.focused, true);
   } finally {
     globalThis.HTMLInputElement = prevHtmlInput;
     globalThis.document = prevDoc;

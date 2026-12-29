@@ -114,7 +114,7 @@ export interface MultiGatewayRuntimeDeps {
 export interface MultiGatewayRuntime {
   syncGateways(configs: readonly GatewayInstanceConfig[]): void;
   connectAll(): Promise<PromiseSettledResult<boolean>[]>;
-  connectGateway(gatewayId: GatewayInstanceId, wsUrlOverride?: string): Promise<boolean>;
+  connectGateway(gatewayId: GatewayInstanceId, wsUrlOverride?: string, opts?: { allowDisplacedReclaim?: boolean }): Promise<boolean>;
   reconnectGateway(gatewayId: GatewayInstanceId): Promise<boolean>;
   wakeSlot(gatewayId: GatewayInstanceId, reason?: string): Promise<ProbeOrWakeResult>;
   markNetworkOffline(): void;
@@ -380,10 +380,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     }
   };
 
-  const connectRelayForConfig = async (
-    desktopApi: HermesDesktopBridge,
-    config: GatewayInstanceConfig,
-  ): Promise<{
+  type RelayRouteConnectResult = {
     ok: boolean;
     url?: string;
     error?: string;
@@ -391,19 +388,22 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     status?: number;
     quotaLimit?: RelayClientQuotaLimitInfo;
     gatewayQuotaLimit?: RelayGatewayQuotaLimitInfo;
-  }> => {
-    if (!config.relay?.instanceId) {
-      return { ok: false, error: 'Relay instance config missing' };
-    }
-    if (!desktopApi.relayConnectInstance) {
-      return { ok: false, error: 'Relay bridge unavailable' };
-    }
+  };
+
+  const connectRelayForConfig = async (
+    desktopApi: HermesDesktopBridge,
+    config: GatewayInstanceConfig,
+    opts?: { allowDisplacedReclaim?: boolean },
+  ): Promise<RelayRouteConnectResult> => {
+    if (!config.relay?.instanceId) return { ok: false, error: 'Relay instance config missing' };
+    if (!desktopApi.relayConnectInstance) return { ok: false, error: 'Relay bridge unavailable' };
     const forceRefresh = forcePopRefreshOnceByGatewayId.delete(config.id);
     const relayRes = await desktopApi.relayConnectInstance({
       instanceId: config.relay.instanceId,
       gwPubKeyHex: config.relay.gwPubKey,
       keyEpoch: config.relay.keyEpoch,
       ...(forceRefresh ? { forceRefreshPop: true } : {}),
+      ...(opts?.allowDisplacedReclaim === false ? { allowDisplacedReclaim: false } : {}),
     });
     if (!relayRes.ok || !relayRes.gatewayUrl) {
       const gwQuota = resolveGatewayQuotaLimitFromConnectFailure({
@@ -422,6 +422,16 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     }
     return { ok: true, url: relayRes.gatewayUrl };
   };
+
+  const manualReclaimDepthByGatewayId = new Map<string, number>();
+  async function runWithManualReclaim<T>(gatewayId: GatewayInstanceId, fn: () => Promise<T>): Promise<T> {
+    manualReclaimDepthByGatewayId.set(gatewayId, (manualReclaimDepthByGatewayId.get(gatewayId) ?? 0) + 1);
+    try { return await fn(); } finally {
+      const next = (manualReclaimDepthByGatewayId.get(gatewayId) ?? 1) - 1;
+      if (next <= 0) manualReclaimDepthByGatewayId.delete(gatewayId);
+      else manualReclaimDepthByGatewayId.set(gatewayId, next);
+    }
+  }
 
   const buildCandidateSetForAuth = (config: GatewayInstanceConfig): readonly RouteCandidate[] => {
     const allCandidates = buildCandidatesForGateway(config);
@@ -459,36 +469,19 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       const isQuotaMaxGatewaysFailure = (res: { error?: string; code?: string; gatewayQuotaLimit?: RelayGatewayQuotaLimitInfo }): boolean =>
         res.code === 'GATEWAY_RELAY_DISABLED' || res.code === 'QUOTA_MAX_GATEWAYS' || Boolean(res.gatewayQuotaLimit) || isRelayGatewayDisabledError(res.error) || isRelayQuotaExceededError(res.error) === 'gateways';
       let cachedRelayTargetUrl: string | null = null;
-      let cachedRelayFailure: {
-        ok: false;
-        error?: string;
-        code?: string;
-        status?: number;
-        quotaLimit?: RelayClientQuotaLimitInfo;
-        gatewayQuotaLimit?: RelayGatewayQuotaLimitInfo;
-      } | null = null;
+      let cachedRelayFailure: (RelayRouteConnectResult & { ok: false }) | null = null;
       let lastRelayQuotaLimit: RelayClientQuotaLimitInfo | undefined;
       let lastRelayQuotaMessage = '';
       let sawRelayQuotaMaxClients = false;
       let lastRelayGwQuotaLimit: RelayGatewayQuotaLimitInfo | undefined;
       let lastRelayGwQuotaMessage = '';
       let sawRelayGwQuota = false;
-      const connectRelayRoute = async (): Promise<{
-        ok: boolean;
-        url?: string;
-        error?: string;
-        code?: string;
-        status?: number;
-        quotaLimit?: RelayClientQuotaLimitInfo;
-        gatewayQuotaLimit?: RelayGatewayQuotaLimitInfo;
-      }> => {
-        if (cachedRelayTargetUrl) {
-          return { ok: true, url: cachedRelayTargetUrl };
-        }
-        if (cachedRelayFailure) {
-          return cachedRelayFailure;
-        }
-        const res = await connectRelayForConfig(desktopApi, config);
+      const connectRelayRoute = async (): Promise<RelayRouteConnectResult> => {
+        if (cachedRelayTargetUrl) return { ok: true, url: cachedRelayTargetUrl };
+        if (cachedRelayFailure) return cachedRelayFailure;
+        const res = await connectRelayForConfig(desktopApi, config, {
+          allowDisplacedReclaim: (manualReclaimDepthByGatewayId.get(config.id) ?? 0) > 0,
+        });
         if (res.ok && res.url) {
           cachedRelayTargetUrl = res.url;
         } else if (!res.ok) {
@@ -1257,7 +1250,9 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         if (cachedRelayTargetUrl) {
           return { ok: true, url: cachedRelayTargetUrl };
         }
-        const res = await connectRelayForConfig(desktopApi, slot.config);
+        const res = await connectRelayForConfig(desktopApi, slot.config, {
+          allowDisplacedReclaim: false,
+        });
         if (res.ok && res.url) {
           cachedRelayTargetUrl = res.url;
         }
@@ -1428,7 +1423,8 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
   return {
     syncGateways,
     connectAll: () => pool.connectAll(),
-    connectGateway: (gatewayId, wsUrlOverride) => pool.connectGateway(gatewayId, wsUrlOverride),
+    connectGateway: (gatewayId, wsUrlOverride, opts) =>
+      opts?.allowDisplacedReclaim === true ? runWithManualReclaim(gatewayId, () => pool.connectGateway(gatewayId, wsUrlOverride)) : pool.connectGateway(gatewayId, wsUrlOverride),
     reconnectGateway: (gatewayId) => {
       const slot = pool.getSlot(gatewayId);
       const instanceId = slot?.config.relay?.instanceId;
@@ -1439,7 +1435,7 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
           forcePopRefreshOnceByGatewayId.add(gatewayId);
         }
       }
-      return pool.reconnectGateway(gatewayId);
+      return runWithManualReclaim(gatewayId, () => pool.reconnectGateway(gatewayId));
     },
     wakeSlot: async (gatewayId, reason) => {
       const slotBefore = pool.getSlot(gatewayId);
@@ -1462,7 +1458,10 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
         clearGatewayCooldownsAndTracking(gatewayId);
         healthMonitorByGatewayId.get(gatewayId)?.onNetworkChange();
       }
-      const wakeResult = await pool.wakeSlot(gatewayId, reason);
+      const wakeResult =
+        reason === 'manual-retry'
+          ? await runWithManualReclaim(gatewayId, () => pool.wakeSlot(gatewayId, reason))
+          : await pool.wakeSlot(gatewayId, reason);
       if (isNetworkChange && wakeResult === 'alive' && !deps.isStreaming?.()) {
         const slot = pool.getSlot(gatewayId);
         if (slot && buildCandidateSetForAuth(slot.config).length > 1) {
