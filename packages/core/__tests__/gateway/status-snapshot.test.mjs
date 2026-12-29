@@ -273,3 +273,74 @@ test('refreshAuthenticatedGatewayStatus sends cookies/origin, merges verified st
   });
   assert.equal(netErr, preLogin);
 });
+
+test('refreshAuthenticatedGatewayStatus enforces end-to-end deadline across stalled body reads and non-settling transports', async (t) => {
+  const preLogin = parseGatewayStatusSnapshot({
+    auth_required: true,
+    version: '1.1.2',
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    // 1. Stalled partial body: deadline aborts signal, cancels body, and resolves preLogin
+    let capturedSignal = null;
+    let bodyCanceled = false;
+    let entered = null;
+    const ready = new Promise((resolve) => {
+      entered = resolve;
+    });
+
+    const pending = refreshAuthenticatedGatewayStatus({
+      baseUrl: 'https://gw.example',
+      preLogin,
+      timeoutMs: 1_500,
+      fetchStatus: async (_url, _headers, signal) => {
+        capturedSignal = signal;
+        entered();
+        return {
+          ok: true,
+          json: () => new Promise(() => {}),
+          body: {
+            cancel: async () => {
+              bodyCanceled = true;
+            },
+          },
+        };
+      },
+    });
+    await ready;
+    await Promise.resolve();
+    t.mock.timers.tick(1_500);
+
+    const outcome = await Promise.race([
+      pending.then((value) => ({ settled: true, value })),
+      new Promise((resolve) => setImmediate(() => resolve({ settled: false, value: null }))),
+    ]);
+    assert.equal(outcome.settled, true);
+    assert.equal(outcome.value, preLogin);
+    assert.ok(capturedSignal instanceof AbortSignal);
+    assert.equal(capturedSignal.aborted, true);
+    assert.equal(bodyCanceled, true);
+
+    // 2. Stalled headers (transport never resolves) still settles on default 5000ms deadline
+    let headerSignal = null;
+    const pendingHeaders = refreshAuthenticatedGatewayStatus({
+      baseUrl: 'https://gw.example',
+      preLogin,
+      fetchStatus: (_url, _headers, signal) => {
+        headerSignal = signal;
+        return new Promise(() => {});
+      },
+    });
+    await Promise.resolve();
+    t.mock.timers.tick(5_000);
+    const headerOutcome = await Promise.race([
+      pendingHeaders.then((value) => ({ settled: true, value })),
+      new Promise((resolve) => setImmediate(() => resolve({ settled: false, value: null }))),
+    ]);
+    assert.equal(headerOutcome.settled, true);
+    assert.equal(headerOutcome.value, preLogin);
+    assert.equal(headerSignal.aborted, true);
+  } finally {
+    t.mock.timers.reset();
+  }
+});

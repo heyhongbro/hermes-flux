@@ -820,7 +820,8 @@ export function registerIpcHandlers(
           baseUrl,
           preLogin: preLoginStatus,
           cookies,
-          fetchStatus: (url, headers) => fetchWithTimeout(url, { headers }, 5_000, relayBridge.fetchImpl),
+          timeoutMs: 5_000,
+          fetchStatus: (url, headers, signal) => relayBridge.fetchImpl(url, { headers, signal }),
         });
         return {
           ok: true,

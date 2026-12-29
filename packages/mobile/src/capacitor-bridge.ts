@@ -609,7 +609,11 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         const finalStatus = await refreshAuthenticatedGatewayStatus({
           baseUrl,
           preLogin: preLoginStatus,
-          fetchStatus: (url, headers) => fetchWithTimeout(url, { headers }, effectiveTimeoutMs),
+          timeoutMs: effectiveTimeoutMs,
+          fetchStatus: (url, headers, signal) => {
+            const reqInit: RequestInit = { headers, signal };
+            return relayRuntime.isRelayUrl(url) ? relayRuntime.fetchRelay(url, reqInit, signal) : fetch(url, reqInit);
+          },
         });
         return {
           ok: true,

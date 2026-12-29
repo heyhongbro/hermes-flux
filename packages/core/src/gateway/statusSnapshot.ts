@@ -162,30 +162,66 @@ async function safeCancelBody(res: GatewayStatusHttpResponseLike): Promise<void>
 export async function refreshAuthenticatedGatewayStatus(options: {
   baseUrl: string;
   preLogin: ParsedGatewayStatus;
-  fetchStatus: (url: string, headers: Record<string, string>) => Promise<GatewayStatusHttpResponseLike>;
+  fetchStatus: (
+    url: string,
+    headers: Record<string, string>,
+    signal: AbortSignal,
+  ) => Promise<GatewayStatusHttpResponseLike>;
   cookies?: string;
+  timeoutMs?: number;
 }): Promise<ParsedGatewayStatus> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
     Origin: options.baseUrl,
     ...(options.cookies ? { Cookie: options.cookies } : {}),
   };
-  try {
-    const res = await options.fetchStatus(`${options.baseUrl}/api/status`, headers);
-    if (!res.ok) {
-      await safeCancelBody(res);
-      return options.preLogin;
-    }
-    let payload: unknown;
+  const deadlineMs =
+    typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+      ? options.timeoutMs
+      : 5_000;
+  const controller = new AbortController();
+  let activeRes: GatewayStatusHttpResponseLike | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const deadlinePromise = new Promise<ParsedGatewayStatus>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      if (activeRes) {
+        void safeCancelBody(activeRes);
+      }
+      resolve(options.preLogin);
+    }, deadlineMs);
+  });
+
+  const workPromise = (async (): Promise<ParsedGatewayStatus> => {
     try {
-      payload = await res.json();
-      // gate-degrade: 登录后 /api/status 返回非 JSON 时保留登录前快照，不使登录失效
+      const res = await options.fetchStatus(`${options.baseUrl}/api/status`, headers, controller.signal);
+      activeRes = res;
+      if (controller.signal.aborted || !res.ok) {
+        await safeCancelBody(res);
+        return options.preLogin;
+      }
+      let payload: unknown;
+      try {
+        payload = await res.json();
+        // gate-degrade: 登录后 /api/status 返回非 JSON 或流被中止时保留登录前快照，不使登录失效
+      } catch {
+        await safeCancelBody(res);
+        return options.preLogin;
+      }
+      return controller.signal.aborted
+        ? options.preLogin
+        : mergeGatewayStatusSnapshots(options.preLogin, parseGatewayStatusSnapshot(payload));
+      // gate-degrade: 登录后 /api/status 补拉异常时保留登录前快照，不使已成功登录失效
     } catch {
       return options.preLogin;
     }
-    return mergeGatewayStatusSnapshots(options.preLogin, parseGatewayStatusSnapshot(payload));
-    // gate-degrade: 登录后 /api/status 补拉异常时保留登录前快照，不使已成功登录失效
-  } catch {
-    return options.preLogin;
+  })();
+
+  try {
+    return await Promise.race([workPromise, deadlinePromise]);
+  } finally {
+    clearTimeout(timer);
+    void workPromise.then(() => undefined, () => undefined);
   }
 }

@@ -342,3 +342,142 @@ test('Desktop IPC gateway:http-proxy single-encodes DELETE /api/learning/node ra
     globalThis.fetch = prevFetch;
   }
 });
+
+function createStalledPartialJsonResponse(signal, callbacks) {
+  const encoder = new TextEncoder();
+  let sentPrefix = false;
+  const stream = new ReadableStream({
+    pull(controller) {
+      if (!sentPrefix) {
+        sentPrefix = true;
+        controller.enqueue(encoder.encode('{"install_id":'));
+        return;
+      }
+      callbacks.onBodyStalled();
+      if (signal) {
+        signal.addEventListener(
+          'abort',
+          () => {
+            callbacks.onAbort();
+            controller.error(new Error('refresh aborted'));
+          },
+          { once: true },
+        );
+      }
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+test('Desktop gateway:authenticate settles on refresh deadline when post-login /api/status body stalls (partial JSON)', async (t) => {
+  const authHandler = loadDesktopAuthHandler();
+  const prevFetch = globalThis.fetch;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    // 1. Abort-aware stalled partial JSON ReadableStream
+    let statusCalls = 0;
+    let ticketCalls = 0;
+    let secondStatusAborted = false;
+    let secondStatusBodyStalled = null;
+    const secondStatusReady = new Promise((resolve) => {
+      secondStatusBodyStalled = resolve;
+    });
+
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.endsWith('/api/status')) {
+        statusCalls += 1;
+        if (statusCalls === 1) {
+          return new Response(JSON.stringify(V112_UNAUTH_12_KEYS), { status: 200 });
+        }
+        return createStalledPartialJsonResponse(init?.signal, {
+          onBodyStalled: () => secondStatusBodyStalled(),
+          onAbort: () => {
+            secondStatusAborted = true;
+          },
+        });
+      }
+      if (u.endsWith('/auth/password-login')) {
+        return new Response('', { status: 200, headers: { 'set-cookie': 'sid=stall-desk; Path=/; HttpOnly' } });
+      }
+      if (u.endsWith('/api/auth/ws-ticket')) {
+        ticketCalls += 1;
+        return new Response(JSON.stringify({ ticket: 'tk-stalled-desk' }), { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const pendingAuth = authHandler({}, { url: 'https://gw-stall.example', username: 'u', password: 'p' });
+    await secondStatusReady;
+    await Promise.resolve();
+    await Promise.resolve();
+    t.mock.timers.tick(5_000);
+
+    const outcome = await Promise.race([
+      pendingAuth.then((value) => ({ settled: true, value })),
+      new Promise((resolve) => setImmediate(() => resolve({ settled: false, value: null }))),
+    ]);
+    assert.equal(outcome.settled, true, 'login must settle on refresh deadline even when post-login /api/status body stalls');
+    assert.equal(secondStatusAborted, true, 'post-login /api/status signal must be aborted on deadline');
+    assert.equal(ticketCalls, 1, 'must not mint an extra ws-ticket');
+    assert.equal(outcome.value.ok, true);
+    assert.equal(outcome.value.ticket, 'tk-stalled-desk');
+    assert.equal(outcome.value.installId, undefined);
+    assert.equal(outcome.value.version, '1.1.2');
+    assert.equal(outcome.value.versionSource, 'status');
+
+    // 2. Non-settling transport body (ignores AbortSignal) still returns issued ticket on deadline
+    statusCalls = 0;
+    ticketCalls = 0;
+    let hangingEntered = null;
+    const hangingReady = new Promise((resolve) => {
+      hangingEntered = resolve;
+    });
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith('/api/status')) {
+        statusCalls += 1;
+        if (statusCalls === 1) {
+          return new Response(JSON.stringify(V112_UNAUTH_12_KEYS), { status: 200 });
+        }
+        hangingEntered();
+        return {
+          ok: true,
+          status: 200,
+          json: () => new Promise(() => {}),
+          body: { cancel: () => new Promise(() => {}) },
+        };
+      }
+      if (u.endsWith('/auth/password-login')) {
+        return new Response('', { status: 200, headers: { 'set-cookie': 'sid=hang-desk; Path=/' } });
+      }
+      if (u.endsWith('/api/auth/ws-ticket')) {
+        ticketCalls += 1;
+        return new Response(JSON.stringify({ ticket: 'tk-hang-desk' }), { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const pendingHang = authHandler({}, { url: 'https://gw-hang.example', username: 'u', password: 'p' });
+    await hangingReady;
+    await Promise.resolve();
+    await Promise.resolve();
+    t.mock.timers.tick(5_000);
+
+    const hangOutcome = await Promise.race([
+      pendingHang.then((value) => ({ settled: true, value })),
+      new Promise((resolve) => setImmediate(() => resolve({ settled: false, value: null }))),
+    ]);
+    assert.equal(hangOutcome.settled, true, 'login must settle on deadline even if transport ignores abort');
+    assert.equal(ticketCalls, 1);
+    assert.equal(hangOutcome.value.ok, true);
+    assert.equal(hangOutcome.value.ticket, 'tk-hang-desk');
+    assert.equal(hangOutcome.value.installId, undefined);
+  } finally {
+    t.mock.timers.reset();
+    globalThis.fetch = prevFetch;
+  }
+});

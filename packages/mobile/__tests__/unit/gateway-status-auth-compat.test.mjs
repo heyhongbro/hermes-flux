@@ -265,3 +265,102 @@ test('Mobile Capacitor httpProxy single-encodes DELETE /api/learning/node raw ob
     globalThis.fetch = prevFetch;
   }
 });
+
+function createStalledPartialJsonResponse(signal, callbacks) {
+  const encoder = new TextEncoder();
+  let sentPrefix = false;
+  const stream = new ReadableStream({
+    pull(controller) {
+      if (!sentPrefix) {
+        sentPrefix = true;
+        controller.enqueue(encoder.encode('{"install_id":'));
+        return;
+      }
+      callbacks.onBodyStalled();
+      if (signal) {
+        signal.addEventListener(
+          'abort',
+          () => {
+            callbacks.onAbort();
+            controller.error(new Error('mobile refresh aborted'));
+          },
+          { once: true },
+        );
+      }
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+test('Mobile authenticateGateway settles on refresh deadline when post-login /api/status body stalls (partial JSON)', async (t) => {
+  const prevFetch = globalThis.fetch;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const bridge = createCapacitorPlatformBridge({
+      platform: 'android',
+      isPluginAvailable: () => false,
+    });
+
+    let statusCalls = 0;
+    let ticketCalls = 0;
+    let secondStatusAborted = false;
+    let secondStatusBodyStalled = null;
+    const secondStatusReady = new Promise((resolve) => {
+      secondStatusBodyStalled = resolve;
+    });
+
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.endsWith('/api/status')) {
+        statusCalls += 1;
+        if (statusCalls === 1) {
+          return new Response(JSON.stringify(V112_UNAUTH_12_KEYS), { status: 200 });
+        }
+        return createStalledPartialJsonResponse(init?.signal, {
+          onBodyStalled: () => secondStatusBodyStalled(),
+          onAbort: () => {
+            secondStatusAborted = true;
+          },
+        });
+      }
+      if (u.endsWith('/auth/password-login')) {
+        return new Response('', { status: 200 });
+      }
+      if (u.endsWith('/api/auth/ws-ticket')) {
+        ticketCalls += 1;
+        return new Response(JSON.stringify({ ticket: 'tk-stalled-mob' }), { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const pendingAuth = bridge.authenticateGateway({
+      url: 'https://mob-stall.example',
+      username: 'u',
+      password: 'p',
+      timeoutMs: 2_500,
+    });
+    await secondStatusReady;
+    await Promise.resolve();
+    await Promise.resolve();
+    t.mock.timers.tick(2_500);
+
+    const outcome = await Promise.race([
+      pendingAuth.then((value) => ({ settled: true, value })),
+      new Promise((resolve) => setImmediate(() => resolve({ settled: false, value: null }))),
+    ]);
+    assert.equal(outcome.settled, true, 'mobile login must settle on refresh deadline even when body stalls');
+    assert.equal(secondStatusAborted, true, 'mobile post-login /api/status signal must be aborted on deadline');
+    assert.equal(ticketCalls, 1, 'must not mint an extra ws-ticket');
+    assert.equal(outcome.value.ok, true);
+    assert.equal(outcome.value.ticket, 'tk-stalled-mob');
+    assert.equal(outcome.value.installId, undefined);
+    assert.equal(outcome.value.version, '1.1.2');
+    assert.equal(outcome.value.versionSource, 'status');
+  } finally {
+    t.mock.timers.reset();
+    globalThis.fetch = prevFetch;
+  }
+});

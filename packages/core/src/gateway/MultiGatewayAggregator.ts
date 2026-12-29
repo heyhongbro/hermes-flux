@@ -82,8 +82,9 @@ function compareSlicePriority(a: GatewaySnapshotSlice, b: GatewaySnapshotSlice):
 
 /**
  * 检测多网关配置的身份碰撞：
- * - 同 `installId` + 不同 `fingerprint` ➔ `clone-collision`（双方严格物理隔离）；
- * - 同 `installId` + 相同 `fingerprint`（或相同归一化 URL）➔ `duplicate-gateway`（择优去重）。
+ * - 同 `installId` + 不同非空 `fingerprint` ➔ `clone-collision`（双方严格物理隔离）；
+ * - 同 `installId` + 相同非空 `fingerprint`（或相同归一化 URL）➔ `duplicate-gateway`（择优去重）；
+ * - 任一侧缺少 `fingerprint` 时绝不跨不同 origin 合并，防止无指纹克隆机被误隐藏。
  */
 export function detectCloneCollisions(
   slices: readonly GatewaySnapshotSlice[],
@@ -100,7 +101,7 @@ function partitionActiveAndDuplicateSlices(slices: readonly GatewaySnapshotSlice
   const collisions: GatewayIdentityCollision[] = [];
   const primaryByIdentityKey = new Map<string, GatewaySnapshotSlice>();
   const primaryByOrigin = new Map<string, GatewaySnapshotSlice>();
-  const firstByInstallId = new Map<string, GatewaySnapshotSlice>();
+  const firstFingerprintedByInstallId = new Map<string, GatewaySnapshotSlice>();
   const activeSlices: GatewaySnapshotSlice[] = [];
 
   for (const slice of sorted) {
@@ -109,31 +110,32 @@ function partitionActiveAndDuplicateSlices(slices: readonly GatewaySnapshotSlice
     const origin = normalizeGatewayOriginUrl(slice.url);
 
     if (installId) {
-      const priorForInstall = firstByInstallId.get(installId);
+      const priorWithFp = firstFingerprintedByInstallId.get(installId);
       const isCloneCollision = Boolean(
-        priorForInstall && fp && priorForInstall.fingerprint && priorForInstall.fingerprint.trim() !== fp,
+        fp && priorWithFp && priorWithFp.fingerprint!.trim() !== fp,
       );
-      if (isCloneCollision && priorForInstall) {
+      if (isCloneCollision && priorWithFp) {
         collisions.push({
           kind: 'clone-collision',
           installId,
-          primaryGatewayId: priorForInstall.gatewayId,
+          primaryGatewayId: priorWithFp.gatewayId,
           collidingGatewayId: slice.gatewayId,
         });
-      } else if (!priorForInstall) {
-        firstByInstallId.set(installId, slice);
+      } else if (fp && !priorWithFp) {
+        firstFingerprintedByInstallId.set(installId, slice);
       }
 
-      const identityKey = fp ? `${installId}::fp:${fp}` : `${installId}::same`;
-      const existing = primaryByIdentityKey.get(identityKey);
-      if (existing) {
-        collisions.push({
-          kind: 'duplicate-gateway',
-          installId,
-          primaryGatewayId: existing.gatewayId,
-          collidingGatewayId: slice.gatewayId,
-        });
-        continue;
+      if (fp) {
+        const existing = primaryByIdentityKey.get(`${installId}::fp:${fp}`);
+        if (existing) {
+          collisions.push({
+            kind: 'duplicate-gateway',
+            installId,
+            primaryGatewayId: existing.gatewayId,
+            collidingGatewayId: slice.gatewayId,
+          });
+          continue;
+        }
       }
       if (!isCloneCollision && origin) {
         const existingByUrl = primaryByOrigin.get(origin);
@@ -147,7 +149,9 @@ function partitionActiveAndDuplicateSlices(slices: readonly GatewaySnapshotSlice
           continue;
         }
       }
-      primaryByIdentityKey.set(identityKey, slice);
+      if (fp) {
+        primaryByIdentityKey.set(`${installId}::fp:${fp}`, slice);
+      }
       if (origin && !primaryByOrigin.has(origin)) {
         primaryByOrigin.set(origin, slice);
       }

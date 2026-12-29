@@ -1,0 +1,262 @@
+/**
+ * MultiGatewayRuntime + 真实 Desktop IPC / Mobile Bridge 认证刷新后克隆隔离矩阵测试
+ * (packages/desktop/__tests__/unit/multi-gateway-status-clone-compat.test.mjs)
+ */
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import Module, { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const desktopDir = path.resolve(__dirname, '../..');
+
+import { createMultiGatewayRuntime } from '../../dist/renderer/gateway/multiGatewayRuntime.mjs';
+import { createCapacitorPlatformBridge } from '../../../mobile/dist/capacitor-bridge.mjs';
+
+const V112_UNAUTH_12_KEYS = {
+  version: '1.1.2',
+  release_date: '2026-12-28',
+  gateway_running: true,
+  gateway_state: 'running',
+  overall: 'healthy',
+  components: {},
+  auth_required: true,
+  auth_providers: ['basic'],
+  auth_flows: ['password'],
+  peer_access: false,
+  bound_host: '0.0.0.0',
+  auth_provider_issuers: {},
+};
+
+function loadDesktopAuthHandler() {
+  const handlers = new Map();
+  const cjsPath = path.join(desktopDir, 'dist/main/ipc.cjs');
+  const prevLoad = Module._load;
+  Module._load = function mockLoad(request, parent, isMain) {
+    if (request === 'electron') {
+      return {
+        ipcMain: {
+          handle: (ch, fn) => handlers.set(ch, fn),
+          removeHandler: (ch) => handlers.delete(ch),
+          on: () => {},
+        },
+        BrowserWindow: class {},
+        shell: {},
+        dialog: {},
+        app: { getPath: () => '', isPackaged: false },
+        clipboard: {},
+        protocol: { handle: () => {} },
+        safeStorage: { isEncryptionAvailable: () => false },
+        net: {},
+      };
+    }
+    return prevLoad.call(this, request, parent, isMain);
+  };
+  let ipcMod;
+  try {
+    delete require.cache[cjsPath];
+    ipcMod = require(cjsPath);
+  } finally {
+    Module._load = prevLoad;
+  }
+  ipcMod.registerIpcHandlers({
+    isDestroyed: () => false,
+    isFullScreen: () => false,
+    isMaximized: () => false,
+    on: () => {},
+    webContents: { send: () => {}, isDestroyed: () => false },
+  });
+  return handlers.get('gateway:authenticate');
+}
+
+function createHandshakeSocketFactory() {
+  return (url) => {
+    const sock = {
+      url,
+      readyState: 0,
+      onopen: null,
+      onmessage: null,
+      onclose: null,
+      onerror: null,
+      send(raw) {
+        const frame = JSON.parse(raw);
+        if (frame.id != null) {
+          queueMicrotask(() => {
+            sock.onmessage?.({
+              data: JSON.stringify({
+                jsonrpc: '2.0',
+                id: frame.id,
+                result: frame.method === 'ping' ? { pong: true } : { ok: true },
+              }),
+            });
+          });
+        }
+      },
+      close() {
+        sock.readyState = 3;
+      },
+    };
+    queueMicrotask(() => {
+      sock.readyState = 1;
+      sock.onopen?.();
+    });
+    return sock;
+  };
+}
+
+async function runMatrixScenario({ bridgeName, authenticateGateway, configs, refreshedInstallId }) {
+  const prevFetch = globalThis.fetch;
+  const loggedInOrigins = new Set();
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    const origin = new URL(u).origin;
+    if (u.endsWith('/api/status')) {
+      const cookie = init?.headers?.Cookie || init?.headers?.cookie || '';
+      const isAuthed = cookie.includes('sid=ok') || loggedInOrigins.has(origin);
+      return new Response(
+        JSON.stringify(
+          isAuthed
+            ? { ...V112_UNAUTH_12_KEYS, install_id: refreshedInstallId }
+            : V112_UNAUTH_12_KEYS,
+        ),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    if (u.endsWith('/auth/password-login')) {
+      loggedInOrigins.add(origin);
+      return new Response('', { status: 200, headers: { 'set-cookie': 'sid=ok; Path=/; HttpOnly' } });
+    }
+    if (u.endsWith('/api/auth/ws-ticket')) {
+      return new Response(JSON.stringify({ ticket: `tk-${origin}` }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const runtime = createMultiGatewayRuntime({
+    socketFactory: createHandshakeSocketFactory(),
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+    resolvePassword: async () => 'secret-pw',
+    getDesktopApi: () => ({
+      authenticateGateway,
+    }),
+  });
+
+  try {
+    runtime.syncGateways(configs);
+    await runtime.connectAll();
+
+    for (const cfg of configs) {
+      const slot = runtime.getSlot(cfg.id);
+      assert.ok(slot, `${bridgeName}: expected slot ${cfg.id}`);
+      assert.equal(slot.connected, true, `${bridgeName}: slot ${cfg.id} must connect`);
+      assert.equal(slot.installId, refreshedInstallId, `${bridgeName}: slot ${cfg.id} must receive refreshed install_id`);
+    }
+
+    runtime.setSlotSlice('gw-a', {
+      profiles: [{ name: 'a', displayName: 'Bot A', timestamp: 200 }],
+      sessions: [{ id: 'a', title: 'Session A', timestamp: 200 }],
+      groups: [],
+    });
+    runtime.setSlotSlice('gw-b', {
+      profiles: [{ name: 'b', displayName: 'Bot B', timestamp: 100 }],
+      sessions: [{ id: 'b', title: 'Session B', timestamp: 100 }],
+      groups: [],
+    });
+
+    return runtime.buildAggregatedView();
+  } finally {
+    runtime.dispose();
+    globalThis.fetch = prevFetch;
+  }
+}
+
+test('createMultiGatewayRuntime + Desktop IPC & Mobile auth preserve distinct cloned gateways without fingerprints while keeping origin and fingerprint dedup', async () => {
+  const desktopAuth = loadDesktopAuthHandler();
+  const mobileBridge = createCapacitorPlatformBridge({
+    platform: 'android',
+    isPluginAvailable: () => false,
+  });
+
+  const bridges = [
+    {
+      bridgeName: 'desktop-ipc',
+      authenticateGateway: (opts) => desktopAuth({}, opts),
+    },
+    {
+      bridgeName: 'mobile-capacitor',
+      authenticateGateway: (opts) => mobileBridge.authenticateGateway(opts),
+    },
+  ];
+
+  for (const { bridgeName, authenticateGateway } of bridges) {
+    // 1. Same refreshed install_id, no fingerprints, distinct origins -> 2 effective gateways, a & b visible
+    const noFpDistinct = await runMatrixScenario({
+      bridgeName,
+      authenticateGateway,
+      refreshedInstallId: 'inst-cloned-v112',
+      configs: [
+        { id: 'gw-a', name: 'GW A', url: 'https://a.example', username: 'u', enabled: true },
+        { id: 'gw-b', name: 'GW B', url: 'https://b.example', username: 'u', enabled: true },
+      ],
+    });
+    assert.equal(noFpDistinct.effectiveGatewayCount, 2, `${bridgeName}: distinct origins without fingerprints must not merge`);
+    assert.deepEqual(noFpDistinct.profiles.map((p) => p.name), ['a', 'b']);
+    assert.deepEqual(noFpDistinct.sessions.map((s) => s.id), ['a', 'b']);
+    assert.deepEqual(noFpDistinct.collisions, []);
+
+    // 2. Same refreshed install_id, no fingerprints, same normalized origin -> 1 deduplicated gateway
+    const noFpSameOrigin = await runMatrixScenario({
+      bridgeName,
+      authenticateGateway,
+      refreshedInstallId: 'inst-cloned-v112',
+      configs: [
+        { id: 'gw-a', name: 'GW A', url: 'https://a.example', username: 'u', enabled: true },
+        { id: 'gw-b', name: 'GW B', url: 'https://a.example/', username: 'u', enabled: true },
+      ],
+    });
+    assert.equal(noFpSameOrigin.effectiveGatewayCount, 1, `${bridgeName}: same normalized origin must deduplicate`);
+    assert.equal(noFpSameOrigin.collisions.length, 1);
+    assert.equal(noFpSameOrigin.collisions[0].kind, 'duplicate-gateway');
+    assert.deepEqual(noFpSameOrigin.profiles.map((p) => p.name), ['a']);
+    assert.deepEqual(noFpSameOrigin.sessions.map((s) => s.id), ['a']);
+
+    // 3. Same refreshed install_id, distinct fingerprints -> 2 visible gateways + clone-collision
+    const distinctFp = await runMatrixScenario({
+      bridgeName,
+      authenticateGateway,
+      refreshedInstallId: 'inst-cloned-v112',
+      configs: [
+        { id: 'gw-a', name: 'GW A', url: 'https://a.example', username: 'u', fingerprint: 'fp-a', enabled: true },
+        { id: 'gw-b', name: 'GW B', url: 'https://b.example', username: 'u', fingerprint: 'fp-b', enabled: true },
+      ],
+    });
+    assert.equal(distinctFp.effectiveGatewayCount, 2, `${bridgeName}: distinct fingerprints must stay isolated`);
+    assert.equal(distinctFp.collisions.length, 1);
+    assert.equal(distinctFp.collisions[0].kind, 'clone-collision');
+    assert.deepEqual(distinctFp.profiles.map((p) => p.name), ['a', 'b']);
+    assert.deepEqual(distinctFp.sessions.map((s) => s.id), ['a', 'b']);
+
+    // 4. Same refreshed install_id, equal non-empty fingerprints -> 1 deduplicated gateway (a only) + duplicate-gateway
+    const equalFp = await runMatrixScenario({
+      bridgeName,
+      authenticateGateway,
+      refreshedInstallId: 'inst-cloned-v112',
+      configs: [
+        { id: 'gw-a', name: 'GW A', url: 'https://a.example', username: 'u', fingerprint: 'fp-same', enabled: true },
+        { id: 'gw-b', name: 'GW B', url: 'https://b.example', username: 'u', fingerprint: 'fp-same', enabled: true },
+      ],
+    });
+    assert.equal(equalFp.effectiveGatewayCount, 1, `${bridgeName}: equal non-empty fingerprints must deduplicate`);
+    assert.equal(equalFp.collisions.length, 1);
+    assert.equal(equalFp.collisions[0].kind, 'duplicate-gateway');
+    assert.deepEqual(equalFp.profiles.map((p) => p.name), ['a']);
+    assert.deepEqual(equalFp.sessions.map((s) => s.id), ['a']);
+  }
+});
