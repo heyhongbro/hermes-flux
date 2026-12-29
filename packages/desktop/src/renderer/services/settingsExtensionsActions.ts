@@ -7,6 +7,7 @@
  */
 
 import {
+  classifySkillsRpcError,
   normalizeMcpCatalog,
   normalizeMcpTestResult,
   normalizeSkillInspectResult,
@@ -117,7 +118,12 @@ export function createSettingsExtensionsActions(
         ]);
         return { ok: true };
       } catch (error) {
-        return { ok: false, message: deps.describeRpcError(error) };
+        const skillsError = classifySkillsRpcError(error);
+        return {
+          ok: false,
+          message: skillsError.kind !== 'other' ? skillsError.userMessage : deps.describeRpcError(error),
+          ...(skillsError.kind !== 'other' ? { skillsError } : {}),
+        };
       }
     },
 
@@ -176,7 +182,12 @@ export function createSettingsExtensionsActions(
         }
         return { ok: true, data: normalizeSkillSearchResults(result, installed) };
       } catch (error) {
-        return { ok: false, message: deps.describeRpcError(error) };
+        const skillsError = classifySkillsRpcError(error);
+        return {
+          ok: false,
+          message: skillsError.kind !== 'other' ? skillsError.userMessage : deps.describeRpcError(error),
+          ...(skillsError.kind !== 'other' ? { skillsError } : {}),
+        };
       }
     },
 
@@ -212,7 +223,12 @@ export function createSettingsExtensionsActions(
         ]);
         return { ok: true };
       } catch (error) {
-        return { ok: false, message: deps.describeRpcError(error) };
+        const skillsError = classifySkillsRpcError(error);
+        return {
+          ok: false,
+          message: skillsError.kind !== 'other' ? skillsError.userMessage : deps.describeRpcError(error),
+          ...(skillsError.kind !== 'other' ? { skillsError } : {}),
+        };
       }
     },
 

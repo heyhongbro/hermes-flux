@@ -38,6 +38,15 @@ export interface GatewayVerifiedStatusMetadata {
   readonly configUnset?: readonly string[];
 }
 
+export interface GatewayStatusCapabilityExtras {
+  readonly profileImport?: boolean;
+  readonly privateLaunch?: boolean;
+  readonly launchLink?: boolean;
+  readonly boundHost?: string;
+  readonly authProviders?: readonly string[];
+  readonly authFlows?: readonly string[];
+}
+
 export interface GatewayAuthResult {
   ok: boolean;
   message: string;
@@ -50,7 +59,9 @@ export interface GatewayAuthResult {
   authError?: boolean;
   authRequired?: boolean;
   hasReusableSession?: boolean;
+  statusVerified?: boolean;
   statusMetadata?: GatewayVerifiedStatusMetadata;
+  statusExtras?: GatewayStatusCapabilityExtras;
 }
 
 export interface GatewayProcessStatus {

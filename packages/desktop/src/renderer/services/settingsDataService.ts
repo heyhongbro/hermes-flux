@@ -1025,6 +1025,25 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
         isGatewayConnected: isSettingsGatewayConnected,
         getDesktopApi: deps.getDesktopApi,
         getEffectiveUrl: deps.getEffectiveUrl,
+        getFsRenameCapability: (profile) => {
+          const gwId = resolveSelectedGatewayId();
+          const slot = deps.getGatewaySlot?.(gwId || undefined);
+          return slot?.capabilityStore
+            ? slot.capabilityStore.getProfileCapabilities(slot.gatewayId, profile).fsRename
+            : 'unknown';
+        },
+        onFsRenameCapabilityUpdate: (profile, nextState, reason) => {
+          const gwId = resolveSelectedGatewayId();
+          const slot = deps.getGatewaySlot?.(gwId || undefined);
+          if (!slot?.capabilityStore) return;
+          const fence = slot.capabilityStore.captureWriteFence(slot.gatewayId, profile);
+          slot.capabilityStore.recordProbeResult(fence, {
+            capability: 'fsRename',
+            ok: nextState === 'supported',
+            fsRenameState: nextState,
+            ...(reason ? { error: { status: 501, detail: reason } } : {}),
+          });
+        },
       }),
       onRefreshProfiles: () => { void getBotManagementController().loadRoster(true); },
       onScopeProfileChange: (profile) => {

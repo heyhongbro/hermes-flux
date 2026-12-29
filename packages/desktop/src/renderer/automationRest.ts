@@ -12,10 +12,12 @@
  */
 
 import {
+  classifySkillsRestError,
   cronOptions,
   normalizeModelCatalog,
   type AutomationOption,
   type AutomationResource,
+  type ClassifiedSkillsError,
   type CronJobCreateDraft,
   type CronJobItem,
 } from '@hermes-flux/core';
@@ -57,14 +59,23 @@ export class AutomationRestError extends Error {
   readonly code?: string;
   readonly detail?: string;
   readonly endpoint: string;
+  readonly skillsError?: ClassifiedSkillsError;
 
-  constructor(options: { message: string; status: number; code?: string; detail?: string; endpoint: string }) {
+  constructor(options: {
+    message: string;
+    status: number;
+    code?: string;
+    detail?: string;
+    endpoint: string;
+    skillsError?: ClassifiedSkillsError;
+  }) {
     super(options.message);
     this.name = 'AutomationRestError';
     this.status = options.status;
     this.code = options.code;
     this.detail = options.detail;
     this.endpoint = options.endpoint;
+    this.skillsError = options.skillsError;
   }
 }
 
@@ -229,6 +240,8 @@ export interface AutomationRestClient {
   fetchJobs(profile?: string): Promise<AutomationRestJobsResult>;
   runJob(jobId: string, profile?: string): Promise<unknown>;
   fetchBlueprints(profile?: string): Promise<AutomationRestBlueprintsResult>;
+  toggleSkill(options: { name: string; enabled: boolean; profile?: string; path?: string }): Promise<unknown>;
+  searchSkillsHub(options: { query: string; source?: string; limit?: number; profile?: string }): Promise<unknown>;
 }
 
 export function createAutomationRestClient(deps: AutomationRestDeps): AutomationRestClient {
@@ -296,6 +309,14 @@ export function createAutomationRestClient(deps: AutomationRestDeps): Automation
           typeof value === 'number' ? value * (value > 1e12 ? 1 : 1000) : Date.parse(String(value));
         const time = timestamp(row.started_at);
         const duration = timestamp(row.ended_at) - time;
+        const revokedReason =
+          resource === 'skills' && typeof row.revoked === 'string' && row.revoked.trim()
+            ? row.revoked.trim()
+            : undefined;
+        const revoked =
+          resource === 'skills' && (row.revoked === true || Boolean(revokedReason))
+            ? true
+            : undefined;
         return [
           {
             id,
@@ -311,6 +332,8 @@ export function createAutomationRestClient(deps: AutomationRestDeps): Automation
             delivery: readStringProp(row, ['delivery_error'])
               ? 'delivery_failed'
               : readStringProp(row, ['delivery_status']),
+            ...(revoked ? { revoked } : {}),
+            ...(revokedReason ? { revokedReason } : {}),
           },
         ];
       });
@@ -462,6 +485,57 @@ export function createAutomationRestClient(deps: AutomationRestDeps): Automation
           blueprints: normalizeBlueprintsEnvelope(fallbackRaw),
           sourceEndpoint: '/api/blueprints',
         };
+      }
+    },
+
+    async toggleSkill(options): Promise<unknown> {
+      const cleanProfile = options.profile?.trim() || '';
+      const path = '/api/skills/toggle';
+      try {
+        return await callProxy('PUT', path, {
+          ...(cleanProfile ? { params: { profile: cleanProfile } } : {}),
+          body: {
+            name: options.name,
+            enabled: options.enabled,
+            ...(cleanProfile ? { profile: cleanProfile } : {}),
+            ...(options.path ? { path: options.path } : {}),
+          },
+        });
+      } catch (err) {
+        const parsed = parseAutomationRestError(err, path);
+        const skillsError = classifySkillsRestError(parsed, path);
+        throw new AutomationRestError({
+          message: skillsError.kind !== 'other' ? skillsError.userMessage : parsed.message,
+          status: parsed.status,
+          code: parsed.code,
+          detail: parsed.detail,
+          endpoint: path,
+          skillsError,
+        });
+      }
+    },
+
+    async searchSkillsHub(options): Promise<unknown> {
+      const path = '/api/skills/hub/search';
+      const params: Record<string, string> = {
+        q: options.query,
+        ...(options.source ? { source: options.source } : {}),
+        ...(options.limit !== undefined ? { limit: String(options.limit) } : {}),
+        ...(options.profile?.trim() ? { profile: options.profile.trim() } : {}),
+      };
+      try {
+        return await callProxy('GET', path, { params });
+      } catch (err) {
+        const parsed = parseAutomationRestError(err, path);
+        const skillsError = classifySkillsRestError(parsed, path);
+        throw new AutomationRestError({
+          message: skillsError.kind !== 'other' ? skillsError.userMessage : parsed.message,
+          status: parsed.status,
+          code: parsed.code,
+          detail: parsed.detail,
+          endpoint: path,
+          skillsError,
+        });
       }
     },
   };

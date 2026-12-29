@@ -22,6 +22,14 @@ export interface GatewayReadyState {
   readonly heartbeat: boolean | null;
   readonly changeEvents: boolean;
   readonly skinProfile?: string | null;
+  readonly resumedHandshake?: boolean | null;
+  readonly replayPaging?: boolean;
+  readonly replySurface?: boolean;
+  readonly hudOrigin?: boolean;
+  readonly automaticTurns?: boolean;
+  readonly observeComputer?: boolean;
+  readonly profileSkins?: boolean;
+  readonly skinEtag?: string | null;
 }
 
 export const DEFAULT_GATEWAY_READY_STATE: GatewayReadyState = {
@@ -45,12 +53,26 @@ export function parseGatewayReadyParams(raw: unknown): GatewayReadyState {
     typeof rec.skin_profile === 'string' && rec.skin_profile.trim()
       ? rec.skin_profile.trim()
       : null;
+  const skinEtag =
+    typeof rec.skin_etag === 'string' && rec.skin_etag.trim()
+      ? rec.skin_etag.trim()
+      : null;
+  const resumedHandshake =
+    typeof rec.resumed_handshake === 'boolean' ? rec.resumed_handshake : undefined;
   return {
     replayEpoch,
     sessionAuthority: rec.session_authority === true,
     heartbeat: typeof rec.heartbeat === 'boolean' ? rec.heartbeat : null,
     changeEvents: rec.change_events === true,
     ...(skinProfile ? { skinProfile } : {}),
+    ...(resumedHandshake !== undefined ? { resumedHandshake } : {}),
+    ...(typeof rec.replay_paging === 'boolean' ? { replayPaging: rec.replay_paging } : {}),
+    ...(typeof rec.reply_surface === 'boolean' ? { replySurface: rec.reply_surface } : {}),
+    ...(typeof rec.hud_origin === 'boolean' ? { hudOrigin: rec.hud_origin } : {}),
+    ...(typeof rec.automatic_turns === 'boolean' ? { automaticTurns: rec.automatic_turns } : {}),
+    ...(typeof rec.observe_computer === 'boolean' ? { observeComputer: rec.observe_computer } : {}),
+    ...(rec.profile_skins !== undefined && rec.profile_skins !== null ? { profileSkins: true } : {}),
+    ...(skinEtag ? { skinEtag } : {}),
   };
 }
 

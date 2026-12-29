@@ -38,13 +38,17 @@ import {
   normalizeWorkspacePath,
   validateDirectoryName,
   type BrowseProjectDirectoryResult,
+  type CapabilityFeedbackDescriptor,
+  type CapabilityUnavailableReason,
   type ProjectDirectoryEntry,
+  type ProjectDirectoryMutationCode,
   type ProjectDirectorySource,
 } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Tooltip } from '../primitives/Tooltip.js';
+import { CapabilityNotice } from '../patterns/CapabilityNotice.js';
 import type { SettingsActions } from './settingsModel.js';
 
 export interface ProjectDirectoryPickerProps {
@@ -79,6 +83,72 @@ const MAX_AUTO_EXPAND_HOPS = 8;
 function resolveDepthPaddingClass(depth: number): string {
   const safeIdx = Math.max(0, Math.min(depth, DEPTH_PADDING_CLASSES.length - 1));
   return DEPTH_PADDING_CLASSES[safeIdx];
+}
+
+export function mapDirectoryErrorToCapabilityFeedback(
+  rawError: string,
+  meta?: {
+    code?: ProjectDirectoryMutationCode;
+    capabilityReason?: CapabilityUnavailableReason;
+    detail?: string;
+    gatewayId?: string;
+  },
+): CapabilityFeedbackDescriptor | null {
+  const code = meta?.code;
+  const gwId = meta?.gatewayId || 'default';
+  if (code === 'FS_RENAME_DENIED' || rawError === 'FS_RENAME_UNSUPPORTED_BACKEND') {
+    return {
+      capabilityId: 'fsRename',
+      gatewayId: gwId,
+      reason: 'backend-disabled',
+      currentVersion: null,
+      minRequiredVersion: '1.0.7',
+      upgradeHint: null,
+      titleKey: 'capability.backendDisabledTitle',
+      bodyKey: 'capability.fsRenameDeniedBody',
+      actionKind: 'none',
+      preserveDrafts: true,
+      ...(meta?.detail ? { detail: meta.detail } : {}),
+      message: t('capability.fsRenameDeniedBody'),
+    };
+  }
+  if (code === 'FS_RENAME_PENDING' || rawError === 'FS_RENAME_PENDING') {
+    return {
+      capabilityId: 'fsRename',
+      gatewayId: gwId,
+      reason: 'backend-disabled',
+      currentVersion: null,
+      minRequiredVersion: '1.0.7',
+      upgradeHint: null,
+      titleKey: 'capability.backendDisabledTitle',
+      bodyKey: 'capability.fsRenamePendingBody',
+      actionKind: 'retry',
+      preserveDrafts: true,
+      ...(meta?.detail ? { detail: meta.detail } : {}),
+      message: t('capability.fsRenamePendingBody'),
+    };
+  }
+  if (
+    code === 'FS_RENAME_UNKNOWN' ||
+    rawError === 'FS_RENAME_CAPABILITY_UNKNOWN' ||
+    meta?.capabilityReason === 'auth-or-unknown'
+  ) {
+    return {
+      capabilityId: 'fsRename',
+      gatewayId: gwId,
+      reason: 'auth-or-unknown',
+      currentVersion: null,
+      minRequiredVersion: '1.0.7',
+      upgradeHint: null,
+      titleKey: 'capability.authUnknownTitle',
+      bodyKey: 'capability.authUnknownBody',
+      actionKind: 'reauthenticate',
+      preserveDrafts: true,
+      ...(meta?.detail ? { detail: meta.detail } : {}),
+      message: t('capability.authUnknownBody'),
+    };
+  }
+  return null;
 }
 
 function mapDirectoryError(rawError: string): string {
@@ -154,6 +224,7 @@ export function ProjectDirectoryPicker({
   const [loadingPaths, setLoadingPaths] = React.useState<string[]>([]);
   const [filterText, setFilterText] = React.useState('');
   const [errorText, setErrorText] = React.useState<string | null>(null);
+  const [capabilityFeedback, setCapabilityFeedback] = React.useState<CapabilityFeedbackDescriptor | null>(null);
   const [inlineMode, setInlineMode] = React.useState<InlineEditMode | null>(null);
   const [inlineDraft, setInlineDraft] = React.useState('');
   const [inlineBusy, setInlineBusy] = React.useState(false);
@@ -180,6 +251,7 @@ export function ProjectDirectoryPicker({
       setInlineMode(null);
       setInlineDraft('');
       setErrorText(null);
+      setCapabilityFeedback(null);
     }
     prevConnectedRef.current = isConnected;
   }, [isConnected]);
@@ -325,6 +397,7 @@ export function ProjectDirectoryPicker({
 
     setInlineBusy(true);
     setErrorText(null);
+    setCapabilityFeedback(null);
     try {
       if (inlineMode.type === 'create') {
         if (!onCreateDirectory) return;
@@ -348,7 +421,16 @@ export function ProjectDirectoryPicker({
           lockedRoot: rootMeta?.lockedRoot ?? null,
         });
         if (!res.ok) {
-          setErrorText(mapDirectoryError(res.error));
+          const capFeedback = mapDirectoryErrorToCapabilityFeedback(res.error, {
+            code: res.code,
+            capabilityReason: res.capabilityReason,
+            detail: res.detail,
+          });
+          if (capFeedback) {
+            setCapabilityFeedback(capFeedback);
+          } else {
+            setErrorText(mapDirectoryError(res.error));
+          }
           return;
         }
         const newPath = normalizeWorkspacePath(res.path);
@@ -673,6 +755,24 @@ export function ProjectDirectoryPicker({
         data-testid="dir-picker-filter"
         onChange={(e) => setFilterText(e.currentTarget.value)}
       />
+
+      {capabilityFeedback ? (
+        <CapabilityNotice
+          feedback={capabilityFeedback}
+          density={isMobile ? 'mobile' : 'desktop'}
+          testId="dir-picker-capability-notice"
+          onAction={
+            capabilityFeedback.actionKind === 'retry' ||
+            capabilityFeedback.actionKind === 'reauthenticate'
+              ? () => {
+                  setCapabilityFeedback(null);
+                  void loadDirectory(rootPath || '', { expand: true });
+                }
+              : undefined
+          }
+          onDismiss={() => setCapabilityFeedback(null)}
+        />
+      ) : null}
 
       {errorText ? (
         <div

@@ -245,6 +245,7 @@ export {
   type ConnectionPillLayout,
 } from './components-react/ConnectionStatusPill.js';
 export * from './components-react/settings/index.js';
+export { mapDirectoryErrorToCapabilityFeedback } from './components-react/settings/ProjectDirectoryPicker.js';
 export {
   DesktopOnboardingScreen,
   type DesktopOnboardingScreenProps,

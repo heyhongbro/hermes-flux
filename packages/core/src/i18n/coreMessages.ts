@@ -110,6 +110,21 @@ export const CORE_ZH = {
   'project.invalidListResp': '网关返回了非法的 projects.list 响应数据结构',
   'project.notFound': '未找到指定项目: {id}',
   'project.primaryFolderProtected': '不能移除项目的主根目录 (Primary Folder)',
+  'capability.lowVersionTitle': '当前网关版本过低',
+  'capability.lowVersionBody': '此功能需要 Hermes Gateway v{required} 或更高版本（当前 v{current}）。请升级网关（{hint}），你的输入与草稿已保留。',
+  'capability.lowVersionBodyUnknownCurrent': '此功能需要 Hermes Gateway v{required} 或更高版本。请升级网关（{hint}），你的输入与草稿已保留。',
+  'capability.backendDisabledTitle': '当前后端未启用此能力',
+  'capability.backendDisabledBody': '当前网关版本支持该功能，但所在 Profile、后端环境或安全策略已禁用此操作。',
+  'capability.fsRenameDeniedBody': '当前工作区后端不支持原子重命名，已保留原有输入且未执行不安全的回退操作。',
+  'capability.fsRenamePendingBody': '网关正在探测远程工作区的重命名能力，请稍后重试。',
+  'capability.relayBlockedTitle': '当前中继通道受策略限制',
+  'capability.relayBlockedBody': '此操作被 Relay 中继通道策略拦截，并非网关版本问题。可切换直连通道后重试。',
+  'capability.authUnknownTitle': '网关状态或登录态尚未核验',
+  'capability.authUnknownBody': '当前尚未完成已验证的网关状态核验，请刷新状态或重新登录后重试。',
+  'skills.revokedGeneric': '该技能已被安全策略撤回，无法启用或安装。',
+  'skills.revokedWithReason': '该技能已被撤回：{reason}',
+  'skills.hubDeprecated': 'Hermes 已停止从 {source} 检索技能；已安装的本地副本不受影响。',
+  'skills.rpcUnsupported': '当前网关不支持技能管理 RPC，请升级网关版本后重试。',
 } as const;
 
 export type CoreMessageKey = keyof typeof CORE_ZH;
@@ -217,6 +232,21 @@ export const CORE_EN: CoreMessageDict = {
   'project.invalidListResp': 'Gateway returned an invalid projects.list response',
   'project.notFound': 'Project not found: {id}',
   'project.primaryFolderProtected': 'Cannot remove the project Primary Folder',
+  'capability.lowVersionTitle': 'Gateway version too low',
+  'capability.lowVersionBody': 'Requires Hermes Gateway v{required}+ (current v{current}). Upgrade your gateway ({hint}); your input and drafts have been preserved.',
+  'capability.lowVersionBodyUnknownCurrent': 'Requires Hermes Gateway v{required}+. Upgrade your gateway ({hint}); your input and drafts have been preserved.',
+  'capability.backendDisabledTitle': 'Disabled by backend or policy',
+  'capability.backendDisabledBody': 'This gateway version supports the feature, but the current profile, backend environment, or security policy has disabled it.',
+  'capability.fsRenameDeniedBody': 'This workspace backend does not support atomic rename. Your input was preserved without falling back to shell commands.',
+  'capability.fsRenamePendingBody': 'The gateway is still probing remote workspace rename support. Please try again shortly.',
+  'capability.relayBlockedTitle': 'Blocked by Relay transport policy',
+  'capability.relayBlockedBody': 'This action is restricted by Relay Sidecar transport policy rather than gateway version. Switch to a direct route to continue.',
+  'capability.authUnknownTitle': 'Gateway status not yet verified',
+  'capability.authUnknownBody': 'Your session or verified gateway status has not been confirmed yet. Refresh status or sign in again to retry.',
+  'skills.revokedGeneric': 'This skill has been revoked by security policy and cannot be enabled or installed.',
+  'skills.revokedWithReason': 'This skill has been revoked: {reason}',
+  'skills.hubDeprecated': 'Hermes no longer sources skills from {source}. Existing installed copies are left unchanged.',
+  'skills.rpcUnsupported': 'This gateway does not support skills management RPC. Upgrade the gateway and try again.',
 };
 
 export const CORE_MESSAGES: Readonly<Record<AppLang, CoreMessageDict>> = {

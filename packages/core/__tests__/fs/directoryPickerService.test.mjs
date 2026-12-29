@@ -185,6 +185,7 @@ test('createProjectDirectory / renameProjectDirectory: 远程 mkdir / shell.exec
     gatewayUrl: 'https://hermes.example.com',
     profile: 'default',
     lockedRoot: '/opt/data',
+    fsRenameCapability: 'legacy',
     execShell: async (command, profile) => {
       shellCommands.push({ command, profile });
       return { code: 0, stdout: '', stderr: '' };
@@ -197,6 +198,7 @@ test('createProjectDirectory / renameProjectDirectory: 远程 mkdir / shell.exec
   const renameConflict = await renameProjectDirectory('/opt/data/workspace/old', 'existing', {
     gatewayUrl: 'https://hermes.example.com',
     lockedRoot: '/opt/data',
+    fsRenameCapability: 'legacy',
     execShell: async () => ({ code: 17, stderr: 'TARGET_EXISTS\n', stdout: '' }),
   });
   assert.deepEqual(renameConflict, { ok: false, error: 'TARGET_EXISTS' });
@@ -266,6 +268,7 @@ test('createProjectDirectory / renameProjectDirectory: 远程 mkdir / shell.exec
     gatewayUrl: 'https://hermes.example.com',
     source: 'local_fs',
     lockedRoot: '/opt/data',
+    fsRenameCapability: 'legacy',
     platformBridge: {
       renameDirectory: async () => {
         remoteLeakRename = true;
@@ -302,6 +305,7 @@ test('createProjectDirectory / renameProjectDirectory: 远程 mkdir / shell.exec
   await renameProjectDirectory('/opt/data/ws/old', 'next', {
     gatewayUrl: 'https://hermes.example.com',
     lockedRoot: '/opt/data',
+    fsRenameCapability: 'legacy',
     execShell: async (cmd) => {
       capturedCmd = cmd;
       return { code: 0, stdout: '', stderr: '' };

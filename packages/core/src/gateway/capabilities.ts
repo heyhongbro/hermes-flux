@@ -1,0 +1,833 @@
+/**
+ * Multi-gateway capability negotiation, scoping, write-fencing, and unified cache invalidation
+ * (packages/core/src/gateway/capabilities.ts)
+ *
+ * 【设计意图 (Why)】
+ *   多网关场景下同时接入 v0.22.5 / v1.0.7 / v1.1.2 / main 以及直连/中继多通道，
+ *   必须以 `(gatewayId, clientInstanceId, socketGeneration, profile, transportKind)`
+ *   隔离协商态，并在版本降级、重启、重连、身份变更或通道切换时立即同步清空正负缓存。
+ *
+ * 【约束与规则 (Rules)】
+ *   - 零 DOM / React / Electron 依赖；
+ *   - 严禁将 `gateway.ready.reply_surface` 误绑定为 `reply_to` 字段能力；
+ *   - 严禁对写方法发起探测，严禁因业务 404 / Relay 403-502 / 401 / 超时写入负缓存。
+ */
+
+import { isLoopbackGatewayUrl } from '../fs/fileTreeService.js';
+import { isRelaySyntheticUrl } from '../relay/origin.js';
+import type { GatewayVersionSource } from '../pal/IPlatformBridge.js';
+import type { GatewayRouteKind } from './types.js';
+
+export type CapabilityState = 'supported' | 'unsupported' | 'unknown';
+
+export type FsRenameCapabilityState = 'supported' | 'denied' | 'pending' | 'legacy' | 'unknown';
+
+export type TransportKind = 'direct-loopback' | 'direct-remote' | 'relay';
+
+export type CapabilityId =
+  | 'inlineHeartbeat'
+  | 'foldedHello'
+  | 'replayPaging'
+  | 'changeEvents'
+  | 'automaticTurns'
+  | 'fsRename'
+  | 'configUnset'
+  | 'promptSubmitReplyTo'
+  | 'promptReplaceQueuedReplyTo'
+  | 'promptCancelBatch'
+  | 'promptSendQueuedNext'
+  | 'providerAuthHealth'
+  | 'fileVersionRollback'
+  | 'pendingMemoryReview'
+  | 'approvalRuleSave'
+  | 'safePausedCronDraft'
+  | 'sharedProjectAgents'
+  | 'groupWorkspace'
+  | 'stagedFileUpload'
+  | 'recheckDetachedHold'
+  | 'nativePkce'
+  | 'pluginWs'
+  | 'skillsRevoked'
+  | 'profileImport';
+
+export type CapabilityInvalidationReason =
+  | 'ws-reconnect'
+  | 'gateway-restart'
+  | 'version-change'
+  | 'install-id-change'
+  | 'transport-switch'
+  | 'replay-epoch-change'
+  | 'client-rebind'
+  | 'manual';
+
+export interface CapabilityWriteFence {
+  readonly gatewayId: string;
+  readonly clientInstanceId: string;
+  readonly socketGeneration: number;
+  readonly profile: string;
+  readonly transportKind: TransportKind;
+}
+
+export interface ProfileScopedCapabilities {
+  readonly fsRename: FsRenameCapabilityState;
+  readonly configUnsetPaths: readonly string[] | null;
+  readonly statusVerified: boolean;
+}
+
+export interface GatewayCapabilityProfile {
+  readonly gatewayId: string;
+  readonly clientInstanceId: string;
+  readonly socketGeneration: number;
+  readonly transportKind: TransportKind;
+  readonly rawVersion: string | null;
+  readonly versionSource: GatewayVersionSource;
+  readonly installId: string | null;
+  readonly replayEpoch: string | null;
+  readonly sessionAuthority: boolean;
+  readonly statusVerified: boolean;
+  readonly auth: {
+    readonly required: boolean;
+    readonly supportsPasswordBasic: boolean;
+    readonly supportsNativePkce: boolean;
+    readonly supportsPrivateLaunchToken: boolean;
+    readonly authProviders: readonly string[];
+    readonly authFlows: readonly string[];
+  };
+  readonly transport: {
+    readonly inlineHeartbeat: boolean;
+    readonly foldedHello: CapabilityState;
+    readonly replayPaging: boolean;
+    readonly changeEvents: boolean;
+    readonly automaticTurns: boolean;
+    readonly replySurface: boolean;
+    readonly hudOrigin: boolean;
+    readonly relayAllowsNativeAuth: boolean;
+    readonly relayAllowsPluginWs: boolean;
+  };
+  readonly rpcFields: {
+    readonly promptSubmitReplyTo: CapabilityState;
+    readonly promptReplaceQueuedReplyTo: CapabilityState;
+    readonly promptCancelBatch: CapabilityState;
+    readonly promptSendQueuedNext: CapabilityState;
+    readonly promptSubmitAutomatic: boolean;
+  };
+  readonly features: {
+    readonly providerAuthHealth: CapabilityState;
+    readonly fileVersionRollback: CapabilityState;
+    readonly pendingMemoryReview: CapabilityState;
+    readonly approvalRuleSave: CapabilityState;
+    readonly safePausedCronDraft: CapabilityState;
+    readonly sharedProjectAgents: CapabilityState;
+    readonly groupWorkspace: CapabilityState;
+    readonly stagedFileUpload: CapabilityState;
+    readonly recheckDetachedHold: CapabilityState;
+    readonly profileImport: CapabilityState;
+  };
+  readonly byProfile: Readonly<Record<string, ProfileScopedCapabilities>>;
+  readonly negativeCache: Readonly<Record<string, string>>;
+}
+
+export interface GatewayStatusCapabilityInput {
+  readonly rawVersion?: string | null;
+  readonly versionSource?: GatewayVersionSource;
+  readonly installId?: string | null;
+  readonly authRequired?: boolean;
+  readonly authProviders?: readonly string[];
+  readonly authFlows?: readonly string[];
+  readonly privateLaunch?: boolean;
+  readonly launchLink?: boolean;
+  readonly verified?: boolean;
+  readonly fsRename?: boolean;
+  readonly fsRenamePending?: boolean;
+  readonly configUnset?: readonly string[];
+  readonly profileImport?: boolean;
+  readonly profile?: string;
+  readonly transportKind?: TransportKind;
+  readonly clientInstanceId?: string;
+  readonly socketGeneration?: number;
+}
+
+export interface GatewayReadyCapabilityInput {
+  readonly replayEpoch?: string | null;
+  readonly sessionAuthority?: boolean | null;
+  readonly heartbeat?: boolean | null;
+  readonly changeEvents?: boolean | null;
+  readonly resumedHandshake?: boolean | null;
+  readonly replayPaging?: boolean | null;
+  readonly replySurface?: boolean | null;
+  readonly hudOrigin?: boolean | null;
+  readonly automaticTurns?: boolean | null;
+  readonly clientInstanceId?: string;
+  readonly socketGeneration?: number;
+}
+
+export interface CapabilityProbeErrorInput {
+  readonly status?: number;
+  readonly rpcCode?: number;
+  readonly message?: string;
+  readonly detail?: string;
+  readonly code?: string;
+  readonly source?: 'gateway' | 'relay';
+  readonly isCollectionRoute?: boolean;
+  readonly resourceNotFound?: boolean;
+  readonly timeout?: boolean;
+  readonly fieldName?: string;
+}
+
+export interface CapabilityProbeUpdate {
+  readonly capability: CapabilityId;
+  readonly ok: boolean;
+  readonly error?: CapabilityProbeErrorInput;
+  readonly fsRenameState?: FsRenameCapabilityState;
+  readonly configUnsetPaths?: readonly string[] | null;
+}
+
+export interface GatewayCapabilityStore {
+  getProfile(gatewayId: string): GatewayCapabilityProfile;
+  getProfileCapabilities(gatewayId: string, profile?: string): ProfileScopedCapabilities;
+  captureWriteFence(gatewayId: string, profile?: string): CapabilityWriteFence;
+  isFenceValid(fence: CapabilityWriteFence): boolean;
+  invalidateGateway(
+    gatewayId: string,
+    reason: CapabilityInvalidationReason,
+    nextContext?: {
+      readonly clientInstanceId?: string;
+      readonly socketGeneration?: number;
+      readonly transportKind?: TransportKind;
+      readonly rawVersion?: string | null;
+      readonly installId?: string | null;
+      readonly replayEpoch?: string | null;
+    },
+  ): GatewayCapabilityProfile;
+  applyStatusSnapshot(gatewayId: string, snapshot: GatewayStatusCapabilityInput): GatewayCapabilityProfile;
+  applyGatewayReady(
+    gatewayId: string,
+    ready: GatewayReadyCapabilityInput,
+    fence?: CapabilityWriteFence,
+  ): GatewayCapabilityProfile;
+  recordProbeResult(fence: CapabilityWriteFence, update: CapabilityProbeUpdate): boolean;
+  recordGatewayRestartCompleted(gatewayId: string): GatewayCapabilityProfile;
+  removeGateway(gatewayId: string): void;
+}
+
+const DEFAULT_PROFILE_CAPABILITIES: ProfileScopedCapabilities = Object.freeze({
+  fsRename: 'unknown',
+  configUnsetPaths: null,
+  statusVerified: false,
+});
+
+const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)/i;
+
+const WRITE_RPC_METHODS = new Set([
+  'approval.save_rule',
+  'approval.respond',
+  'rollback.file_restore',
+  'prompt.submit',
+  'prompt.cancel',
+  'prompt.send_queued_next',
+  'prompt.replace_queued',
+  'prompt.steer',
+  'projects.create',
+  'projects.update',
+  'projects.delete',
+  'projects.set_agents',
+  'groups.create',
+  'groups.send',
+  'groups.workspace.set',
+  'profiles.configure',
+  'profiles.set_asset',
+  'skills.manage',
+  'skills.reload',
+  'plugins.manage',
+  'mcp.servers.add',
+  'mcp.servers.remove',
+  'shell.exec',
+]);
+
+const WRITE_RPC_SUFFIX_RE =
+  /\.(?:create|update|delete|remove|set|save|restore|submit|cancel|send|manage|exec|reload|toggle|approve|discard|configure|write)$/i;
+
+/** 解析网关地址与路由类型对应的物理传输通道。 */
+export function resolveTransportKind(url: string, routeKind?: GatewayRouteKind): TransportKind {
+  if (routeKind === 'relay' || isRelaySyntheticUrl(url)) {
+    return 'relay';
+  }
+  if (isLoopbackGatewayUrl(url)) {
+    return 'direct-loopback';
+  }
+  return 'direct-remote';
+}
+
+/** 比较两个语义版本号，任一无法解析时返回 `null`。 */
+export function compareGatewaySemver(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): -1 | 0 | 1 | null {
+  if (!a || !b) return null;
+  const ma = SEMVER_RE.exec(a.trim());
+  const mb = SEMVER_RE.exec(b.trim());
+  if (!ma || !mb) return null;
+  for (let i = 1; i <= 3; i += 1) {
+    const na = Number.parseInt(ma[i]!, 10);
+    const nb = Number.parseInt(mb[i]!, 10);
+    if (na !== nb) return na < nb ? -1 : 1;
+  }
+  return 0;
+}
+
+/**
+ * 负缓存准入守卫：
+ * 仅允许确认端点/方法/字段未实现的错误写入负缓存；
+ * 严格排除业务资源 404、Relay 403/502、鉴权 401/403、超时与 5xx。
+ */
+export function isNegativeCacheEligibleError(error: CapabilityProbeErrorInput | undefined): boolean {
+  if (!error) return false;
+  if (error.source === 'relay' || error.timeout === true || error.resourceNotFound === true) {
+    return false;
+  }
+  const text = `${error.message ?? ''} ${error.detail ?? ''} ${error.code ?? ''}`;
+  if (/upstream redirect blocked|relay sidecar|relay proxy/i.test(text)) {
+    return false;
+  }
+  if (error.rpcCode === -32601) {
+    return true;
+  }
+  if (error.rpcCode === 4000 || error.rpcCode === 4001) {
+    if (!error.fieldName) return false;
+    const field = error.fieldName.trim().toLowerCase();
+    const lower = text.toLowerCase();
+    return (
+      field.length > 0 &&
+      lower.includes(field) &&
+      /(?:extra|unknown|unexpected|unrecognized|not permitted|forbid|invalid_params)/i.test(lower)
+    );
+  }
+  if (error.status === 501) {
+    return true;
+  }
+  if (error.status === 401 || error.status === 403) {
+    return false;
+  }
+  if ((error.status === 404 || error.status === 405) && error.isCollectionRoute === true) {
+    return true;
+  }
+  return false;
+}
+
+/** 只读探测守卫：仅允许安全只读 HTTP GET/HEAD 与只读 RPC 方法，严禁对写方法发起探测。 */
+export function isReadOnlyProbeMethodAllowed(methodOrPath: string, httpMethod?: string): boolean {
+  const target = methodOrPath.trim();
+  if (!target) return false;
+  if (httpMethod !== undefined) {
+    const verb = httpMethod.trim().toUpperCase();
+    return verb === 'GET' || verb === 'HEAD';
+  }
+  if (target.startsWith('/')) {
+    return false;
+  }
+  const lower = target.toLowerCase();
+  if (WRITE_RPC_METHODS.has(lower) || WRITE_RPC_SUFFIX_RE.test(lower)) {
+    return false;
+  }
+  return true;
+}
+
+function normalizeProfileKey(profile?: string): string {
+  const trimmed = typeof profile === 'string' ? profile.trim() : '';
+  return trimmed || 'default';
+}
+
+function createEmptyCapabilityProfile(
+  gatewayId: string,
+  context?: {
+    clientInstanceId?: string;
+    socketGeneration?: number;
+    transportKind?: TransportKind;
+    rawVersion?: string | null;
+    versionSource?: GatewayVersionSource;
+    installId?: string | null;
+    replayEpoch?: string | null;
+  },
+): GatewayCapabilityProfile {
+  const transportKind = context?.transportKind ?? 'direct-remote';
+  const isRelay = transportKind === 'relay';
+  return {
+    gatewayId,
+    clientInstanceId: context?.clientInstanceId ?? 'init',
+    socketGeneration: context?.socketGeneration ?? 0,
+    transportKind,
+    rawVersion: context?.rawVersion ?? null,
+    versionSource: context?.versionSource ?? 'fallback',
+    installId: context?.installId ?? null,
+    replayEpoch: context?.replayEpoch ?? null,
+    sessionAuthority: false,
+    statusVerified: false,
+    auth: {
+      required: false,
+      supportsPasswordBasic: false,
+      supportsNativePkce: false,
+      supportsPrivateLaunchToken: transportKind === 'direct-loopback',
+      authProviders: [],
+      authFlows: [],
+    },
+    transport: {
+      inlineHeartbeat: false,
+      foldedHello: 'unknown',
+      replayPaging: false,
+      changeEvents: false,
+      automaticTurns: false,
+      replySurface: false,
+      hudOrigin: false,
+      relayAllowsNativeAuth: !isRelay,
+      relayAllowsPluginWs: !isRelay,
+    },
+    rpcFields: {
+      promptSubmitReplyTo: 'unknown',
+      promptReplaceQueuedReplyTo: 'unknown',
+      promptCancelBatch: 'unknown',
+      promptSendQueuedNext: 'unknown',
+      promptSubmitAutomatic: false,
+    },
+    features: {
+      providerAuthHealth: 'unknown',
+      fileVersionRollback: 'unknown',
+      pendingMemoryReview: 'unknown',
+      approvalRuleSave: 'unknown',
+      safePausedCronDraft: 'unknown',
+      sharedProjectAgents: 'unknown',
+      groupWorkspace: 'unknown',
+      stagedFileUpload: 'unknown',
+      recheckDetachedHold: 'unknown',
+      profileImport: 'unknown',
+    },
+    byProfile: {},
+    negativeCache: {},
+  };
+}
+
+function deriveVersionBaselineState(
+  rawVersion: string | null,
+  minVersion: string,
+  current: CapabilityState,
+  negativelyCached: boolean,
+): CapabilityState {
+  if (negativelyCached) return 'unsupported';
+  if (current === 'supported' || current === 'unsupported') return current;
+  const cmp = compareGatewaySemver(rawVersion, minVersion);
+  if (cmp === null) return 'unknown';
+  return cmp >= 0 ? 'supported' : 'unsupported';
+}
+
+function resolveProfileFsRenameState(
+  snapshot: GatewayStatusCapabilityInput,
+  rawVersion: string | null,
+  prev: FsRenameCapabilityState,
+): FsRenameCapabilityState {
+  if (snapshot.verified !== true) {
+    return prev === 'unknown' ? 'unknown' : prev;
+  }
+  if (snapshot.fsRenamePending === true) return 'pending';
+  if (snapshot.fsRename === true) return 'supported';
+  if (snapshot.fsRename === false) return 'denied';
+  const cmp107 = compareGatewaySemver(rawVersion, '1.0.7');
+  if (cmp107 !== null && cmp107 < 0) {
+    return 'legacy';
+  }
+  if (cmp107 === null && snapshot.configUnset === undefined) {
+    return 'legacy';
+  }
+  return 'unknown';
+}
+
+function applyCapabilityStateToProfile(
+  profile: GatewayCapabilityProfile,
+  capability: CapabilityId,
+  nextState: CapabilityState,
+  negativeReason: string | null,
+): GatewayCapabilityProfile {
+  const nextNegative: Record<string, string> = { ...profile.negativeCache };
+  if (negativeReason) {
+    nextNegative[capability] = negativeReason;
+  } else {
+    delete nextNegative[capability];
+  }
+
+  switch (capability) {
+    case 'foldedHello':
+      return {
+        ...profile,
+        transport: { ...profile.transport, foldedHello: nextState },
+        negativeCache: nextNegative,
+      };
+    case 'promptSubmitReplyTo':
+      return {
+        ...profile,
+        rpcFields: { ...profile.rpcFields, promptSubmitReplyTo: nextState },
+        negativeCache: nextNegative,
+      };
+    case 'promptReplaceQueuedReplyTo':
+      return {
+        ...profile,
+        rpcFields: { ...profile.rpcFields, promptReplaceQueuedReplyTo: nextState },
+        negativeCache: nextNegative,
+      };
+    case 'promptCancelBatch':
+      return {
+        ...profile,
+        rpcFields: { ...profile.rpcFields, promptCancelBatch: nextState },
+        negativeCache: nextNegative,
+      };
+    case 'promptSendQueuedNext':
+      return {
+        ...profile,
+        rpcFields: { ...profile.rpcFields, promptSendQueuedNext: nextState },
+        negativeCache: nextNegative,
+      };
+    case 'providerAuthHealth':
+    case 'fileVersionRollback':
+    case 'pendingMemoryReview':
+    case 'approvalRuleSave':
+    case 'safePausedCronDraft':
+    case 'sharedProjectAgents':
+    case 'groupWorkspace':
+    case 'stagedFileUpload':
+    case 'recheckDetachedHold':
+    case 'profileImport':
+      return {
+        ...profile,
+        features: { ...profile.features, [capability]: nextState },
+        negativeCache: nextNegative,
+      };
+    default:
+      return { ...profile, negativeCache: nextNegative };
+  }
+}
+
+export function createGatewayCapabilityStore(): GatewayCapabilityStore {
+  const profiles = new Map<string, GatewayCapabilityProfile>();
+
+  const ensure = (gatewayId: string): GatewayCapabilityProfile => {
+    let existing = profiles.get(gatewayId);
+    if (!existing) {
+      existing = createEmptyCapabilityProfile(gatewayId);
+      profiles.set(gatewayId, existing);
+    }
+    return existing;
+  };
+
+  const invalidateGateway: GatewayCapabilityStore['invalidateGateway'] = (
+    gatewayId,
+    _reason,
+    nextContext,
+  ) => {
+    const prev = profiles.get(gatewayId);
+    const fresh = createEmptyCapabilityProfile(gatewayId, {
+      clientInstanceId: nextContext?.clientInstanceId ?? prev?.clientInstanceId ?? 'init',
+      socketGeneration: nextContext?.socketGeneration ?? prev?.socketGeneration ?? 0,
+      transportKind: nextContext?.transportKind ?? prev?.transportKind ?? 'direct-remote',
+      rawVersion: nextContext?.rawVersion !== undefined ? nextContext.rawVersion : null,
+      installId: nextContext?.installId !== undefined ? nextContext.installId : null,
+      replayEpoch: nextContext?.replayEpoch !== undefined ? nextContext.replayEpoch : null,
+    });
+    profiles.set(gatewayId, fresh);
+    return fresh;
+  };
+
+  const isFenceValid = (fence: CapabilityWriteFence): boolean => {
+    const current = profiles.get(fence.gatewayId);
+    if (!current) return false;
+    return (
+      current.clientInstanceId === fence.clientInstanceId &&
+      current.socketGeneration === fence.socketGeneration &&
+      current.transportKind === fence.transportKind
+    );
+  };
+
+  return {
+    getProfile: (gatewayId) => ensure(gatewayId),
+
+    getProfileCapabilities: (gatewayId, profile) => {
+      const current = ensure(gatewayId);
+      const key = normalizeProfileKey(profile);
+      return current.byProfile[key] ?? DEFAULT_PROFILE_CAPABILITIES;
+    },
+
+    captureWriteFence: (gatewayId, profile) => {
+      const current = ensure(gatewayId);
+      return {
+        gatewayId,
+        clientInstanceId: current.clientInstanceId,
+        socketGeneration: current.socketGeneration,
+        profile: normalizeProfileKey(profile),
+        transportKind: current.transportKind,
+      };
+    },
+
+    isFenceValid,
+    invalidateGateway,
+
+    applyStatusSnapshot: (gatewayId, snapshot) => {
+      let current = ensure(gatewayId);
+      const nextTransport = snapshot.transportKind ?? current.transportKind;
+      const nextClientInstanceId = snapshot.clientInstanceId ?? current.clientInstanceId;
+      const nextSocketGen = snapshot.socketGeneration ?? current.socketGeneration;
+      const nextRawVersion =
+        snapshot.rawVersion !== undefined ? snapshot.rawVersion : current.rawVersion;
+      const nextInstallId =
+        snapshot.installId !== undefined ? snapshot.installId : current.installId;
+
+      const versionChanged = Boolean(
+        current.rawVersion && nextRawVersion && current.rawVersion !== nextRawVersion,
+      );
+      const installChanged = Boolean(
+        current.installId && nextInstallId && current.installId !== nextInstallId,
+      );
+      const transportChanged = current.transportKind !== nextTransport;
+      const clientOrSocketChanged =
+        current.clientInstanceId !== nextClientInstanceId ||
+        current.socketGeneration !== nextSocketGen;
+
+      if (versionChanged || installChanged || transportChanged || clientOrSocketChanged) {
+        current = invalidateGateway(
+          gatewayId,
+          versionChanged
+            ? 'version-change'
+            : installChanged
+              ? 'install-id-change'
+              : transportChanged
+                ? 'transport-switch'
+                : 'client-rebind',
+          {
+            clientInstanceId: nextClientInstanceId,
+            socketGeneration: nextSocketGen,
+            transportKind: nextTransport,
+            rawVersion: nextRawVersion,
+            installId: nextInstallId,
+          },
+        );
+      }
+
+      const profileKey = normalizeProfileKey(snapshot.profile);
+      const prevProfileCaps = current.byProfile[profileKey] ?? DEFAULT_PROFILE_CAPABILITIES;
+      const fsRename = resolveProfileFsRenameState(snapshot, nextRawVersion, prevProfileCaps.fsRename);
+      const configUnsetPaths =
+        snapshot.verified === true
+          ? snapshot.configUnset !== undefined
+            ? [...snapshot.configUnset]
+            : null
+          : prevProfileCaps.configUnsetPaths;
+      const nextProfileCaps: ProfileScopedCapabilities = {
+        fsRename,
+        configUnsetPaths,
+        statusVerified: snapshot.verified === true || prevProfileCaps.statusVerified,
+      };
+
+      const authRequired =
+        snapshot.authRequired !== undefined ? snapshot.authRequired : current.auth.required;
+      const authProviders = snapshot.authProviders
+        ? [...snapshot.authProviders]
+        : current.auth.authProviders;
+      const authFlows = snapshot.authFlows ? [...snapshot.authFlows] : current.auth.authFlows;
+      const isRelay = nextTransport === 'relay';
+
+      const nextProfileImport: CapabilityState =
+        snapshot.verified === true && snapshot.profileImport === true
+          ? 'supported'
+          : current.features.profileImport;
+
+      const updated: GatewayCapabilityProfile = {
+        ...current,
+        clientInstanceId: nextClientInstanceId,
+        socketGeneration: nextSocketGen,
+        transportKind: nextTransport,
+        rawVersion: nextRawVersion,
+        versionSource: snapshot.versionSource ?? (nextRawVersion ? 'status' : current.versionSource),
+        installId: nextInstallId,
+        statusVerified: snapshot.verified === true || current.statusVerified,
+        auth: {
+          required: authRequired,
+          supportsPasswordBasic:
+            authRequired && (authProviders.length === 0 || authProviders.includes('basic')),
+          supportsNativePkce: authRequired && authFlows.includes('native_pkce'),
+          supportsPrivateLaunchToken:
+            !authRequired &&
+            (nextTransport === 'direct-loopback' ||
+              snapshot.privateLaunch === true ||
+              snapshot.launchLink === true),
+          authProviders,
+          authFlows,
+        },
+        transport: {
+          ...current.transport,
+          relayAllowsNativeAuth: !isRelay,
+          relayAllowsPluginWs: !isRelay,
+        },
+        rpcFields: {
+          ...current.rpcFields,
+          promptSubmitReplyTo: deriveVersionBaselineState(
+            nextRawVersion,
+            '1.1.0',
+            current.rpcFields.promptSubmitReplyTo,
+            Boolean(current.negativeCache.promptSubmitReplyTo),
+          ),
+          promptReplaceQueuedReplyTo: deriveVersionBaselineState(
+            nextRawVersion,
+            '1.1.0',
+            current.rpcFields.promptReplaceQueuedReplyTo,
+            Boolean(current.negativeCache.promptReplaceQueuedReplyTo),
+          ),
+          promptCancelBatch: deriveVersionBaselineState(
+            nextRawVersion,
+            '1.1.0',
+            current.rpcFields.promptCancelBatch,
+            Boolean(current.negativeCache.promptCancelBatch),
+          ),
+        },
+        features: {
+          ...current.features,
+          profileImport: nextProfileImport,
+        },
+        byProfile: {
+          ...current.byProfile,
+          [profileKey]: nextProfileCaps,
+        },
+      };
+      profiles.set(gatewayId, updated);
+      return updated;
+    },
+
+    applyGatewayReady: (gatewayId, ready, fence) => {
+      if (fence && !isFenceValid(fence)) {
+        return ensure(gatewayId);
+      }
+      let current = ensure(gatewayId);
+      const nextEpoch = ready.replayEpoch ?? current.replayEpoch;
+      const nextClientInstanceId = ready.clientInstanceId ?? current.clientInstanceId;
+      const nextSocketGen = ready.socketGeneration ?? current.socketGeneration;
+
+      const epochChanged = Boolean(
+        current.replayEpoch && nextEpoch && current.replayEpoch !== nextEpoch,
+      );
+      const clientChanged =
+        current.clientInstanceId !== 'init' &&
+        current.clientInstanceId !== nextClientInstanceId;
+      const socketReconnected =
+        current.socketGeneration > 0 && current.socketGeneration !== nextSocketGen;
+      if (epochChanged || clientChanged || socketReconnected) {
+        current = invalidateGateway(
+          gatewayId,
+          epochChanged ? 'replay-epoch-change' : socketReconnected ? 'ws-reconnect' : 'client-rebind',
+          {
+            clientInstanceId: nextClientInstanceId,
+            socketGeneration: nextSocketGen,
+            transportKind: current.transportKind,
+            rawVersion: current.rawVersion,
+            installId: current.installId,
+            replayEpoch: nextEpoch,
+          },
+        );
+      }
+
+      const foldedHello: CapabilityState =
+        ready.resumedHandshake === true
+          ? 'supported'
+          : ready.resumedHandshake === false
+            ? 'unsupported'
+            : current.transport.foldedHello;
+      const automaticTurns = ready.automaticTurns === true;
+
+      const updated: GatewayCapabilityProfile = {
+        ...current,
+        clientInstanceId: nextClientInstanceId,
+        socketGeneration: nextSocketGen,
+        replayEpoch: nextEpoch,
+        sessionAuthority: ready.sessionAuthority === true,
+        transport: {
+          ...current.transport,
+          inlineHeartbeat: ready.heartbeat === true,
+          changeEvents: ready.changeEvents === true,
+          foldedHello,
+          replayPaging: ready.replayPaging === true,
+          replySurface: ready.replySurface === true,
+          hudOrigin: ready.hudOrigin === true,
+          automaticTurns,
+        },
+        rpcFields: {
+          ...current.rpcFields,
+          promptSubmitAutomatic: automaticTurns,
+        },
+      };
+      profiles.set(gatewayId, updated);
+      return updated;
+    },
+
+    recordProbeResult: (fence, update) => {
+      if (!isFenceValid(fence)) {
+        return false;
+      }
+      const current = ensure(fence.gatewayId);
+      const profileKey = normalizeProfileKey(fence.profile);
+
+      if (update.capability === 'fsRename') {
+        const prevProfileCaps = current.byProfile[profileKey] ?? DEFAULT_PROFILE_CAPABILITIES;
+        let nextFsRename = prevProfileCaps.fsRename;
+        if (update.ok) {
+          nextFsRename = update.fsRenameState ?? 'supported';
+        } else if (update.error?.status === 501) {
+          nextFsRename = 'denied';
+        } else if (update.fsRenameState) {
+          nextFsRename = update.fsRenameState;
+        } else {
+          return true;
+        }
+        const nextNegative: Record<string, string> = { ...current.negativeCache };
+        if (nextFsRename === 'supported') delete nextNegative.fsRename;
+        profiles.set(fence.gatewayId, {
+          ...current,
+          byProfile: {
+            ...current.byProfile,
+            [profileKey]: {
+              ...prevProfileCaps,
+              fsRename: nextFsRename,
+            },
+          },
+          negativeCache: nextNegative,
+        });
+        return true;
+      }
+
+      if (update.ok) {
+        const updated = applyCapabilityStateToProfile(current, update.capability, 'supported', null);
+        profiles.set(fence.gatewayId, updated);
+        return true;
+      }
+
+      if (!isNegativeCacheEligibleError(update.error)) {
+        return true;
+      }
+
+      const reason =
+        update.error?.detail ||
+        update.error?.message ||
+        (update.error?.rpcCode !== undefined
+          ? `RPC ${update.error.rpcCode}`
+          : update.error?.status !== undefined
+            ? `HTTP ${update.error.status}`
+            : 'unsupported');
+      const updated = applyCapabilityStateToProfile(current, update.capability, 'unsupported', reason);
+      profiles.set(fence.gatewayId, updated);
+      return true;
+    },
+
+    recordGatewayRestartCompleted: (gatewayId) => {
+      const prev = profiles.get(gatewayId);
+      return invalidateGateway(gatewayId, 'gateway-restart', {
+        installId: prev?.installId ?? null,
+      });
+    },
+
+    removeGateway: (gatewayId) => {
+      profiles.delete(gatewayId);
+    },
+  };
+}

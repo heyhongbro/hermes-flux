@@ -249,4 +249,6 @@ export interface AutomationOption {
   duration?: number;
   status?: string;
   delivery?: string;
+  revoked?: boolean;
+  revokedReason?: string;
 }

@@ -1,12 +1,17 @@
 import * as React from 'react';
 import { Check, Download, Search } from 'lucide-react';
-import type { SkillHubSearchResult } from '@hermes-flux/core';
+import type {
+  CapabilityFeedbackDescriptor,
+  ClassifiedSkillsError,
+  SkillHubSearchResult,
+} from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Surface } from '../primitives/Surface.js';
+import { CapabilityNotice } from '../patterns/CapabilityNotice.js';
 import { EmptyState } from '../patterns/EmptyState.js';
 import { ModalShell } from '../patterns/ModalShell.js';
 import type { SettingsActionResult } from './settingsModel.js';
@@ -37,9 +42,35 @@ export interface SkillInstallDialogProps {
     profile: string,
     query: string,
     page?: number,
-  ) => Promise<{ ok: boolean; data?: SkillHubSearchResult; message?: string }>;
+  ) => Promise<{
+    ok: boolean;
+    data?: SkillHubSearchResult;
+    message?: string;
+    skillsError?: ClassifiedSkillsError;
+  }>;
   onInstallSkill?: (profile: string, name: string) => Promise<SettingsActionResult>;
   onNotify: (message: string) => void;
+}
+
+export function buildSkillsCapabilityNotice(
+  skillsError?: ClassifiedSkillsError,
+): CapabilityFeedbackDescriptor | undefined {
+  if (!skillsError || skillsError.kind === 'other') return undefined;
+  const isLow = skillsError.capabilityReason === 'low-gateway-version';
+  return {
+    capabilityId: 'skillsRevoked',
+    gatewayId: 'default',
+    reason: skillsError.capabilityReason ?? 'backend-disabled',
+    currentVersion: null,
+    minRequiredVersion: isLow ? '1.1.2' : null,
+    upgradeHint: isLow ? 'hermes update' : null,
+    titleKey: isLow ? 'capability.lowVersionTitle' : 'capability.backendDisabledTitle',
+    bodyKey: isLow ? 'capability.lowVersionBodyUnknownCurrent' : 'capability.backendDisabledBody',
+    actionKind: 'none',
+    preserveDrafts: true,
+    detail: skillsError.userMessage,
+    message: skillsError.userMessage,
+  };
 }
 
 export function SkillInstallDialog({
@@ -62,6 +93,7 @@ export function SkillInstallDialog({
     loading: boolean;
     data: SkillHubSearchResult;
     error?: string;
+    capabilityNotice?: CapabilityFeedbackDescriptor;
   }>({
     loading: false,
     data: { rows: [], page: 1, totalPages: 1, total: 0 },
@@ -83,15 +115,17 @@ export function SkillInstallDialog({
     async (nextQuery: string, nextPage: number) => {
       if (!onSearchSkills) return;
       const seq = ++seqRef.current;
-      setState((prev) => ({ ...prev, loading: true, error: undefined }));
+      setState((prev) => ({ ...prev, loading: true, error: undefined, capabilityNotice: undefined }));
       try {
         const result = await onSearchSkills(targetProfile, nextQuery, nextPage);
         if (seq !== seqRef.current) return;
         if (!result.ok || !result.data) {
+          const notice = buildSkillsCapabilityNotice(result.skillsError);
           setState((prev) => ({
             ...prev,
             loading: false,
-            error: result.message || t('settings.loadFailed'),
+            error: notice ? undefined : result.message || t('settings.loadFailed'),
+            capabilityNotice: notice,
           }));
           return;
         }
@@ -142,9 +176,13 @@ export function SkillInstallDialog({
       const result = await onInstallSkill(targetProfile, skillRef);
       if (installSeq !== installSeqRef.current) return;
       if (!result.ok) {
+        const notice = buildSkillsCapabilityNotice(result.skillsError);
         setState((prev) => ({
           ...prev,
-          error: t('bot.skillInstallFailed', { message: result.message || t('settings.loadFailed') }),
+          error: notice
+            ? undefined
+            : t('bot.skillInstallFailed', { message: result.message || t('settings.loadFailed') }),
+          capabilityNotice: notice,
         }));
         return;
       }
@@ -240,6 +278,14 @@ export function SkillInstallDialog({
 
   const listBody = (
     <div className="flex flex-col gap-3">
+      {state.capabilityNotice ? (
+        <CapabilityNotice
+          feedback={state.capabilityNotice}
+          density={controlDensity}
+          testId="skill-hub-capability-notice"
+          onDismiss={() => setState((prev) => ({ ...prev, capabilityNotice: undefined }))}
+        />
+      ) : null}
       {state.error ? (
         <Surface
           level={isPage ? 'card' : 'raised'}

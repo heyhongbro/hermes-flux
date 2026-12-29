@@ -215,3 +215,11 @@ P3.1–P3.3 迁移设置中心的通用、外观和网关页，P3.4–P6 覆盖�
 - 蓝图 → 16 个内置模板及网关提供的模板。填写参数、预览、预填到会话、转高级编辑或直接部署。原生实例化请求只发往蓝图所属网关。
 - 数据 → 旧网关保留基本 RPC 操作，完整 REST 支持按差异原位更新。需分步配置时先暂停创建，失败保留任务 ID 并提示检查。网关会把空工具列表解释成无限制时拦截保存。
 - 回归 → core 的 ds2.test.mjs、desktop 的 automation-scopes.test.mjs、ui 的 automation-workspace.test.mjs 验证时间、路由和交互。L3 的 13-automation-cron-full-crud.spec.mjs 覆盖客户端与临时网关，verify:flux-gallery 验证亮暗主题和窄屏截图。
+
+## 多网关能力协商与低版本提示（Subtask 1B）
+
+- 能力基座 → 按 `(gatewayId, clientInstanceId, socketGeneration, profile, transportKind)` 隔离协商态；WS 重连、网关重启、版本变更或降级、`install_id` 变更、通道切换或 `replay_epoch` 变化时立即同步清空正负缓存并丢弃迟到异步回写；严禁将 `reply_surface` 误绑定为 `reply_to`，严禁探测写方法或因业务 404 / Relay 403-502 / 401 / 超时写入负缓存。
+- Loopback WS 握手拒连分流 → 针对握手前 HTTP 403 / CloseEvent 1006 / 4401 / 4403，门禁模式至多刷新一次 `ws-ticket` 失败停连并提示重登，Origin 拒连立即停连诊断，无门禁回环缺启动凭证立即停裸连且不发密码登录并保留草稿。
+- 远程目录安全重命名 → 仅已验证 `supported` 走 `POST /api/fs/rename`（遇 501 标记 `denied` 且永不回退 `shell.exec`）；`denied` / `pending` / `unknown` 均严禁回退 `shell.exec`；仅已验证 `legacy`（如 v0.22.5）保留既有回退。
+- 技能撤回与下线源处理 → REST（`GET /api/skills` 保留 `revoked`、`PUT /api/skills/toggle` 409、`GET /api/skills/hub/search` 400）与 RPC（`skills.manage` JSON-RPC error）严格分轨归因，不甩锅网关版本过低。
+- 统一能力不可用提示（`CapabilityNotice`） → UI 入口照常展示、不在顶栏/卡片堆积常驻版本徽标；触发不支持能力时就地四路归因（低版本展示当前版本 + 最低版本 + `hermes update` 并保留草稿 / 后端禁用 / Relay 拦截 / 未核验），遵循 DS 2.0 原语拼装、17 语种文案、移动端 ≥44px 热区且不暴露原始地址或主机名。

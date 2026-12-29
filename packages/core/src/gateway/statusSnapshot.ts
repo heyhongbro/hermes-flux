@@ -20,6 +20,7 @@ import { coreT } from '../i18n/coreMessages.js';
 import type { AppLang } from '../i18n/locales.js';
 import type {
   GatewayAuthResult,
+  GatewayStatusCapabilityExtras,
   GatewayVerifiedStatusMetadata,
   GatewayVersionSource,
 } from '../pal/IPlatformBridge.js';
@@ -30,7 +31,9 @@ export interface ParsedGatewayStatus {
   readonly rawVersion: string | null;
   readonly versionSource: GatewayVersionSource;
   readonly installId?: string;
+  readonly statusVerified?: boolean;
   readonly statusMetadata?: GatewayVerifiedStatusMetadata;
+  readonly statusExtras?: GatewayStatusCapabilityExtras;
 }
 
 export interface GatewayStatusHttpResponseLike {
@@ -70,6 +73,12 @@ export function parseGatewayStatusSnapshot(raw: unknown): ParsedGatewayStatus {
   const fsRename = typeof obj.fs_rename === 'boolean' ? obj.fs_rename : undefined;
   const fsRenamePending = typeof obj.fs_rename_pending === 'boolean' ? obj.fs_rename_pending : undefined;
   const configUnset = readConfigUnset(obj.config_unset);
+  const profileImport = typeof obj.profile_import === 'boolean' ? obj.profile_import : undefined;
+  const privateLaunch = typeof obj.private_launch === 'boolean' ? obj.private_launch : undefined;
+  const launchLink = typeof obj.launch_link === 'boolean' ? obj.launch_link : undefined;
+  const boundHost = readTrimmedString(obj.bound_host);
+  const authProviders = readConfigUnset(obj.auth_providers);
+  const authFlows = readConfigUnset(obj.auth_flows);
 
   const hasMetadata =
     fsRename !== undefined || fsRenamePending !== undefined || configUnset !== undefined;
@@ -81,6 +90,24 @@ export function parseGatewayStatusSnapshot(raw: unknown): ParsedGatewayStatus {
       }
     : undefined;
 
+  const hasExtras =
+    profileImport !== undefined ||
+    privateLaunch !== undefined ||
+    launchLink !== undefined ||
+    boundHost !== undefined ||
+    authProviders !== undefined ||
+    authFlows !== undefined;
+  const statusExtras: GatewayStatusCapabilityExtras | undefined = hasExtras
+    ? {
+        ...(profileImport !== undefined ? { profileImport } : {}),
+        ...(privateLaunch !== undefined ? { privateLaunch } : {}),
+        ...(launchLink !== undefined ? { launchLink } : {}),
+        ...(boundHost !== undefined ? { boundHost } : {}),
+        ...(authProviders !== undefined ? { authProviders } : {}),
+        ...(authFlows !== undefined ? { authFlows } : {}),
+      }
+    : undefined;
+
   return {
     authRequired,
     ...(version ? { version } : {}),
@@ -88,6 +115,7 @@ export function parseGatewayStatusSnapshot(raw: unknown): ParsedGatewayStatus {
     versionSource,
     ...(installId ? { installId } : {}),
     ...(statusMetadata ? { statusMetadata } : {}),
+    ...(statusExtras ? { statusExtras } : {}),
   };
 }
 
@@ -109,12 +137,30 @@ export function mergeGatewayStatusSnapshots(
   const hasMetadata =
     fsRename !== undefined || fsRenamePending !== undefined || configUnset !== undefined;
 
+  const preExtras = preLogin.statusExtras;
+  const postExtras = postLogin.statusExtras;
+  const profileImport = postExtras?.profileImport ?? preExtras?.profileImport;
+  const privateLaunch = postExtras?.privateLaunch ?? preExtras?.privateLaunch;
+  const launchLink = postExtras?.launchLink ?? preExtras?.launchLink;
+  const boundHost = postExtras?.boundHost ?? preExtras?.boundHost;
+  const authProviders = postExtras?.authProviders ?? preExtras?.authProviders;
+  const authFlows = postExtras?.authFlows ?? preExtras?.authFlows;
+  const hasExtras =
+    profileImport !== undefined ||
+    privateLaunch !== undefined ||
+    launchLink !== undefined ||
+    boundHost !== undefined ||
+    authProviders !== undefined ||
+    authFlows !== undefined;
+  const statusVerified = postLogin.statusVerified ?? preLogin.statusVerified;
+
   return {
     authRequired: preLogin.authRequired,
     ...(rawVersion ? { version: rawVersion } : {}),
     rawVersion,
     versionSource,
     ...(installId ? { installId } : {}),
+    ...(statusVerified !== undefined ? { statusVerified } : {}),
     ...(hasMetadata
       ? {
           statusMetadata: {
@@ -124,18 +170,35 @@ export function mergeGatewayStatusSnapshots(
           },
         }
       : {}),
+    ...(hasExtras
+      ? {
+          statusExtras: {
+            ...(profileImport !== undefined ? { profileImport } : {}),
+            ...(privateLaunch !== undefined ? { privateLaunch } : {}),
+            ...(launchLink !== undefined ? { launchLink } : {}),
+            ...(boundHost !== undefined ? { boundHost } : {}),
+            ...(authProviders !== undefined ? { authProviders } : {}),
+            ...(authFlows !== undefined ? { authFlows } : {}),
+          },
+        }
+      : {}),
   };
 }
 
 export function toGatewayAuthStatusFields(
   status: ParsedGatewayStatus,
-): Pick<GatewayAuthResult, 'version' | 'rawVersion' | 'versionSource' | 'installId' | 'statusMetadata'> {
+): Pick<
+  GatewayAuthResult,
+  'version' | 'rawVersion' | 'versionSource' | 'installId' | 'statusVerified' | 'statusMetadata' | 'statusExtras'
+> {
   return {
     version: status.version,
     rawVersion: status.rawVersion,
     versionSource: status.versionSource,
     ...(status.installId ? { installId: status.installId } : {}),
+    ...(status.statusVerified !== undefined ? { statusVerified: status.statusVerified } : {}),
     ...(status.statusMetadata ? { statusMetadata: status.statusMetadata } : {}),
+    ...(status.statusExtras ? { statusExtras: status.statusExtras } : {}),
   };
 }
 
@@ -211,7 +274,10 @@ export async function refreshAuthenticatedGatewayStatus(options: {
       }
       return controller.signal.aborted
         ? options.preLogin
-        : mergeGatewayStatusSnapshots(options.preLogin, parseGatewayStatusSnapshot(payload));
+        : mergeGatewayStatusSnapshots(options.preLogin, {
+            ...parseGatewayStatusSnapshot(payload),
+            statusVerified: true,
+          });
       // gate-degrade: 登录后 /api/status 补拉异常时保留登录前快照，不使已成功登录失效
     } catch {
       return options.preLogin;

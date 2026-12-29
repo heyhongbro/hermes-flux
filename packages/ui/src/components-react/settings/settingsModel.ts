@@ -43,6 +43,7 @@ import type {
   McpTestResultView,
   SkillHubSearchResult,
   SkillInspectView,
+  ClassifiedSkillsError,
   BrowseProjectDirectoryResult,
   ProjectDirectoryEntry,
   ProjectDirectoryMutationResult,
@@ -778,6 +779,7 @@ export interface SettingsActionResult {
   ok: boolean;
   message?: string;
   cancelled?: boolean;
+  skillsError?: ClassifiedSkillsError;
   /**
    * 勾选未配置的自定义端点时，其它成员没有可复用的密钥，界面需要就地补一次。
    * 【规则】只有 `true` 才允许打开密钥输入框；普通失败不得被误当成"缺密钥"。
@@ -941,7 +943,12 @@ export interface SettingsActions {
     profile: string,
     query: string,
     page?: number,
-  ) => Promise<{ ok: boolean; data?: SkillHubSearchResult; message?: string }>;
+  ) => Promise<{
+    ok: boolean;
+    data?: SkillHubSearchResult;
+    message?: string;
+    skillsError?: ClassifiedSkillsError;
+  }>;
   /** 安装技能并尝试热重载技能列表。 */
   onInstallSkill?: (profile: string, name: string) => Promise<SettingsActionResult>;
   /** 读取单个技能的详情与完整 Markdown 内容（优雅预览与原始源码共用）。 */

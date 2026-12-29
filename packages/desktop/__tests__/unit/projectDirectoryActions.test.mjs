@@ -53,6 +53,7 @@ test('createProjectDirectoryActions: 远端网关转发 browse/create/rename 与
       },
     }),
     getEffectiveUrl: (url) => `${url}/proxy-checked`,
+    getFsRenameCapability: () => 'legacy',
   });
 
   const browseRes = await actions.onBrowseProjectDirectory('');
@@ -123,6 +124,7 @@ test('createProjectDirectoryActions: 断连态禁止组装 shell.exec 且回落 
     }),
     getDesktopApi: () => undefined,
     getEffectiveUrl: (u) => u,
+    getFsRenameCapability: () => 'legacy',
   });
   const renameOk = await connectedActions.onRenameProjectDirectory('/opt/data/ws/a', 'b', {
     source: 'gateway_api',

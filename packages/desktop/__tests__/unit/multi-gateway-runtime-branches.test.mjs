@@ -1156,3 +1156,72 @@ test('multiGatewayRuntime relayConnectInstance passes allowDisplacedReclaim:fals
     runtime.dispose();
   }
 });
+
+test('multiGatewayRuntime forwards verified statusMetadata, statusExtras, statusVerified, and authRequired into capabilityStore when probeRes lacks them', async () => {
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => ({
+      authenticateGateway: async (req) => {
+        if (req.probeOnly) {
+          return {
+            ok: true,
+            latency: 10,
+            version: '1.1.2',
+            rawVersion: '1.1.2',
+            versionSource: 'status',
+          };
+        }
+        return {
+          ok: true,
+          ticket: 'tk-cap-112',
+          latency: 12,
+          version: '1.1.2',
+          rawVersion: '1.1.2',
+          versionSource: 'status',
+          installId: 'inst-cap-112',
+          authRequired: true,
+          statusVerified: true,
+          statusMetadata: { fsRename: true, configUnset: ['personalities'] },
+          statusExtras: { profileImport: true, authFlows: ['native_pkce'] },
+        };
+      },
+    }),
+    resolvePassword: async () => 'secret',
+    socketFactory: () => ({
+      readyState: 0,
+      onopen: null,
+      onmessage: null,
+      onerror: null,
+      onclose: null,
+      send() {},
+      close() {},
+    }),
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+
+  try {
+    runtime.syncGateways([
+      {
+        id: 'gw-cap-fwd',
+        name: 'CapForward',
+        url: 'http://192.168.1.90:9119',
+        enabled: true,
+        routeKind: 'direct',
+        routePolicy: 'auto',
+        endpoints: [
+          { id: 'ep-lan', kind: 'lan', url: 'http://192.168.1.90:9119', priority: 1, enabled: true },
+          { id: 'ep-pub', kind: 'public', url: 'https://gw.example.com:9119', priority: 2, enabled: true },
+        ],
+      },
+    ]);
+    assert.equal(await runtime.connectGateway('gw-cap-fwd'), true);
+    const cap = runtime.getSlot('gw-cap-fwd')?.capabilityStore?.getProfile('gw-cap-fwd');
+    assert.ok(cap);
+    assert.equal(cap.auth.required, true);
+    assert.equal(cap.statusVerified, true);
+    assert.equal(cap.byProfile.default.fsRename, 'supported');
+    assert.equal(cap.features.profileImport, 'supported');
+  } finally {
+    runtime.dispose();
+  }
+});

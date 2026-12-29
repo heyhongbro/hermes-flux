@@ -20,6 +20,7 @@ import {
   browseProjectDirectory,
   createProjectDirectory,
   renameProjectDirectory,
+  type FsRenameCapabilityState,
   type HermesGatewayClient,
   type ProjectDirectorySource,
 } from '@hermes-flux/core';
@@ -34,6 +35,12 @@ export interface ProjectDirectoryActionsDeps {
   readonly isGatewayConnected?: () => boolean;
   readonly getDesktopApi?: () => HermesDesktopBridge | undefined;
   readonly getEffectiveUrl: (url: string) => string;
+  readonly getFsRenameCapability?: (profile: string) => FsRenameCapabilityState;
+  readonly onFsRenameCapabilityUpdate?: (
+    profile: string,
+    nextState: FsRenameCapabilityState,
+    reason?: string,
+  ) => void;
 }
 
 export function createProjectDirectoryActions(
@@ -62,10 +69,14 @@ export function createProjectDirectoryActions(
   return {
     onBrowseProjectDirectory: async (dirPath) => {
       const state = deps.getState();
+      const targetProfile = state.profileName || 'default';
       return await browseProjectDirectory(dirPath, {
         platformBridge: deps.getDesktopApi?.(),
         gatewayUrl: resolveGatewayUrl(),
-        profile: state.profileName || 'default',
+        profile: targetProfile,
+        ...(deps.getFsRenameCapability
+          ? { fsRenameCapability: deps.getFsRenameCapability(targetProfile) }
+          : {}),
         execShell: buildExecShell(),
       });
     },
@@ -92,12 +103,19 @@ export function createProjectDirectoryActions(
       options?: { source?: ProjectDirectorySource; lockedRoot?: string | null },
     ) => {
       const state = deps.getState();
+      const targetProfile = state.profileName || 'default';
       return await renameProjectDirectory(dirPath, newName, {
         platformBridge: deps.getDesktopApi?.(),
         gatewayUrl: resolveGatewayUrl(),
-        profile: state.profileName || 'default',
+        profile: targetProfile,
         source: options?.source,
         lockedRoot: options?.lockedRoot,
+        fsRenameCapability: deps.getFsRenameCapability
+          ? deps.getFsRenameCapability(targetProfile)
+          : 'unknown',
+        onFsRenameCapabilityUpdate: deps.onFsRenameCapabilityUpdate
+          ? (nextState, reason) => deps.onFsRenameCapabilityUpdate!(targetProfile, nextState, reason)
+          : undefined,
         execShell: buildExecShell(),
       });
     },

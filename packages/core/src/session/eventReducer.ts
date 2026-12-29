@@ -259,6 +259,10 @@ export type TurnAction =
       type: 'gateway-ready';
       replayEpoch: string;
       sessionAuthority?: boolean | null;
+      resumedHandshake?: boolean;
+      replayPaging?: boolean;
+      hudOrigin?: boolean;
+      automaticTurns?: boolean;
     }
   | {
       type: 'tool-output-risk';
@@ -553,6 +557,10 @@ export function reduceGatewayEvent(params: unknown, ctx: TurnEventContext): Turn
       type: 'gateway-ready',
       replayEpoch,
       ...(sessionAuthority !== undefined ? { sessionAuthority } : {}),
+      ...(typeof payload.resumed_handshake === 'boolean' ? { resumedHandshake: payload.resumed_handshake } : {}),
+      ...(typeof payload.replay_paging === 'boolean' ? { replayPaging: payload.replay_paging } : {}),
+      ...(typeof payload.hud_origin === 'boolean' ? { hudOrigin: payload.hud_origin } : {}),
+      ...(typeof payload.automatic_turns === 'boolean' ? { automaticTurns: payload.automatic_turns } : {}),
     }];
   }
 
