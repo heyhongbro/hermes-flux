@@ -735,7 +735,7 @@ export function ProjectDirectoryPicker({
                       disabled={disabled}
                       data-dir-select={entry.path}
                       className={`min-w-0 flex-1 justify-start gap-2 px-2 py-1 text-left ${
-                        isMobile ? 'text-body' : 'text-aux'
+                        isMobile ? 'min-h-11 text-body after:content-none after:inset-y-0' : 'text-aux'
                       } ${isSelected ? 'font-medium' : 'font-normal'}`}
                       onClick={() => {
                         setErrorText(null);

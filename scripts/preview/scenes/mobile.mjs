@@ -87,6 +87,70 @@ const mobileWorkspaceScene = {
     await page.getByTestId('create-project-dialog').waitFor({ state: 'visible', timeout: 10_000 });
     const mobileRenameBtn = page.locator('[data-dir-rename="/workspace/reports"]').first();
     await mobileRenameBtn.waitFor({ state: 'visible', timeout: 10_000 });
+    // R11-P2-1: Verify two adjacent mobile folder rows have >=44px non-overlapping vertical/horizontal hit targets
+    const twoRowAudit = await page.evaluate(() => {
+      const r1 = document.querySelector('[data-dir-select="/workspace/reports"]');
+      const r2 = document.querySelector('[data-dir-select="/workspace/charts"]');
+      const exp1 = document.querySelector('[data-dir-expand="/workspace/reports"]');
+      const crt1 = document.querySelector('[data-dir-create="/workspace/reports"]');
+      const ren1 = document.querySelector('[data-dir-rename="/workspace/reports"]');
+      if (!r1 || !r2 || !exp1 || !crt1 || !ren1) return { ok: false, reason: 'missing-row-controls' };
+      const b1 = r1.getBoundingClientRect();
+      const b2 = r2.getBoundingClientRect();
+      const bx = exp1.getBoundingClientRect();
+      const bc = crt1.getBoundingClientRect();
+      const br = ren1.getBoundingClientRect();
+      const afterContents = [r1, r2, exp1, crt1, ren1].map((el) => getComputedStyle(el, '::after').content);
+      const cx = Math.round(b1.left + b1.width / 2);
+      const y1Center = Math.round(b1.top + b1.height / 2);
+      const y1Bottom = Math.floor(b1.bottom) - 1;
+      const y2Top = Math.ceil(b2.top) + 1;
+      const hitBottom = document.elementsFromPoint(cx, y1Bottom);
+      const hitTop = document.elementsFromPoint(cx, y2Top);
+      return {
+        ok: true,
+        h1: b1.height,
+        h2: b2.height,
+        gapExpToSel: b1.left - bx.right,
+        gapCrtToRen: br.left - bc.right,
+        afterContents,
+        cx,
+        y1Center,
+        y1Bottom,
+        y2Top,
+        bottomHitsR1: hitBottom.includes(r1),
+        bottomHitsR2: hitBottom.includes(r2),
+        topHitsR2: hitTop.includes(r2),
+        topHitsR1: hitTop.includes(r1),
+      };
+    });
+    if (
+      !twoRowAudit.ok ||
+      twoRowAudit.h1 < 44 ||
+      twoRowAudit.h2 < 44 ||
+      twoRowAudit.gapExpToSel < 7.5 ||
+      twoRowAudit.gapCrtToRen < 7.5 ||
+      twoRowAudit.afterContents.some((c) => c !== 'none') ||
+      !twoRowAudit.bottomHitsR1 ||
+      twoRowAudit.bottomHitsR2 ||
+      !twoRowAudit.topHitsR2 ||
+      twoRowAudit.topHitsR1
+    ) {
+      throw new Error(`[preview] Mobile directory two-row hit audit failed: ${JSON.stringify(twoRowAudit)}`);
+    }
+    await page.mouse.click(twoRowAudit.cx, twoRowAudit.y1Bottom);
+    await page.waitForFunction(
+      () => (document.querySelector('[data-testid="project-directory-picker"]')?.textContent || '').includes('/workspace/reports'),
+      null,
+      { timeout: 5_000 },
+    );
+    await page.mouse.click(twoRowAudit.cx, twoRowAudit.y2Top);
+    await page.waitForFunction(
+      () => (document.querySelector('[data-testid="project-directory-picker"]')?.textContent || '').includes('/workspace/charts'),
+      null,
+      { timeout: 5_000 },
+    );
+    await page.mouse.click(twoRowAudit.cx, twoRowAudit.y1Center);
     await smoothClick(page, mobileRenameBtn);
     await smoothFill(page, page.getByTestId('dir-picker-rename-input'), 'reports-mobile');
     await smoothClick(page, page.getByTestId('dir-picker-rename-confirm'));
