@@ -554,6 +554,8 @@ export function ProjectDirectoryPicker({
     }
   };
 
+  const controlDensity = isMobile ? 'mobile' : 'desktop';
+
   const renderInlineCreateRow = (parentPath: string, depth: number): React.ReactElement | null => {
     if (inlineMode?.type !== 'create' || inlineMode.parentPath !== parentPath) {
       return null;
@@ -566,6 +568,7 @@ export function ProjectDirectoryPicker({
         <FolderPlus size={14} aria-hidden="true" className="shrink-0 text-primary" />
         <Input
           size={isMobile ? 'default' : 'sm'}
+          density={controlDensity}
           className="flex-1"
           value={inlineDraft}
           disabled={inlineBusy}
@@ -589,6 +592,7 @@ export function ProjectDirectoryPicker({
         <Button
           type="button"
           size={isMobile ? 'icon' : 'icon-xs'}
+          density={controlDensity}
           className="shrink-0"
           disabled={inlineBusy || !inlineDraft.trim()}
           aria-label={t('settings.dirPickerConfirm')}
@@ -601,6 +605,7 @@ export function ProjectDirectoryPicker({
           type="button"
           variant="ghost"
           size={isMobile ? 'icon' : 'icon-xs'}
+          density={controlDensity}
           className="shrink-0"
           disabled={inlineBusy}
           aria-label={t('settings.dirPickerCancel')}
@@ -644,7 +649,7 @@ export function ProjectDirectoryPicker({
           return (
             <div key={entry.path} data-dir-entry={entry.path}>
               <div
-                className={`group flex items-center gap-1 rounded-card pr-1 transition-colors ${resolveDepthPaddingClass(depth)} ${
+                className={`group flex items-center ${isMobile ? 'gap-2' : 'gap-1'} rounded-card pr-1 transition-colors ${resolveDepthPaddingClass(depth)} ${
                   isSelected ? 'bg-card-active text-foreground' : 'hover:bg-card-hover'
                 }`}
               >
@@ -652,6 +657,7 @@ export function ProjectDirectoryPicker({
                   type="button"
                   variant="ghost"
                   size={isMobile ? 'icon' : 'icon-xs'}
+                  density={controlDensity}
                   className="shrink-0"
                   disabled={disabled || isLoadingNode}
                   aria-expanded={isExpanded}
@@ -667,9 +673,13 @@ export function ProjectDirectoryPicker({
                 </Button>
 
                 {isRenamingThis ? (
-                  <div className="flex min-w-0 flex-1 items-center gap-1 py-1">
+                  <div
+                    data-testid="dir-picker-inline-rename"
+                    className={`flex min-w-0 flex-1 items-center ${isMobile ? 'gap-2' : 'gap-1'} py-1`}
+                  >
                     <Input
                       size={isMobile ? 'default' : 'sm'}
+                      density={controlDensity}
                       className="flex-1"
                       value={inlineDraft}
                       disabled={inlineBusy}
@@ -693,6 +703,7 @@ export function ProjectDirectoryPicker({
                     <Button
                       type="button"
                       size={isMobile ? 'icon' : 'icon-xs'}
+                      density={controlDensity}
                       className="shrink-0"
                       disabled={inlineBusy || !inlineDraft.trim()}
                       aria-label={t('settings.dirPickerConfirm')}
@@ -705,6 +716,7 @@ export function ProjectDirectoryPicker({
                       type="button"
                       variant="ghost"
                       size={isMobile ? 'icon' : 'icon-xs'}
+                      density={controlDensity}
                       className="shrink-0"
                       disabled={inlineBusy}
                       aria-label={t('settings.dirPickerCancel')}
@@ -720,7 +732,7 @@ export function ProjectDirectoryPicker({
                       disabled={disabled}
                       data-dir-select={entry.path}
                       className={`appearance-none border-0 bg-transparent flex min-w-0 flex-1 items-center gap-2 rounded-card px-2 py-1 text-left transition-colors ${
-                        isMobile ? 'text-body' : 'min-h-8 text-aux'
+                        isMobile ? 'min-h-11 text-body' : 'min-h-8 text-aux'
                       } ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}
                       onClick={() => {
                         setErrorText(null);
@@ -739,7 +751,7 @@ export function ProjectDirectoryPicker({
                     </button>
 
                     <div
-                      className={`flex shrink-0 items-center gap-1 transition-opacity ${
+                      className={`flex shrink-0 items-center ${isMobile ? 'gap-2' : 'gap-1'} transition-opacity ${
                         isMobile ? 'opacity-100' : 'opacity-75 group-hover:opacity-100 focus-within:opacity-100'
                       }`}
                     >
@@ -750,6 +762,7 @@ export function ProjectDirectoryPicker({
                               type="button"
                               variant="ghost"
                               size={isMobile ? 'icon' : 'icon-xs'}
+                              density={controlDensity}
                               disabled={disabled || inlineBusy}
                               aria-label={t('settings.dirPickerCreateSubfolder')}
                               data-dir-create={entry.path}
@@ -767,6 +780,7 @@ export function ProjectDirectoryPicker({
                               type="button"
                               variant="ghost"
                               size={isMobile ? 'icon' : 'icon-xs'}
+                              density={controlDensity}
                               disabled={disabled || inlineBusy}
                               aria-label={t('settings.dirPickerRenameFolder')}
                               data-dir-rename={entry.path}
@@ -800,22 +814,33 @@ export function ProjectDirectoryPicker({
       data-variant={variant}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div
+          data-testid="dir-picker-header-meta"
+          className={
+            isMobile
+              ? 'flex min-w-0 w-full flex-col gap-1'
+              : 'flex min-w-0 flex-1 items-center gap-2'
+          }
+        >
           <span className="shrink-0 text-caption font-medium text-muted-foreground">
             {t('settings.dirPickerTitle')}
           </span>
           {rootPath ? (
-            <span className="truncate font-code text-caption text-muted-foreground">
+            <span
+              data-testid="dir-picker-root-path"
+              className="truncate font-code text-caption text-muted-foreground"
+            >
               {rootPath}
             </span>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className={`flex shrink-0 items-center ${isMobile ? 'w-full justify-end gap-2' : 'gap-1'}`}>
           {createSupported && rootPath ? (
             <Button
               type="button"
               variant="outline"
               size={isMobile ? 'default' : 'sm'}
+              density={controlDensity}
               disabled={disabled || !isConnected}
               data-testid="dir-picker-new-root-folder"
               onClick={() => handleStartCreate(resolveActiveCreateParent())}
@@ -830,6 +855,7 @@ export function ProjectDirectoryPicker({
                 type="button"
                 variant="outline"
                 size={isMobile ? 'icon' : 'icon-sm'}
+                density={controlDensity}
                 disabled={disabled || !isConnected || rootLoading}
                 aria-label={t('settings.dirPickerRefresh')}
                 data-testid="dir-picker-refresh"
@@ -844,6 +870,7 @@ export function ProjectDirectoryPicker({
 
       <Input
         size={isMobile ? 'default' : 'sm'}
+        density={controlDensity}
         value={filterText}
         disabled={disabled || !isConnected}
         placeholder={t('settings.dirPickerFilterPlaceholder')}
@@ -946,6 +973,7 @@ export function ProjectDirectoryPicker({
           <Button
             type="button"
             size={isMobile ? 'default' : 'sm'}
+            density={controlDensity}
             variant="ghost"
             className="shrink-0"
             onClick={() => void loadDirectory(rootPath || '', { expand: true })}

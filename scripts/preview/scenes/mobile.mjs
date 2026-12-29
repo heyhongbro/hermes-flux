@@ -105,6 +105,75 @@ const mobileWorkspaceScene = {
       },
     });
 
+    // L3 Mobile (390x844): MobileBotSubpage -> SkillInstallDialog deprecated skills.sh CapabilityNotice (no EmptyState)
+    await page.goto(`${liveUrl}/?shell=mobile`, { waitUntil: 'domcontentloaded' });
+    await page.getByTestId('mobile-hub-menu-trigger').waitFor({ state: 'visible', timeout: 15_000 });
+    await smoothClick(page, page.getByTestId('mobile-hub-menu-trigger'));
+    await smoothClick(page, page.getByTestId('mobile-hub-menu-bots'));
+    await page.getByTestId('mobile-bot-row-skills').waitFor({ state: 'visible', timeout: 15_000 });
+    await smoothClick(page, page.getByTestId('mobile-bot-row-skills'));
+    await page.getByTestId('bot-skill-install-btn').waitFor({ state: 'visible', timeout: 15_000 });
+    await smoothClick(page, page.getByTestId('bot-skill-install-btn'));
+    const mobileSkillPage = page.locator('[data-skill-install-dialog="true"]').first();
+    await mobileSkillPage.waitFor({ state: 'visible', timeout: 10_000 });
+    await smoothFill(page, mobileSkillPage.locator('input').first(), 'skills.sh');
+    await smoothClick(page, mobileSkillPage.locator('button[type="submit"]').first());
+    await page.getByTestId('skill-hub-capability-notice').waitFor({ state: 'visible', timeout: 10_000 });
+    await capture({
+      shotId: 'skills-deprecated-notice',
+      label: 'Mobile Skill Hub Deprecated Source Capability Notice (390x844)',
+      level: 'L3',
+      bilingual: true,
+      testId: 'skill-hub-capability-notice',
+      verify: async (p, loc) => {
+        const noticeTxt = await p.getByTestId('skill-hub-capability-notice').innerText();
+        const pageTxt = await p.locator('[data-skill-install-dialog="true"]').first().innerText();
+        if (!noticeTxt.includes('skills.sh')) {
+          throw new Error(`[preview] Mobile skill deprecated notice missing skills.sh (${loc}): ${noticeTxt}`);
+        }
+        if (/https?:\/\//i.test(noticeTxt)) {
+          throw new Error(`[preview] Mobile skill deprecated notice leaked URL (${loc}): ${noticeTxt}`);
+        }
+        if (/未找到匹配的技能|No matching skills found/i.test(pageTxt)) {
+          throw new Error(`[preview] Mobile skill page rendered EmptyState beneath error notice (${loc}).`);
+        }
+      },
+    });
+
+    // L3 Mobile (390x844): low-gateway-version CapabilityNotice (version Badge + hermes update + compact right-aligned buttons)
+    await fetch(`${harness.gatewayUrl}/api/__preview/compat-mode?version=0.20.0`, { method: 'POST' });
+    try {
+      await page.goto(`${liveUrl}/?shell=mobile`, { waitUntil: 'domcontentloaded' });
+      await page.getByTestId('mobile-hub-menu-trigger').waitFor({ state: 'visible', timeout: 15_000 });
+      await smoothClick(page, page.getByTestId('mobile-hub-menu-trigger'));
+      await smoothClick(page, page.getByTestId('mobile-hub-menu-bots'));
+      await page.getByTestId('mobile-bot-row-skills').waitFor({ state: 'visible', timeout: 15_000 });
+      await smoothClick(page, page.getByTestId('mobile-bot-row-skills'));
+      await page.getByTestId('bot-skill-install-btn').waitFor({ state: 'visible', timeout: 15_000 });
+      await smoothClick(page, page.getByTestId('bot-skill-install-btn'));
+      await page.getByTestId('skill-hub-capability-notice').waitFor({ state: 'visible', timeout: 10_000 });
+      await capture({
+        shotId: 'low-version-notice',
+        label: 'Mobile Low Gateway Version Capability Notice (390x844)',
+        level: 'L3',
+        bilingual: true,
+        testId: 'skill-hub-capability-notice',
+        verify: async (p, loc) => {
+          const notice = p.getByTestId('skill-hub-capability-notice');
+          const reason = await notice.getAttribute('data-capability-reason');
+          const txt = await notice.innerText();
+          if (reason !== 'low-gateway-version') {
+            throw new Error(`[preview] Expected low-gateway-version notice (${loc}), got "${reason}"`);
+          }
+          if (!txt.includes('0.20.0') || !txt.includes('0.21.6') || !txt.includes('hermes update')) {
+            throw new Error(`[preview] Mobile low-version notice missing version/hint (${loc}): ${txt}`);
+          }
+        },
+      });
+    } finally {
+      await fetch(`${harness.gatewayUrl}/api/__preview/compat-mode?version=1.1.2`, { method: 'POST' });
+    }
+
     // L2 Mobile (390x844): GatewaySettingsPanel localized WS handshake rejection diagnostic
     if (harness.loopbackRejectUrl) {
       await page.evaluate((rejectUrl) => {

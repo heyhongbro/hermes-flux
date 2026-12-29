@@ -83,8 +83,15 @@ export default {
       testId: 'skill-hub-capability-notice',
       verify: async (p, loc) => {
         const txt = await p.getByTestId('skill-hub-capability-notice').innerText();
+        const subTxt = await p.locator('[data-bot-subpage="skill-add"]').first().innerText();
+        if (!txt.includes('skills.sh')) {
+          throw new Error(`[preview] Skill capability notice missing skills.sh (${loc}): ${txt}`);
+        }
         if (/https?:\/\//i.test(txt)) {
           throw new Error(`[preview] Skill capability notice leaked raw URL (${loc}): ${txt}`);
+        }
+        if (/未找到匹配的技能|No matching skills found/i.test(subTxt)) {
+          throw new Error(`[preview] Skill dialog rendered EmptyState beneath error notice (${loc}).`);
         }
       },
     });

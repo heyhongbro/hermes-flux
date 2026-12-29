@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 
 const WS_MAGIC = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+let previewStatusVersion = '1.1.2';
 
 function encodeWsCloseFrame(code, reasonText) {
   const reasonBuf = Buffer.from(reasonText, 'utf8');
@@ -26,16 +27,23 @@ function encodeWsCloseFrame(code, reasonText) {
 export function handleCompatPreviewHttp(req, res, p, urlObj, ctx) {
   const { sendJson, hasValidCookie, installId, fixedNowSec } = ctx;
 
+  if (req.method === 'POST' && p === '/api/__preview/compat-mode') {
+    const requested = (urlObj.searchParams.get('version') || '1.1.2').trim();
+    previewStatusVersion = requested || '1.1.2';
+    sendJson(res, 200, { ok: true, version: previewStatusVersion });
+    return true;
+  }
+
   if (req.method === 'GET' && p === '/api/status') {
     sendJson(res, 200, {
       overall: 'ok',
       gateway_running: true,
       auth_required: true,
       install_id: installId,
-      version: '1.1.2',
-      fs_rename: true,
+      version: previewStatusVersion,
+      fs_rename: previewStatusVersion === '1.1.2',
       config_unset: ['model'],
-      profile_import: true,
+      profile_import: previewStatusVersion === '1.1.2',
     });
     return true;
   }
@@ -93,6 +101,17 @@ export function handleCompatPreviewHttp(req, res, p, urlObj, ctx) {
 
 export function handleCompatPreviewRpc(method, params, sendRpc, id) {
   if (method !== 'skills.manage') return false;
+  if (previewStatusVersion === '0.20.0') {
+    sendRpc({
+      jsonrpc: '2.0',
+      id,
+      error: {
+        code: -32601,
+        message: 'Method not found: skills.manage',
+      },
+    });
+    return true;
+  }
   const action = String(params?.action || '').toLowerCase();
   const query = String(params?.query || '').trim();
   if (action === 'search' && /skills\.sh|clawhub|revoked/i.test(query)) {

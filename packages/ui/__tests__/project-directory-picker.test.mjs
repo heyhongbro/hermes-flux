@@ -395,7 +395,10 @@ test('ProjectDirectoryPicker 移动端变体热区 >=44px 且无 xs 按钮；Des
   assert.ok(mobileHtml.includes('data-variant="mobile"'));
   assert.ok(mobileHtml.includes('data-flux-island'));
   assert.ok(mobileHtml.includes('m-dir-picker--mobile'));
-  assert.equal(mobileHtml.includes('min-h-11'), false, 'mobile variant 应通过 CSS .m-dir-picker--mobile 统一约束热区，不得在 Button/Input 上写 min-h-11 高度覆盖');
+  assert.ok(
+    mobileHtml.includes('data-density="mobile"'),
+    'mobile variant 应向 Button/Input 传 density="mobile"（DS 2.0 规范），保证 >=44px 触控热区且互不重叠',
+  );
   assert.equal(mobileHtml.includes('h-7'), false, 'mobile variant 不得降级渲染桌面 h-7(xs) 尺寸');
 
   // Desktop SettingsModal Projects: 徽章、重命名与删除二次确认文案

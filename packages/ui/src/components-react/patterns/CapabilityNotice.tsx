@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { AlertCircle, AlertTriangle, Info, ShieldAlert } from 'lucide-react';
 import {
+  coreT,
   sanitizeCapabilityNoticeText,
   type CapabilityFeedbackDescriptor,
 } from '@hermes-flux/core';
@@ -76,6 +77,13 @@ function resolveBody(feedback: CapabilityFeedbackDescriptor, bodyOverride?: stri
       if (feedback.bodyKey === 'capability.fsRenamePendingBody') {
         return t('capability.fsRenamePendingBody');
       }
+      if (feedback.bodyKey === 'skills.hubDeprecated') {
+        const source =
+          feedback.detail === 'ClawHub' || feedback.detail === 'skills.sh'
+            ? feedback.detail
+            : 'hub';
+        return coreT('skills.hubDeprecated', { source });
+      }
       const safeDetail = sanitizeCapabilityNoticeText(feedback.detail);
       return safeDetail || t('capability.backendDisabledBody');
     }
@@ -130,13 +138,6 @@ export function CapabilityNotice({
       <AlertCircle size={16} aria-hidden="true" className="mt-1 shrink-0 text-destructive" />
     );
 
-  const borderClass =
-    feedback.reason === 'backend-disabled'
-      ? 'border-destructive'
-      : feedback.reason === 'low-gateway-version' || feedback.reason === 'relay-blocked'
-        ? 'border-warning'
-        : 'border-border';
-
   return (
     <Surface
       level="card"
@@ -149,7 +150,7 @@ export function CapabilityNotice({
       data-capability-reason={feedback.reason}
       data-capability-id={feedback.capabilityId}
       data-gateway-id={feedback.gatewayId}
-      className={cn('flex flex-col gap-2 px-3 py-3', borderClass, className)}
+      className={cn('flex flex-col gap-2 px-3 py-3', className)}
     >
       <div className="flex items-start gap-2">
         {iconEl}
@@ -183,19 +184,14 @@ export function CapabilityNotice({
       </div>
 
       {showAction || onDismiss ? (
-        <div
-          className={cn(
-            'flex items-center gap-2 pt-1',
-            isMobile ? 'flex-col-reverse items-stretch' : 'justify-end',
-          )}
-        >
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
           {onDismiss ? (
             <Button
               type="button"
               variant="ghost"
               size={isMobile ? 'action' : 'sm'}
               density={density}
-              fullWidth={isMobile}
+              fullWidth={false}
               data-testid={`${testId}-dismiss`}
               onClick={onDismiss}
             >
@@ -208,7 +204,7 @@ export function CapabilityNotice({
               variant="outline"
               size={isMobile ? 'action' : 'sm'}
               density={density}
-              fullWidth={isMobile}
+              fullWidth={false}
               data-testid={`${testId}-action`}
               onClick={onAction}
             >

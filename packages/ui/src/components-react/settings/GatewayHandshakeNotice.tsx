@@ -17,6 +17,7 @@ export interface GatewayHandshakeNoticeProps {
   readonly gatewayId: string;
   readonly decision: WsHandshakeRejectionDecision;
   readonly compact?: boolean;
+  readonly embedded?: boolean;
   readonly className?: string;
 }
 
@@ -24,11 +25,47 @@ export function GatewayHandshakeNotice({
   gatewayId,
   decision,
   compact = false,
+  embedded = false,
   className,
 }: GatewayHandshakeNoticeProps): React.ReactElement | null {
   const copy = formatWsHandshakeRejection(decision);
   if (!copy) return null;
   const isOrigin = decision.cause === 'origin-rejected';
+  const iconEl = isOrigin ? (
+    <ShieldAlert size={15} aria-hidden="true" className="mt-1 shrink-0 text-warning" />
+  ) : (
+    <AlertTriangle size={15} aria-hidden="true" className="mt-1 shrink-0 text-warning" />
+  );
+  const bodyEl = (
+    <>
+      {iconEl}
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="text-caption font-medium text-foreground">{copy.title}</span>
+        <p className="text-caption leading-relaxed text-secondary-foreground break-words">
+          {copy.hint}
+        </p>
+      </div>
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <div
+        role="alert"
+        data-testid={`gateway-handshake-notice-${gatewayId}`}
+        data-handshake-cause={decision.cause}
+        data-embedded="true"
+        className={cn(
+          'flex items-start gap-2 border-t border-border-subtle',
+          compact ? 'px-4 py-3' : 'py-3',
+          className,
+        )}
+      >
+        {bodyEl}
+      </div>
+    );
+  }
+
   return (
     <Surface
       level="card"
@@ -44,17 +81,7 @@ export function GatewayHandshakeNotice({
         className,
       )}
     >
-      {isOrigin ? (
-        <ShieldAlert size={15} aria-hidden="true" className="mt-1 shrink-0 text-warning" />
-      ) : (
-        <AlertTriangle size={15} aria-hidden="true" className="mt-1 shrink-0 text-warning" />
-      )}
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="text-caption font-medium text-foreground">{copy.title}</span>
-        <p className="text-caption leading-relaxed text-secondary-foreground break-words">
-          {copy.hint}
-        </p>
-      </div>
+      {bodyEl}
     </Surface>
   );
 }

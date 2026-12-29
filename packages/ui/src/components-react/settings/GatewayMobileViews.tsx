@@ -197,9 +197,7 @@ export function MobileGatewayListCard({
                         </>
                       ) : null}
                     </div>
-                    {isEnabled && item.handshakeRejection && (item.status === 'offline' || item.status === 'auth_error') ? (
-                      <GatewayHandshakeNotice gatewayId={item.id} decision={item.handshakeRejection} compact className="mt-1" />
-                    ) : isEnabled && item.error && (item.status === 'offline' || item.status === 'auth_error') ? (
+                    {isEnabled && !item.handshakeRejection && item.error && (item.status === 'offline' || item.status === 'auth_error') ? (
                       <span
                         className={cn(
                           'truncate text-micro',
@@ -226,8 +224,17 @@ export function MobileGatewayListCard({
                 </div>
               </div>
 
+              {isEnabled && item.handshakeRejection && (item.status === 'offline' || item.status === 'auth_error') ? (
+                <GatewayHandshakeNotice gatewayId={item.id} decision={item.handshakeRejection} embedded compact />
+              ) : null}
+
               {(isEnabled && (item.status === 'auth_error' || item.status === 'offline')) || hasPluginUpdate ? (
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-4 pb-3 pl-16 pr-4">
+                <div
+                  className={cn(
+                    'flex flex-wrap items-center gap-x-2 gap-y-4 pb-3 pr-4',
+                    isEnabled && item.handshakeRejection ? 'pl-4' : 'pl-16',
+                  )}
+                >
                   {hasPluginUpdate ? (
                     <Button
                       density="mobile"

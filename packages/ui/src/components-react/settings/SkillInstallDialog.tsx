@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Check, Download, Search } from 'lucide-react';
 import {
   compareGatewaySemver,
+  coreT,
   sanitizeCapabilityNoticeText,
   type CapabilityFeedbackDescriptor,
   type ClassifiedSkillsError,
@@ -63,6 +64,30 @@ export function buildSkillsCapabilityNotice(
   if (!skillsError || skillsError.kind === 'other') return undefined;
   const gatewayId = context?.gatewayId?.trim() || 'default';
   const currentVersion = context?.currentVersion?.trim() || null;
+
+  if (skillsError.kind === 'hub-source-deprecated') {
+    const sourceLabel =
+      skillsError.deprecatedSource === 'clawhub'
+        ? 'ClawHub'
+        : skillsError.deprecatedSource === 'skills.sh'
+          ? 'skills.sh'
+          : 'hub';
+    return {
+      capabilityId: 'skillsRevoked',
+      gatewayId,
+      reason: 'backend-disabled',
+      currentVersion,
+      minRequiredVersion: null,
+      upgradeHint: null,
+      titleKey: 'capability.backendDisabledTitle',
+      bodyKey: 'skills.hubDeprecated',
+      actionKind: 'none',
+      preserveDrafts: true,
+      detail: sourceLabel,
+      message: coreT('skills.hubDeprecated', { source: sourceLabel }),
+    };
+  }
+
   const safeMessage = sanitizeCapabilityNoticeText(skillsError.userMessage) || skillsError.userMessage;
 
   if (skillsError.kind === 'method-unsupported') {
@@ -77,7 +102,7 @@ export function buildSkillsCapabilityNotice(
       upgradeHint: isBelowMethodIntro ? 'hermes update' : null,
       titleKey: isBelowMethodIntro ? 'capability.lowVersionTitle' : 'capability.backendDisabledTitle',
       bodyKey: isBelowMethodIntro ? 'capability.lowVersionBody' : 'capability.backendDisabledBody',
-      actionKind: 'none',
+      actionKind: isBelowMethodIntro ? 'upgrade-guide' : 'none',
       preserveDrafts: true,
       detail: safeMessage,
       message: safeMessage,
@@ -441,6 +466,19 @@ export function SkillInstallDialog({
           feedback={visibleCapabilityNotice}
           density={controlDensity}
           testId="skill-hub-capability-notice"
+          onAction={
+            visibleCapabilityNotice.actionKind === 'upgrade-guide'
+              ? () => {
+                  const cmd = visibleCapabilityNotice.upgradeHint || 'hermes update';
+                  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                    void navigator.clipboard.writeText(cmd).catch(() => {
+                      // gate-degrade: 非安全上下文剪贴板受限时回退至通知提示
+                    });
+                  }
+                  onNotify(cmd);
+                }
+              : undefined
+          }
           onDismiss={() => setState((prev) => ({ ...prev, capabilityNotice: undefined }))}
         />
       ) : null}
@@ -466,7 +504,7 @@ export function SkillInstallDialog({
           <p className="py-8 text-center text-caption text-muted-foreground">{t('bot.skillHubLoading')}</p>
         )
       ) : data.rows.length === 0 ? (
-        isPage ? (
+        visibleCapabilityNotice || visibleError ? null : isPage ? (
           <Surface level="card" padding="normal" bordered>
             <EmptyState size="compact" title={t('bot.skillHubEmpty')} />
           </Surface>

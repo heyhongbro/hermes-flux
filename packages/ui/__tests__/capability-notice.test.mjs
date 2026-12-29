@@ -54,7 +54,8 @@ test('CapabilityNotice renders all 4 verdicts in zh-CN & en-US, desktop & mobile
     );
     assert.ok(enMobile.includes('0.22.5'));
     assert.ok(enMobile.includes('1.1.2'));
-    assert.match(enMobile, /min-h-11/, 'mobile action button must satisfy >=44px touch target');
+    assert.match(enMobile, /data-density="mobile"/, 'mobile action button must pass density="mobile"');
+    assert.match(enMobile, /after:-inset-y-2/, 'mobile inline button must satisfy >=44px vertical touch target');
 
     // backend-disabled must NOT claim low gateway version
     const backendHtml = renderToStaticMarkup(
@@ -92,7 +93,8 @@ test('CapabilityNotice renders all 4 verdicts in zh-CN & en-US, desktop & mobile
       }),
     );
     assert.match(relayHtml, /data-capability-reason="relay-blocked"/);
-    assert.match(relayHtml, /min-h-11/);
+    assert.match(relayHtml, /data-density="mobile"/);
+    assert.match(relayHtml, /after:-inset-y-2/);
 
     // auth-or-unknown
     const authHtml = renderToStaticMarkup(
