@@ -342,5 +342,123 @@ test('createMultiGatewayRuntime + Desktop IPC & Mobile auth preserve distinct cl
         collidingGatewayId: 'gw-b',
       },
     ]);
+
+    // 7. Three-slot same-origin placements: [absent, 1, 2], [1, absent, 2], [1, 2, absent]
+    const sameOriginAbsentFirst = await runMatrixScenario({
+      bridgeName,
+      authenticateGateway,
+      refreshedInstallId: 'inst-cloned-v112',
+      configs: [
+        { id: 'gw-a', name: 'GW A', url: 'https://a.example', routeKind: 'direct', username: 'u', enabled: true },
+        { id: 'gw-b', name: 'GW B', url: 'https://A.example:443/', routeKind: 'lan', username: 'u', fingerprint: '1', enabled: true },
+        { id: 'gw-c', name: 'GW C', url: 'https://a.example', routeKind: 'lan', username: 'u', fingerprint: '2', enabled: true },
+      ],
+      slicesById: {
+        'gw-a': {
+          profiles: [{ name: 'a', displayName: 'Bot A', timestamp: 300 }],
+          sessions: [{ id: 'a', title: 'Session A', timestamp: 300 }],
+          groups: [],
+        },
+        'gw-b': {
+          profiles: [{ name: 'a', displayName: 'Bot A Alias', timestamp: 200 }],
+          sessions: [{ id: 'a', title: 'Session A Alias', timestamp: 200 }],
+          groups: [],
+        },
+        'gw-c': {
+          profiles: [{ name: 'b', displayName: 'Bot B Clone', timestamp: 100 }],
+          sessions: [{ id: 'b', title: 'Session B Clone', timestamp: 100 }],
+          groups: [],
+        },
+      },
+    });
+    assert.equal(sameOriginAbsentFirst.effectiveGatewayCount, 2, `${bridgeName}: [absent, 1, 2] must not hide fp=2 clone behind unfingerprinted primary`);
+    assert.deepEqual(sameOriginAbsentFirst.profiles.map((p) => p.name), ['a', 'b']);
+    assert.deepEqual(sameOriginAbsentFirst.sessions.map((s) => s.id), ['a', 'b']);
+    assert.deepEqual(
+      sameOriginAbsentFirst.collisions.find((c) => c.kind === 'duplicate-gateway'),
+      { kind: 'duplicate-gateway', installId: 'inst-cloned-v112', primaryGatewayId: 'gw-a', collidingGatewayId: 'gw-b' },
+    );
+    assert.deepEqual(
+      sameOriginAbsentFirst.collisions.find((c) => c.kind === 'clone-collision'),
+      { kind: 'clone-collision', installId: 'inst-cloned-v112', primaryGatewayId: 'gw-b', collidingGatewayId: 'gw-c' },
+    );
+
+    const sameOriginAbsentMiddle = await runMatrixScenario({
+      bridgeName,
+      authenticateGateway,
+      refreshedInstallId: 'inst-cloned-v112',
+      configs: [
+        { id: 'gw-a', name: 'GW A', url: 'https://a.example', routeKind: 'direct', username: 'u', fingerprint: '1', enabled: true },
+        { id: 'gw-b', name: 'GW B', url: 'https://A.example:443/', routeKind: 'lan', username: 'u', enabled: true },
+        { id: 'gw-c', name: 'GW C', url: 'https://a.example', routeKind: 'lan', username: 'u', fingerprint: '2', enabled: true },
+      ],
+      slicesById: {
+        'gw-a': {
+          profiles: [{ name: 'a', displayName: 'Bot A', timestamp: 300 }],
+          sessions: [{ id: 'a', title: 'Session A', timestamp: 300 }],
+          groups: [],
+        },
+        'gw-b': {
+          profiles: [{ name: 'a', displayName: 'Bot A Alias', timestamp: 200 }],
+          sessions: [{ id: 'a', title: 'Session A Alias', timestamp: 200 }],
+          groups: [],
+        },
+        'gw-c': {
+          profiles: [{ name: 'b', displayName: 'Bot B Clone', timestamp: 100 }],
+          sessions: [{ id: 'b', title: 'Session B Clone', timestamp: 100 }],
+          groups: [],
+        },
+      },
+    });
+    assert.equal(sameOriginAbsentMiddle.effectiveGatewayCount, 2, `${bridgeName}: [1, absent, 2] must preserve both clones`);
+    assert.deepEqual(sameOriginAbsentMiddle.profiles.map((p) => p.name), ['a', 'b']);
+    assert.deepEqual(sameOriginAbsentMiddle.sessions.map((s) => s.id), ['a', 'b']);
+    assert.deepEqual(
+      sameOriginAbsentMiddle.collisions.find((c) => c.kind === 'duplicate-gateway'),
+      { kind: 'duplicate-gateway', installId: 'inst-cloned-v112', primaryGatewayId: 'gw-a', collidingGatewayId: 'gw-b' },
+    );
+    assert.deepEqual(
+      sameOriginAbsentMiddle.collisions.find((c) => c.kind === 'clone-collision'),
+      { kind: 'clone-collision', installId: 'inst-cloned-v112', primaryGatewayId: 'gw-a', collidingGatewayId: 'gw-c' },
+    );
+
+    const sameOriginAbsentLast = await runMatrixScenario({
+      bridgeName,
+      authenticateGateway,
+      refreshedInstallId: 'inst-cloned-v112',
+      configs: [
+        { id: 'gw-a', name: 'GW A', url: 'https://a.example', routeKind: 'direct', username: 'u', fingerprint: '1', enabled: true },
+        { id: 'gw-b', name: 'GW B', url: 'https://A.example:443/', routeKind: 'direct', username: 'u', fingerprint: '2', enabled: true },
+        { id: 'gw-c', name: 'GW C', url: 'https://a.example', routeKind: 'lan', username: 'u', enabled: true },
+      ],
+      slicesById: {
+        'gw-a': {
+          profiles: [{ name: 'a', displayName: 'Bot A', timestamp: 300 }],
+          sessions: [{ id: 'a', title: 'Session A', timestamp: 300 }],
+          groups: [],
+        },
+        'gw-b': {
+          profiles: [{ name: 'b', displayName: 'Bot B Clone', timestamp: 200 }],
+          sessions: [{ id: 'b', title: 'Session B Clone', timestamp: 200 }],
+          groups: [],
+        },
+        'gw-c': {
+          profiles: [{ name: 'a', displayName: 'Bot A Alias', timestamp: 100 }],
+          sessions: [{ id: 'a', title: 'Session A Alias', timestamp: 100 }],
+          groups: [],
+        },
+      },
+    });
+    assert.equal(sameOriginAbsentLast.effectiveGatewayCount, 2, `${bridgeName}: [1, 2, absent] must preserve both clones`);
+    assert.deepEqual(sameOriginAbsentLast.profiles.map((p) => p.name), ['a', 'b']);
+    assert.deepEqual(sameOriginAbsentLast.sessions.map((s) => s.id), ['a', 'b']);
+    assert.deepEqual(
+      sameOriginAbsentLast.collisions.find((c) => c.kind === 'clone-collision'),
+      { kind: 'clone-collision', installId: 'inst-cloned-v112', primaryGatewayId: 'gw-a', collidingGatewayId: 'gw-b' },
+    );
+    assert.deepEqual(
+      sameOriginAbsentLast.collisions.find((c) => c.kind === 'duplicate-gateway'),
+      { kind: 'duplicate-gateway', installId: 'inst-cloned-v112', primaryGatewayId: 'gw-a', collidingGatewayId: 'gw-c' },
+    );
   }
 });

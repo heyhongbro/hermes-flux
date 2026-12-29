@@ -101,6 +101,7 @@ function partitionActiveAndDuplicateSlices(slices: readonly GatewaySnapshotSlice
   const collisions: GatewayIdentityCollision[] = [];
   const primaryByIdentityKey = new Map<string, GatewaySnapshotSlice>();
   const primaryByOrigin = new Map<string, GatewaySnapshotSlice>();
+  const effectiveOriginFpByKey = new Map<string, string>();
   const firstFingerprintedByInstallId = new Map<string, GatewaySnapshotSlice>();
   const activeSlices: GatewaySnapshotSlice[] = [];
 
@@ -140,9 +141,17 @@ function partitionActiveAndDuplicateSlices(slices: readonly GatewaySnapshotSlice
       if (origin) {
         const existingByUrl = primaryByOrigin.get(origin);
         if (existingByUrl) {
-          const existingFp = (existingByUrl.fingerprint || '').trim();
+          const originKey = `${installId}::origin:${origin}`;
+          const existingFp =
+            (existingByUrl.fingerprint || '').trim() ||
+            effectiveOriginFpByKey.get(originKey) ||
+            '';
           const conflictsWithOriginPrimary = Boolean(fp && existingFp && existingFp !== fp);
           if (!conflictsWithOriginPrimary) {
+            if (fp && !existingFp) {
+              effectiveOriginFpByKey.set(originKey, fp);
+              primaryByIdentityKey.set(`${installId}::fp:${fp}`, existingByUrl);
+            }
             collisions.push({
               kind: 'duplicate-gateway',
               installId: existingByUrl.installId || installId,
