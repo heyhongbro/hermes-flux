@@ -65,10 +65,13 @@ export interface ResolveCapabilityFeedbackContext {
 export const DEFAULT_GATEWAY_UPGRADE_HINT = 'hermes update';
 
 const RAW_URL_RE = /\b(?:https?|wss?):\/\/\S+/gi;
+const RAW_QUOTED_SPAN_RE = /(["'`])([^"'`\r\n]+)\1/g;
+const QUOTED_PATH_INDICATOR_RE =
+  /[A-Za-z]:\\|\\\\[^\s\\]+\\|(?<![A-Za-z0-9._-])\/[^\s/]+\/|[^\s\\]+\\[^\s\\]+|[^\s/]+(?:\/[^\s/]+){2,}/u;
 const RAW_WIN_PATH_RE =
-  /[A-Za-z]:\\(?:[^\s\\)'"<>]+(?:[ \t]+[^\s\\)'"<>]+)*\\)*[^\s\\)'"<>]+/g;
+  /(?:[A-Za-z]:\\|\\\\[^\s\\]+\\)(?:[^()[\],;!?<>'"`\r\n，。；：！？（）【】、.]|\.(?=[^\s()[\],;!?<>'"`\r\n]))+/gu;
 const RAW_POSIX_PATH_RE =
-  /(?<![A-Za-z0-9._-])\/(?:[^\s/)'"<>]+(?:[ \t]+[^\s/)'"<>]+)*\/)+[^\s/)'"<>]*/gu;
+  /(?<![A-Za-z0-9._-])\/[^\s/()[\],;!?<>'"`\r\n，。；：！？（）【】、]+\/(?:[^()[\],;!?<>'"`\r\n，。；：！？（）【】、.]|\.(?=[^\s()[\],;!?<>'"`\r\n]))*/gu;
 const RAW_WIN_REL_PATH_RE = /[^\s\\)'"<>]+(?:\\[^\s\\)'"<>]+)+/g;
 const RAW_POSIX_MULTI_SEG_RE = /[^\s/)'"<>]+(?:\/[^\s/)'"<>]+){2,}/gu;
 const RAW_IPV4_RE = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g;
@@ -88,6 +91,9 @@ export function sanitizeCapabilityNoticeText(raw: string | undefined): string {
   if (!raw) return '';
   const cleaned = raw
     .replace(RAW_URL_RE, '')
+    .replace(RAW_QUOTED_SPAN_RE, (match, _quote, inner: string) =>
+      QUOTED_PATH_INDICATOR_RE.test(inner) ? '' : match,
+    )
     .replace(RAW_WIN_PATH_RE, keepTrailingPunctuation)
     .replace(RAW_POSIX_PATH_RE, keepTrailingPunctuation)
     .replace(RAW_WIN_REL_PATH_RE, keepTrailingPunctuation)
@@ -97,7 +103,7 @@ export function sanitizeCapabilityNoticeText(raw: string | undefined): string {
     .replace(RAW_LOCALHOST_RE, '')
     .replace(RAW_SINGLE_HOST_PORT_RE, '')
     .replace(RAW_HOST_RE, (match) => (/^\d+(?:\.\d+){1,2}$/.test(match) ? match : ''))
-    .replace(/\b(?:by|from|at|in|on|via)\s*(?=[,.;:!?)]|$)/gi, '')
+    .replace(/\b(?:by|from|at|in|on|via)\s*(?=[,.;:!?)(\[\]]|$)/gi, '')
     .replace(/\s{2,}/g, ' ')
     .replace(/\s+([,.;:!?])/g, '$1')
     .trim();

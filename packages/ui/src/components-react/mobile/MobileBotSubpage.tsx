@@ -110,8 +110,25 @@ export function MobileBotSubpagePanel({
   const dirty = Boolean(activeDetail && draft && isBotDraftDirty(activeDetail, draft));
   const saving = view.status.status === 'saving' || view.isBusy;
 
+  const capOwnerKey = `${subpage ?? ''}::${activeId}`;
   const [avatarOpen, setAvatarOpen] = React.useState(false);
-  const [capSubview, setCapSubview] = React.useState<BotCapabilitySubview>({ kind: 'list' });
+  const [capSubviewState, setCapSubviewState] = React.useState<{
+    ownerKey: string;
+    subview: BotCapabilitySubview;
+  }>({ ownerKey: capOwnerKey, subview: { kind: 'list' } });
+  const capSubview: BotCapabilitySubview =
+    capSubviewState.ownerKey === capOwnerKey ? capSubviewState.subview : { kind: 'list' };
+  const setCapSubview = React.useCallback(
+    (next: BotCapabilitySubview | ((prev: BotCapabilitySubview) => BotCapabilitySubview)) => {
+      setCapSubviewState((prev) => {
+        const currentSubview: BotCapabilitySubview =
+          prev.ownerKey === capOwnerKey ? prev.subview : { kind: 'list' };
+        const resolved = typeof next === 'function' ? next(currentSubview) : next;
+        return { ownerKey: capOwnerKey, subview: resolved };
+      });
+    },
+    [capOwnerKey],
+  );
   const [capBusy, setCapBusy] = React.useState(false);
   const [crossSkillDetail, setCrossSkillDetail] = React.useState<{
     id: string;
@@ -125,10 +142,10 @@ export function MobileBotSubpagePanel({
 
   React.useEffect(() => {
     setAvatarOpen(false);
-    setCapSubview({ kind: 'list' });
+    setCapSubviewState({ ownerKey: capOwnerKey, subview: { kind: 'list' } });
     setCapBusy(false);
     setCrossSkillDetail(null);
-  }, [subpage, activeId]);
+  }, [capOwnerKey]);
 
   React.useEffect(() => {
     if (prevGatewayIdRef.current === settingsSnapshot.selectedGatewayId) return;
@@ -136,8 +153,13 @@ export function MobileBotSubpagePanel({
     setAvatarOpen(false);
     setCapBusy(false);
     setCrossSkillDetail(null);
-    setCapSubview((prev) => (subpage === 'skills' && prev.kind === 'add' ? prev : { kind: 'list' }));
-  }, [settingsSnapshot.selectedGatewayId, subpage]);
+    setCapSubviewState((prev) => {
+      if (prev.ownerKey === capOwnerKey && subpage === 'skills' && prev.subview.kind === 'add') {
+        return prev;
+      }
+      return { ownerKey: capOwnerKey, subview: { kind: 'list' } };
+    });
+  }, [settingsSnapshot.selectedGatewayId, subpage, capOwnerKey]);
 
   const activeCapKind = capKindForSubpage(subpage);
 

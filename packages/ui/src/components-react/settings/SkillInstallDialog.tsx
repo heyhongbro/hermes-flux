@@ -147,6 +147,7 @@ export function SkillInstallDialog({
   const liveScopeKeyRef = React.useRef(scopeKey);
   liveScopeKeyRef.current = scopeKey;
   const effectScopeKeyRef = React.useRef(scopeKey);
+  const effectProfileRef = React.useRef(targetProfile);
   const queryRef = React.useRef(query);
   queryRef.current = query;
   const onBusyChangeRef = React.useRef(onBusyChange);
@@ -233,6 +234,7 @@ export function SkillInstallDialog({
     if (!wasOpenRef.current) {
       wasOpenRef.current = true;
       effectScopeKeyRef.current = scopeKey;
+      effectProfileRef.current = targetProfile;
       setQuery('');
       setPage(1);
       setSessionInstalled({ scopeKey, names: new Set() });
@@ -247,13 +249,19 @@ export function SkillInstallDialog({
       return;
     }
     if (effectScopeKeyRef.current !== scopeKey) {
+      const isSameProfile = effectProfileRef.current === targetProfile;
       effectScopeKeyRef.current = scopeKey;
+      effectProfileRef.current = targetProfile;
       seqRef.current += 1;
       installSeqRef.current += 1;
       setPage(1);
       setSessionInstalled({ scopeKey, names: new Set() });
       setInstallingId(null);
       notifyBusy(false);
+      if (!isSameProfile) {
+        setQuery('');
+        queryRef.current = '';
+      }
       setState({
         scopeKey,
         loading: Boolean(onSearchSkills),
@@ -261,9 +269,9 @@ export function SkillInstallDialog({
         error: undefined,
         capabilityNotice: undefined,
       });
-      void runSearch(queryRef.current, 1);
+      void runSearch(isSameProfile ? queryRef.current : '', 1);
     }
-  }, [open, scopeKey, onSearchSkills, runSearch, notifyBusy]);
+  }, [open, scopeKey, targetProfile, onSearchSkills, runSearch, notifyBusy]);
 
   if (!open) return null;
 
