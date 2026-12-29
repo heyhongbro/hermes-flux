@@ -167,14 +167,18 @@ export function createRelayBrowserBridge({ secretStore, serviceOverride } = {}) 
     if (existing?.isDisplaced?.()) {
       throw new Error('4009 SESSION_DISPLACED: Relay session displaced by newer device');
     }
+    if (typeof svc.ensureConnected === 'function') {
+      const res = await svc.ensureConnected(rawUrl, opts);
+      if (!res.ok) {
+        throw new Error(res.error || 'Relay tunnel connect failed');
+      }
+      return;
+    }
     if (!opts.forceRefreshPop && existing?.isConnected()) return;
-    const res =
-      typeof svc.ensureConnected === 'function'
-        ? await svc.ensureConnected(rawUrl, opts)
-        : await svc.connectInstance({
-            instanceId: parsed.instanceId,
-            ...(opts.forceRefreshPop ? { forceRefreshPop: true } : {}),
-          });
+    const res = await svc.connectInstance({
+      instanceId: parsed.instanceId,
+      ...(opts.forceRefreshPop ? { forceRefreshPop: true } : {}),
+    });
     if (!res.ok) {
       throw new Error(res.error || 'Relay tunnel connect failed');
     }

@@ -545,4 +545,33 @@ test('createRelayInstanceAccessLock enforces 4003 revoked and 4009 displaced loc
   assert.equal(lock.hasAnyRevoked(), false);
   assert.deepEqual(lock.checkAutoConnectAllowed('inst_1'), { ok: true });
   assert.deepEqual(lock.checkAutoConnectAllowed('inst_3'), { ok: true });
+
+  // Session epoch & continuation validation + terminal handshake client failure + shared pin/error helpers
+  const snap = lock.captureContinuation('inst_1');
+  assert.equal(lock.validateContinuation('inst_1', snap), null);
+  lock.markDisplaced('inst_1');
+  assert.equal(lock.validateContinuation('inst_1', snap, { allowDisplacedReclaim: true }), null);
+  assert.equal(lock.validateContinuation('inst_1', snap, { allowDisplacedReclaim: false })?.code, 'SESSION_DISPLACED');
+  lock.markRevoked('inst_1');
+  assert.equal(lock.validateContinuation('inst_1', snap, { allowDisplacedReclaim: true })?.code, 'DEVICE_REVOKED');
+  lock.bumpSessionEpoch();
+  assert.equal(lock.validateContinuation('inst_1', snap)?.code, 'SESSION_INVALIDATED');
+
+  const freshLock = core.createRelayInstanceAccessLock();
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_x', { isRevoked: () => false, isDisplaced: () => false }), null);
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_x', { isDisplaced: () => true })?.code, 'SESSION_DISPLACED');
+  assert.equal(freshLock.terminalConnectFailureForClient('inst_y', { isRevoked: () => true })?.code, 'DEVICE_REVOKED');
+
+  assert.deepEqual(core.parsePinnedRelayGwKeys(null), Object.create(null));
+  assert.deepEqual(core.parsePinnedRelayGwKeys([]), Object.create(null));
+  const pins = core.parsePinnedRelayGwKeys({
+    Inst_A: 'aa'.repeat(32),
+    Inst_B: { gwPubKeyHex: 'BB'.repeat(32), keyEpoch: 3 },
+    Inst_Bad: { gwPubKeyHex: 'not-hex', keyEpoch: Number.NaN },
+  });
+  assert.deepEqual(pins.inst_a, { gwPubKeyHex: 'aa'.repeat(32), keyEpoch: 1 });
+  assert.deepEqual(pins.inst_b, { gwPubKeyHex: 'bb'.repeat(32), keyEpoch: 3 });
+  assert.equal(pins.inst_bad, undefined);
+  assert.equal(core.isUnauthorizedRelayAccountError({ name: 'RelayAccountError', status: 401, code: 'UNAUTH' }), true);
+  assert.deepEqual(core.readRelayAccountErrorMeta(new Error('plain')), {});
 });

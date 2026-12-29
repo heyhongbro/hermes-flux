@@ -1034,6 +1034,7 @@ export function createDesktopMultiGatewayWiring(deps: {
     configs?: readonly GatewayInstanceConfig[];
     connectIds?: readonly string[];
     disconnectIds?: readonly string[];
+    allowDisplacedReclaim?: boolean;
   }): Promise<void>;
   wakeAllSlots(reason?: string): Promise<ProbeOrWakeResult>;
   retryAllSlots(): Promise<ProbeOrWakeResult>;
@@ -1262,6 +1263,7 @@ export function createDesktopMultiGatewayWiring(deps: {
     configs?: readonly GatewayInstanceConfig[];
     connectIds?: readonly string[];
     disconnectIds?: readonly string[];
+    allowDisplacedReclaim?: boolean;
   }): Promise<void> {
     const configured = [...(options?.configs ?? loadGatewayConfigs())];
     const migrationPromise = ensureLegacyMigration(configured);
@@ -1281,7 +1283,10 @@ export function createDesktopMultiGatewayWiring(deps: {
       : configured.filter((cfg) => cfg.enabled !== false && !runtime.getSlot(cfg.id)?.connected);
     if (options?.connectIds?.length && connectTargets.length > 0) deps.getState().doneSessionsLoaded = false;
     if (connectTargets.length > 0) {
-      const settled = await Promise.allSettled(connectTargets.map((cfg) => runtime.connectGateway(cfg.id)));
+      const connectOpts = options?.allowDisplacedReclaim ? { allowDisplacedReclaim: true } : undefined;
+      const settled = await Promise.allSettled(
+        connectTargets.map((cfg) => runtime.connectGateway(cfg.id, undefined, connectOpts)),
+      );
       const anyAttemptedConnectOk = settled.some((r) => r.status === 'fulfilled' && r.value);
       const st = deps.getState();
       st.manualDisconnected = false;

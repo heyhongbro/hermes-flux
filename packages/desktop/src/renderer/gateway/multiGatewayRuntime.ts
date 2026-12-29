@@ -114,7 +114,7 @@ export interface MultiGatewayRuntimeDeps {
 export interface MultiGatewayRuntime {
   syncGateways(configs: readonly GatewayInstanceConfig[]): void;
   connectAll(): Promise<PromiseSettledResult<boolean>[]>;
-  connectGateway(gatewayId: GatewayInstanceId, wsUrlOverride?: string): Promise<boolean>;
+  connectGateway(gatewayId: GatewayInstanceId, wsUrlOverride?: string, opts?: { allowDisplacedReclaim?: boolean }): Promise<boolean>;
   reconnectGateway(gatewayId: GatewayInstanceId): Promise<boolean>;
   wakeSlot(gatewayId: GatewayInstanceId, reason?: string): Promise<ProbeOrWakeResult>;
   markNetworkOffline(): void;
@@ -424,12 +424,9 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
   };
 
   const manualReclaimDepthByGatewayId = new Map<string, number>();
-
   async function runWithManualReclaim<T>(gatewayId: GatewayInstanceId, fn: () => Promise<T>): Promise<T> {
     manualReclaimDepthByGatewayId.set(gatewayId, (manualReclaimDepthByGatewayId.get(gatewayId) ?? 0) + 1);
-    try {
-      return await fn();
-    } finally {
+    try { return await fn(); } finally {
       const next = (manualReclaimDepthByGatewayId.get(gatewayId) ?? 1) - 1;
       if (next <= 0) manualReclaimDepthByGatewayId.delete(gatewayId);
       else manualReclaimDepthByGatewayId.set(gatewayId, next);
@@ -1426,8 +1423,8 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
   return {
     syncGateways,
     connectAll: () => pool.connectAll(),
-    connectGateway: (gatewayId, wsUrlOverride) =>
-      runWithManualReclaim(gatewayId, () => pool.connectGateway(gatewayId, wsUrlOverride)),
+    connectGateway: (gatewayId, wsUrlOverride, opts) =>
+      opts?.allowDisplacedReclaim === true ? runWithManualReclaim(gatewayId, () => pool.connectGateway(gatewayId, wsUrlOverride)) : pool.connectGateway(gatewayId, wsUrlOverride),
     reconnectGateway: (gatewayId) => {
       const slot = pool.getSlot(gatewayId);
       const instanceId = slot?.config.relay?.instanceId;

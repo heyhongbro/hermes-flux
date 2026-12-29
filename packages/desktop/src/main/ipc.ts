@@ -643,15 +643,18 @@ export function registerIpcHandlers(
 
       const effectiveTimeoutMs = options.timeoutMs ?? (options.probeOnly ? 1_200 : 10_000);
       const parsedRelay = parseRelaySyntheticOrigin(baseUrl);
-      if (parsedRelay && !relayBridge.manager.getClient(parsedRelay.instanceId)?.isConnected()) {
+      const hasEnsureConnected = typeof relayAccountService.ensureConnected === 'function';
+      if (parsedRelay && (hasEnsureConnected || !relayBridge.manager.getClient(parsedRelay.instanceId)?.isConnected())) {
         const relayConnectTimeoutMs = Math.max(effectiveTimeoutMs, 10_000);
         let connectTimer: ReturnType<typeof setTimeout> | null = null;
         try {
           const relayRes = await Promise.race([
-            relayAccountService.connectInstance({
-              instanceId: parsedRelay.instanceId,
-              allowDisplacedReclaim: false,
-            }),
+            hasEnsureConnected
+              ? relayAccountService.ensureConnected(baseUrl)
+              : relayAccountService.connectInstance({
+                  instanceId: parsedRelay.instanceId,
+                  allowDisplacedReclaim: false,
+                }),
             new Promise<{ ok: false; error: string }>((resolve) => {
               connectTimer = setTimeout(() => {
                 resolve({ ok: false, error: `Relay connect timed out after ${relayConnectTimeoutMs}ms` });

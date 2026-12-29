@@ -1,6 +1,7 @@
-import type {
-  RelayAccountDevice,
-  RelayAccountOverview,
+import {
+  RelayAccountError,
+  type RelayAccountDevice,
+  type RelayAccountOverview,
 } from './accountClient.js';
 import type {
   RelayAccountStatusView,
@@ -126,10 +127,66 @@ export function findRevokedInstanceIdsInOverview(
 export const RELAY_DEVICE_REVOKED_ERROR = '4003 DEVICE_REVOKED: Relay device revoked';
 export const RELAY_SESSION_DISPLACED_ERROR =
   '4009 SESSION_DISPLACED: Relay session displaced by newer device';
+export const RELAY_SESSION_INVALIDATED_ERROR = 'Relay account not logged in';
+
+export interface PinnedRelayGwKeyEntry {
+  gwPubKeyHex: string;
+  keyEpoch: number;
+}
+
+export function parsePinnedRelayGwKeys(parsed: unknown): Record<string, PinnedRelayGwKeyEntry> {
+  const out: Record<string, PinnedRelayGwKeyEntry> = Object.create(null);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return out;
+  for (const [k, v] of Object.entries(parsed)) {
+    const key = k.trim().toLowerCase();
+    if (typeof v === 'string' && KEY_HEX_RE.test(v)) {
+      out[key] = { gwPubKeyHex: v.toLowerCase(), keyEpoch: 1 };
+    } else if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const obj = v as Record<string, unknown>;
+      const pub = typeof obj.gwPubKeyHex === 'string' ? obj.gwPubKeyHex.trim().toLowerCase() : '';
+      const epoch = typeof obj.keyEpoch === 'number' && Number.isFinite(obj.keyEpoch) ? obj.keyEpoch : 1;
+      if (KEY_HEX_RE.test(pub)) {
+        out[key] = { gwPubKeyHex: pub, keyEpoch: epoch };
+      }
+    }
+  }
+  return out;
+}
+
+export function readRelayAccountErrorMeta(err: unknown): { status?: number; code?: string } {
+  if (err instanceof RelayAccountError) {
+    return { status: err.status, ...(err.code ? { code: err.code } : {}) };
+  }
+  if (typeof err === 'object' && err !== null && Reflect.get(err, 'name') === 'RelayAccountError') {
+    const rawStatus = Reflect.get(err, 'status');
+    const rawCode = Reflect.get(err, 'code');
+    return {
+      ...(typeof rawStatus === 'number' ? { status: rawStatus } : {}),
+      ...(typeof rawCode === 'string' && rawCode ? { code: rawCode } : {}),
+    };
+  }
+  return {};
+}
+
+export function isUnauthorizedRelayAccountError(err: unknown): boolean {
+  return readRelayAccountErrorMeta(err).status === 401;
+}
 
 export interface RelayTunnelLockStateLike {
   isRevoked?(): boolean;
   isDisplaced?(): boolean;
+}
+
+export interface RelayConnectContinuationSnapshot {
+  readonly sessionEpoch: number;
+  readonly instanceEpoch: number;
+}
+
+export interface RelayTerminalConnectFailure {
+  readonly ok: false;
+  readonly error: string;
+  readonly code: 'DEVICE_REVOKED' | 'SESSION_DISPLACED' | 'SESSION_INVALIDATED';
+  readonly status: 401 | 403 | 409;
 }
 
 export type RelayAutoConnectGuardResult =
@@ -148,6 +205,17 @@ export interface RelayInstanceAccessLock {
   clearDisplaced(instanceId: string): void;
   clearInstance(instanceId: string): void;
   clearAll(disposeSession?: (instanceId: string) => void): void;
+  bumpSessionEpoch(): void;
+  captureContinuation(instanceId: string): RelayConnectContinuationSnapshot;
+  validateContinuation(
+    instanceId: string,
+    snapshot: RelayConnectContinuationSnapshot,
+    opts?: { allowDisplacedReclaim?: boolean; client?: RelayTunnelLockStateLike | null },
+  ): RelayTerminalConnectFailure | null;
+  terminalConnectFailureForClient(
+    instanceId: string,
+    client?: RelayTunnelLockStateLike | null,
+  ): RelayTerminalConnectFailure | null;
   recordRevocationsFromOverview(
     identity: Pick<StoredRelayClientIdentity, 'deviceId' | 'pubKeyHex'>,
     overview?: RelayIdentityOverviewLike | RelayAccountOverview | null,
@@ -176,7 +244,25 @@ export interface RelayInstanceAccessLock {
 export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
   const revoked = new Set<string>();
   const displaced = new Set<string>();
+  const instanceEpochs = new Map<string, number>();
+  let sessionEpoch = 0;
   const norm = (id: string): string => id.trim().toLowerCase();
+  const bumpInstance = (key: string): void => {
+    if (key) instanceEpochs.set(key, (instanceEpochs.get(key) ?? 0) + 1);
+  };
+
+  const revokedResult = () => ({
+    ok: false as const,
+    error: RELAY_DEVICE_REVOKED_ERROR,
+    code: 'DEVICE_REVOKED' as const,
+    status: 403 as const,
+  });
+  const displacedResult = () => ({
+    ok: false as const,
+    error: RELAY_SESSION_DISPLACED_ERROR,
+    code: 'SESSION_DISPLACED' as const,
+    status: 409 as const,
+  });
 
   return {
     markRevoked(instanceId: string): void {
@@ -184,28 +270,93 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
       if (!key) return;
       revoked.add(key);
       displaced.delete(key);
+      bumpInstance(key);
     },
     markDisplaced(instanceId: string): void {
       const key = norm(instanceId);
       if (!key) return;
       displaced.add(key);
+      bumpInstance(key);
     },
     clearDisplaced(instanceId: string): void {
-      displaced.delete(norm(instanceId));
+      const key = norm(instanceId);
+      if (displaced.delete(key)) bumpInstance(key);
     },
     clearInstance(instanceId: string): void {
       const key = norm(instanceId);
       revoked.delete(key);
       displaced.delete(key);
+      bumpInstance(key);
     },
     clearAll(disposeSession?: (instanceId: string) => void): void {
+      const tracked = new Set([...revoked, ...displaced]);
       if (disposeSession) {
-        for (const id of new Set([...revoked, ...displaced])) {
+        for (const id of tracked) {
           disposeSession(id);
         }
       }
+      for (const id of tracked) bumpInstance(id);
       revoked.clear();
       displaced.clear();
+    },
+    bumpSessionEpoch(): void {
+      sessionEpoch += 1;
+    },
+    captureContinuation(instanceId: string): RelayConnectContinuationSnapshot {
+      const key = norm(instanceId);
+      return { sessionEpoch, instanceEpoch: instanceEpochs.get(key) ?? 0 };
+    },
+    validateContinuation(
+      instanceId: string,
+      snapshot: RelayConnectContinuationSnapshot,
+      opts?: { allowDisplacedReclaim?: boolean; client?: RelayTunnelLockStateLike | null },
+    ): RelayTerminalConnectFailure | null {
+      const key = norm(instanceId);
+      if (snapshot.sessionEpoch !== sessionEpoch) {
+        return {
+          ok: false,
+          error: RELAY_SESSION_INVALIDATED_ERROR,
+          code: 'SESSION_INVALIDATED',
+          status: 401,
+        };
+      }
+      if (revoked.has(key) || Boolean(opts?.client?.isRevoked?.())) {
+        if (key) {
+          revoked.add(key);
+          displaced.delete(key);
+        }
+        return revokedResult();
+      }
+      if (
+        opts?.allowDisplacedReclaim === false &&
+        (displaced.has(key) || Boolean(opts?.client?.isDisplaced?.()))
+      ) {
+        if (key) displaced.add(key);
+        return displacedResult();
+      }
+      return null;
+    },
+    terminalConnectFailureForClient(
+      instanceId: string,
+      client?: RelayTunnelLockStateLike | null,
+    ): RelayTerminalConnectFailure | null {
+      const key = norm(instanceId);
+      if (Boolean(client?.isRevoked?.()) || revoked.has(key)) {
+        if (key) {
+          revoked.add(key);
+          displaced.delete(key);
+          bumpInstance(key);
+        }
+        return revokedResult();
+      }
+      if (Boolean(client?.isDisplaced?.())) {
+        if (key) {
+          displaced.add(key);
+          bumpInstance(key);
+        }
+        return displacedResult();
+      }
+      return null;
     },
     recordRevocationsFromOverview(
       identity: Pick<StoredRelayClientIdentity, 'deviceId' | 'pubKeyHex'>,
@@ -215,6 +366,7 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
       for (const id of ids) {
         revoked.add(id);
         displaced.delete(id);
+        bumpInstance(id);
       }
       return ids;
     },
@@ -229,22 +381,8 @@ export function createRelayInstanceAccessLock(): RelayInstanceAccessLock {
       const key = norm(instanceId);
       return displaced.has(key) || Boolean(client?.isDisplaced?.());
     },
-    revokedConnectResult() {
-      return {
-        ok: false as const,
-        error: RELAY_DEVICE_REVOKED_ERROR,
-        code: 'DEVICE_REVOKED' as const,
-        status: 403 as const,
-      };
-    },
-    displacedConnectResult() {
-      return {
-        ok: false as const,
-        error: RELAY_SESSION_DISPLACED_ERROR,
-        code: 'SESSION_DISPLACED' as const,
-        status: 409 as const,
-      };
-    },
+    revokedConnectResult: revokedResult,
+    displacedConnectResult: displacedResult,
     checkAutoConnectAllowed(
       instanceId: string,
       client?: RelayTunnelLockStateLike | null,

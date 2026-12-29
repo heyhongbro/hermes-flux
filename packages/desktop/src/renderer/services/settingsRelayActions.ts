@@ -47,6 +47,7 @@ export interface SettingsRelayControllerDeps {
     configs?: readonly GatewayInstanceConfig[];
     connectIds?: readonly string[];
     disconnectIds?: readonly string[];
+    allowDisplacedReclaim?: boolean;
   }) => Promise<void>;
   readonly connect?: () => Promise<void> | void;
   readonly render: () => void;
@@ -1267,6 +1268,7 @@ export function createSettingsRelayController(
           await deps.syncConfiguredGateways({
             configs: nextConfigs,
             connectIds: [entryId],
+            allowDisplacedReclaim: true,
           });
         } else {
           await deps.connect?.();

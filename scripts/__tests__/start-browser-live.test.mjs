@@ -1334,4 +1334,21 @@ test('createRelayBrowserBridge blocks post-4003 DEVICE_REVOKED and post-4009 SES
   );
   assert.equal(authCalls.length, authBefore4009);
   assert.equal(assignCalls.length, assignBefore4009);
+
+  // R2-1: Connected tunnel whose revocation is observed via passive getStatus() BEFORE POP WS close arrives -> 0 transport fetchImpl calls
+  displaced = false;
+  assert.equal((await svc.connectInstance({ instanceId: 'inst_br', gwPubKeyHex })).ok, true);
+  assert.equal(activeClients, 1);
+  let transportFetchCalls = 0;
+  relayBridge.fetchImpl = async () => { transportFetchCalls += 1; return new Response('ok', { status: 200 }); };
+  // Make /v1/me report current deviceId as revoked while activeClients is still 1 (WS close not yet delivered)
+  const currDev = JSON.parse(storeMap.get('relay:client-identity:v2:u_br')).deviceId;
+  authCalls[0] = currDev;
+  revoked = true;
+  await svc.getStatus();
+  await assert.rejects(
+    () => browserBridge.fetchImpl('https://inst_br.relay.hermes.internal/api/status', { method: 'GET' }),
+    /4003 DEVICE_REVOKED/,
+  );
+  assert.equal(transportFetchCalls, 0);
 });
