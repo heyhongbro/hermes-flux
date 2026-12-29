@@ -171,8 +171,11 @@ export function createRendererPluginServices(opts: {
     return s.restProxy(req);
   };
   const notifyRestartCompleted = (gatewayId: string): void => {
+    if (opts.onGatewayRestartCompleted) {
+      opts.onGatewayRestartCompleted(gatewayId);
+      return;
+    }
     opts.getSlot(gatewayId)?.capabilityStore?.recordGatewayRestartCompleted(gatewayId);
-    opts.onGatewayRestartCompleted?.(gatewayId);
   };
   const pluginUpdateService = createGatewayPluginUpdateService({
     getGateways: () => buildPluginUpdateGatewayDescriptors(opts.getConfigs(), opts.getSlot),

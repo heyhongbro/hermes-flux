@@ -190,22 +190,23 @@ test('capabilityFeedback: exercises all readCapabilityState arms and 4-way edge 
   assert.equal(resolveCapabilityFeedback(p, 'providerAuthHealth', { error: { status: 401 }, lang: 'en' }).reason, 'auth-or-unknown');
   assert.equal(resolveCapabilityFeedback(p, 'providerAuthHealth', { error: { code: 'SKILL_REVOKED', detail: 'Revoked' }, lang: 'en' }).reason, 'backend-disabled');
 
-  for (const cap of [
-    'foldedHello',
-    'replayPaging',
-    'inlineHeartbeat',
-    'changeEvents',
-    'automaticTurns',
-    'promptSubmitReplyTo',
-    'promptReplaceQueuedReplyTo',
-    'promptCancelBatch',
-    'promptSendQueuedNext',
-    'providerAuthHealth',
-    'fileVersionRollback',
-    'skillsRevoked',
-  ]) {
+  const expectedReasons = {
+    foldedHello: 'auth-or-unknown',
+    replayPaging: 'auth-or-unknown',
+    inlineHeartbeat: 'auth-or-unknown',
+    changeEvents: 'auth-or-unknown',
+    automaticTurns: 'auth-or-unknown',
+    promptSubmitReplyTo: 'auth-or-unknown',
+    promptReplaceQueuedReplyTo: 'auth-or-unknown',
+    promptCancelBatch: 'auth-or-unknown',
+    promptSendQueuedNext: 'auth-or-unknown',
+    providerAuthHealth: 'auth-or-unknown',
+    fileVersionRollback: 'auth-or-unknown',
+    skillsRevoked: 'auth-or-unknown',
+  };
+  for (const [cap, expectedReason] of Object.entries(expectedReasons)) {
     const fb = resolveCapabilityFeedback(p, cap, { lang: 'en' });
-    assert.ok(fb.reason);
+    assert.equal(fb.reason, expectedReason, `${cap} should resolve to ${expectedReason}`);
   }
 
   // Fallback with statusVerified=true -> actionKind='refresh-status'
@@ -393,7 +394,7 @@ test('directoryPickerService & skillsCompat: remaining defensive branches', asyn
   const soft501 = await renameProjectDirectory('/opt/data/ws/a', 'b', {
     gatewayUrl: 'https://gw.example',
     fsRenameCapability: 'supported',
-    platformBridge: { httpProxy: async () => ({ ok: false, code: 'atomic_rename_unsupported', detail: 'no atomic' }) },
+    platformBridge: { httpProxy: async () => ({ ok: false, status: 501, code: 'atomic_rename_unsupported', detail: 'no atomic' }) },
   });
   assert.equal(soft501.ok, false);
   if (!soft501.ok) assert.equal(soft501.code, 'FS_RENAME_DENIED');

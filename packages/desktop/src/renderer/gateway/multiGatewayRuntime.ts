@@ -128,11 +128,9 @@ export interface MultiGatewayRuntime {
   disconnectGateway(gatewayId: GatewayInstanceId, manual?: boolean): boolean;
   disconnectAll(manual?: boolean): void;
   setSlotSlice(gatewayId: GatewayInstanceId, patch: Partial<SlotSnapshotData>): AggregatedMultiGatewayView;
-  mutateSlotSlice(
-    gatewayId: GatewayInstanceId,
-    updater: (prev: SlotSnapshotData) => Partial<SlotSnapshotData> | null,
-  ): AggregatedMultiGatewayView | null;
+  mutateSlotSlice(gatewayId: GatewayInstanceId, updater: (prev: SlotSnapshotData) => Partial<SlotSnapshotData> | null): AggregatedMultiGatewayView | null;
   seedSlotSliceIfEmpty(gatewayId: GatewayInstanceId, patch: Partial<SlotSnapshotData>): boolean;
+  recordGatewayRestartCompleted(gatewayId: GatewayInstanceId): void;
   hasAuthoritativeSlice(gatewayId: GatewayInstanceId): boolean;
   getSliceVersion(): number;
   getClient(gatewayId?: GatewayInstanceId): HermesGatewayClient | null;
@@ -1478,13 +1476,11 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       return wakeResult;
     },
     markNetworkOffline: () => pool.markNetworkOffline(),
+    recordGatewayRestartCompleted: (gatewayId) => pool.recordGatewayRestartCompleted(gatewayId),
     invalidateRouteCache,
     reprobeGateway,
     disconnectGateway: (gatewayId, manual = true) => pool.disconnectGateway(gatewayId, manual),
-    disconnectAll(manual = true) {
-      activeRouteByGatewayId.clear();
-      pool.disconnectAll(manual);
-    },
+    disconnectAll(manual = true) { activeRouteByGatewayId.clear(); pool.disconnectAll(manual); },
     setSlotSlice,
     mutateSlotSlice,
     seedSlotSliceIfEmpty,

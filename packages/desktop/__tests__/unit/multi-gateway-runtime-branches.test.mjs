@@ -1307,3 +1307,89 @@ test('multiGatewayRuntime handshake inspector and ticket refresher target active
     runtime.dispose();
   }
 });
+
+test('P2-02: multiGatewayRuntime multi-candidate fallback preserves full status capabilities and direct<->relay switch invalidates capability store', async () => {
+  const sockets = [];
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => ({
+      authenticateGateway: async (opts) => {
+        if (opts.probeOnly) {
+          return { ok: true, latency: opts.url.includes('win') ? 5 : 20, version: '1.1.2' };
+        }
+        // Winner fails full auth transiently -> falls back to 2nd candidate with verified metadata!
+        if (opts.url.includes('win')) {
+          return { ok: false, message: 'connect ECONNRESET', authError: false };
+        }
+        return {
+          ok: true,
+          ticket: 'tk-fb',
+          latency: 22,
+          version: '1.1.2',
+          rawVersion: '1.1.2',
+          versionSource: 'status',
+          installId: 'inst-fb',
+          authRequired: true,
+          statusVerified: true,
+          statusMetadata: { fsRename: true, configUnset: ['model'] },
+          statusExtras: { profileImport: true },
+        };
+      },
+      relayConnectInstance: async () => ({
+        ok: true,
+        gatewayUrl: 'https://inst-fb.relay.hermes.internal',
+      }),
+    }),
+    resolvePassword: async () => 'secret',
+    socketFactory: (url) => {
+      const s = {
+        url,
+        readyState: 1,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send() {},
+        close() {
+          this.readyState = 3;
+        },
+      };
+      sockets.push(s);
+      return s;
+    },
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+
+  try {
+    const baseCfg = {
+      id: 'gw-fb-switch',
+      name: 'FallbackGW',
+      url: 'https://fb.example.com',
+      enabled: true,
+      routeKind: 'direct',
+      routePolicy: 'auto',
+      endpoints: [
+        { id: 'ep-win', kind: 'lan', url: 'https://win.example.com', priority: 1, enabled: true },
+        { id: 'ep-fb', kind: 'public', url: 'https://fb.example.com', priority: 2, enabled: true },
+      ],
+      relay: { instanceId: 'inst-fb', gwPubKey: 'ab'.repeat(32) },
+    };
+    runtime.syncGateways([baseCfg]);
+    assert.equal(await runtime.connectGateway('gw-fb-switch'), true);
+    const slot = runtime.getSlot('gw-fb-switch');
+    assert.equal(slot.capabilityStore.getProfile('gw-fb-switch').statusVerified, true);
+    assert.equal(slot.capabilityStore.getProfile('gw-fb-switch').features.profileImport, 'supported');
+    assert.equal(slot.capabilityStore.getProfileCapabilities('gw-fb-switch', 'default').fsRename, 'supported');
+    const directFence = slot.capabilityStore.captureWriteFence('gw-fb-switch', 'default');
+
+    // Switch policy from direct/auto to relay-only -> invalidates direct capability fence immediately
+    runtime.syncGateways([{ ...baseCfg, routePolicy: 'relay-only' }]);
+    assert.equal(
+      slot.capabilityStore.isFenceValid(directFence),
+      false,
+      'direct -> relay switch must invalidate prior direct capability fence',
+    );
+  } finally {
+    runtime.dispose();
+  }
+});

@@ -596,9 +596,15 @@ export async function renameProjectDirectory(
         return { ok: false, error: 'Gateway returned invalid /api/fs/rename response' };
       }
       const codeStr = typeof obj.code === 'string' ? obj.code.trim() : '';
+      const bodyStatus =
+        typeof obj.status === 'number' && Number.isFinite(obj.status)
+          ? obj.status
+          : typeof obj.statusCode === 'number' && Number.isFinite(obj.statusCode)
+            ? obj.statusCode
+            : undefined;
       if (
-        codeStr === 'atomic_rename_unsupported' ||
-        codeStr === 'rename_backend_unsupported'
+        bodyStatus === 501 &&
+        (codeStr === 'atomic_rename_unsupported' || codeStr === 'rename_backend_unsupported')
       ) {
         const errText =
           (typeof obj.detail === 'string' && obj.detail.trim()) ||
@@ -620,7 +626,12 @@ export async function renameProjectDirectory(
           (typeof obj.detail === 'string' && obj.detail.trim()) ||
           (typeof obj.error === 'string' && obj.error.trim()) ||
           'Failed to rename directory';
-        return { ok: false, error: errText, detail: errText };
+        return {
+          ok: false,
+          error: errText,
+          ...(bodyStatus !== undefined ? { status: bodyStatus } : {}),
+          detail: errText,
+        };
       }
       if (obj.ok !== true || typeof obj.path !== 'string' || !obj.path.trim()) {
         return { ok: false, error: 'Gateway returned invalid /api/fs/rename response' };
@@ -645,7 +656,7 @@ export async function renameProjectDirectory(
               : String(err);
       let status = typeof rec?.status === 'number' ? rec.status : 0;
       if (status === 0) {
-        const m = /\b([45]\d{2})\b/.exec(rawMsg);
+        const m = /(?:\bHTTP(?:\/\d(?:\.\d)?)?\s+|\bstatus(?:\s*code)?\s*[:=]\s*)([45]\d{2})\b/i.exec(rawMsg);
         if (m) status = Number.parseInt(m[1]!, 10);
       }
       let detail = typeof rec?.detail === 'string' ? rec.detail.trim() : '';

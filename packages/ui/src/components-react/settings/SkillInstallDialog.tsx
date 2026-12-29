@@ -130,6 +130,7 @@ export function SkillInstallDialog({
   const [installingId, setInstallingId] = React.useState<string | null>(null);
   const [sessionInstalled, setSessionInstalled] = React.useState<Set<string>>(() => new Set());
   const seqRef = React.useRef(0);
+  const wasOpenRef = React.useRef(false);
   const onBusyChangeRef = React.useRef(onBusyChange);
   onBusyChangeRef.current = onBusyChange;
   const busyRef = React.useRef(false);
@@ -172,17 +173,20 @@ export function SkillInstallDialog({
         }));
       }
     },
-    [onSearchSkills, targetProfile],
+    [onSearchSkills, targetProfile, gatewayId, gatewayVersion],
   );
 
   React.useEffect(() => {
     if (!open) {
+      wasOpenRef.current = false;
       seqRef.current += 1;
       installSeqRef.current += 1;
       setInstallingId(null);
       notifyBusy(false);
       return;
     }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setQuery('');
     setPage(1);
     setSessionInstalled(new Set());

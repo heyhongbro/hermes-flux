@@ -102,7 +102,6 @@ const CONSUMPTION = {
       'components-react/patterns/RelayClientLimitModal.tsx',
       'components-react/patterns/CapabilityNotice.tsx',
       'components-react/patterns/RelaySessionStatusBar.tsx',
-      'components-react/patterns/CapabilityNotice.tsx',
       'components-react/settings/McpAddDialog.tsx',
       'components-react/settings/McpRemoveConfirmDialog.tsx',
       'components-react/settings/SkillDetailDialog.tsx',

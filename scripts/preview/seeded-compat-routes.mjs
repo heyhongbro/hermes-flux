@@ -78,9 +78,10 @@ export function handleCompatPreviewHttp(req, res, p, urlObj, ctx) {
       sendJson(res, 401, { error: 'unauthorized' });
       return true;
     }
-    // 返回结构化 atomic_rename_unsupported 载荷（走 HTTP 200 避免 browser-live 代理触发浏览器 502 console.error）
+    // 返回结构化 atomic_rename_unsupported 载荷（显式 status: 501，走 HTTP 200 避免 browser-live 代理触发浏览器 502 console.error）
     sendJson(res, 200, {
       ok: false,
+      status: 501,
       code: 'atomic_rename_unsupported',
       detail: 'Atomic rename is disabled on this workspace backend.',
     });

@@ -172,12 +172,13 @@ test('createProjectDirectoryActions: slot-bound fencing aborts on slot replaceme
     getDesktopApi: () => undefined,
     getEffectiveUrl: (u) => u,
   });
-  const browseNoProxy = await restActions.onBrowseProjectDirectory('');
-  assert.equal(browseNoProxy.ok, false);
+  const browseViaRest = await restActions.onBrowseProjectDirectory('');
+  assert.equal(browseViaRest.ok, false);
+  const beforeRenameRestCalls = restCalls.length;
   const renameViaRest = await restActions.onRenameProjectDirectory('/srv/ws/old', 'renamed');
   assert.deepEqual(renameViaRest, { ok: true, path: '/srv/ws/renamed' });
-  assert.equal(restCalls.length, 1);
-  assert.equal(restCalls[0].path, '/api/fs/rename');
+  assert.equal(restCalls.length, beforeRenameRestCalls + 1);
+  assert.equal(restCalls[restCalls.length - 1].path, '/api/fs/rename');
 
   // 2. desktopApi.httpProxy forwards slot.ticket and activeEndpointUrl
   const forwarded = [];

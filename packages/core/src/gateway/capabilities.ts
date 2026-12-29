@@ -191,6 +191,7 @@ export interface CapabilityProbeUpdate {
 export interface GatewayCapabilityStore {
   getProfile(gatewayId: string): GatewayCapabilityProfile;
   getProfileCapabilities(gatewayId: string, profile?: string): ProfileScopedCapabilities;
+  getInvalidationVersion(gatewayId: string): number;
   captureWriteFence(gatewayId: string, profile?: string): CapabilityWriteFence;
   isFenceValid(fence: CapabilityWriteFence): boolean;
   invalidateGateway(
@@ -226,7 +227,7 @@ const DEFAULT_PROFILE_CAPABILITIES: ProfileScopedCapabilities = Object.freeze({
   statusVerified: false,
 });
 
-const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/i;
+const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/i;
 
 const READ_ONLY_RPC_METHODS = new Set([
   'ping',
@@ -349,7 +350,35 @@ export function resolveTransportKind(url: string, routeKind?: GatewayRouteKind):
   return 'direct-remote';
 }
 
-/** 比较两个语义版本号，任一无法解析时返回 `null`。 */
+function compareSemverPrerelease(a: string | undefined, b: string | undefined): -1 | 0 | 1 {
+  if (!a && !b) return 0;
+  if (a && !b) return -1;
+  if (!a && b) return 1;
+  const partsA = a!.split('.');
+  const partsB = b!.split('.');
+  const len = Math.max(partsA.length, partsB.length);
+  for (let i = 0; i < len; i += 1) {
+    const pa = partsA[i];
+    const pb = partsB[i];
+    if (pa === undefined) return -1;
+    if (pb === undefined) return 1;
+    if (pa === pb) continue;
+    const aNum = /^\d+$/.test(pa);
+    const bNum = /^\d+$/.test(pb);
+    if (aNum && bNum) {
+      const na = Number.parseInt(pa, 10);
+      const nb = Number.parseInt(pb, 10);
+      if (na !== nb) return na < nb ? -1 : 1;
+    } else if (aNum !== bNum) {
+      return aNum ? -1 : 1;
+    } else {
+      return pa < pb ? -1 : 1;
+    }
+  }
+  return 0;
+}
+
+/** 比较两个语义版本号（含 SemVer 2.0 预发布优先级），任一无法解析时返回 `null`。 */
 export function compareGatewaySemver(
   a: string | null | undefined,
   b: string | null | undefined,
@@ -363,7 +392,7 @@ export function compareGatewaySemver(
     const nb = Number.parseInt(mb[i]!, 10);
     if (na !== nb) return na < nb ? -1 : 1;
   }
-  return 0;
+  return compareSemverPrerelease(ma[4], mb[4]);
 }
 
 /**
@@ -660,6 +689,8 @@ export function createGatewayCapabilityStore(): GatewayCapabilityStore {
       const key = normalizeProfileKey(profile);
       return current.byProfile[key] ?? DEFAULT_PROFILE_CAPABILITIES;
     },
+
+    getInvalidationVersion: (gatewayId) => ensure(gatewayId).invalidationVersion,
 
     captureWriteFence: (gatewayId, profile) => {
       const current = ensure(gatewayId);

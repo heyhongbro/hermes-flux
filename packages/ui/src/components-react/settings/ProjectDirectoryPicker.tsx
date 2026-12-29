@@ -248,6 +248,8 @@ export function ProjectDirectoryPicker({
   const valueRef = React.useRef(value);
   valueRef.current = value;
   const scopeKeyRef = React.useRef(scopeKey);
+  const inlineModeRef = React.useRef(inlineMode);
+  inlineModeRef.current = inlineMode;
   const draftsByScopeRef = React.useRef<
     Map<
       string,
@@ -424,7 +426,8 @@ export function ProjectDirectoryPicker({
 
   const handleStartCreate = (parentPath: string): void => {
     const normParent = normalizeWorkspacePath(parentPath);
-    if (!normParent || disabled) return;
+    if (!normParent || disabled || inlineBusy) return;
+    inlineSeqRef.current += 1;
     setErrorText(null);
     setInlineMode({ type: 'create', parentPath: normParent });
     setInlineDraft('');
@@ -434,7 +437,8 @@ export function ProjectDirectoryPicker({
   };
 
   const handleStartRename = (entry: ProjectDirectoryEntry): void => {
-    if (disabled) return;
+    if (disabled || inlineBusy) return;
+    inlineSeqRef.current += 1;
     setErrorText(null);
     setInlineMode({ type: 'rename', targetPath: entry.path, originalName: entry.name });
     setInlineDraft(entry.name);
@@ -449,9 +453,22 @@ export function ProjectDirectoryPicker({
     }
 
     const targetScope = scopeKeyRef.current;
+    const targetEditPath =
+      inlineMode.type === 'rename' ? inlineMode.targetPath : inlineMode.parentPath;
     const reqSeq = ++inlineSeqRef.current;
-    const isStale = (): boolean =>
-      !mountedRef.current || scopeKeyRef.current !== targetScope || inlineSeqRef.current !== reqSeq;
+    const isStale = (): boolean => {
+      if (!mountedRef.current || scopeKeyRef.current !== targetScope || inlineSeqRef.current !== reqSeq) {
+        return true;
+      }
+      const curMode = inlineModeRef.current;
+      const curEditPath =
+        curMode?.type === 'rename'
+          ? curMode.targetPath
+          : curMode?.type === 'create'
+            ? curMode.parentPath
+            : null;
+      return curEditPath !== targetEditPath;
+    };
 
     setInlineBusy(true);
     setErrorText(null);
@@ -721,7 +738,7 @@ export function ProjectDirectoryPicker({
                               type="button"
                               variant="ghost"
                               size={isMobile ? 'icon' : 'icon-xs'}
-                              disabled={disabled}
+                              disabled={disabled || inlineBusy}
                               aria-label={t('settings.dirPickerCreateSubfolder')}
                               data-dir-create={entry.path}
                               onClick={() => handleStartCreate(entry.path)}
@@ -738,7 +755,7 @@ export function ProjectDirectoryPicker({
                               type="button"
                               variant="ghost"
                               size={isMobile ? 'icon' : 'icon-xs'}
-                              disabled={disabled}
+                              disabled={disabled || inlineBusy}
                               aria-label={t('settings.dirPickerRenameFolder')}
                               data-dir-rename={entry.path}
                               onClick={() => handleStartRename(entry)}
@@ -831,8 +848,12 @@ export function ProjectDirectoryPicker({
           onAction={
             capabilityFeedback.actionKind === 'reauthenticate'
               ? () => {
-                  const targetScope = scopeKey;
-                  setCapabilityFeedback(null);
+                  const targetScope = scopeKeyRef.current;
+                  const reqSeq = ++inlineSeqRef.current;
+                  const isCurrentRecovery = (): boolean =>
+                    mountedRef.current &&
+                    scopeKeyRef.current === targetScope &&
+                    inlineSeqRef.current === reqSeq;
                   if (onReauthenticateGateway) {
                     void Promise.resolve(
                       onReauthenticateGateway({
@@ -840,23 +861,43 @@ export function ProjectDirectoryPicker({
                         profile: effectiveProfileName,
                       }),
                     ).then((res) => {
-                      if (!mountedRef.current || scopeKeyRef.current !== targetScope) return;
+                      if (!isCurrentRecovery()) return;
+                      if (res && typeof res === 'object' && 'ok' in res && res.ok === false) {
+                        if ('message' in res && typeof res.message === 'string' && res.message) {
+                          setErrorText(mapDirectoryError(res.message));
+                        }
+                        return;
+                      }
+                      setCapabilityFeedback(null);
                       if (res && typeof res === 'object' && 'capabilityProfile' in res && res.capabilityProfile) {
                         setLiveCapabilityProfile(res.capabilityProfile);
                       }
                     });
                   } else if (onRefreshCapabilityStatus) {
-                    void onRefreshCapabilityStatus({
-                      gatewayId: effectiveGatewayId,
-                      profile: effectiveProfileName,
+                    void Promise.resolve(
+                      onRefreshCapabilityStatus({
+                        gatewayId: effectiveGatewayId,
+                        profile: effectiveProfileName,
+                      }),
+                    ).then((res) => {
+                      if (!isCurrentRecovery()) return;
+                      if (res && typeof res === 'object' && 'ok' in res && res.ok === false) return;
+                      setCapabilityFeedback(null);
+                      if (res && typeof res === 'object' && 'capabilityProfile' in res && res.capabilityProfile) {
+                        setLiveCapabilityProfile(res.capabilityProfile);
+                      }
                     });
                   }
                 }
               : capabilityFeedback.actionKind === 'retry' ||
                   capabilityFeedback.actionKind === 'refresh-status'
                 ? () => {
-                    const targetScope = scopeKey;
-                    setCapabilityFeedback(null);
+                    const targetScope = scopeKeyRef.current;
+                    const reqSeq = ++inlineSeqRef.current;
+                    const isCurrentRecovery = (): boolean =>
+                      mountedRef.current &&
+                      scopeKeyRef.current === targetScope &&
+                      inlineSeqRef.current === reqSeq;
                     if (onRefreshCapabilityStatus) {
                       void Promise.resolve(
                         onRefreshCapabilityStatus({
@@ -864,12 +905,20 @@ export function ProjectDirectoryPicker({
                           profile: effectiveProfileName,
                         }),
                       ).then((res) => {
-                        if (!mountedRef.current || scopeKeyRef.current !== targetScope) return;
+                        if (!isCurrentRecovery()) return;
+                        if (res && typeof res === 'object' && 'ok' in res && res.ok === false) {
+                          if ('message' in res && typeof res.message === 'string' && res.message) {
+                            setErrorText(mapDirectoryError(res.message));
+                          }
+                          return;
+                        }
+                        setCapabilityFeedback(null);
                         if (res && typeof res === 'object' && 'capabilityProfile' in res && res.capabilityProfile) {
                           setLiveCapabilityProfile(res.capabilityProfile);
                         }
                       });
                     } else {
+                      setCapabilityFeedback(null);
                       void loadDirectory(rootPath || '', { expand: true });
                     }
                   }

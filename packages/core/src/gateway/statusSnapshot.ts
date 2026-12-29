@@ -29,6 +29,7 @@ export interface ParsedGatewayStatus {
   readonly authRequired: boolean;
   readonly version?: string;
   readonly rawVersion: string | null;
+  readonly versionExplicitlyCleared?: boolean;
   readonly versionSource: GatewayVersionSource;
   readonly installId?: string;
   readonly statusVerified?: boolean;
@@ -83,8 +84,10 @@ export function isCredibleGatewayStatusPayload(raw: unknown): boolean {
 export function parseGatewayStatusSnapshot(raw: unknown): ParsedGatewayStatus {
   const obj = asStatusRecord(raw);
   const authRequired = obj.auth_required === true;
+  const hasExplicitVersionKey = Object.prototype.hasOwnProperty.call(obj, 'version');
   const version = readTrimmedString(obj.version);
   const rawVersion = version ?? null;
+  const versionExplicitlyCleared = hasExplicitVersionKey && version === undefined;
   const versionSource: GatewayVersionSource = rawVersion ? 'status' : 'fallback';
   const installId = readTrimmedString(obj.install_id);
 
@@ -130,6 +133,7 @@ export function parseGatewayStatusSnapshot(raw: unknown): ParsedGatewayStatus {
     authRequired,
     ...(version ? { version } : {}),
     rawVersion,
+    ...(versionExplicitlyCleared ? { versionExplicitlyCleared: true } : {}),
     versionSource,
     ...(installId ? { installId } : {}),
     ...(statusMetadata ? { statusMetadata } : {}),
@@ -143,7 +147,12 @@ export function mergeGatewayStatusSnapshots(
 ): ParsedGatewayStatus {
   if (!postLogin) return preLogin;
 
-  const rawVersion = postLogin.rawVersion ?? preLogin.rawVersion;
+  const rawVersion = postLogin.versionExplicitlyCleared
+    ? null
+    : (postLogin.rawVersion ?? preLogin.rawVersion);
+  const versionExplicitlyCleared =
+    postLogin.versionExplicitlyCleared === true ||
+    (rawVersion === null && preLogin.versionExplicitlyCleared === true);
   const versionSource: GatewayVersionSource = rawVersion ? 'status' : 'fallback';
   const installId = postLogin.installId ?? preLogin.installId;
 
@@ -176,6 +185,7 @@ export function mergeGatewayStatusSnapshots(
     authRequired: preLogin.authRequired,
     ...(rawVersion ? { version: rawVersion } : {}),
     rawVersion,
+    ...(versionExplicitlyCleared ? { versionExplicitlyCleared: true } : {}),
     versionSource,
     ...(installId ? { installId } : {}),
     ...(statusVerified !== undefined ? { statusVerified } : {}),
@@ -310,11 +320,25 @@ export async function refreshAuthenticatedGatewayStatus(options: {
         await safeCancelBody(res);
         return options.preLogin;
       }
-      if (controller.signal.aborted || !isCredibleGatewayStatusPayload(payload)) {
+      if (controller.signal.aborted) {
+        return options.preLogin;
+      }
+      const parsed = parseGatewayStatusSnapshot(payload);
+      if (!isCredibleGatewayStatusPayload(payload)) {
+        if (parsed.versionExplicitlyCleared) {
+          return {
+            ...options.preLogin,
+            version: undefined,
+            rawVersion: null,
+            versionExplicitlyCleared: true,
+            versionSource: 'fallback',
+            statusVerified: false,
+          };
+        }
         return options.preLogin;
       }
       return mergeGatewayStatusSnapshots(options.preLogin, {
-        ...parseGatewayStatusSnapshot(payload),
+        ...parsed,
         statusVerified: true,
       });
       // gate-degrade: 登录后 /api/status 补拉异常时保留登录前快照，不使已成功登录失效

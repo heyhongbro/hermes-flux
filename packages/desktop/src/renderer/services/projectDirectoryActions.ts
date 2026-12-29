@@ -69,125 +69,55 @@ export function createProjectDirectoryActions(
     return deps.getState().profileName?.trim() || 'default';
   };
 
-  function buildExecShell(targetProfile: string) {
-    const client = deps.getGatewayClient();
-    const state = deps.getState();
-    const connected = deps.isGatewayConnected ? deps.isGatewayConnected() : state.gatewayConnected;
-    if (!client || !connected) return undefined;
-    return async (command: string, overrideProfile?: string) =>
-      await client.request<{ stdout?: string; stderr?: string; code?: number }>('shell.exec', {
-        command,
-        profile: overrideProfile || targetProfile || 'default',
-      });
-  }
+  function captureBoundGatewayContext() {
+    const targetProfile = resolveProfile();
+    const capturedGwId = deps.getSelectedGatewayId?.() || '';
+    const capturedSlot = deps.getGatewaySlot?.(capturedGwId || undefined);
+    const capturedUrl = capturedSlot
+      ? deps.getEffectiveUrl(capturedSlot.activeEndpointUrl || capturedSlot.config.url)
+      : resolveGatewayUrl();
+    const capturedClient = capturedSlot ? capturedSlot.client : deps.getGatewayClient();
+    const capturedConnected = capturedSlot
+      ? capturedSlot.connected
+      : deps.isGatewayConnected
+        ? deps.isGatewayConnected()
+        : deps.getState().gatewayConnected;
+    const initialFence: CapabilityWriteFence | null = capturedSlot?.capabilityStore
+      ? capturedSlot.capabilityStore.captureWriteFence(capturedSlot.gatewayId, targetProfile)
+      : null;
 
-  return {
-    onBrowseProjectDirectory: async (dirPath) => {
-      const targetProfile = resolveProfile();
-      const gwId = deps.getSelectedGatewayId?.() || '';
-      const slot = deps.getGatewaySlot?.(gwId || undefined);
-      let fsCap: FsRenameCapabilityState | undefined;
-      if (slot && deps.ensureProfileFsRenameCapability) {
-        fsCap = await deps.ensureProfileFsRenameCapability(slot, targetProfile);
-      } else if (slot?.capabilityStore) {
-        fsCap = slot.capabilityStore.getProfileCapabilities(slot.gatewayId, targetProfile).fsRename;
-      } else if (deps.getFsRenameCapability) {
-        fsCap = deps.getFsRenameCapability(targetProfile);
+    const isStillActiveBinding = (): boolean => {
+      if (capturedGwId && deps.getSelectedGatewayId && deps.getSelectedGatewayId() !== capturedGwId) {
+        return false;
       }
-      return await browseProjectDirectory(dirPath, {
-        platformBridge: deps.getDesktopApi?.(),
-        gatewayUrl: resolveGatewayUrl(),
-        profile: targetProfile,
-        ...(fsCap !== undefined ? { fsRenameCapability: fsCap } : {}),
-        execShell: buildExecShell(targetProfile),
-      });
-    },
-
-    onCreateProjectDirectory: async (
-      parentPath,
-      folderName,
-      options?: { source?: ProjectDirectorySource; lockedRoot?: string | null },
-    ) => {
-      const targetProfile = resolveProfile();
-      return await createProjectDirectory(parentPath, folderName, {
-        platformBridge: deps.getDesktopApi?.(),
-        gatewayUrl: resolveGatewayUrl(),
-        profile: targetProfile,
-        source: options?.source,
-        lockedRoot: options?.lockedRoot,
-        execShell: buildExecShell(targetProfile),
-      });
-    },
-
-    onRenameProjectDirectory: async (
-      dirPath,
-      newName,
-      options?: { source?: ProjectDirectorySource; lockedRoot?: string | null },
-    ) => {
-      // 派发前锁定目标网关、Slot、URL、RPC Client 与写围栏，任何 await 后若已切走则直接中止，严禁把请求发往新网关
-      const targetProfile = resolveProfile();
-      const capturedGwId = deps.getSelectedGatewayId?.() || '';
-      const capturedSlot = deps.getGatewaySlot?.(capturedGwId || undefined);
-      const capturedUrl = capturedSlot
-        ? deps.getEffectiveUrl(capturedSlot.activeEndpointUrl || capturedSlot.config.url)
-        : resolveGatewayUrl();
-      const capturedClient = capturedSlot ? capturedSlot.client : deps.getGatewayClient();
-      const capturedConnected = capturedSlot
-        ? capturedSlot.connected
-        : deps.isGatewayConnected
-          ? deps.isGatewayConnected()
-          : deps.getState().gatewayConnected;
-      const initialFence: CapabilityWriteFence | null = capturedSlot?.capabilityStore
-        ? capturedSlot.capabilityStore.captureWriteFence(capturedSlot.gatewayId, targetProfile)
-        : null;
-
-      const isStillActiveBinding = (): boolean => {
-        if (capturedGwId && deps.getSelectedGatewayId && deps.getSelectedGatewayId() !== capturedGwId) {
+      if (resolveProfile() !== targetProfile) {
+        return false;
+      }
+      if (capturedSlot && deps.getGatewaySlot) {
+        const currentSlot = deps.getGatewaySlot(capturedGwId || capturedSlot.gatewayId);
+        if (currentSlot !== capturedSlot) return false;
+      }
+      if (capturedSlot && capturedSlot.client !== capturedClient) {
+        return false;
+      }
+      if (capturedSlot?.capabilityStore && initialFence) {
+        const curProf = capturedSlot.capabilityStore.getProfile(capturedSlot.gatewayId);
+        if (
+          curProf.clientInstanceId !== initialFence.clientInstanceId ||
+          curProf.socketGeneration !== initialFence.socketGeneration
+        ) {
           return false;
         }
-        if (capturedSlot && deps.getGatewaySlot) {
-          const currentSlot = deps.getGatewaySlot(capturedGwId || capturedSlot.gatewayId);
-          if (currentSlot !== capturedSlot) return false;
-        }
-        if (capturedSlot && capturedSlot.client !== capturedClient) {
-          return false;
-        }
-        if (capturedSlot?.capabilityStore && initialFence) {
-          const curProf = capturedSlot.capabilityStore.getProfile(capturedSlot.gatewayId);
-          if (
-            curProf.clientInstanceId !== initialFence.clientInstanceId ||
-            curProf.socketGeneration !== initialFence.socketGeneration
-          ) {
-            return false;
-          }
-        }
-        return true;
-      };
-
-      let fsCap: FsRenameCapabilityState = 'unknown';
-      if (capturedSlot && deps.ensureProfileFsRenameCapability) {
-        fsCap = await deps.ensureProfileFsRenameCapability(capturedSlot, targetProfile);
-      } else if (capturedSlot?.capabilityStore) {
-        fsCap = capturedSlot.capabilityStore.getProfileCapabilities(
-          capturedSlot.gatewayId,
-          targetProfile,
-        ).fsRename;
-      } else if (deps.getFsRenameCapability) {
-        fsCap = deps.getFsRenameCapability(targetProfile);
       }
+      return true;
+    };
 
-      if (!isStillActiveBinding()) {
-        return { ok: false, error: 'GATEWAY_SWITCHED' };
-      }
-
-      const capturedFence: CapabilityWriteFence | null = capturedSlot?.capabilityStore
-        ? capturedSlot.capabilityStore.captureWriteFence(capturedSlot.gatewayId, targetProfile)
-        : null;
+    const buildBoundTransport = (activeFence: CapabilityWriteFence | null) => {
       const isFenceActive = (): boolean =>
         isStillActiveBinding() &&
         (!capturedSlot?.capabilityStore ||
-          !capturedFence ||
-          capturedSlot.capabilityStore.isFenceValid(capturedFence));
+          !activeFence ||
+          capturedSlot.capabilityStore.isFenceValid(activeFence));
 
       const rawDesktopApi = deps.getDesktopApi?.();
       const boundPlatformBridge = rawDesktopApi?.httpProxy
@@ -244,16 +174,181 @@ export function createProjectDirectoryActions(
             }
           : undefined;
 
+      return { isFenceActive, boundPlatformBridge, boundExecShell };
+    };
+
+    return {
+      targetProfile,
+      capturedGwId,
+      capturedSlot,
+      capturedUrl,
+      initialFence,
+      isStillActiveBinding,
+      buildBoundTransport,
+    };
+  }
+
+  return {
+    onBrowseProjectDirectory: async (dirPath) => {
+      const bound = captureBoundGatewayContext();
+      const initialCap = bound.capturedSlot?.capabilityStore
+        ? bound.capturedSlot.capabilityStore.getProfileCapabilities(
+            bound.capturedSlot.gatewayId,
+            bound.targetProfile,
+          ).fsRename
+        : undefined;
+      const needsNegotiation = Boolean(
+        bound.capturedSlot &&
+          deps.ensureProfileFsRenameCapability &&
+          initialCap !== 'supported' &&
+          initialCap !== 'denied' &&
+          initialCap !== 'legacy',
+      );
+      let fsCap: FsRenameCapabilityState | undefined = initialCap;
+      if (bound.capturedSlot && deps.ensureProfileFsRenameCapability) {
+        fsCap = await deps.ensureProfileFsRenameCapability(bound.capturedSlot, bound.targetProfile);
+      } else if (fsCap === undefined && deps.getFsRenameCapability) {
+        fsCap = deps.getFsRenameCapability(bound.targetProfile);
+      }
+      if (
+        !bound.isStillActiveBinding() ||
+        (!needsNegotiation &&
+          bound.capturedSlot?.capabilityStore &&
+          bound.initialFence &&
+          !bound.capturedSlot.capabilityStore.isFenceValid(bound.initialFence))
+      ) {
+        return {
+          ok: false,
+          error: 'GATEWAY_SWITCHED',
+          currentPath: '',
+          rootPath: '',
+          entries: [],
+          source: 'gateway_api',
+          canCreate: false,
+          canRename: false,
+        };
+      }
+      const activeFence =
+        needsNegotiation && bound.capturedSlot?.capabilityStore
+          ? bound.capturedSlot.capabilityStore.captureWriteFence(
+              bound.capturedSlot.gatewayId,
+              bound.targetProfile,
+            )
+          : bound.initialFence;
+      const { isFenceActive, boundPlatformBridge, boundExecShell } =
+        bound.buildBoundTransport(activeFence);
+      const browseResult = await browseProjectDirectory(dirPath, {
+        platformBridge: boundPlatformBridge,
+        gatewayUrl: bound.capturedUrl,
+        profile: bound.targetProfile,
+        ...(fsCap !== undefined ? { fsRenameCapability: fsCap } : {}),
+        execShell: boundExecShell,
+      });
+      if (!isFenceActive()) {
+        return {
+          ok: false,
+          error: 'GATEWAY_SWITCHED',
+          currentPath: '',
+          rootPath: '',
+          entries: [],
+          source: 'gateway_api',
+          canCreate: false,
+          canRename: false,
+        };
+      }
+      return browseResult;
+    },
+
+    onCreateProjectDirectory: async (
+      parentPath,
+      folderName,
+      options?: { source?: ProjectDirectorySource; lockedRoot?: string | null },
+    ) => {
+      const bound = captureBoundGatewayContext();
+      const { isFenceActive, boundPlatformBridge, boundExecShell } = bound.buildBoundTransport(
+        bound.initialFence,
+      );
+      const createResult = await createProjectDirectory(parentPath, folderName, {
+        platformBridge: boundPlatformBridge,
+        gatewayUrl: bound.capturedUrl,
+        profile: bound.targetProfile,
+        source: options?.source,
+        lockedRoot: options?.lockedRoot,
+        execShell: boundExecShell,
+      });
+      if (!isFenceActive()) {
+        return { ok: false, error: 'GATEWAY_SWITCHED' };
+      }
+      return createResult;
+    },
+
+    onRenameProjectDirectory: async (
+      dirPath,
+      newName,
+      options?: { source?: ProjectDirectorySource; lockedRoot?: string | null },
+    ) => {
+      const bound = captureBoundGatewayContext();
+      const initialCap = bound.capturedSlot?.capabilityStore
+        ? bound.capturedSlot.capabilityStore.getProfileCapabilities(
+            bound.capturedSlot.gatewayId,
+            bound.targetProfile,
+          ).fsRename
+        : undefined;
+      const needsNegotiation = Boolean(
+        bound.capturedSlot &&
+          deps.ensureProfileFsRenameCapability &&
+          initialCap !== 'supported' &&
+          initialCap !== 'denied' &&
+          initialCap !== 'legacy',
+      );
+      let fsCap: FsRenameCapabilityState = initialCap ?? 'unknown';
+      if (bound.capturedSlot && deps.ensureProfileFsRenameCapability) {
+        fsCap = await deps.ensureProfileFsRenameCapability(bound.capturedSlot, bound.targetProfile);
+      } else if (initialCap === undefined && deps.getFsRenameCapability) {
+        fsCap = deps.getFsRenameCapability(bound.targetProfile);
+      }
+
+      if (!bound.isStillActiveBinding()) {
+        return { ok: false, error: 'GATEWAY_SWITCHED' };
+      }
+      if (
+        !needsNegotiation &&
+        bound.capturedSlot?.capabilityStore &&
+        bound.initialFence &&
+        !bound.capturedSlot.capabilityStore.isFenceValid(bound.initialFence)
+      ) {
+        return { ok: false, error: 'GATEWAY_SWITCHED' };
+      }
+      if (needsNegotiation && bound.capturedSlot?.capabilityStore) {
+        const currentStoredCap = bound.capturedSlot.capabilityStore.getProfileCapabilities(
+          bound.capturedSlot.gatewayId,
+          bound.targetProfile,
+        ).fsRename;
+        if (currentStoredCap === 'unknown' && fsCap !== 'unknown') {
+          return { ok: false, error: 'GATEWAY_SWITCHED' };
+        }
+      }
+
+      const activeFence: CapabilityWriteFence | null =
+        needsNegotiation && bound.capturedSlot?.capabilityStore
+          ? bound.capturedSlot.capabilityStore.captureWriteFence(
+              bound.capturedSlot.gatewayId,
+              bound.targetProfile,
+            )
+          : bound.initialFence;
+      const { isFenceActive, boundPlatformBridge, boundExecShell } =
+        bound.buildBoundTransport(activeFence);
+
       const renameResult = await renameProjectDirectory(dirPath, newName, {
         platformBridge: boundPlatformBridge,
-        gatewayUrl: capturedUrl,
-        profile: targetProfile,
+        gatewayUrl: bound.capturedUrl,
+        profile: bound.targetProfile,
         source: options?.source,
         lockedRoot: options?.lockedRoot,
         fsRenameCapability: fsCap,
         onFsRenameCapabilityUpdate: (nextState, reason) => {
-          if (capturedSlot?.capabilityStore && capturedFence) {
-            capturedSlot.capabilityStore.recordProbeResult(capturedFence, {
+          if (bound.capturedSlot?.capabilityStore && activeFence) {
+            bound.capturedSlot.capabilityStore.recordProbeResult(activeFence, {
               capability: 'fsRename',
               ok: nextState === 'supported',
               fsRenameState: nextState,
@@ -261,7 +356,7 @@ export function createProjectDirectoryActions(
             });
             return;
           }
-          deps.onFsRenameCapabilityUpdate?.(targetProfile, nextState, reason);
+          deps.onFsRenameCapabilityUpdate?.(bound.targetProfile, nextState, reason);
         },
         execShell: boundExecShell,
       });

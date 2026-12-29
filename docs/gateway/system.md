@@ -8,8 +8,8 @@
 | `commands.catalog` | `session_id` `profile` | `pairs` `sub` `canon` `commands` `categories` `skills` `skill_count` `warning` `plugin_discovery_error` `plugin_commands` `plugin_busy_commands` `retired` | `packages/core/src/session/interactiveService.ts:219` | Skipped: Dynamic command catalog is generated per profile by an online gateway at runtime; explicitly skipped in offline probes and guarded by the contract table. |
 | `config.get` | `profile` `key` `cwd` `session_id` | `value` `display` `tool_progress` `model` `provider` `providers` `home` `cwd` `branch` `config` `prompt` `mtime` `mcp_rev` | `packages/core/src/rpc/clientChannelHelpers.ts:370` | Skipped: config.get was not recorded against a live gateway in the offline baseline; guarded by the contract allowlist and status-bar threshold unit tests; run probe:gateway against a live gateway to record. |
 | `model.options` | `profile` `picker_usage` `session_id` `explicit_only` `include_unconfigured` `refresh` | `providers` `model` `provider` `serving_fallback` | `packages/core/src/rpc/clientChannelHelpers.ts:259`<br>`packages/desktop/src/renderer/providerCatalog.ts:98`<br>`packages/desktop/src/renderer/services/automationService.ts:428` | ✅ 0.22.5 |
-| `ping` | — | `pong` | `packages/core/src/rpc/client.ts:589`<br>`packages/core/src/rpc/client.ts:748`<br>`packages/core/src/rpc/client.ts:915` | ✅ 0.22.5 |
-| `shell.exec` | `command` `profile` `session_id` | `stdout` `stderr` `code` | `packages/desktop/src/renderer/services/projectDirectoryActions.ts:236`<br>`packages/desktop/src/renderer/services/projectDirectoryActions.ts:78` | ✅ 0.22.5 |
+| `ping` | — | `pong` | `packages/core/src/rpc/client.ts:594`<br>`packages/core/src/rpc/client.ts:753`<br>`packages/core/src/rpc/client.ts:920` | ✅ 0.22.5 |
+| `shell.exec` | `command` `profile` `session_id` | `stdout` `stderr` `code` | `packages/desktop/src/renderer/services/projectDirectoryActions.ts:166` | ✅ 0.22.5 |
 
 ## Details
 
@@ -45,9 +45,9 @@
 - Result type: `PingResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/core/src/rpc/client.ts:589`
-  - `packages/core/src/rpc/client.ts:748`
-  - `packages/core/src/rpc/client.ts:915`
+  - `packages/core/src/rpc/client.ts:594`
+  - `packages/core/src/rpc/client.ts:753`
+  - `packages/core/src/rpc/client.ts:920`
 
 ### `shell.exec`
 
@@ -55,6 +55,5 @@
 - Result type: `ShellExecResult`
 - Live probe: Passed (Gateway 0.22.5, recorded at 2026-11-01T01:59:35.303Z)
 - Call sites:
-  - `packages/desktop/src/renderer/services/projectDirectoryActions.ts:236`
-  - `packages/desktop/src/renderer/services/projectDirectoryActions.ts:78`
+  - `packages/desktop/src/renderer/services/projectDirectoryActions.ts:166`
 

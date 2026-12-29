@@ -178,6 +178,8 @@ export interface RpcClientOptions {
   clientCapabilities?: ClientCapabilitiesParams;
   /** 关闭重连让渡守卫：返回 true 时暂停默认退避重连，交由连接池做握手拒连分类 */
   shouldDeferReconnectOnClose?: (closeInfo?: RpcSocketCloseInfo) => boolean;
+  /** 唤醒让渡守卫：握手探针在途或已锁存终态拒连时抑制自动/生命周期唤醒 */
+  shouldDeferWake?: () => boolean;
 }
 
 export type ProbeOrWakeResult = 'alive' | 'reconnecting' | 'disconnected';
@@ -213,6 +215,7 @@ export class HermesGatewayClient {
   private socketGeneration = 0;
   private socketReachedConnected?: boolean;
   private shouldDeferReconnectOnClose?: (closeInfo?: RpcSocketCloseInfo) => boolean;
+  private shouldDeferWake?: () => boolean;
   private clientCapabilities?: ClientCapabilitiesParams;
   private negotiatedCapabilities: ClientCapabilitiesResult | null = null;
   private fsm: WebSocketFsm;
@@ -261,6 +264,7 @@ export class HermesGatewayClient {
     this.enableLifecycleWake = options.enableLifecycleWake ?? true;
     this.clientCapabilities = options.clientCapabilities;
     this.shouldDeferReconnectOnClose = options.shouldDeferReconnectOnClose;
+    this.shouldDeferWake = options.shouldDeferWake;
 
     this.fsm = new WebSocketFsm({
       heartbeatIntervalMs: this.heartbeatIntervalMs,
@@ -511,7 +515,7 @@ export class HermesGatewayClient {
    *   - 必须调用 fsm.resetAttempts() 清空退避累积。
    */
   public wakeImmediately(reason = 'manual'): void {
-    if (this.intentionalClose) return;
+    if (this.intentionalClose || this.shouldDeferWake?.()) return;
     const current = this.fsm.getState();
     if (current === 'CONNECTED' || current === 'HANDSHAKING') {
       return;
@@ -566,6 +570,7 @@ export class HermesGatewayClient {
     opts: { probeTimeoutMs?: number; staleConnectingMs?: number } = {},
   ): Promise<ProbeOrWakeResult> {
     if (this.intentionalClose) return 'disconnected';
+    if (this.shouldDeferWake?.()) return 'reconnecting';
 
     const probeTimeoutMs = opts.probeTimeoutMs ?? this.probeTimeoutMs;
     const staleConnectingMs = opts.staleConnectingMs ?? this.staleConnectingMs;

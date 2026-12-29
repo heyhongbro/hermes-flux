@@ -310,22 +310,25 @@ test('P1-5: per-socket wasConnected, terminal latch across wakeSlot online, and 
     routeKind: 'relay',
     relay: { instanceId: 'inst-1', gwPubKey: 'ab'.repeat(32) },
   });
+  const flushMicrotasks = async (turns = 12) => {
+    for (let i = 0; i < turns; i += 1) await Promise.resolve();
+  };
   await pool.connectGateway('gw-latched');
   assert.equal(sockets.length, 1);
   sockets[0].emitOpen();
-  await new Promise((r) => setTimeout(r, 15));
+  await flushMicrotasks();
   assert.equal(pool.getSlot('gw-latched')?.connected, true);
 
   // Mid-session 1006 after CONNECTED must NOT trigger handshake rejection; replacement socket opens
   sockets[0].emitClose(1006, '');
-  await new Promise((r) => setTimeout(r, 15));
+  await flushMicrotasks();
   assert.equal(pool.getSlot('gw-latched')?.handshakeRejection, undefined);
 
   // Trigger replacement socket explicitly via reconnect and close pre-open with 4403
   await pool.connectGateway('gw-latched');
   const sock2 = sockets[sockets.length - 1];
   sock2.emitClose(4403, 'Origin rejected');
-  await new Promise((r) => setTimeout(r, 15));
+  await flushMicrotasks();
   assert.equal(pool.getSlot('gw-latched')?.handshakeRejection?.diagnosticCode, 'WS_ORIGIN_REJECTED');
 
   // Background wakeSlot('online') MUST stay latched and NOT open another socket
@@ -366,7 +369,7 @@ test('P1-5: per-socket wasConnected, terminal latch across wakeSlot online, and 
   await pool2.connectGateway('gw-hybrid-loopback');
   assert.equal(s2.length, 1);
   s2[0].emitClose(1006, '');
-  await new Promise((r) => setTimeout(r, 15));
+  await flushMicrotasks();
   assert.equal(
     pool2.getSlot('gw-hybrid-loopback')?.handshakeRejection?.diagnosticCode,
     'WS_LOOPBACK_LAUNCH_CREDENTIAL_REQUIRED',
@@ -404,11 +407,14 @@ test('P1-7: socket close invalidates immediately, re-auth binds to opening socke
     },
   });
 
+  const flushMicrotasks = async (turns = 12) => {
+    for (let i = 0; i < turns; i += 1) await Promise.resolve();
+  };
   pool.addGateway({ id: 'gw-p17', name: 'P17', url: 'https://gw.example' });
   await pool.connectGateway('gw-p17');
   assert.equal(sockets.length, 1);
   sockets[0].emitOpen();
-  await new Promise((r) => setTimeout(r, 15));
+  await flushMicrotasks();
 
   // Wrapped gateway.ready ({ method: 'event', params: { type: 'gateway.ready', payload } }) must apply!
   sockets[0].emitFrame({
@@ -450,10 +456,10 @@ test('P1-7: socket close invalidates immediately, re-auth binds to opening socke
   // Automatic reconnect via client.connect() (triggers resolveUrl re-auth then openWebSocket)
   const slot = pool.getSlot('gw-p17');
   slot.client.connect();
-  await new Promise((r) => setTimeout(r, 15));
+  await flushMicrotasks();
   assert.equal(sockets.length, 2);
   sockets[1].emitOpen();
-  await new Promise((r) => setTimeout(r, 15));
+  await flushMicrotasks();
 
   // Ready on the newly opened socket with SAME epoch e1 must preserve freshly authenticated status!
   sockets[1].emitFrame({
@@ -601,7 +607,7 @@ test('P2-10 & P2-11: non-capability HTTP precedence, exact Pydantic extra-field 
   const codeOnlyRes = await renameProjectDirectory('/opt/a', 'b', {
     gatewayUrl: 'https://gw.example',
     fsRenameCapability: 'supported',
-    platformBridge: { httpProxy: async () => ({ code: 'rename_backend_unsupported' }) },
+    platformBridge: { httpProxy: async () => ({ status: 501, code: 'rename_backend_unsupported' }) },
     onFsRenameCapabilityUpdate: (next) => {
       if (next === 'denied') markedDeniedOnCode = true;
     },

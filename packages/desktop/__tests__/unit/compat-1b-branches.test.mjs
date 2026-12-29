@@ -304,17 +304,15 @@ test('gatewayProfileStatusHelper & projectDirectoryActions: covers all error, fa
 
   // createFencedProjectDirectoryWiring: refresh missing slot, reauth missing gwId, reauth ok & throw, ensure already supported
   let rendered = 0;
+  const slotWithRest = {
+    ...baseSlot,
+    restProxy: async () => ({ version: '1.1.2', fs_rename: true, config_unset: ['model'] }),
+  };
   const wiring = createFencedProjectDirectoryWiring({
     getState: () => ({ gatewayUrl: 'https://gw.example', gatewayConnected: true, profileName: 'default' }),
     resolveSelectedGatewayId: () => 'gw-1',
     resolveTargetProfile: () => 'work',
-    getGatewaySlot: (id) =>
-      id === 'gw-1'
-        ? {
-            ...baseSlot,
-            restProxy: async () => ({ version: '1.1.2', fs_rename: true, config_unset: ['model'] }),
-          }
-        : undefined,
+    getGatewaySlot: (id) => (id === 'gw-1' ? slotWithRest : undefined),
     getGatewayClient: () => null,
     getGatewayUrl: () => 'https://gw.example',
     isGatewayConnected: () => true,

@@ -1221,7 +1221,7 @@ const learningService = createLearningService({
 const telemetryService = createTelemetryService({ getState: () => state, getDesktopApi: () => desktopApi, render: () => render() });
 const pluginServices = createRendererPluginServices({
   getConfigs: () => loadGatewayConfigs(),
-  getSlot: (gw) => multiGateway.runtime.getSlot(gw),
+  getSlot: (gw) => multiGateway.runtime.getSlot(gw), onGatewayRestartCompleted: (gw) => multiGateway.runtime.recordGatewayRestartCompleted(gw),
   getClient: (gw) => multiGateway.coordinator.resolveClient(gw),
   onStateChange: () => render(),
   showToast,

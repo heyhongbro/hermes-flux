@@ -95,6 +95,11 @@ export function MobileBotSubpagePanel({
   const selectedGateway = settingsSnapshot.gateways?.find(
     (gw) => gw.id === settingsSnapshot.selectedGatewayId,
   );
+  const selectedGatewayId = settingsSnapshot.selectedGatewayId ?? selectedGateway?.id;
+  const selectedGatewayVersion =
+    settingsSnapshot.selectedGatewayCapabilityProfile?.rawVersion ??
+    selectedGateway?.version ??
+    null;
   const gatewayConnected = selectedGateway
     ? selectedGateway.status === 'connected'
     : (settingsSnapshot.gateway?.status ?? 'connected') === 'connected';
@@ -467,6 +472,8 @@ export function MobileBotSubpagePanel({
             botId={activeId}
             botName={displayTitle}
             botAvatar={effectiveAvatar}
+            gatewayId={selectedGatewayId}
+            gatewayVersion={selectedGatewayVersion}
             gatewayName={gatewayName}
             dirty={dirty}
             locked={saving}
@@ -499,6 +506,8 @@ export function MobileBotSubpagePanel({
             botId={activeId}
             botName={displayTitle}
             botAvatar={effectiveAvatar}
+            gatewayId={selectedGatewayId}
+            gatewayVersion={selectedGatewayVersion}
             gatewayName={gatewayName}
             showBotSummary={capSubview.kind === 'list'}
             dirty={dirty}

@@ -96,11 +96,22 @@ export async function fetchVerifiedProfileStatus(
     }
   }
 
+  const parsed = parseGatewayStatusSnapshot(payload);
   if (!isCredibleGatewayStatusPayload(payload)) {
+    if (parsed.versionExplicitlyCleared) {
+      store.applyStatusSnapshot(
+        slot.gatewayId,
+        {
+          rawVersion: null,
+          verified: false,
+          profile: targetProfile,
+        },
+        fence,
+      );
+    }
     return { ok: false, message: 'Unverified status payload' };
   }
 
-  const parsed = parseGatewayStatusSnapshot(payload);
   const effectiveRoute = slot.activeRouteKind ?? slot.config.routeKind;
   const updated = store.applyStatusSnapshot(
     slot.gatewayId,

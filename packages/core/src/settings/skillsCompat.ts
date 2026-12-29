@@ -185,12 +185,13 @@ export function classifySkillsRestError(
     };
   }
 
+  const safeOther = sanitizeCapabilityNoticeText(detail);
   return {
     channel: 'rest',
     kind: 'other',
     ...(status > 0 ? { status } : {}),
     detail,
-    userMessage: detail || coreT('rpc.unknownError', undefined, lang),
+    userMessage: safeOther || coreT('rpc.unknownError', undefined, lang),
   };
 }
 
@@ -254,11 +255,12 @@ export function classifySkillsRpcError(err: unknown, lang?: AppLang): Classified
     };
   }
 
+  const safeOther = sanitizeCapabilityNoticeText(detail);
   return {
     channel: 'rpc',
     kind: 'other',
     ...(rpcCode !== undefined ? { rpcCode } : {}),
     detail,
-    userMessage: detail || coreT('rpc.unknownError', undefined, lang),
+    userMessage: safeOther || coreT('rpc.unknownError', undefined, lang),
   };
 }
