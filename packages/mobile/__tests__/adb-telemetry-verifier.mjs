@@ -91,6 +91,93 @@ export async function evalJsWithCdpRecovery({
   }
 }
 
+export async function ensureTelemetryEndpointOverrideReload({
+  url,
+  evalJs,
+  sleepFn = sleep,
+  coldRelaunchWithDiskFlush = null,
+  maxAttempts = 3,
+  reloadWaitMs = 20_000,
+  postTriggerDelayMs = 500,
+  pollIntervalMs = 250,
+  settleBeforeFirstReloadMs = 5_000,
+  readinessExpr = TELEMETRY_RELOAD_READY_EXPR,
+}) {
+  // Let initial cold-boot telemetry init settle before firing location.reload()
+  // to avoid tearing down Android WebView mid-bootstrap.
+  const settleDeadline = Date.now() + settleBeforeFirstReloadMs;
+  while (Date.now() < settleDeadline) {
+    const initialReady = Boolean(
+      await evalJs(
+        'document.documentElement?.dataset?.telemetryReady === "true"',
+        'reload-initial-settle',
+      ),
+    );
+    if (initialReady) break;
+    await sleepFn(pollIntervalMs);
+  }
+
+  let lastReady = false;
+  let lastStored = '';
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    await evalJs(
+      `window.__hfReloadPending = '1'; localStorage.setItem('hermes_flux_telemetry_endpoint_override', ${JSON.stringify(url)}); true`,
+      `reload-endpoint-override-set-${attempt}`,
+    );
+
+    if (attempt < maxAttempts || !coldRelaunchWithDiskFlush) {
+      // Prefer in-process location.reload() so Chromium retains in-memory localStorage
+      // without racing an am force-stop SIGKILL before async LevelDB flush.
+      try {
+        await evalJs('setTimeout(() => location.reload(), 20); true', `reload-trigger-${attempt}`, 1);
+      // gate-degrade: WebView CDP socket may close immediately when location.reload() starts
+      } catch (err) {
+        if (!isTransientWebViewCdpError(err)) throw err;
+      }
+      await sleepFn(postTriggerDelayMs);
+    } else {
+      // Final fallback after repeated reload crashes: gracefully pause to flush
+      // localStorage to disk, stop app, clear pre-override queue, and cold-relaunch.
+      await coldRelaunchWithDiskFlush(`reload-endpoint-override-reapply-${attempt}`);
+    }
+
+    let reloadedReady = false;
+    const reloadDeadline = Date.now() + reloadWaitMs;
+    while (Date.now() < reloadDeadline && !reloadedReady) {
+      reloadedReady = Boolean(await evalJs(readinessExpr, `reload-ready-check-${attempt}`));
+      if (!reloadedReady) await sleepFn(pollIntervalMs);
+    }
+    lastReady = reloadedReady;
+
+    const storedOverride = String(
+      (await evalJs(
+        `localStorage.getItem('hermes_flux_telemetry_endpoint_override') || ''`,
+        `reload-endpoint-override-verify-${attempt}`,
+      )) || '',
+    );
+    lastStored = storedOverride;
+
+    if (reloadedReady && storedOverride === url) {
+      return { attempts: attempt, storedOverride };
+    }
+    console.warn(
+      `[TTT-EMU-ANDROID] Endpoint override verification incomplete on attempt ${attempt}/${maxAttempts} (ready=${reloadedReady}, stored=${JSON.stringify(storedOverride)}, expected=${JSON.stringify(url)}); retrying...`,
+    );
+  }
+
+  assert.equal(
+    lastReady,
+    true,
+    `WebView must finish reloading with telemetry bridge ready after endpoint override (attempts=${maxAttempts}, storedOverride=${JSON.stringify(lastStored)})`,
+  );
+  assert.equal(
+    lastStored,
+    url,
+    `Telemetry endpoint override must persist across reload/relaunch (attempts=${maxAttempts})`,
+  );
+}
+
 function adbExec(args, serial = '') {
   const prefix = serial ? `"${ADB_PATH}" -s ${serial}` : `"${ADB_PATH}"`;
   return execSync(`${prefix} ${args}`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -503,46 +590,27 @@ async function main() {
     });
 
   const reloadWithEndpointOverride = async (_pid, url) => {
-    await evalJsSafe(
-      `window.__hfReloadPending = '1'; localStorage.setItem('hermes_flux_telemetry_endpoint_override', ${JSON.stringify(url)}); true`,
-      'reload-endpoint-override-set',
-    );
-    try {
-      await evalJsSafe('setTimeout(() => location.reload(), 20); true', 'reload-trigger', 1);
-    // gate-degrade: WebView CDP socket may close immediately when location.reload() starts
-    } catch (err) {
-      if (!isTransientWebViewCdpError(err)) throw err;
-    }
-    await sleep(500);
-
-    let reloadedReady = false;
-    const reloadDeadline = Date.now() + 20_000;
-    while (Date.now() < reloadDeadline && !reloadedReady) {
-      reloadedReady = Boolean(
-        await evalJsSafe(
-          TELEMETRY_RELOAD_READY_EXPR,
-          'reload-ready-check',
-        ),
-      );
-      if (!reloadedReady) await sleep(250);
-    }
-    assert.equal(reloadedReady, true, 'WebView must finish reloading with telemetry bridge ready after endpoint override');
-
-    const storedOverride = await evalJsSafe(
-      `localStorage.getItem('hermes_flux_telemetry_endpoint_override') || ''`,
-      'reload-endpoint-override-verify',
-    );
-    if (storedOverride !== url) {
-      await evalJsSafe(
-        `localStorage.setItem('hermes_flux_telemetry_endpoint_override', ${JSON.stringify(url)})`,
-        'reload-endpoint-override-reapply',
-      );
-      recordExceptions(cdp?.drainExceptions?.() || []);
-      cdp?.close();
-      cdp = null;
-      const relaunchPid = await launchActivityAndWaitPid({ clearFirst: false, context: 'reload-endpoint-override-reapply' });
-      cdp = await connectReadyWebView(relaunchPid);
-    }
+    await ensureTelemetryEndpointOverrideReload({
+      url,
+      evalJs: evalJsSafe,
+      coldRelaunchWithDiskFlush: async (context) => {
+        adbExec('shell input keyevent KEYCODE_HOME', serial);
+        await sleep(1500);
+        recordExceptions(cdp?.drainExceptions?.() || []);
+        cdp?.close();
+        cdp = null;
+        try {
+          adbExec(`shell am force-stop ${APP_ID}`, serial);
+        // gate-degrade: app may already have exited prior to cold relaunch
+        } catch {}
+        try {
+          adbExec(`shell run-as ${APP_ID} rm -f files/telemetry-queue.json`, serial);
+        // gate-degrade: pre-override telemetry queue file may not exist prior to relaunch
+        } catch {}
+        const relaunchPid = await launchActivityAndWaitPid({ clearFirst: false, context });
+        cdp = await connectReadyWebView(relaunchPid);
+      },
+    });
   };
 
   try {
@@ -759,7 +827,38 @@ async function main() {
     while (Date.now() < flushDeadline && collected.length === 0) {
       await sleep(250);
     }
-    assert.ok(collected.length >= 1, 'Returning to foreground must flush queued telemetry batch');
+    if (collected.length < 1) {
+      let livePid = '';
+      let storedOverride = '';
+      let webDiag = '';
+      const queueAfterResume = readSandboxJson(serial, 'files/telemetry-queue.json');
+      try {
+        livePid = adbExec(`shell pidof ${APP_ID}`, serial).trim();
+      // gate-degrade: best-effort live PID diagnostic when foreground flush fails
+      } catch {}
+      try {
+        storedOverride = String(
+          (await evalJsSafe(
+            `localStorage.getItem('hermes_flux_telemetry_endpoint_override') || ''`,
+            'diag-flush-override',
+          )) || '',
+        );
+      // gate-degrade: best-effort override diagnostic when foreground flush fails
+      } catch {}
+      try {
+        webDiag = String(
+          await evalJsSafe(
+            'JSON.stringify({ ready: document.documentElement?.dataset?.telemetryReady || "", vis: document.visibilityState })',
+            'diag-flush-web',
+          ),
+        );
+      // gate-degrade: best-effort WebView diagnostic when foreground flush fails
+      } catch {}
+      assert.ok(
+        false,
+        `Returning to foreground must flush queued telemetry batch [livePid=${livePid || 'none'}, expectedUrl=${collectorUrl}, storedOverride=${JSON.stringify(storedOverride)}, queueAfterResume=${JSON.stringify(queueAfterResume)}, state=${JSON.stringify(stateJson)}, web=${webDiag}]`,
+      );
+    }
     const firstPayload = collected[0].body;
     assert.equal(firstPayload.schema_version, 1);
     assert.equal(firstPayload.platform, 'android');

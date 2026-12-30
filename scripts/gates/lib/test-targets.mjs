@@ -70,6 +70,7 @@ export const SUITES = {
       'packages/core/__tests__/formal/file-tree-formal.test.mjs',
       'packages/core/__tests__/formal/preview-resources-formal.test.mjs',
       'packages/mobile/__tests__/unit/adb-mobile-runner-onboarding.test.mjs',
+      'packages/mobile/__tests__/unit/compat-1b-round28-android-telemetry-reload.test.mjs',
       'packages/mobile/__tests__/unit/android-signing-config.test.mjs',
       'packages/mobile/__tests__/unit/ios-signing-config.test.mjs',
       'packages/mobile/__tests__/unit/capacitor-bridge.test.mjs',
