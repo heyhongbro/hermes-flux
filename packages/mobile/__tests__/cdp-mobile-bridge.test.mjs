@@ -266,6 +266,28 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   const gwPort = gatewayServer.address().port;
   const gwUrl = `http://127.0.0.1:${gwPort}`;
 
+  // 独立环回源用于 401 错密码负向验证，避免触发 R21-Gap-1 浏览器同源 fail-closed 污染主 gwUrl
+  const badAuthServer = http.createServer((req, res) => {
+    const url = req.url?.split('?')[0] || '';
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (url === '/api/status') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, version: '0.22.5', auth_required: true }));
+      return;
+    }
+    res.writeHead(401, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }));
+  });
+  await new Promise(r => badAuthServer.listen(0, '127.0.0.1', r));
+  const badAuthUrl = `http://127.0.0.1:${badAuthServer.address().port}`;
+
   // 2. 启动托管 packages/mobile/dist 的静态 Web 服务器
   const mobileDist = path.resolve('packages/mobile/dist');
   const webServer = http.createServer((req, res) => {
@@ -307,6 +329,7 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
     try { await browserInstance.close(ws); } catch {}
     try { await new Promise(r => webServer.close(r)); } catch {}
     try { await new Promise(r => gatewayServer.close(r)); } catch {}
+    try { await new Promise(r => badAuthServer.close(r)); } catch {}
   };
 
   t.after(cleanup);
@@ -461,10 +484,10 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   assert.equal(authGood.result.value.ok, true, 'authenticateGateway must succeed with valid credentials');
   assert.equal(authGood.result.value.ticket, 'ws-ticket-mobile-998877', 'Must receive WS ticket from simulated gateway');
 
-  // 密码错误反向测试 (证伪能力)
+  // 密码错误反向测试 (证伪能力，使用独立 badAuthUrl 避免 R21-Gap-1 浏览器 401 fail-closed 阻断后续 gwUrl WS 连接)
   const authBad = await send('Runtime.evaluate', {
     expression: `window.hermesMobile.authenticateGateway({
-      url: '${gwUrl}',
+      url: '${badAuthUrl}',
       username: 'admin',
       password: 'wrong_password'
     })`,

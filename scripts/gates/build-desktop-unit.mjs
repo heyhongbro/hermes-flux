@@ -47,22 +47,38 @@ function resolveMobileBuildDefines() {
 
 async function buildMobileBridge() {
   const entryPoint = path.join(REPO_ROOT, 'packages/mobile/src/capacitor-bridge.ts');
-  const outFile = path.join(REPO_ROOT, 'packages/mobile/dist/capacitor-bridge.mjs');
+  const outMjs = path.join(REPO_ROOT, 'packages/mobile/dist/capacitor-bridge.mjs');
+  const outJs = path.join(REPO_ROOT, 'packages/mobile/dist/capacitor-bridge.js');
   if (!fs.existsSync(entryPoint)) {
     throw new Error(`[build-desktop-unit] 源文件不存在: ${entryPoint}`);
   }
-  fs.mkdirSync(path.dirname(outFile), { recursive: true });
-  await esbuild.build({
-    entryPoints: [entryPoint],
-    outfile: outFile,
-    bundle: true,
-    platform: 'node',
-    target: 'node20',
-    format: 'esm',
-    external: ['@capacitor/*'],
-    sourcemap: true,
-    define: resolveMobileBuildDefines(),
-  });
+  fs.mkdirSync(path.dirname(outMjs), { recursive: true });
+  const define = resolveMobileBuildDefines();
+  await Promise.all([
+    esbuild.build({
+      entryPoints: [entryPoint],
+      outfile: outMjs,
+      bundle: true,
+      platform: 'node',
+      target: 'node20',
+      format: 'esm',
+      external: ['@capacitor/*'],
+      sourcemap: true,
+      define,
+    }),
+    esbuild.build({
+      entryPoints: [entryPoint],
+      outfile: outJs,
+      bundle: true,
+      platform: 'browser',
+      target: 'es2022',
+      format: 'iife',
+      minify: false,
+      sourcemap: true,
+      nodePaths: [path.join(REPO_ROOT, 'packages/mobile/node_modules'), path.join(REPO_ROOT, 'node_modules')],
+      define,
+    }),
+  ]);
 }
 
 async function main() {
