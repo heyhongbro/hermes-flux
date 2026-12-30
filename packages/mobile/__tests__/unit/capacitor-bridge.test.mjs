@@ -1023,6 +1023,8 @@ test('Capacitor Network 原生网络切换监听、getNetworkStatus 降级与鉴
     const missingPass = await bridge.authenticateGateway({ url: 'https://gw.example', username: 'u' });
     assert.equal(missingPass.ok, false);
     assert.equal(missingPass.authError, true);
+    assert.equal(missingPass.authRequired, true);
+    assert.equal(missingPass.version, '0.24.0');
     statusAuthRequired = false;
     const probeOpen = await bridge.authenticateGateway({ url: 'https://gw.example', probeOnly: true, failFastOnMissingCredentials: true });
     assert.equal(probeOpen.ok, true);

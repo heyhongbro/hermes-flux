@@ -556,6 +556,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
               authError: true,
               message: coreT('gateway.authRequired'),
               latency,
+              ...toGatewayAuthStatusFields(preLoginStatus),
             };
           }
 

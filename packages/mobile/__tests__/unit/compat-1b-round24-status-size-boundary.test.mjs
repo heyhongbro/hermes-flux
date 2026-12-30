@@ -199,6 +199,9 @@ async function runValidStatusBoundaryCase({ prevFetch, statusBody, expectedInsta
     });
     assert.equal(missingCreds.ok, false, `[${label}] missing-credentials call must fail when auth_required=true, got: ${JSON.stringify(missingCreds)}`);
     assert.equal(missingCreds.authError, true, `[${label}] missing-credentials call must set authError=true`);
+    assert.equal(missingCreds.authRequired, true, `[${label}] missing-credentials call must preserve authRequired=true`);
+    assert.equal(missingCreds.version, '1.1.2', `[${label}] missing-credentials call must preserve version`);
+    assert.equal(missingCreds.installId, expectedInstallId, `[${label}] missing-credentials call must preserve installId`);
     assert.deepEqual(passwordUsers, [], `[${label}] missing-credentials call must not POST login`);
     assert.deepEqual(ticketCalls, [], `[${label}] missing-credentials call must not POST ws-ticket`);
 
