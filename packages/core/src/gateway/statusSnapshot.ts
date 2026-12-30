@@ -293,7 +293,8 @@ export type BoundedJsonReadResult =
   | {
       readonly ok: false;
       readonly aborted: boolean;
-      readonly reason: 'aborted' | 'timeout' | 'read-error' | 'invalid-json';
+      readonly truncated?: boolean;
+      readonly reason: 'aborted' | 'timeout' | 'read-error' | 'truncated' | 'invalid-json';
       readonly errorMessage?: string;
     };
 
@@ -306,6 +307,7 @@ export type CompletedLoginResponseOutcome =
   | { readonly ok: false; readonly result: GatewayAuthResult };
 
 const DEFAULT_AUTH_ERROR_BODY_MAX_BYTES = 16_384;
+export const DEFAULT_STATUS_BODY_MAX_BYTES = 1_048_576;
 const DEFAULT_AUTH_ERROR_BODY_TIMEOUT_MS = 5_000;
 
 /**
@@ -500,7 +502,8 @@ export async function readBoundedResponseJson(
     return {
       ok: false,
       aborted: false,
-      reason: 'invalid-json',
+      truncated: true,
+      reason: 'truncated',
       errorMessage: 'Response body exceeded size limit',
     };
   }

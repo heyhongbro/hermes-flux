@@ -980,14 +980,16 @@ test('Capacitor Network 原生网络切换监听、getNetworkStatus 降级与鉴
     });
     assert.equal(authRes.ok, false);
     assert.match(authRes.message, /auth fetch aborted/);
+    assert.ok(authRes.latency >= 0 && authRes.latency < 60_000);
 
     // 4 跳完整鉴权成功闭环（pre-login status -> login -> ws-ticket -> authenticated status refresh）
     let hop = 0;
+    let statusAuthRequired = true;
     globalThis.fetch = async (reqUrl) => {
       hop += 1;
       const u = String(reqUrl);
       if (u.endsWith('/api/status')) {
-        return { ok: true, status: 200, json: async () => ({ auth_required: true, version: '0.24.0' }) };
+        return { ok: true, status: 200, json: async () => ({ auth_required: statusAuthRequired, version: '0.24.0' }) };
       }
       if (u.endsWith('/auth/password-login')) {
         return { ok: true, status: 200 };
@@ -1007,6 +1009,24 @@ test('Capacitor Network 原生网络切换监听、getNetworkStatus 降级与鉴
     assert.equal(okAuth.ticket, 'mobile-ticket-1');
     assert.equal(okAuth.version, '0.24.0');
     assert.equal(okAuth.versionSource, 'status');
+
+    // probeOnly（failFast / 普通 / 免密）与缺失密码分支
+    const probeFailFast = await bridge.authenticateGateway({ url: 'https://gw.example', probeOnly: true, failFastOnMissingCredentials: true });
+    assert.equal(probeFailFast.ok, false);
+    assert.equal(probeFailFast.authError, true);
+    assert.equal(probeFailFast.authRequired, true);
+    assert.equal(probeFailFast.hasReusableSession, false);
+    const probePlain = await bridge.authenticateGateway({ url: 'https://gw.example', probeOnly: true });
+    assert.equal(probePlain.ok, true);
+    assert.equal(probePlain.authRequired, true);
+    assert.equal(probePlain.hasReusableSession, false);
+    const missingPass = await bridge.authenticateGateway({ url: 'https://gw.example', username: 'u' });
+    assert.equal(missingPass.ok, false);
+    assert.equal(missingPass.authError, true);
+    statusAuthRequired = false;
+    const probeOpen = await bridge.authenticateGateway({ url: 'https://gw.example', probeOnly: true, failFastOnMissingCredentials: true });
+    assert.equal(probeOpen.ok, true);
+    assert.equal(probeOpen.authRequired, false);
 
     // httpProxy 必须强制超时中止悬空请求，避免后台恢复后半开通道永久卡死
     const proxyTimeoutBridge = createCapacitorPlatformBridge({

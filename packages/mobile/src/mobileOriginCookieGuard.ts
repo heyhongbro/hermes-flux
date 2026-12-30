@@ -20,6 +20,7 @@
 import {
   buildGatewayAuthHttpFailureResult,
   coreT,
+  DEFAULT_STATUS_BODY_MAX_BYTES,
   parseWsTicketAuthResponse,
   readBoundedResponseJson,
   refreshAuthenticatedGatewayStatus,
@@ -845,10 +846,17 @@ export async function fetchTrackedDirectStatus(params: {
     const parsed = await readBoundedResponseJson(statusRes, {
       signal: merged.signal,
       timeoutMs: remainingAuthMs(),
+      maxBytes: DEFAULT_STATUS_BODY_MAX_BYTES,
     });
     if (authCtx?.isPurged()) return purgedFailure();
     if (!parsed.ok) {
-      if (parsed.aborted || timeoutCtrl.signal.aborted || merged.signal.aborted) {
+      if (
+        parsed.aborted ||
+        parsed.reason === 'truncated' ||
+        parsed.reason === 'read-error' ||
+        timeoutCtrl.signal.aborted ||
+        merged.signal.aborted
+      ) {
         return {
           ok: false,
           result: {
