@@ -110,6 +110,8 @@ export function validateVersionManifest(version, fixtures, { allowCallbackGapPro
   if (!desktopNodeId || !mobileNodeId || desktopNodeId === mobileNodeId) throw new MatrixConfigError(`Manifest for ${version} requires distinct learning.desktopNodeId and learning.mobileNodeId`, 'INVALID_FIXTURE_MANIFEST');
   const noAgentScript = typeof fixtures.cron?.noAgentScript === 'string' ? fixtures.cron.noAgentScript.trim() : '';
   if (!noAgentScript || /[\r\n\0]/.test(noAgentScript) || noAgentScript.includes('..')) throw new MatrixConfigError(`Manifest for ${version} requires a valid single-line cron.noAgentScript`, 'INVALID_FIXTURE_MANIFEST');
+  const noAgentScriptPath = typeof fixtures.cron?.noAgentScriptPath === 'string' ? fixtures.cron.noAgentScriptPath.trim() : '';
+  if (noAgentScriptPath && (/[\r\n\0]/.test(noAgentScriptPath) || noAgentScriptPath.includes('..'))) throw new MatrixConfigError(`Manifest for ${version} has invalid cron.noAgentScriptPath`, 'INVALID_FIXTURE_MANIFEST');
   let rename = null;
   if (version !== 'v0.22.5') {
     const sourcePath = typeof fixtures.rename?.sourcePath === 'string' ? fixtures.rename.sourcePath.trim() : '';
@@ -134,7 +136,7 @@ export function validateVersionManifest(version, fixtures, { allowCallbackGapPro
     if (!gapEventsUrlRaw && !allowCallbackGapProducer) throw new MatrixConfigError('Manifest for v1.1.2 requires resume.gapEventsUrl', 'INVALID_FIXTURE_MANIFEST');
     resume = { sessionId, gapEventsUrl: gapEventsUrlRaw ? validateStrictUrl(gapEventsUrlRaw, ['http:', 'https:'], 'fixtures.v1.1.2.resume.gapEventsUrl', 'INVALID_FIXTURE_URL') : '' };
   }
-  return { profile, learning: { desktopNodeId, mobileNodeId }, cron: { noAgentScript }, rename, memoryPending, revokedSkillName, resume };
+  return { profile, learning: { desktopNodeId, mobileNodeId }, cron: { noAgentScript, ...(noAgentScriptPath ? { noAgentScriptPath } : {}) }, rename, memoryPending, revokedSkillName, resume };
 }
 
 function parseRawArgs(argv) {

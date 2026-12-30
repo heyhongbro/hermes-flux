@@ -58,7 +58,7 @@ export function formatSummaryTable(report, knownSecrets = []) {
   return lines.join('\n');
 }
 
-export async function runCompatMatrix(argv = process.argv.slice(2), env = process.env) {
+export async function runCompatMatrix(argv = process.argv.slice(2), env = process.env, runtimeOpts = {}) {
   let config;
   try {
     config = parseMatrixConfig(argv, env);
@@ -133,6 +133,7 @@ export async function runCompatMatrix(argv = process.argv.slice(2), env = proces
           modules,
           mode: config.mode,
           fixtures: versionFixtures,
+          ...(typeof runtimeOpts.deadlineMs === 'number' ? { deadlineMs: runtimeOpts.deadlineMs } : {}),
         });
         if (directResult?.statusSnapshot) snapshotsByVersion.set(version, directResult.statusSnapshot);
       } catch (err) {
@@ -142,8 +143,9 @@ export async function runCompatMatrix(argv = process.argv.slice(2), env = proces
       let relayResult = null;
       let relayErrInfo = null;
       if (config.relayMode === 'direct-and-relay') {
-        if (directErrInfo?.code === 'FIXTURE_MISMATCH') {
-          relayErrInfo = { phase: `relay:${version}`, status: null, code: 'PREFLIGHT_ABORTED', summary: `relay:${version}:PREFLIGHT_ABORTED` };
+        if (!directResult?.ok || directErrInfo) {
+          const skipCode = directErrInfo?.code === 'FIXTURE_MISMATCH' ? 'PREFLIGHT_ABORTED' : 'DIRECT_FAILED_SKIPPED';
+          relayErrInfo = { phase: `relay:${version}`, status: null, code: skipCode, summary: `relay:${version}:${skipCode}` };
         } else {
           try {
             relayResult = await runRelayPathProbe({
@@ -153,6 +155,7 @@ export async function runCompatMatrix(argv = process.argv.slice(2), env = proces
               password: target.password,
               modules,
               fixtures: versionFixtures,
+              ...(typeof runtimeOpts.deadlineMs === 'number' ? { deadlineMs: runtimeOpts.deadlineMs } : {}),
             });
           } catch (err) {
             relayErrInfo = summarizeExternalError(`relay:${version}`, err, 'RELAY_PROBE_FAILED');

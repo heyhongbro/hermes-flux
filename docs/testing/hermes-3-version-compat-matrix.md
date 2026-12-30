@@ -62,13 +62,13 @@ node scripts/e2e/compat-matrix-runner.mjs --mode=offline
    - The runner **never** guesses or mutates the first records in lists. Before any write, it verifies every declared ID/path exists on the target gateway and fails closed (`0` writes) on any mismatch.
    - Per-version manifest schema:
      - `learning`: `{ desktopNodeId, mobileNodeId }` (two distinct disposable IDs)
-     - `cron`: `{ noAgentScript }` (safe no-side-effect script for `no_agent: true` paused probe job)
+     - `cron`: `{ noAgentScript, noAgentScriptPath? }` (existing regular no-side-effect script file verified read-only via `/api/fs/stat` before any write)
      - `rename` (`v1.0.7` / `v1.1.2`): `{ sourcePath, targetName, conflictName }` (renamed back to original path and verified in `finally`)
      - `memoryPending` (`v1.1.2`): `{ approveId, discardId }` (two distinct disposable pending IDs)
      - `revokedSkillName` (`v1.1.2`, pre-seeded in `skills/.hub/lock.json` **before** booting `v1.1.2` Webapp)
      - `resume` (`v1.1.2`): `{ sessionId, gapEventsUrl }` (awaitable local harness endpoint emitting known gap events while disconnected; empty `[]` or missing seq fails)
    - All cron jobs and uploaded files (`.wav` and `.bin`) are deleted via `DELETE /api/cron/jobs/:id` and `DELETE /api/files` (`{ path }` JSON body) and verified absent in `finally` (via `/api/cron/jobs` array/object read-back, extension-agnostic `GET /api/fs/stat` returning `404`, and parent-scoped `GET /api/fs/list?path=<parent>` confirming renamed files restored).
-   - Live mode mutates **only** manifest targets (unknown-ID negative writes are offline-only), validates all manifest fields and distinct `v1.1.2` POP tickets (`ticketMintUrl` or two distinct tickets) upfront before any write, and aborts Relay writes if direct preflight fails.
+   - Live mode mutates **only** manifest targets (unknown-ID negative writes are offline-only), validates all manifest fields, script regular-file existence, and distinct `v1.1.2` POP tickets (`ticketMintUrl` or two distinct tickets) upfront before any write, and skips Relay on **any** direct probe failure (`FIXTURE_MISMATCH`, `HTTP_500`, `TIMEOUT`, etc.).
 2. **Invoke the runner with explicit env vars (never commit secrets or embed URL userinfo)**:
    ```bash
    COMPAT_MATRIX_URL_V112=http://127.0.0.1.nip.io:18712 \

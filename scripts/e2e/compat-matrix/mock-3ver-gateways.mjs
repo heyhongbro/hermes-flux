@@ -126,7 +126,7 @@ function parseMultipartFile(bodyBuf, contentType) {
   };
 }
 
-export async function startMock3VerGateway(version, { readyEnvelope = 'event', cronListFormat = 'object', failFileDelete = false, silentKeepUploadedFile = false, failFsStatStatus = 0, failModelOptionsDetail = null, seedCollisionSentinels = false } = {}) {
+export async function startMock3VerGateway(version, { readyEnvelope = 'event', cronListFormat = 'object', failFileDelete = false, silentKeepUploadedFile = false, failFsStatStatus = 0, failFsListStatus = 0, hangFsList = false, failModelOptionsDetail = null, seedCollisionSentinels = false } = {}) {
   const installId = `inst-mock-${version.replace(/\./g, '-')}-01`;
   const username = 'admin';
   const password = `compat-pass-${version}`;
@@ -140,6 +140,8 @@ export async function startMock3VerGateway(version, { readyEnvelope = 'event', c
   ]);
   const cronJobs = new Map();
   const cronPutLog = [];
+  const scriptFiles = new Map([['compat-noop.sh', { type: 'file' }], ['/scripts/compat-noop.sh', { type: 'file' }], ['/scripts/compat-dir', { type: 'directory' }]]);
+  const resolveScriptEntry = (raw) => scriptFiles.get(String(raw || '').trim()) ?? scriptFiles.get(normalizePosix(raw)) ?? null;
   const fsPaths = new Set([
     '/workspace/unrelated-first.txt',
     '/workspace/src-desktop.txt',
@@ -237,8 +239,9 @@ export async function startMock3VerGateway(version, { readyEnvelope = 'event', c
       if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
       if (!isOriginValid(req)) return sendJson(res, 403, { detail: 'Origin mismatch' });
       const body = (await readJsonBody(req)) ?? {};
-      if (body.no_agent === true && (typeof body.script !== 'string' || !body.script.trim())) {
-        return sendJson(res, 400, { detail: 'no_agent cron job requires a non-empty script' });
+      if (body.no_agent === true) {
+        const scriptEntry = typeof body.script === 'string' && body.script.trim() ? resolveScriptEntry(body.script) : null;
+        if (!scriptEntry || scriptEntry.type !== 'file') return sendJson(res, 400, { detail: 'no_agent cron job requires an existing regular script file' });
       }
       const id = `job_${crypto.randomBytes(4).toString('hex')}`;
       const job = { id, ...body, paused: Boolean(body.paused), last_run_at: null };
@@ -268,6 +271,8 @@ export async function startMock3VerGateway(version, { readyEnvelope = 'event', c
     }
     if (method === 'GET' && pathname === '/api/fs/list') {
       if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
+      if (hangFsList) { activeSockets.add(req.socket); return; }
+      if (failFsListStatus) return sendJson(res, failFsListStatus, { detail: `Simulated list HTTP ${failFsListStatus}` });
       const rawDir = urlObj.searchParams.get('path');
       if (!rawDir || !rawDir.trim()) return sendJson(res, 422, { detail: 'Missing required path query parameter' });
       const targetDir = normalizePosix(rawDir);
@@ -276,11 +281,13 @@ export async function startMock3VerGateway(version, { readyEnvelope = 'event', c
     }
     if (method === 'GET' && pathname === '/api/fs/stat') {
       if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
-      if (failFsStatStatus) return sendJson(res, failFsStatStatus, { detail: `Simulated stat HTTP ${failFsStatStatus}` });
       const rawPath = urlObj.searchParams.get('path');
       if (!rawPath || !rawPath.trim()) return sendJson(res, 422, { detail: 'Missing required path query parameter' });
+      if (failFsStatStatus && rawPath.startsWith('/uploads/')) return sendJson(res, failFsStatStatus, { detail: `Simulated stat HTTP ${failFsStatStatus}` });
+      const scriptEntry = resolveScriptEntry(rawPath);
+      if (scriptEntry) return sendJson(res, 200, { exists: true, path: rawPath, type: scriptEntry.type, is_file: scriptEntry.type === 'file', is_dir: scriptEntry.type === 'directory' });
       const norm = normalizePosix(rawPath);
-      if (uploads.has(rawPath) || uploads.has(norm) || fsPaths.has(norm)) return sendJson(res, 200, { exists: true, path: rawPath });
+      if (uploads.has(rawPath) || uploads.has(norm) || fsPaths.has(norm)) return sendJson(res, 200, { exists: true, path: rawPath, type: 'file', is_file: true, is_dir: false });
       return sendJson(res, 404, { detail: 'Path not found' });
     }
     if (method === 'POST' && pathname === '/api/fs/rename') {

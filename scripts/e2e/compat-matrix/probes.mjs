@@ -129,44 +129,41 @@ function createFetchCookieJarWrapper() {
   return { getCookieForOrigin: (origin) => cookiesByOrigin.get(origin) || '', restore: () => { globalThis.fetch = origFetch; } };
 }
 
-async function listDirNormalized({ baseUrl, desktopProxy, profile, dirPath }) {
+async function listDirNormalized({ baseUrl, origin, cookieHeader, profile, dirPath, deadlineMs }) {
   const normDir = normalizePosix(dirPath);
-  const res = await desktopProxy({ baseUrl, path: '/api/fs/list', method: 'GET', params: { profile, path: normDir } });
-  const rawEntries = Array.isArray(res?.entries) ? res.entries : [];
-  return new Set(rawEntries.map((e) => {
-    if (typeof e?.path === 'string' && e.path.trim()) return normalizePosix(e.path);
-    if (typeof e?.name === 'string' && e.name.trim()) return normalizePosix(path.posix.join(normDir, e.name));
-    return '';
-  }).filter(Boolean));
+  const res = await fetch(`${baseUrl}/api/fs/list?${new URLSearchParams({ profile, path: normDir })}`, {
+    headers: { origin, cookie: cookieHeader }, signal: AbortSignal.timeout(deadlineMs),
+  });
+  if (!res.ok) { const err = new Error(`GET /api/fs/list failed with HTTP ${res.status}`); err.status = res.status; throw err; }
+  const json = await res.json();
+  const rawEntries = Array.isArray(json?.entries) ? json.entries : [];
+  return new Set(rawEntries.map((e) => (typeof e?.path === 'string' && e.path.trim() ? normalizePosix(e.path) : typeof e?.name === 'string' && e.name.trim() ? normalizePosix(path.posix.join(normDir, e.name)) : '')).filter(Boolean));
 }
 
-async function preflightVerifyManifestExists({ version, baseUrl, desktopProxy, manifest }) {
+function makeFixtureMismatch(msg) { const err = new Error(msg); err.code = 'FIXTURE_MISMATCH'; return err; }
+
+async function preflightVerifyManifestExists({ version, baseUrl, origin, cookieHeader, desktopProxy, manifest, deadlineMs }) {
   const graph = await desktopProxy({ baseUrl, path: '/api/learning/graph', method: 'GET', params: { profile: manifest.profile } });
   const nodeIds = new Set((graph?.nodes ?? []).map((n) => n?.id).filter(Boolean));
-  if (!nodeIds.has(manifest.learning.desktopNodeId) || !nodeIds.has(manifest.learning.mobileNodeId)) {
-    const err = new Error(`Fixture manifest mismatch on ${version}: declared learning node IDs missing before writes`);
-    err.code = 'FIXTURE_MISMATCH';
-    throw err;
-  }
+  if (!nodeIds.has(manifest.learning.desktopNodeId) || !nodeIds.has(manifest.learning.mobileNodeId)) throw makeFixtureMismatch(`Fixture manifest mismatch on ${version}: declared learning node IDs missing before writes`);
+  const scriptPath = manifest.cron.noAgentScriptPath || manifest.cron.noAgentScript;
+  const scriptStatRes = await fetch(`${baseUrl}/api/fs/stat?${new URLSearchParams({ path: scriptPath, profile: manifest.profile })}`, { headers: { origin, cookie: cookieHeader }, signal: AbortSignal.timeout(deadlineMs) });
+  if (scriptStatRes.status === 404) throw makeFixtureMismatch(`Fixture manifest mismatch on ${version}: cron.noAgentScript missing before writes`);
+  if (!scriptStatRes.ok) { const err = new Error(`GET /api/fs/stat failed with HTTP ${scriptStatRes.status}`); err.status = scriptStatRes.status; throw err; }
+  const scriptStat = await scriptStatRes.json();
+  const isDir = scriptStat?.is_dir === true || scriptStat?.isDir === true || scriptStat?.type === 'directory' || scriptStat?.type === 'dir';
+  if (!scriptStat || typeof scriptStat !== 'object' || scriptStat.exists === false || scriptStat.is_file === false || scriptStat.isFile === false || isDir) throw makeFixtureMismatch(`Fixture manifest mismatch on ${version}: cron.noAgentScript must be an existing regular file`);
   if (manifest.rename) {
     const normSrc = normalizePosix(manifest.rename.sourcePath);
     const parentDir = path.posix.dirname(normSrc);
-    const entries = await listDirNormalized({ baseUrl, desktopProxy, profile: manifest.profile, dirPath: parentDir });
+    const entries = await listDirNormalized({ baseUrl, origin, cookieHeader, profile: manifest.profile, dirPath: parentDir, deadlineMs });
     const dstPath = normalizePosix(path.posix.join(parentDir, manifest.rename.targetName));
     const conflictPath = normalizePosix(path.posix.join(parentDir, manifest.rename.conflictName));
-    if (!entries.has(normSrc) || !entries.has(conflictPath) || entries.has(dstPath)) {
-      const err = new Error(`Fixture manifest mismatch on ${version}: rename source/conflict/target paths not in expected pre-write state`);
-      err.code = 'FIXTURE_MISMATCH';
-      throw err;
-    }
+    if (!entries.has(normSrc) || !entries.has(conflictPath) || entries.has(dstPath)) throw makeFixtureMismatch(`Fixture manifest mismatch on ${version}: rename source/conflict/target paths not in expected pre-write state`);
   }
   if (manifest.memoryPending) {
     const pendingIds = new Set(((await desktopProxy({ baseUrl, path: '/api/memory/pending', method: 'GET' }))?.items ?? []).map((it) => it?.id).filter(Boolean));
-    if (!pendingIds.has(manifest.memoryPending.approveId) || !pendingIds.has(manifest.memoryPending.discardId)) {
-      const err = new Error(`Fixture manifest mismatch on ${version}: declared memory/pending IDs missing before writes`);
-      err.code = 'FIXTURE_MISMATCH';
-      throw err;
-    }
+    if (!pendingIds.has(manifest.memoryPending.approveId) || !pendingIds.has(manifest.memoryPending.discardId)) throw makeFixtureMismatch(`Fixture manifest mismatch on ${version}: declared memory/pending IDs missing before writes`);
   }
 }
 
@@ -360,7 +357,7 @@ export async function runVersionProbes({ version, baseUrl, username, password, m
     };
 
     // Fail-closed pre-flight check: verify ALL declared manifest fixtures exist BEFORE any write!
-    await preflightVerifyManifestExists({ version, baseUrl, desktopProxy, manifest });
+    await preflightVerifyManifestExists({ version, baseUrl, origin, cookieHeader, desktopProxy, manifest, deadlineMs });
 
     if (version !== 'v0.22.5') {
       const wrongOriginWrite = await fetch(`${baseUrl}/api/auth/ws-ticket`, { method: 'POST', headers: { origin: 'http://wrong-origin.example', cookie: cookieHeader, 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(deadlineMs) });
@@ -485,7 +482,7 @@ export async function runVersionProbes({ version, baseUrl, username, password, m
     for (const ren of cleanup.renames) {
       try {
         await desktopProxy({ baseUrl, path: '/api/fs/rename', method: 'POST', params: { profile: manifest.profile }, body: { path: ren.currentPath, name: ren.origName } });
-        const entries = await listDirNormalized({ baseUrl, desktopProxy, profile: manifest.profile, dirPath: ren.parentDir });
+        const entries = await listDirNormalized({ baseUrl, origin, cookieHeader, profile: manifest.profile, dirPath: ren.parentDir, deadlineMs });
         if (!entries.has(ren.origPath) || entries.has(ren.currentPath)) cleanupErrors.push(`rename-restore-mismatch:${ren.origPath}`);
       } catch (err) { cleanupErrors.push(`rename-restore:${ren.origPath}:${err instanceof Error ? err.message : String(err)}`); }
     }
