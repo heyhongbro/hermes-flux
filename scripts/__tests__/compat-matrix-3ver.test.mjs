@@ -177,7 +177,7 @@ test('OFF-1D-02: real snapshots in Part A/B capability-store (1B negativeCache r
     pool.removeGateway('gw-switch');
   } finally { await gw112.close(); await gw0225.close(); }
 
-  const fixtureRoot = makeTempDir('compat1d-r7-missing-1b-');
+  const fixtureRoot = makeTempDir('compat1d-r8-missing-1b-');
   try {
     const coreDist = path.join(fixtureRoot, 'packages/core/dist');
     fs.mkdirSync(coreDist, { recursive: true });
@@ -360,7 +360,7 @@ test('OFF-1D-08: passing binary-peer dual-path (exit 0), WsOpenAck 403, distinct
   const gwKp = await core.generateX25519KeyPairRaw();
   const gw = await startMock3VerGateway('v1.1.2');
   const peer = await startMockRelayBinaryPeer({ core, upstreamUrl: gw.url, instanceId: 'inst_dual_pass', clientKp, gwKp });
-  const tmpDir = makeTempDir('compat1d-r7-relay-');
+  const tmpDir = makeTempDir('compat1d-r8-relay-');
   const fakeSidecar = path.join(tmpDir, 'sidecar.bin');
   fs.writeFileSync(fakeSidecar, 'stub', 'utf8');
   const baseKeys = { instanceId: 'inst_dual_pass', clientPrivKeyHex: Buffer.from(clientKp.privateKeyRaw).toString('hex'), clientPubKeyHex: Buffer.from(clientKp.publicKeyRaw).toString('hex'), gwPubKeyHex: Buffer.from(gwKp.publicKeyRaw).toString('hex') };
@@ -415,6 +415,8 @@ test('OFF-1D-08: passing binary-peer dual-path (exit 0), WsOpenAck 403, distinct
       // R4-P1-2: same-name-different-dir, missing scriptsDir, out-of-root & mismatched paths exit 2 upfront; missing/dir script fail preflight (0 writes across direct & relay)
       const beforeScript = gw2.getState();
       for (const badCron of [
+        { noAgentScript: '/workspace/nested/other.txt' },
+        { scriptsDir: '/', noAgentScript: '/workspace/nested/other.txt' },
         { scriptsDir: '/scripts', noAgentScript: 'other.txt', noAgentScriptPath: '/workspace/nested/other.txt' },
         { noAgentScript: 'other.txt', noAgentScriptPath: '/workspace/nested/other.txt' },
         { scriptsDir: '/scripts', noAgentScript: '/workspace/nested/other.txt' },
@@ -483,7 +485,7 @@ test('OFF-1D-08: passing binary-peer dual-path (exit 0), WsOpenAck 403, distinct
 });
 
 test('OFF-1D-09: runner offline pass, userinfo URL rejection, and base64/upstream-502 redaction across file, return & CLI stdout/stderr', async () => {
-  const tmpDir = makeTempDir('compat1d-r7-report-');
+  const tmpDir = makeTempDir('compat1d-r8-report-');
   const reportPath = path.join(tmpDir, 'report.json');
   const leakedDetail = 'UPSTREAM_RAW_DETAIL_LEAK_XYZ_987';
   const synthB64 = Buffer.from('SYNTHETIC_SECRET_BASE64_TOKEN_123456').toString('base64');

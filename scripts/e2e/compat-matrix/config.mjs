@@ -114,16 +114,14 @@ export function validateVersionManifest(version, fixtures, { allowCallbackGapPro
   const noAgentScriptPath = typeof fixtures.cron?.noAgentScriptPath === 'string' ? fixtures.cron.noAgentScriptPath.trim() : '';
   if (rawScriptsDir && (hasUnsafePathChars(rawScriptsDir) || !rawScriptsDir.startsWith('/'))) throw new MatrixConfigError(`Manifest for ${version} requires absolute POSIX cron.scriptsDir`, 'INVALID_FIXTURE_MANIFEST');
   if (noAgentScriptPath && hasUnsafePathChars(noAgentScriptPath)) throw new MatrixConfigError(`Manifest for ${version} has invalid cron.noAgentScriptPath`, 'INVALID_FIXTURE_MANIFEST');
-  const scriptsDir = rawScriptsDir ? path.posix.normalize(rawScriptsDir.replace(/\\/g, '/')).replace(/\/+$/, '') : (mode === 'offline' ? '/scripts' : '');
-  if (scriptsDir === '/' || (noAgentScriptPath && !scriptsDir)) throw new MatrixConfigError(`Manifest for ${version} requires explicit cron.scriptsDir when cron.noAgentScriptPath is set`, 'INVALID_FIXTURE_MANIFEST');
-  let resolvedScript = noAgentScript;
-  if (scriptsDir) {
-    resolvedScript = path.posix.resolve(scriptsDir, noAgentScript.replace(/\\/g, '/'));
-    if (!isInsidePosixDir(scriptsDir, resolvedScript)) throw new MatrixConfigError(`Manifest for ${version} cron.noAgentScript must stay strictly inside cron.scriptsDir`, 'INVALID_FIXTURE_MANIFEST');
-    if (noAgentScriptPath) {
-      const resolvedOverride = path.posix.resolve(scriptsDir, noAgentScriptPath.replace(/\\/g, '/'));
-      if (!isInsidePosixDir(scriptsDir, resolvedOverride) || resolvedOverride !== resolvedScript) throw new MatrixConfigError(`Manifest for ${version} cron.noAgentScriptPath must exactly match resolved cron.noAgentScript`, 'INVALID_FIXTURE_MANIFEST');
-    }
+  const normDirRaw = rawScriptsDir ? path.posix.normalize(rawScriptsDir.replace(/\\/g, '/')) : (mode === 'offline' ? '/scripts' : '');
+  const scriptsDir = normDirRaw && normDirRaw !== '/' ? normDirRaw.replace(/\/+$/, '') : '';
+  if (!scriptsDir || scriptsDir === '/') throw new MatrixConfigError(`Manifest for ${version} requires a non-empty absolute non-root cron.scriptsDir`, 'INVALID_FIXTURE_MANIFEST');
+  const resolvedScript = path.posix.resolve(scriptsDir, noAgentScript.replace(/\\/g, '/'));
+  if (!isInsidePosixDir(scriptsDir, resolvedScript)) throw new MatrixConfigError(`Manifest for ${version} cron.noAgentScript must stay strictly inside cron.scriptsDir`, 'INVALID_FIXTURE_MANIFEST');
+  if (noAgentScriptPath) {
+    const resolvedOverride = path.posix.resolve(scriptsDir, noAgentScriptPath.replace(/\\/g, '/'));
+    if (!isInsidePosixDir(scriptsDir, resolvedOverride) || resolvedOverride !== resolvedScript) throw new MatrixConfigError(`Manifest for ${version} cron.noAgentScriptPath must exactly match resolved cron.noAgentScript`, 'INVALID_FIXTURE_MANIFEST');
   }
   let rename = null;
   if (version !== 'v0.22.5') {
