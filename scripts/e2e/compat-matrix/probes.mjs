@@ -1,7 +1,7 @@
 /**
  * Compiled client module loader (Electron IPC shim & pathToFileURL isolation)
- * and 3-version HTTP/WS/Streaming/Proxy-Boundary probes with strict fixture manifests
- * and cross-mode verified finally cleanup.
+ * and 3-version HTTP/WS/Streaming/Proxy-Boundary probes with strict manifest-only live writes,
+ * parent-scoped /api/fs/list, upstream cron read-back, and extension-agnostic upload cleanup verification.
  * (scripts/e2e/compat-matrix/probes.mjs)
  */
 
@@ -12,15 +12,35 @@ import http from 'node:http';
 import Module, { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { MatrixConfigError, validateStrictUrl } from './config.mjs';
+import { MatrixConfigError, validateStrictUrl, validateVersionManifest } from './config.mjs';
 
 const require = createRequire(import.meta.url);
 
+function normalizePosix(p) {
+  const norm = path.posix.normalize(String(p || '').replace(/\\/g, '/'));
+  return norm.startsWith('/') ? norm : `/${norm}`;
+}
+
+export function extractCronJobsList(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === 'object') {
+    if (Array.isArray(raw.jobs)) return raw.jobs;
+    if (Array.isArray(raw.items)) return raw.items;
+    if (raw.data && typeof raw.data === 'object' && Array.isArray(raw.data.jobs)) return raw.data.jobs;
+  }
+  throw new Error('Unrecognized /api/cron/jobs response shape');
+}
+
+export function isCronJobPaused(row) {
+  if (!row || typeof row !== 'object') return false;
+  if (row.paused === true || row.enabled === false) return true;
+  if (typeof row.state === 'string' && row.state.trim().toLowerCase() === 'paused') return true;
+  return Boolean(typeof row.paused_at === 'string' && row.paused_at.trim());
+}
+
 async function importFromRoot(fluxRoot, relPath) {
   const abs = path.resolve(fluxRoot, relPath);
-  if (!fs.existsSync(abs)) {
-    throw new MatrixConfigError(`Missing compiled artifact "${relPath}". Run "npm run build" first.`, 'MISSING_BUILD_ARTIFACT');
-  }
+  if (!fs.existsSync(abs)) throw new MatrixConfigError(`Missing compiled artifact "${relPath}". Run "npm run build" first.`, 'MISSING_BUILD_ARTIFACT');
   return await import(pathToFileURL(abs).href);
 }
 
@@ -109,59 +129,44 @@ function createFetchCookieJarWrapper() {
   return { getCookieForOrigin: (origin) => cookiesByOrigin.get(origin) || '', restore: () => { globalThis.fetch = origFetch; } };
 }
 
-function validateManifestSchema(version, fixtures) {
-  if (!fixtures || typeof fixtures !== 'object') throw new Error(`Missing fixture manifest for ${version}`);
-  const profile = typeof fixtures.profile === 'string' && fixtures.profile.trim() ? fixtures.profile.trim() : 'default';
-  const desktopNodeId = typeof fixtures.learning?.desktopNodeId === 'string' ? fixtures.learning.desktopNodeId.trim() : '';
-  const mobileNodeId = typeof fixtures.learning?.mobileNodeId === 'string' ? fixtures.learning.mobileNodeId.trim() : '';
-  if (!desktopNodeId || !mobileNodeId || desktopNodeId === mobileNodeId) {
-    throw new Error(`Fixture manifest for ${version} requires distinct learning.desktopNodeId and learning.mobileNodeId`);
-  }
-  const noAgentScript = typeof fixtures.cron?.noAgentScript === 'string' ? fixtures.cron.noAgentScript.trim() : '';
-  if (!noAgentScript) throw new Error(`Fixture manifest for ${version} requires cron.noAgentScript`);
-
-  let rename = null;
-  if (version !== 'v0.22.5') {
-    const sourcePath = typeof fixtures.rename?.sourcePath === 'string' ? fixtures.rename.sourcePath.trim() : '';
-    const targetName = typeof fixtures.rename?.targetName === 'string' ? fixtures.rename.targetName.trim() : '';
-    const conflictName = typeof fixtures.rename?.conflictName === 'string' ? fixtures.rename.conflictName.trim() : '';
-    if (!sourcePath || !targetName || !conflictName || targetName === conflictName || targetName.includes('/') || targetName.includes('\\')) {
-      throw new Error(`Fixture manifest for ${version} requires valid rename { sourcePath, targetName, conflictName }`);
-    }
-    rename = { sourcePath, targetName, conflictName };
-  }
-
-  let memoryPending = null;
-  let resume = null;
-  let revokedSkillName = 'compat-revoked-test';
-  if (version === 'v1.1.2') {
-    const approveId = typeof fixtures.memoryPending?.approveId === 'string' ? fixtures.memoryPending.approveId.trim() : '';
-    const discardId = typeof fixtures.memoryPending?.discardId === 'string' ? fixtures.memoryPending.discardId.trim() : '';
-    if (!approveId || !discardId || approveId === discardId) throw new Error('Fixture manifest for v1.1.2 requires distinct memoryPending.approveId and memoryPending.discardId');
-    memoryPending = { approveId, discardId };
-    if (typeof fixtures.revokedSkillName === 'string' && fixtures.revokedSkillName.trim()) revokedSkillName = fixtures.revokedSkillName.trim();
-    const sessionId = typeof fixtures.resume?.sessionId === 'string' ? fixtures.resume.sessionId.trim() : '';
-    const gapEventsUrl = typeof fixtures.resume?.gapEventsUrl === 'string' ? fixtures.resume.gapEventsUrl.trim() : '';
-    if (!sessionId) throw new Error('Fixture manifest for v1.1.2 requires resume.sessionId');
-    resume = { sessionId, gapEventsUrl: gapEventsUrl ? validateStrictUrl(gapEventsUrl, ['http:', 'https:'], 'fixtures.resume.gapEventsUrl', 'INVALID_FIXTURE_URL') : '' };
-  }
-  return { profile, learning: { desktopNodeId, mobileNodeId }, cron: { noAgentScript }, rename, memoryPending, revokedSkillName, resume };
+async function listDirNormalized({ baseUrl, desktopProxy, profile, dirPath }) {
+  const normDir = normalizePosix(dirPath);
+  const res = await desktopProxy({ baseUrl, path: '/api/fs/list', method: 'GET', params: { profile, path: normDir } });
+  const rawEntries = Array.isArray(res?.entries) ? res.entries : [];
+  return new Set(rawEntries.map((e) => {
+    if (typeof e?.path === 'string' && e.path.trim()) return normalizePosix(e.path);
+    if (typeof e?.name === 'string' && e.name.trim()) return normalizePosix(path.posix.join(normDir, e.name));
+    return '';
+  }).filter(Boolean));
 }
 
 async function preflightVerifyManifestExists({ version, baseUrl, desktopProxy, manifest }) {
   const graph = await desktopProxy({ baseUrl, path: '/api/learning/graph', method: 'GET', params: { profile: manifest.profile } });
   const nodeIds = new Set((graph?.nodes ?? []).map((n) => n?.id).filter(Boolean));
-  if (!nodeIds.has(manifest.learning.desktopNodeId) || !nodeIds.has(manifest.learning.mobileNodeId)) throw new Error(`Fixture manifest mismatch on ${version}: declared learning node IDs missing before writes`);
+  if (!nodeIds.has(manifest.learning.desktopNodeId) || !nodeIds.has(manifest.learning.mobileNodeId)) {
+    const err = new Error(`Fixture manifest mismatch on ${version}: declared learning node IDs missing before writes`);
+    err.code = 'FIXTURE_MISMATCH';
+    throw err;
+  }
   if (manifest.rename) {
-    const entries = new Set(((await desktopProxy({ baseUrl, path: '/api/fs/list', method: 'GET', params: { profile: manifest.profile } }))?.entries ?? []).map((e) => e?.path).filter(Boolean));
-    const dir = path.posix.dirname(manifest.rename.sourcePath);
-    const dstPath = dir === '.' ? manifest.rename.targetName : `${dir}/${manifest.rename.targetName}`;
-    const conflictPath = dir === '.' ? manifest.rename.conflictName : `${dir}/${manifest.rename.conflictName}`;
-    if (!entries.has(manifest.rename.sourcePath) || !entries.has(conflictPath) || entries.has(dstPath)) throw new Error(`Fixture manifest mismatch on ${version}: rename source/conflict/target paths not in expected pre-write state`);
+    const normSrc = normalizePosix(manifest.rename.sourcePath);
+    const parentDir = path.posix.dirname(normSrc);
+    const entries = await listDirNormalized({ baseUrl, desktopProxy, profile: manifest.profile, dirPath: parentDir });
+    const dstPath = normalizePosix(path.posix.join(parentDir, manifest.rename.targetName));
+    const conflictPath = normalizePosix(path.posix.join(parentDir, manifest.rename.conflictName));
+    if (!entries.has(normSrc) || !entries.has(conflictPath) || entries.has(dstPath)) {
+      const err = new Error(`Fixture manifest mismatch on ${version}: rename source/conflict/target paths not in expected pre-write state`);
+      err.code = 'FIXTURE_MISMATCH';
+      throw err;
+    }
   }
   if (manifest.memoryPending) {
     const pendingIds = new Set(((await desktopProxy({ baseUrl, path: '/api/memory/pending', method: 'GET' }))?.items ?? []).map((it) => it?.id).filter(Boolean));
-    if (!pendingIds.has(manifest.memoryPending.approveId) || !pendingIds.has(manifest.memoryPending.discardId)) throw new Error(`Fixture manifest mismatch on ${version}: declared memory/pending IDs missing before writes`);
+    if (!pendingIds.has(manifest.memoryPending.approveId) || !pendingIds.has(manifest.memoryPending.discardId)) {
+      const err = new Error(`Fixture manifest mismatch on ${version}: declared memory/pending IDs missing before writes`);
+      err.code = 'FIXTURE_MISMATCH';
+      throw err;
+    }
   }
 }
 
@@ -240,20 +245,18 @@ async function runWsContractChecks({ baseUrl, ticket, mintFreshWsTicket, version
   let resumedSeqs = [];
   if (version === 'v1.1.2') {
     assert.ok(typeof createResume === 'function', 'Missing createRelaySessionResumeCoordinator');
-    assert.ok(resume?.sessionId, 'v1.1.2 reconnect resume requires resume.sessionId');
     let expectedSeqs;
     if (typeof onEmitGapEvents === 'function') {
       const produced = await onEmitGapEvents(resume.sessionId);
       expectedSeqs = Array.isArray(produced) ? produced : [2, 3];
-    } else if (resume.gapEventsUrl) {
-      const gapRes = await fetch(resume.gapEventsUrl, {
+    } else {
+      const safeGapUrl = validateStrictUrl(resume.gapEventsUrl, ['http:', 'https:'], 'fixtures.resume.gapEventsUrl', 'INVALID_FIXTURE_URL');
+      const gapRes = await fetch(safeGapUrl, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ sessionId: resume.sessionId, version }), signal: AbortSignal.timeout(deadlineMs),
       });
       assert.equal(gapRes.status, 200, `Gap event producer failed with HTTP ${gapRes.status}`);
       expectedSeqs = (await gapRes.json())?.expectedSeqs;
-    } else {
-      throw new Error('v1.1.2 reconnect resume requires onEmitGapEvents or fixtures.resume.gapEventsUrl');
     }
     assert.ok(Array.isArray(expectedSeqs) && expectedSeqs.length > 0, 'Gap event producer must emit non-empty expectedSeqs');
     const freshTicket = await mintFreshWsTicket();
@@ -279,7 +282,7 @@ async function runWsContractChecks({ baseUrl, ticket, mintFreshWsTicket, version
   return { readyKeyCount: Object.keys(readyPayload).length, readyPayload, resumedSeqs };
 }
 
-async function runStreamingRangeChecks({ baseUrl, cookieHeader, deadlineMs, mode, cleanup }) {
+async function runStreamingRangeChecks({ baseUrl, cookieHeader, deadlineMs, mode, cleanup, failBeforeTicket = false }) {
   const payloadBytes = mode === 'live' ? 256 * 1024 : 64 * 1024;
   const splitPoint = mode === 'live' ? 65536 : 32768;
   const wav = createDeterministicWav(payloadBytes);
@@ -290,13 +293,12 @@ async function runStreamingRangeChecks({ baseUrl, cookieHeader, deadlineMs, mode
   assert.equal(uploadRes.status, 200);
   const uploadJson = await uploadRes.json();
   assert.ok(typeof uploadJson.path === 'string' && uploadJson.path.endsWith('.wav'));
-  const uploadedWav = { path: uploadJson.path, ticket: '' };
-  cleanup.uploadedFiles.push(uploadedWav);
+  cleanup.uploadedPaths.push(uploadJson.path);
+  if (failBeforeTicket) throw new Error('Injected ticket failure before minting stream ticket');
 
   const ticketRes = await fetch(`${baseUrl}/api/files/ticket`, { method: 'POST', headers: { ...authHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ route: 'stream', path: uploadJson.path }), signal: AbortSignal.timeout(deadlineMs) });
   assert.equal(ticketRes.status, 200);
   const { ticket } = await ticketRes.json();
-  uploadedWav.ticket = ticket;
   const streamUrl = `${baseUrl}/api/files/stream?${new URLSearchParams({ path: uploadJson.path, ticket })}`;
 
   const part1 = await fetch(streamUrl, { headers: { range: `bytes=0-${splitPoint - 1}` }, signal: AbortSignal.timeout(deadlineMs) });
@@ -315,17 +317,16 @@ async function runStreamingRangeChecks({ baseUrl, cookieHeader, deadlineMs, mode
   const binUpload = await fetch(`${baseUrl}/api/chat/file-upload`, { method: 'POST', headers: { ...authHeaders, 'content-type': binPart.contentType }, body: binPart.body, signal: AbortSignal.timeout(deadlineMs) });
   assert.equal(binUpload.status, 200);
   const binJson = await binUpload.json();
-  const uploadedBin = { path: binJson.path, ticket: '' };
-  cleanup.uploadedFiles.push(uploadedBin);
+  cleanup.uploadedPaths.push(binJson.path);
   const { ticket: binTicket } = await (await fetch(`${baseUrl}/api/files/ticket`, { method: 'POST', headers: { ...authHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ route: 'stream', path: binJson.path }), signal: AbortSignal.timeout(deadlineMs) })).json();
-  uploadedBin.ticket = binTicket;
   assert.equal((await fetch(`${baseUrl}/api/files/stream?${new URLSearchParams({ path: binJson.path, ticket: binTicket })}`, { signal: AbortSignal.timeout(deadlineMs) })).status, 415);
   return { bytes: wav.bytes.length, sha256Match: true, range416: true, binStream415: true };
 }
 
-export async function runVersionProbes({ version, baseUrl, username, password, modules, mode = 'offline', fixtures, deadlineMs = 15_000, onEmitGapEvents, injectFailureAfterWrite = false }) {
-  const manifest = validateManifestSchema(version, fixtures);
-  const cleanup = { cronJobIds: [], uploadedFiles: [], renames: [] };
+export async function runVersionProbes({ version, baseUrl, username, password, modules, mode = 'offline', fixtures, deadlineMs = 15_000, onEmitGapEvents, injectFailureAfterWrite = false, injectTicketFailure = false }) {
+  // Upfront schema validation BEFORE any network call or write!
+  const manifest = validateVersionManifest(version, fixtures, { allowCallbackGapProducer: typeof onEmitGapEvents === 'function' });
+  const cleanup = { cronJobIds: [], uploadedPaths: [], renames: [] };
   const unauthJson = await (await fetch(`${baseUrl}/api/status`, { signal: AbortSignal.timeout(deadlineMs) })).json();
   if (version === 'v0.22.5') assert.ok(Boolean(unauthJson.install_id));
   else assert.equal(unauthJson.install_id ?? null, null);
@@ -366,13 +367,16 @@ export async function runVersionProbes({ version, baseUrl, username, password, m
       assert.equal(wrongOriginWrite.status, 403);
     }
 
-  const desktopLearning = modules.desktop.createLearningRest({ baseUrl: () => baseUrl, ticket: () => desktopAuth.ticket, proxy: desktopProxy });
-  const mobileLearning = modules.desktop.createLearningRest({ baseUrl: () => baseUrl, ticket: () => mobileAuth.ticket, proxy: (opts) => mobileBridge.httpProxy(opts) });
-  assert.equal((await desktopLearning.deleteNode(manifest.profile, manifest.learning.desktopNodeId)).ok, true);
-  assert.equal((await mobileLearning.deleteNode(manifest.profile, manifest.learning.mobileNodeId)).ok, true);
-  await assert.rejects(() => desktopProxy({ baseUrl, path: '/api/learning/node', method: 'DELETE', params: { profile: manifest.profile }, body: { id: 'compat-unknown-node-id' } }), /404/);
-  const afterIds = new Set(((await desktopProxy({ baseUrl, path: '/api/learning/graph', method: 'GET', params: { profile: manifest.profile } }))?.nodes ?? []).map((n) => n?.id));
-  assert.equal(afterIds.has(manifest.learning.desktopNodeId) || afterIds.has(manifest.learning.mobileNodeId), false);
+    const desktopLearning = modules.desktop.createLearningRest({ baseUrl: () => baseUrl, ticket: () => desktopAuth.ticket, proxy: desktopProxy });
+    const mobileLearning = modules.desktop.createLearningRest({ baseUrl: () => baseUrl, ticket: () => mobileAuth.ticket, proxy: (opts) => mobileBridge.httpProxy(opts) });
+    assert.equal((await desktopLearning.deleteNode(manifest.profile, manifest.learning.desktopNodeId)).ok, true);
+    assert.equal((await mobileLearning.deleteNode(manifest.profile, manifest.learning.mobileNodeId)).ok, true);
+    // Offline-only unknown-ID negative write (NEVER mutate fixed unknown IDs against real live gateways)
+    if (mode === 'offline') {
+      await assert.rejects(() => desktopProxy({ baseUrl, path: '/api/learning/node', method: 'DELETE', params: { profile: manifest.profile }, body: { id: 'compat-unknown-node-id' } }), /(?:400|404)/);
+    }
+    const afterIds = new Set(((await desktopProxy({ baseUrl, path: '/api/learning/graph', method: 'GET', params: { profile: manifest.profile } }))?.nodes ?? []).map((n) => n?.id));
+    assert.equal(afterIds.has(manifest.learning.desktopNodeId) || afterIds.has(manifest.learning.mobileNodeId), false);
 
     const desktopAuto = modules.desktop.createAutomationRestClient({ baseUrl, ticket: desktopAuth.ticket, proxy: desktopProxy });
     const models = await desktopAuto.readOptions('model', manifest.profile);
@@ -382,8 +386,9 @@ export async function runVersionProbes({ version, baseUrl, username, password, m
     const jobId = await desktopAuto.save({ profile: manifest.profile, name: probeJobName, prompt: 'compat probe initial', deliver: 'local', schedule: '0 4 * * *', continuity: false, paused: true, options: cronOpts });
     assert.ok(jobId);
     cleanup.cronJobIds.push(jobId);
-    const listedJob = ((await desktopProxy({ baseUrl, path: '/api/cron/jobs', method: 'GET', params: { profile: manifest.profile } }))?.jobs ?? []).find((j) => (j?.id ?? j?.job_id) === jobId);
-    assert.ok(listedJob && listedJob.paused === true, 'Created probe cron job must remain paused');
+    const rawCronList = await desktopProxy({ baseUrl, path: '/api/cron/jobs', method: 'GET', params: { profile: manifest.profile } });
+    const listedJob = extractCronJobsList(rawCronList).find((j) => (j?.id ?? j?.job_id) === jobId);
+    assert.ok(listedJob && isCronJobPaused(listedJob), 'Created probe cron job must remain paused');
 
     if (version !== 'v0.22.5') {
       await assert.rejects(() => desktopProxy({ baseUrl, path: `/api/cron/jobs/${encodeURIComponent(jobId)}`, method: 'PUT', params: { profile: manifest.profile }, body: { updates: { continuity: true } } }), /400/);
@@ -398,10 +403,11 @@ export async function runVersionProbes({ version, baseUrl, username, password, m
     if (mode === 'offline') assert.ok((await desktopAuto.runJob(jobId, manifest.profile))?.last_run_at);
 
     if (manifest.rename) {
-      await assert.rejects(() => desktopProxy({ baseUrl, path: '/api/fs/rename', method: 'POST', params: { profile: manifest.profile }, body: { path: manifest.rename.sourcePath, new_path: 'workspace/bad.txt' } }), /422/);
-      const renamed = await desktopProxy({ baseUrl, path: '/api/fs/rename', method: 'POST', params: { profile: manifest.profile }, body: { path: manifest.rename.sourcePath, name: manifest.rename.targetName } });
+      const normSrc = normalizePosix(manifest.rename.sourcePath);
+      await assert.rejects(() => desktopProxy({ baseUrl, path: '/api/fs/rename', method: 'POST', params: { profile: manifest.profile }, body: { path: normSrc, new_path: '/workspace/bad.txt' } }), /422/);
+      const renamed = await desktopProxy({ baseUrl, path: '/api/fs/rename', method: 'POST', params: { profile: manifest.profile }, body: { path: normSrc, name: manifest.rename.targetName } });
       assert.equal(renamed.ok, true);
-      cleanup.renames.push({ currentPath: renamed.path, origName: path.posix.basename(manifest.rename.sourcePath), origPath: manifest.rename.sourcePath });
+      cleanup.renames.push({ currentPath: normalizePosix(renamed.path), origName: path.posix.basename(normSrc), origPath: normSrc, parentDir: path.posix.dirname(normSrc) });
       await assert.rejects(() => desktopProxy({ baseUrl, path: '/api/fs/rename', method: 'POST', params: { profile: manifest.profile }, body: { path: renamed.path, name: manifest.rename.conflictName } }), /409/);
     }
 
@@ -409,14 +415,13 @@ export async function runVersionProbes({ version, baseUrl, username, password, m
       await desktopProxy({ baseUrl, path: `/api/memory/pending/${encodeURIComponent(manifest.memoryPending.approveId)}/approve`, method: 'POST' });
       await desktopProxy({ baseUrl, path: `/api/memory/pending/${encodeURIComponent(manifest.memoryPending.discardId)}/discard`, method: 'POST' });
       const remainingIds = new Set(((await desktopProxy({ baseUrl, path: '/api/memory/pending', method: 'GET' }))?.items ?? []).map((it) => it?.id));
-      assert.equal(remainingIds.has(manifest.memoryPending.approveId), false);
-      assert.equal(remainingIds.has(manifest.memoryPending.discardId), false);
-      await assert.rejects(() => desktopProxy({ baseUrl, path: '/api/memory/pending/missing-id/approve', method: 'POST' }), /404/);
+      assert.equal(remainingIds.has(manifest.memoryPending.approveId) || remainingIds.has(manifest.memoryPending.discardId), false);
+      if (mode === 'offline') await assert.rejects(() => desktopProxy({ baseUrl, path: '/api/memory/pending/missing-id/approve', method: 'POST' }), /404/);
       await assert.rejects(() => desktopProxy({ baseUrl, path: '/api/skills/toggle', method: 'PUT', body: { name: manifest.revokedSkillName, enabled: true } }), /409/);
       await assert.rejects(() => desktopProxy({ baseUrl, path: '/api/skills/hub/search', method: 'GET', params: { source: 'skills.sh' } }), /400/);
     }
 
-    const streaming = version !== 'v0.22.5' ? await runStreamingRangeChecks({ baseUrl, cookieHeader, deadlineMs, mode, cleanup }) : null;
+    const streaming = version !== 'v0.22.5' ? await runStreamingRangeChecks({ baseUrl, cookieHeader, deadlineMs, mode, cleanup, failBeforeTicket: injectTicketFailure }) : null;
     if (injectFailureAfterWrite) throw new Error('Injected mid-probe failure to verify finally cleanup');
 
     const aggDup = modules.core.aggregateMultiGatewaySnapshots([
@@ -462,24 +467,25 @@ export async function runVersionProbes({ version, baseUrl, username, password, m
     }
     if (cleanup.cronJobIds.length > 0) {
       try {
-        const remainingJobs = new Set(((await desktopProxy({ baseUrl, path: '/api/cron/jobs', method: 'GET', params: { profile: manifest.profile } }))?.jobs ?? []).map((j) => j?.id ?? j?.job_id));
+        const rawRemaining = await desktopProxy({ baseUrl, path: '/api/cron/jobs', method: 'GET', params: { profile: manifest.profile } });
+        const remainingJobs = new Set(extractCronJobsList(rawRemaining).map((j) => j?.id ?? j?.job_id));
         for (const id of cleanup.cronJobIds) if (remainingJobs.has(id)) cleanupErrors.push(`cron-still-present:${id}`);
       } catch (err) { cleanupErrors.push(`cron-verify:${err instanceof Error ? err.message : String(err)}`); }
     }
-    for (const file of cleanup.uploadedFiles) {
+    for (const upPath of cleanup.uploadedPaths) {
       try {
-        const delRes = await fetch(`${baseUrl}/api/files`, { method: 'DELETE', headers: { origin, cookie: cookieHeader, 'content-type': 'application/json' }, body: JSON.stringify({ path: file.path }), signal: AbortSignal.timeout(deadlineMs) });
-        if (!delRes.ok) { cleanupErrors.push(`upload-delete:${file.path}:HTTP ${delRes.status}`); continue; }
-        if (file.ticket) {
-          const verifyRes = await fetch(`${baseUrl}/api/files/stream?${new URLSearchParams({ path: file.path, ticket: file.ticket })}`, { signal: AbortSignal.timeout(deadlineMs) });
-          if (verifyRes.ok) cleanupErrors.push(`upload-still-present:${file.path}`);
-        }
-      } catch (err) { cleanupErrors.push(`upload-delete:${file.path}:${err instanceof Error ? err.message : String(err)}`); }
+        const delRes = await fetch(`${baseUrl}/api/files`, { method: 'DELETE', headers: { origin, cookie: cookieHeader, 'content-type': 'application/json' }, body: JSON.stringify({ path: upPath }), signal: AbortSignal.timeout(deadlineMs) });
+        if (!delRes.ok) { cleanupErrors.push(`upload-delete:${upPath}:HTTP ${delRes.status}`); continue; }
+        // Extension-agnostic authenticated existence check: MUST explicitly confirm 404 (not-found).
+        const statRes = await fetch(`${baseUrl}/api/fs/stat?${new URLSearchParams({ path: upPath, profile: manifest.profile })}`, { headers: { origin, cookie: cookieHeader }, signal: AbortSignal.timeout(deadlineMs) });
+        if (statRes.status === 200) cleanupErrors.push(`upload-still-present:${upPath}`);
+        else if (statRes.status !== 404) cleanupErrors.push(`upload-verify-failed:${upPath}:HTTP ${statRes.status}`);
+      } catch (err) { cleanupErrors.push(`upload-delete:${upPath}:${err instanceof Error ? err.message : String(err)}`); }
     }
     for (const ren of cleanup.renames) {
       try {
         await desktopProxy({ baseUrl, path: '/api/fs/rename', method: 'POST', params: { profile: manifest.profile }, body: { path: ren.currentPath, name: ren.origName } });
-        const entries = new Set(((await desktopProxy({ baseUrl, path: '/api/fs/list', method: 'GET', params: { profile: manifest.profile } }))?.entries ?? []).map((e) => e?.path));
+        const entries = await listDirNormalized({ baseUrl, desktopProxy, profile: manifest.profile, dirPath: ren.parentDir });
         if (!entries.has(ren.origPath) || entries.has(ren.currentPath)) cleanupErrors.push(`rename-restore-mismatch:${ren.origPath}`);
       } catch (err) { cleanupErrors.push(`rename-restore:${ren.origPath}:${err instanceof Error ? err.message : String(err)}`); }
     }

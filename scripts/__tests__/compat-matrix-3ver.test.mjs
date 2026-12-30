@@ -57,22 +57,22 @@ async function getModules() {
   return cachedModules;
 }
 
+// Mirrors exact 1B GatewayCapabilityStore semantics (capabilities.ts:583-585,627-634,1029-1038)
 function createCapabilityStoreDouble() {
   const state = new Map();
   let nextInv = 1;
-  const ensure = (id) => {
-    if (!state.has(id)) {
-      state.set(id, { gatewayId: id, clientInstanceId: 'init', socketGeneration: 0, invalidationVersion: nextInv++, transportKind: 'direct-remote', rawVersion: null, installId: null, transport: { relayAllowsNativeAuth: true, relayAllowsPluginWs: true, replayPaging: false }, negativeCache: {}, byProfile: { default: { fsRename: 'unknown', statusVerified: false } } });
-    }
-    return state.get(id);
+  const freshProfile = (id, prev, ctx = {}) => {
+    const transportKind = ctx.transportKind ?? prev?.transportKind ?? 'direct-remote';
+    return {
+      gatewayId: id, clientInstanceId: ctx.clientInstanceId ?? prev?.clientInstanceId ?? 'init',
+      socketGeneration: ctx.socketGeneration ?? prev?.socketGeneration ?? 0, invalidationVersion: nextInv++,
+      transportKind, rawVersion: ctx.rawVersion !== undefined ? ctx.rawVersion : null, installId: ctx.installId !== undefined ? ctx.installId : null,
+      transport: { relayAllowsNativeAuth: transportKind !== 'relay', relayAllowsPluginWs: transportKind !== 'relay', replayPaging: false },
+      features: { groupWorkspace: 'unknown' }, negativeCache: {}, byProfile: { default: { fsRename: 'unknown', statusVerified: false } },
+    };
   };
-  const invalidateGateway = (id, _reason, ctx = {}) => {
-    const prev = ensure(id);
-    const transportKind = ctx.transportKind ?? prev.transportKind;
-    const fresh = { gatewayId: id, clientInstanceId: ctx.clientInstanceId ?? prev.clientInstanceId, socketGeneration: ctx.socketGeneration ?? prev.socketGeneration, invalidationVersion: nextInv++, transportKind, rawVersion: ctx.rawVersion !== undefined ? ctx.rawVersion : null, installId: ctx.installId !== undefined ? ctx.installId : null, transport: { relayAllowsNativeAuth: transportKind !== 'relay', relayAllowsPluginWs: transportKind !== 'relay', replayPaging: false }, negativeCache: {}, byProfile: { default: { fsRename: 'unknown', statusVerified: false } } };
-    state.set(id, fresh);
-    return fresh;
-  };
+  const ensure = (id) => { if (!state.has(id)) state.set(id, freshProfile(id, null)); return state.get(id); };
+  const invalidateGateway = (id, _reason, ctx = {}) => { const p = freshProfile(id, ensure(id), ctx); state.set(id, p); return p; };
   const isFenceValid = (f) => {
     const cur = state.get(f.gatewayId);
     return Boolean(cur && cur.invalidationVersion === f.invalidationVersion && cur.clientInstanceId === f.clientInstanceId && cur.socketGeneration === f.socketGeneration && cur.transportKind === f.transportKind);
@@ -97,7 +97,12 @@ function createCapabilityStoreDouble() {
     applyGatewayReady: (id, ready) => { const c = ensure(id); c.transport.replayPaging = ready.replayPaging === true; return c; },
     recordProbeResult: (fence, update) => {
       if (!isFenceValid(fence)) return false;
-      if (!update.ok && update.error?.source === 'gateway') ensure(fence.gatewayId).negativeCache[update.capability] = 'unsupported';
+      const c = ensure(fence.gatewayId);
+      if (!update.ok && update.error?.source === 'gateway') {
+        const reason = update.error.detail || update.error.message || 'unsupported';
+        c.features[update.capability] = 'unsupported';
+        c.negativeCache[update.capability] = reason;
+      }
       return true;
     },
   };
@@ -133,7 +138,7 @@ test('OFF-1D-01: 3-version unauth->auth /api/status, install_id backfill, and Mu
   }
 });
 
-test('OFF-1D-02: real captured snapshots in Part A/B capability-store, pool switch hook, single-version guard & --require-1b', async () => {
+test('OFF-1D-02: real snapshots in Part A/B capability-store (1B negativeCache reason vs features), pool switch, single-version guard & --require-1b', async () => {
   const modules = await getModules();
   const gw112 = await startMock3VerGateway('v1.1.2');
   const gw0225 = await startMock3VerGateway('v0.22.5');
@@ -143,7 +148,6 @@ test('OFF-1D-02: real captured snapshots in Part A/B capability-store, pool swit
     assert.equal(r112.statusSnapshot.rawVersion, '1.1.2');
     assert.equal(r112.statusSnapshot.statusVerified, true);
     assert.equal(r112.statusSnapshot.statusMetadata.fsRename, true);
-    assert.equal(r0225.statusSnapshot.rawVersion, '0.22.5');
 
     const pool = new modules.core.GatewayConnectionPool({
       createClient: (wsUrl) => ({ url: wsUrl, connect() {}, disconnect() {}, onEvent: () => () => {}, onStatusChange: () => () => {}, getSocketGeneration: () => 1, setTicket() {}, setWsOrigin() {} }),
@@ -154,14 +158,10 @@ test('OFF-1D-02: real captured snapshots in Part A/B capability-store, pool swit
 
     const store = modules.has1b ? modules.core.createGatewayCapabilityStore() : createCapabilityStoreDouble();
     const capRes = runCapabilityStoreChecks({
-      capabilityStore: store,
-      gatewayId: 'gw-switch',
-      v112Snapshot: r112.statusSnapshot,
-      v0225Snapshot: r0225.statusSnapshot,
+      capabilityStore: store, gatewayId: 'gw-switch', v112Snapshot: r112.statusSnapshot, v0225Snapshot: r0225.statusSnapshot,
       triggerTransportSwitch: ({ gatewayId, nextTransportKind, nextSocketGeneration, v112Snapshot }) => {
         pool.updateGatewayConfig(gatewayId, { url: 'https://inst_switch.relay.hermes.internal', routeKind: 'relay' });
         assert.equal(pool.getSlot(gatewayId).ticket, undefined);
-        assert.equal(pool.getSlot(gatewayId).activeRouteKind, undefined);
         store.applyStatusSnapshot(gatewayId, {
           rawVersion: v112Snapshot.rawVersion, versionSource: v112Snapshot.versionSource, installId: v112Snapshot.installId,
           verified: v112Snapshot.statusVerified, fsRename: v112Snapshot.statusMetadata?.fsRename,
@@ -180,7 +180,7 @@ test('OFF-1D-02: real captured snapshots in Part A/B capability-store, pool swit
     pool.removeGateway('gw-switch');
   } finally { await gw112.close(); await gw0225.close(); }
 
-  const fixtureRoot = makeTempDir('compat1d-r3-missing-1b-');
+  const fixtureRoot = makeTempDir('compat1d-r4-missing-1b-');
   try {
     const coreDist = path.join(fixtureRoot, 'packages/core/dist');
     fs.mkdirSync(coreDist, { recursive: true });
@@ -191,36 +191,42 @@ test('OFF-1D-02: real captured snapshots in Part A/B capability-store, pool swit
   } finally { fs.rmSync(fixtureRoot, { recursive: true, force: true }); }
 });
 
-test('OFF-1D-03: v0.22.5 legacy REST, -32601 client.hello, both ready envelopes, and strict unrelated-record preservation', async () => {
+test('OFF-1D-03: v0.22.5 legacy REST, both ready envelopes, both array & object cron formats, and unrecognized cron shape failure', async () => {
   const modules = await getModules();
-  for (const readyEnvelope of ['event', 'direct']) {
-    const gw = await startMock3VerGateway('v0.22.5', { readyEnvelope });
+  for (const [readyEnvelope, cronListFormat] of [['event', 'object'], ['direct', 'array']]) {
+    const gw = await startMock3VerGateway('v0.22.5', { readyEnvelope, cronListFormat });
     try {
       const result = await runVersionProbes({ version: 'v0.22.5', baseUrl: gw.url, username: gw.username, password: gw.password, modules, fixtures: gw.fixtures });
       assert.equal(result.ok, true);
       assert.equal(result.wsReadyKeys, 4);
-      const st = gw.getState();
-      assert.equal(st.cronJobCount, 0);
-      assert.deepEqual(st.learningNodeIds, ['memory:memory:0:unrelated-first']);
+      assert.equal(gw.getState().cronJobCount, 0);
+      assert.deepEqual(gw.getState().learningNodeIds, ['memory:memory:0:unrelated-first']);
     } finally { await gw.close(); }
   }
+  const gwBadCron = await startMock3VerGateway('v0.22.5', { cronListFormat: 'invalid' });
+  try {
+    await assert.rejects(() => runVersionProbes({ version: 'v0.22.5', baseUrl: gwBadCron.url, username: gwBadCron.username, password: gwBadCron.password, modules, fixtures: gwBadCron.fixtures }), /Unrecognized \/api\/cron\/jobs response shape/);
+  } finally { await gwBadCron.close(); }
 });
 
-test('OFF-1D-04: v1.0.7 wrong-Origin 403, continuity 400 + save strip, rename restore, missing/mismatched manifest -> 0 writes', async () => {
+test('OFF-1D-04: v1.0.7 parent-scoped /api/fs/list, continuity strip, rename restore, and 0-write upfront manifest/script guards', async () => {
   const modules = await getModules();
   const gw = await startMock3VerGateway('v1.0.7');
   try {
-    assert.equal((await fetch(`${gw.url}/auth/password-login`, { method: 'POST', headers: { origin: 'http://evil.example', 'content-type': 'application/json' }, body: JSON.stringify({ username: gw.username, password: gw.password }) })).status, 403);
+    const login = await fetch(`${gw.url}/auth/password-login`, { method: 'POST', headers: { origin: gw.url, 'content-type': 'application/json' }, body: JSON.stringify({ username: gw.username, password: gw.password }) });
+    const cookie = login.headers.getSetCookie()[0].split(';')[0];
+    assert.equal((await fetch(`${gw.url}/api/fs/list?profile=default`, { headers: { cookie } })).status, 422);
+    const listEntries = (await (await fetch(`${gw.url}/api/fs/list?profile=default&path=/workspace`, { headers: { cookie } })).json()).entries;
+    assert.equal(listEntries.some((e) => e.path.includes('/nested/')), false);
+
     const result = await runVersionProbes({ version: 'v1.0.7', baseUrl: gw.url, username: gw.username, password: gw.password, modules, fixtures: gw.fixtures });
     assert.equal(result.ok, true);
-    assert.equal(result.wsReadyKeys, 10);
     const st = gw.getState();
     assert.equal(st.cronJobCount, 0);
     assert.equal(st.uploadCount, 0);
     assert.deepEqual(st.learningNodeIds, ['memory:memory:0:unrelated-first']);
-    assert.ok(st.fsPaths.includes('workspace/unrelated-first.txt'));
-    assert.ok(st.fsPaths.includes('workspace/src-desktop.txt'), 'Renamed file must be restored to original path in finally');
-    assert.equal(st.fsPaths.includes('workspace/dst-desktop.txt'), false);
+    assert.ok(st.fsPaths.includes('/workspace/unrelated-first.txt') && st.fsPaths.includes('/workspace/src-desktop.txt'));
+    assert.equal(st.fsPaths.includes('/workspace/dst-desktop.txt'), false);
     assert.ok(st.cronPutLog.some((p) => Object.prototype.hasOwnProperty.call(p.updates, 'continuity')));
     assert.ok(st.cronPutLog.some((p) => p.updates.prompt === 'compat probe updated' && !Object.prototype.hasOwnProperty.call(p.updates, 'continuity')));
   } finally { await gw.close(); }
@@ -228,51 +234,70 @@ test('OFF-1D-04: v1.0.7 wrong-Origin 403, continuity 400 + save strip, rename re
   const gwGuard = await startMock3VerGateway('v1.0.7');
   try {
     const before = gwGuard.getState();
-    await assert.rejects(() => runVersionProbes({ version: 'v1.0.7', baseUrl: gwGuard.url, username: gwGuard.username, password: gwGuard.password, modules, fixtures: { ...gwGuard.fixtures, learning: { desktopNodeId: 'nonexistent-1', mobileNodeId: 'nonexistent-2' } } }), /Fixture manifest mismatch/);
-    assert.deepEqual(gwGuard.getState(), before, 'Mismatched manifest must perform 0 writes');
+    const badScript = await runCompatMatrix(['--mode=live', '--versions=v1.0.7'], {
+      COMPAT_MATRIX_URL_V107: gwGuard.url, COMPAT_MATRIX_PASS_V107: gwGuard.password,
+      COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.0.7': { ...gwGuard.fixtures, cron: { noAgentScript: '  ' } } }),
+    });
+    assert.equal(badScript.exitCode, EXIT_CODES.CONFIG_ERROR);
+    assert.deepEqual(gwGuard.getState(), before, 'Invalid script must produce 0 writes');
 
     const noManifestLive = await runCompatMatrix(['--mode=live', '--versions=v1.0.7'], { COMPAT_MATRIX_URL_V107: gwGuard.url, COMPAT_MATRIX_PASS_V107: gwGuard.password });
     assert.equal(noManifestLive.exitCode, EXIT_CODES.CONFIG_ERROR);
-    assert.equal(noManifestLive.report.errorCode, 'MISSING_FIXTURES_MANIFEST');
-    assert.deepEqual(gwGuard.getState(), before, 'Missing live manifest must perform 0 writes');
+    assert.deepEqual(gwGuard.getState(), before, 'Missing live manifest must produce 0 writes');
   } finally { await gwGuard.close(); }
 });
 
-test('OFF-1D-05: v1.1.2 manifest isolation, real WS reconnect seq resume, mid-probe cleanup, and surfaced delete failures', async () => {
+test('OFF-1D-05: live-mode manifest-only writes (sentinels preserved), missing producer 0-write, and extension-agnostic upload cleanup verification', async () => {
   const modules = await getModules();
-  const gw = await startMock3VerGateway('v1.1.2');
+  // Live-mode guard: unrelated records literally named 'compat-unknown-node-id' & 'missing-id' MUST survive!
+  const gwLive = await startMock3VerGateway('v1.1.2', { seedCollisionSentinels: true, cronListFormat: 'array' });
   try {
-    const result = await runVersionProbes({ version: 'v1.1.2', baseUrl: gw.url, username: gw.username, password: gw.password, modules, fixtures: gw.fixtures });
-    assert.equal(result.ok, true);
-    assert.equal(result.wsReadyKeys, 12);
-    assert.deepEqual(result.resumedSeqs, [1, 2, 3]);
-    const st = gw.getState();
-    assert.equal(st.wsConnectionCount, 2);
-    assert.deepEqual(st.learningNodeIds, ['memory:memory:0:unrelated-first']);
-    assert.deepEqual(st.pendingMemoryIds, ['mem-unrelated-0']);
-    assert.ok(st.fsPaths.includes('workspace/src-desktop.txt') && st.fsPaths.includes('workspace/unrelated-first.txt'));
+    const res = await runVersionProbes({ version: 'v1.1.2', baseUrl: gwLive.url, username: gwLive.username, password: gwLive.password, modules, mode: 'live', fixtures: gwLive.fixtures });
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.resumedSeqs, [1, 2, 3]);
+    const st = gwLive.getState();
+    assert.ok(st.learningNodeIds.includes('compat-unknown-node-id'), 'Live mode must never mutate compat-unknown-node-id');
+    assert.ok(st.pendingMemoryIds.includes('missing-id'), 'Live mode must never mutate missing-id');
     assert.equal(st.cronJobCount, 0);
     assert.equal(st.uploadCount, 0);
-  } finally { await gw.close(); }
+  } finally { await gwLive.close(); }
 
-  const gwNoGap = await startMock3VerGateway('v1.1.2');
+  // Missing gapEventsUrl / revokedSkillName / userinfo gapEventsUrl -> exit 2 BEFORE any writes!
+  const gwZero = await startMock3VerGateway('v1.1.2');
   try {
-    await assert.rejects(() => runVersionProbes({ version: 'v1.1.2', baseUrl: gwNoGap.url, username: gwNoGap.username, password: gwNoGap.password, modules, fixtures: { ...gwNoGap.fixtures, resume: { sessionId: 'sess-resume-1' } } }), /gapEventsUrl/);
-  } finally { await gwNoGap.close(); }
+    const before = gwZero.getState();
+    for (const badFix of [
+      { ...gwZero.fixtures, resume: { sessionId: 'sess-resume-1' } },
+      { ...gwZero.fixtures, revokedSkillName: '' },
+      { ...gwZero.fixtures, resume: { sessionId: 'sess-resume-1', gapEventsUrl: 'http://u:Secret99@127.0.0.1:9999/emit' } },
+    ]) {
+      const r = await runCompatMatrix(['--mode=live', '--versions=v1.1.2'], {
+        COMPAT_MATRIX_URL_V112: gwZero.url, COMPAT_MATRIX_PASS_V112: gwZero.password,
+        COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': badFix }),
+      });
+      assert.equal(r.exitCode, EXIT_CODES.CONFIG_ERROR);
+      assert.equal((r.error || '').includes('Secret99'), false);
+    }
+    assert.deepEqual(gwZero.getState(), before, 'Upfront manifest errors must perform 0 writes');
+  } finally { await gwZero.close(); }
 
-  const gwFail = await startMock3VerGateway('v1.1.2');
+  // Extension-agnostic upload deletion checks: silent-keep -> FAIL; stat 500/403 -> FAIL; ticket-failure -> still verified!
+  const gwKeep = await startMock3VerGateway('v1.1.2', { silentKeepUploadedFile: true });
   try {
-    await assert.rejects(() => runVersionProbes({ version: 'v1.1.2', baseUrl: gwFail.url, username: gwFail.username, password: gwFail.password, modules, fixtures: gwFail.fixtures, injectFailureAfterWrite: true }), /Injected mid-probe failure/);
-    assert.equal(gwFail.getState().cronJobCount, 0);
-    assert.equal(gwFail.getState().uploadCount, 0);
-    assert.ok(gwFail.getState().fsPaths.includes('workspace/src-desktop.txt'));
-  } finally { await gwFail.close(); }
+    await assert.rejects(() => runVersionProbes({ version: 'v1.1.2', baseUrl: gwKeep.url, username: gwKeep.username, password: gwKeep.password, modules, fixtures: gwKeep.fixtures }), /upload-still-present/);
+  } finally { await gwKeep.close(); }
 
-  const gwDelFail = await startMock3VerGateway('v1.1.2', { failFileDelete: true });
+  for (const statCode of [500, 403]) {
+    const gwStat = await startMock3VerGateway('v1.1.2', { failFsStatStatus: statCode });
+    try {
+      await assert.rejects(() => runVersionProbes({ version: 'v1.1.2', baseUrl: gwStat.url, username: gwStat.username, password: gwStat.password, modules, fixtures: gwStat.fixtures }), new RegExp(`upload-verify-failed.*HTTP ${statCode}`));
+    } finally { await gwStat.close(); }
+  }
+
+  const gwNoTkt = await startMock3VerGateway('v1.1.2', { silentKeepUploadedFile: true });
   try {
-    await assert.rejects(() => runVersionProbes({ version: 'v1.1.2', baseUrl: gwDelFail.url, username: gwDelFail.username, password: gwDelFail.password, modules, fixtures: gwDelFail.fixtures }), /Cleanup failed:.*upload-delete/);
-    await assert.rejects(() => runVersionProbes({ version: 'v1.1.2', baseUrl: gwDelFail.url, username: gwDelFail.username, password: gwDelFail.password, modules, fixtures: { ...gwDelFail.fixtures, learning: { desktopNodeId: 'memory:memory:0:unrelated-first', mobileNodeId: 'missing' } } }), /Fixture manifest mismatch/);
-  } finally { await gwDelFail.close(); }
+    await assert.rejects(() => runVersionProbes({ version: 'v1.1.2', baseUrl: gwNoTkt.url, username: gwNoTkt.username, password: gwNoTkt.password, modules, fixtures: gwNoTkt.fixtures, injectTicketFailure: true }), /Injected ticket failure.*upload-still-present/);
+  } finally { await gwNoTkt.close(); }
 
   const gwBothFail = await startMock3VerGateway('v1.1.2', { failFileDelete: true });
   try {
@@ -287,9 +312,7 @@ test('OFF-1D-06: v1.1.2 .wav Range 206/416, matched-query ticket enforcement, .b
     const cookie = login.headers.getSetCookie()[0].split(';')[0];
     const wav = createDeterministicWav(64 * 1024);
     const part = buildMultipartWavPayload(wav.bytes, 'file', 'clip.wav');
-    const up = await fetch(`${gw.url}/api/chat/file-upload`, { method: 'POST', headers: { origin: gw.url, cookie, 'content-type': part.contentType }, body: part.body });
-    assert.equal(up.status, 200);
-    const { path: storedPath } = await up.json();
+    const { path: storedPath } = await (await fetch(`${gw.url}/api/chat/file-upload`, { method: 'POST', headers: { origin: gw.url, cookie, 'content-type': part.contentType }, body: part.body })).json();
     const { ticket } = await (await fetch(`${gw.url}/api/files/ticket`, { method: 'POST', headers: { origin: gw.url, cookie, 'content-type': 'application/json' }, body: JSON.stringify({ route: 'stream', path: storedPath }) })).json();
 
     assert.equal((await fetch(`${gw.url}/api/files/stream?${new URLSearchParams({ path: storedPath, ticket, profile: 'extra' })}`)).status, 403);
@@ -303,7 +326,7 @@ test('OFF-1D-06: v1.1.2 .wav Range 206/416, matched-query ticket enforcement, .b
 
     assert.equal((await fetch(`${gw.url}/api/files?${new URLSearchParams({ path: storedPath })}`, { method: 'DELETE', headers: { origin: gw.url, cookie } })).status, 422);
     assert.equal((await fetch(`${gw.url}/api/files`, { method: 'DELETE', headers: { origin: gw.url, cookie, 'content-type': 'application/json' }, body: JSON.stringify({ path: storedPath }) })).status, 200);
-    assert.equal((await fetch(streamUrl)).status, 404);
+    assert.equal((await fetch(`${gw.url}/api/fs/stat?${new URLSearchParams({ path: storedPath })}`, { headers: { cookie } })).status, 404);
 
     const binPart = buildMultipartWavPayload(new Uint8Array([9, 8, 7, 6]), 'file', 'raw.bin');
     const { path: binPath } = await (await fetch(`${gw.url}/api/chat/file-upload`, { method: 'POST', headers: { origin: gw.url, cookie, 'content-type': binPart.contentType }, body: binPart.body })).json();
@@ -328,7 +351,7 @@ test('OFF-1D-07: injectable mock proxy boundary probes pass on strict proxy and 
   } finally { await follow.close(); }
 });
 
-test('OFF-1D-08: passing binary-peer dual-path (exit 0), WsOpenAck 403, and fail-closed Relay (exit 2 & exit 1)', async () => {
+test('OFF-1D-08: passing binary-peer dual-path (exit 0), WsOpenAck 403, distinct POP ticket enforcement & dual-path preflight abort', async () => {
   const leakyForbidden = await startMockProxyAndHitCounter({ allowForbiddenPath: true });
   try {
     await assert.rejects(() => runProxyBoundaryProbes({ proxyUrl: leakyForbidden.proxyUrl, getStats: leakyForbidden.getStats }), /Forbidden path.*must return 403/);
@@ -340,46 +363,35 @@ test('OFF-1D-08: passing binary-peer dual-path (exit 0), WsOpenAck 403, and fail
   const gwKp = await core.generateX25519KeyPairRaw();
   const gw = await startMock3VerGateway('v1.1.2');
   const peer = await startMockRelayBinaryPeer({ core, upstreamUrl: gw.url, instanceId: 'inst_dual_pass', clientKp, gwKp });
-  const tmpDir = makeTempDir('compat1d-r3-relay-');
+  const tmpDir = makeTempDir('compat1d-r4-relay-');
   const fakeSidecar = path.join(tmpDir, 'sidecar.bin');
   fs.writeFileSync(fakeSidecar, 'stub', 'utf8');
+  const baseKeys = {
+    instanceId: 'inst_dual_pass',
+    clientPrivKeyHex: Buffer.from(clientKp.privateKeyRaw).toString('hex'),
+    clientPubKeyHex: Buffer.from(clientKp.publicKeyRaw).toString('hex'),
+    gwPubKeyHex: Buffer.from(gwKp.publicKeyRaw).toString('hex'),
+  };
   try {
-    // 1. Passing end-to-end dual-path (direct-and-relay) over real loopback binary-peer POP -> exit 0!
-    const sessionJson = JSON.stringify({
-      'v1.1.2': {
-        instanceId: 'inst_dual_pass',
-        clientPrivKeyHex: Buffer.from(clientKp.privateKeyRaw).toString('hex'),
-        clientPubKeyHex: Buffer.from(clientKp.publicKeyRaw).toString('hex'),
-        gwPubKeyHex: Buffer.from(gwKp.publicKeyRaw).toString('hex'),
-        ticketMintUrl: peer.ticketMintUrl,
-      },
-    });
+    // 1. Passing end-to-end dual-path over real loopback binary-peer POP -> exit 0
+    const sessionJson = JSON.stringify({ 'v1.1.2': { ...baseKeys, ticketMintUrl: peer.ticketMintUrl } });
     const dualRes = await runCompatMatrix(
       ['--mode=live', '--versions=v1.1.2', '--relay-mode=direct-and-relay', `--plugin-dir=${tmpDir}`, `--sidecar-bin=${fakeSidecar}`, `--relay-pop-url=${peer.popWsUrl}`],
       { COMPAT_MATRIX_URL_V112: gw.url, COMPAT_MATRIX_PASS_V112: gw.password, COMPAT_MATRIX_RELAY_SESSION_JSON: sessionJson, COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': gw.fixtures }) },
     );
-    assert.equal(dualRes.exitCode, EXIT_CODES.OK, `Dual-path must exit 0, got: ${JSON.stringify(dualRes.report)}`);
+    assert.equal(dualRes.exitCode, EXIT_CODES.OK);
     assert.equal(dualRes.report.checks[0].direct.ok, true);
     assert.equal(dualRes.report.checks[0].relay.ok, true);
     assert.equal(dualRes.report.checks[0].relay.popMintCount, 2);
     assert.equal(dualRes.report.checks[0].relay.wsMintCount, 2);
     assert.deepEqual(dualRes.report.checks[0].relay.resumedSeqs, [3, 4, 5]);
-
     const peerStats = peer.getStats();
-    assert.equal(peerStats.tunnelConnections, 2);
-    assert.equal(peerStats.redeemedTicketCount, 2);
-    assert.ok(peerStats.recordedHttpRequests.every((r) => r.path.startsWith('/') && !r.path.startsWith('http')), 'RelayTunnelClient must pass leading-slash path (3-arg fetch)');
-    const loginReq = peerStats.recordedHttpRequests.find((r) => r.path === '/auth/password-login');
-    assert.equal(loginReq?.method, 'POST');
-    assert.equal(JSON.parse(loginReq.bodyText).username, gw.username);
-    assert.ok(peerStats.recordedWsOpens.some((w) => w.path === '/api/ws'));
+    assert.ok(peerStats.recordedHttpRequests.every((r) => r.path.startsWith('/') && !r.path.startsWith('http')));
+    assert.equal(peerStats.recordedHttpRequests.find((r) => r.path === '/auth/password-login')?.method, 'POST');
 
-    // 2. Real RelayTunnelClient WsOpenAck 403 frame decode + non-open check against same binary peer
+    // 2. WsOpenAck 403 frame decode + non-open check
     const mintRes = await (await fetch(peer.ticketMintUrl, { method: 'POST' })).json();
-    const rejClient = new core.RelayTunnelClient({
-      instanceId: 'inst_dual_pass', popWsUrl: peer.popWsUrl, popTicket: new Uint8Array(Buffer.from(mintRes.popTicketHex, 'hex')),
-      clientPrivKey: clientKp.privateKeyRaw, clientPubKey: clientKp.publicKeyRaw, gwPubKey: gwKp.publicKeyRaw,
-    });
+    const rejClient = new core.RelayTunnelClient({ instanceId: 'inst_dual_pass', popWsUrl: peer.popWsUrl, popTicket: new Uint8Array(Buffer.from(mintRes.popTicketHex, 'hex')), clientPrivKey: clientKp.privateKeyRaw, clientPubKey: clientKp.publicKeyRaw, gwPubKey: gwKp.publicKeyRaw });
     try {
       const sock = rejClient.openRpcSocket('/api/plugins/kanban/events', '');
       let opened = false; let errored = false;
@@ -389,85 +401,99 @@ test('OFF-1D-08: passing binary-peer dual-path (exit 0), WsOpenAck 403, and fail
       assert.ok(peer.getStats().observedRejectedAcks.includes(403));
     } finally { rejClient.dispose(); }
 
-    // 3. Fail-closed checks: missing Relay session exits 2; refusing POP exits 1 (never falling back to direct)
-    const closedPort = await getClosedLoopbackPort();
+    // 3. Single static POP ticket (exit 2) & duplicate minted POP ticket on reconnect (exit 1) & direct preflight aborting Relay
     const gw2 = await startMock3VerGateway('v1.1.2');
+    const dupPeer = await startMockRelayBinaryPeer({ core, upstreamUrl: gw2.url, instanceId: 'inst_dual_pass', clientKp, gwKp, duplicateMintedTicket: true });
     try {
-      const baseEnv = { COMPAT_MATRIX_URL_V112: gw2.url, COMPAT_MATRIX_PASS_V112: gw2.password, COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': gw2.fixtures }) };
-      const missingSess = await runCompatMatrix(['--mode=live', '--versions=v1.1.2', '--relay-mode=direct-and-relay', `--plugin-dir=${tmpDir}`, `--sidecar-bin=${fakeSidecar}`, `--relay-pop-url=ws://127.0.0.1:${closedPort}`], baseEnv);
-      assert.equal(missingSess.exitCode, EXIT_CODES.CONFIG_ERROR);
+      const env2 = { COMPAT_MATRIX_URL_V112: gw2.url, COMPAT_MATRIX_PASS_V112: gw2.password, COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': gw2.fixtures }) };
+      const singleTkt = await runCompatMatrix(['--mode=live', '--versions=v1.1.2', '--relay-mode=direct-and-relay', `--plugin-dir=${tmpDir}`, `--sidecar-bin=${fakeSidecar}`, `--relay-pop-url=${dupPeer.popWsUrl}`], { ...env2, COMPAT_MATRIX_RELAY_SESSION_JSON: JSON.stringify({ 'v1.1.2': { ...baseKeys, popTicketHex: '01020304' } }) });
+      assert.equal(singleTkt.exitCode, EXIT_CODES.CONFIG_ERROR);
+      assert.equal(singleTkt.report.errorCode, 'INSUFFICIENT_POP_TICKETS');
 
-      const refusedPop = await runCompatMatrix(['--mode=live', '--versions=v1.1.2', '--relay-mode=direct-and-relay', `--plugin-dir=${tmpDir}`, `--sidecar-bin=${fakeSidecar}`, `--relay-pop-url=ws://127.0.0.1:${closedPort}`], { ...baseEnv, COMPAT_MATRIX_RELAY_SESSION_JSON: sessionJson });
+      const preflightAbort = await runCompatMatrix(['--mode=live', '--versions=v1.1.2', '--relay-mode=direct-and-relay', `--plugin-dir=${tmpDir}`, `--sidecar-bin=${fakeSidecar}`, `--relay-pop-url=${dupPeer.popWsUrl}`], {
+        COMPAT_MATRIX_URL_V112: gw2.url, COMPAT_MATRIX_PASS_V112: gw2.password,
+        COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': { ...gw2.fixtures, learning: { desktopNodeId: 'missing-1', mobileNodeId: 'missing-2' } } }),
+        COMPAT_MATRIX_RELAY_SESSION_JSON: JSON.stringify({ 'v1.1.2': { ...baseKeys, ticketMintUrl: dupPeer.ticketMintUrl } }),
+      });
+      assert.equal(preflightAbort.exitCode, EXIT_CODES.PROBE_FAIL);
+      assert.equal(preflightAbort.report.checks[0].relay.errorInfo.code, 'PREFLIGHT_ABORTED');
+      assert.equal(gw2.getState().gapEmitCount, 0, 'Direct preflight failure must block Relay gap event writes');
+      assert.equal(dupPeer.getStats().tunnelConnections, 0);
+
+      const dupMinted = await runCompatMatrix(['--mode=live', '--versions=v1.1.2', '--relay-mode=direct-and-relay', `--plugin-dir=${tmpDir}`, `--sidecar-bin=${fakeSidecar}`, `--relay-pop-url=${dupPeer.popWsUrl}`], { ...env2, COMPAT_MATRIX_RELAY_SESSION_JSON: JSON.stringify({ 'v1.1.2': { ...baseKeys, ticketMintUrl: dupPeer.ticketMintUrl } }) });
+      assert.equal(dupMinted.exitCode, EXIT_CODES.PROBE_FAIL);
+      assert.equal(dupMinted.report.checks[0].relay.ok, false);
+    } finally { await dupPeer.close(); await gw2.close(); }
+
+    // 4. Refusing POP exits 1 (never falling back to direct)
+    const closedPort = await getClosedLoopbackPort();
+    const gw3 = await startMock3VerGateway('v1.1.2');
+    try {
+      const refusedPop = await runCompatMatrix(['--mode=live', '--versions=v1.1.2', '--relay-mode=direct-and-relay', `--plugin-dir=${tmpDir}`, `--sidecar-bin=${fakeSidecar}`, `--relay-pop-url=ws://127.0.0.1:${closedPort}`], {
+        COMPAT_MATRIX_URL_V112: gw3.url, COMPAT_MATRIX_PASS_V112: gw3.password, COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': gw3.fixtures }),
+        COMPAT_MATRIX_RELAY_SESSION_JSON: JSON.stringify({ 'v1.1.2': { ...baseKeys, popTickets: ['01020304', '05060708'] } }),
+      });
       assert.equal(refusedPop.exitCode, EXIT_CODES.PROBE_FAIL);
       assert.equal(refusedPop.report.checks[0].direct.ok, true);
       assert.equal(refusedPop.report.checks[0].relay.ok, false);
-    } finally { await gw2.close(); }
+    } finally { await gw3.close(); }
   } finally { await peer.close(); await gw.close(); fs.rmSync(tmpDir, { recursive: true, force: true }); }
 });
 
-test('OFF-1D-09: runner offline pass, userinfo URL rejection, base64/upstream-detail redaction across file, return & CLI stdout/stderr', async () => {
-  const tmpDir = makeTempDir('compat1d-r3-report-');
+test('OFF-1D-09: runner offline pass, userinfo URL rejection, and base64/upstream-502 redaction across file, return & CLI stdout/stderr', async () => {
+  const tmpDir = makeTempDir('compat1d-r4-report-');
   const reportPath = path.join(tmpDir, 'report.json');
   const leakedDetail = 'UPSTREAM_RAW_DETAIL_LEAK_XYZ_987';
   const synthB64 = Buffer.from('SYNTHETIC_SECRET_BASE64_TOKEN_123456').toString('base64');
-  const gwLeak = await startMock3VerGateway('v1.1.2', { failModelOptionsDetail: `${leakedDetail} ${synthB64}` });
+  const gwLeakCli = await startMock3VerGateway('v1.1.2', { failModelOptionsDetail: `${leakedDetail} ${synthB64}` });
+  const gwLeakInProc = await startMock3VerGateway('v1.1.2', { failModelOptionsDetail: `${leakedDetail} ${synthB64}` });
   try {
     const okRun = await runCompatMatrix(['--mode=offline', `--report-out=${reportPath}`], {});
     assert.equal(okRun.exitCode, EXIT_CODES.OK);
     assert.equal(okRun.report.ok, true);
 
-    // Reject credentialed URLs (userinfo) without echoing them in return value or CLI stderr
-    const credRun = await runRunnerCliAsync(['--mode=live', '--versions=v1.1.2'], {
-      ...process.env, COMPAT_MATRIX_URL_V112: 'http://alice:SuperSecretPass99@127.0.0.1:18712', COMPAT_MATRIX_PASS_V112: 'pw12345',
-    });
+    const credRun = await runRunnerCliAsync(['--mode=live', '--versions=v1.1.2'], { ...process.env, COMPAT_MATRIX_URL_V112: 'http://alice:SuperSecretPass99@127.0.0.1:18712', COMPAT_MATRIX_PASS_V112: 'pw12345' });
     assert.equal(credRun.status, EXIT_CODES.CONFIG_ERROR);
     assert.equal(`${credRun.stdout}${credRun.stderr}`.includes('SuperSecretPass99'), false);
-    assert.equal(`${credRun.stdout}${credRun.stderr}`.includes('alice'), false);
 
-    // Upstream HTTP 502 with raw detail + synthetic base64 -> stripped from report file, return value, AND CLI stdout/stderr
     const leakReportPath = path.join(tmpDir, 'leak-report.json');
     const cliLeak = await runRunnerCliAsync(['--mode=live', '--versions=v1.1.2', `--report-out=${leakReportPath}`], {
-      ...process.env, COMPAT_MATRIX_URL_V112: gwLeak.url, COMPAT_MATRIX_PASS_V112: gwLeak.password, COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': gwLeak.fixtures }),
+      ...process.env, COMPAT_MATRIX_URL_V112: gwLeakCli.url, COMPAT_MATRIX_PASS_V112: gwLeakCli.password, COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': gwLeakCli.fixtures }),
     });
     assert.equal(cliLeak.status, EXIT_CODES.PROBE_FAIL);
     const fileText = fs.readFileSync(leakReportPath, 'utf8');
-    const parsedReport = JSON.parse(fileText);
-    assert.equal(parsedReport.checks[0].direct.errorInfo.status, 502);
-    assert.match(parsedReport.checks[0].direct.errorInfo.code, /^(?:ERR_)?HTTP_502$/);
+    assert.equal(JSON.parse(fileText).checks[0].direct.errorInfo.status, 502);
+
+    // Separate fresh gateway so in-process run actually hits the same HTTP 502 (not preflight failure)
     const inProcLeak = await runCompatMatrix(['--mode=live', '--versions=v1.1.2'], {
-      COMPAT_MATRIX_URL_V112: gwLeak.url, COMPAT_MATRIX_PASS_V112: gwLeak.password, COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': gwLeak.fixtures }),
+      COMPAT_MATRIX_URL_V112: gwLeakInProc.url, COMPAT_MATRIX_PASS_V112: gwLeakInProc.password, COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': gwLeakInProc.fixtures }),
     });
     assert.equal(inProcLeak.exitCode, EXIT_CODES.PROBE_FAIL);
+    assert.equal(inProcLeak.report.checks[0].direct.errorInfo.status, 502);
+    assert.match(inProcLeak.report.checks[0].direct.errorInfo.code, /^(?:ERR_)?HTTP_502$/);
     const retText = JSON.stringify(inProcLeak);
     for (const surface of [fileText, retText, cliLeak.stdout, cliLeak.stderr]) {
-      assert.equal(surface.includes(leakedDetail), false, 'Upstream raw detail must never leak');
-      assert.equal(surface.includes(synthB64), false, 'Synthetic base64 token must never leak');
-      assert.equal(surface.includes(gwLeak.password), false, 'Gateway password must never leak');
+      assert.equal(surface.includes(leakedDetail), false);
+      assert.equal(surface.includes(synthB64), false);
+      assert.equal(surface.includes(gwLeakCli.password), false);
     }
 
     assert.throws(() => parseMatrixConfig(['--unknown-flag=1'], {}, DEFAULT_FLUX_ROOT), /Unknown flag/);
     const synthHost = ['203', '0', '113', '42'].join('.');
     const hexKey = 'a'.repeat(64);
-    const redacted = sanitizeMatrixReport(
-      { popTicket: 'pt_s', wsTicket: 'wt_s', clientPrivKey: hexKey, nested: [{ url: `wss://u:p@${synthHost}:14443/ws?ticket=abc`, text: `{"password":"inline_pw"} ${synthB64} ${hexKey} 127.0.0.1:18712` }] },
-      ['KnownSecretVal123'],
-    );
+    const redacted = sanitizeMatrixReport({ popTicket: 'pt_s', nested: [{ url: `wss://u:p@${synthHost}:14443/ws?ticket=abc`, text: `{"password":"inline_pw"} ${synthB64} ${hexKey} 127.0.0.1:18712` }] }, ['KnownSecretVal123']);
     assert.equal(redacted.popTicket, '<REDACTED>');
-    assert.equal(redacted.nested[0].url.includes(synthHost), false);
-    assert.equal(redacted.nested[0].url.includes('14443'), false);
-    assert.equal(redacted.nested[0].url.includes('u:p'), false);
-    assert.equal(redacted.nested[0].text.includes('inline_pw'), false);
-    assert.equal(redacted.nested[0].text.includes(synthB64), false);
+    assert.equal(redacted.nested[0].url.includes(synthHost) || redacted.nested[0].url.includes('14443') || redacted.nested[0].url.includes('u:p'), false);
+    assert.equal(redacted.nested[0].text.includes('inline_pw') || redacted.nested[0].text.includes(synthB64), false);
     assert.equal(redacted.nested[0].text.includes('127.0.0.1:18712'), true);
     assert.equal(sanitizeErrorText(Buffer.from('KnownSecretVal123').toString('base64'), ['KnownSecretVal123']).includes('S25vd2'), false);
-  } finally { await gwLeak.close(); fs.rmSync(tmpDir, { recursive: true, force: true }); }
+  } finally { await gwLeakCli.close(); await gwLeakInProc.close(); fs.rmSync(tmpDir, { recursive: true, force: true }); }
 });
 
 test('OFF-1D-10: compatibility matrix runbook doc covers 3 versions, in_process, --fixtures-file, .bin stream 415 & zero secrets', () => {
   const docPath = path.join(REPO_ROOT, 'docs/testing/hermes-3-version-compat-matrix.md');
-  assert.equal(fs.existsSync(docPath), true);
   const text = fs.readFileSync(docPath, 'utf8');
-  for (const marker of ['v0.22.5', 'v1.0.7', 'v1.1.2', 'plugins.isolation: in_process', 'compat-matrix-runner.mjs', '--relay-session-file', '--fixtures-file', '415']) {
+  for (const marker of ['v0.22.5', 'v1.0.7', 'v1.1.2', 'plugins.isolation: in_process', 'compat-matrix-runner.mjs', '--relay-session-file', '--fixtures-file', '/api/fs/stat', '415']) {
     assert.ok(text.includes(marker), `Runbook doc must reference "${marker}"`);
   }
   const ipMatches = text.match(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/g) || [];

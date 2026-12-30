@@ -97,9 +97,10 @@ async function completeNoiseResponder(core, { instanceId, clientPubKey, gwKp, ms
  * Enforces single-use POP tickets, valid leading-slash path (matching guard.rs:127-131), Set-Cookie
  * jar interception, WS /api/ws bridging, and 403 WsOpenAck rejection on forbidden WS paths.
  */
-export async function startMockRelayBinaryPeer({ core, upstreamUrl, instanceId = 'inst_mock_relay', clientKp, gwKp }) {
+export async function startMockRelayBinaryPeer({ core, upstreamUrl, instanceId = 'inst_mock_relay', clientKp, gwKp, duplicateMintedTicket = false }) {
   const activeTickets = new Set();
   const redeemedTickets = new Set();
+  let fixedTicketHex = '';
   const recordedHttpRequests = [];
   const recordedWsOpens = [];
   const observedRejectedAcks = [];
@@ -116,8 +117,8 @@ export async function startMockRelayBinaryPeer({ core, upstreamUrl, instanceId =
 
   const server = http.createServer((req, res) => {
     if (req.method === 'POST' && req.url === '/mint-pop-ticket') {
-      const ticketBytes = crypto.randomBytes(16);
-      const hex = ticketBytes.toString('hex');
+      const hex = duplicateMintedTicket && fixedTicketHex ? fixedTicketHex : crypto.randomBytes(16).toString('hex');
+      fixedTicketHex = hex;
       activeTickets.add(hex);
       const body = JSON.stringify({ popTicketHex: hex });
       res.writeHead(200, { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) });

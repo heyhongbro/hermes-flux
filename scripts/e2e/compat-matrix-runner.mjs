@@ -142,17 +142,21 @@ export async function runCompatMatrix(argv = process.argv.slice(2), env = proces
       let relayResult = null;
       let relayErrInfo = null;
       if (config.relayMode === 'direct-and-relay') {
-        try {
-          relayResult = await runRelayPathProbe({
-            version,
-            relaySession: resolvedRelaySessions.get(version),
-            username: target.username,
-            password: target.password,
-            modules,
-            fixtures: versionFixtures,
-          });
-        } catch (err) {
-          relayErrInfo = summarizeExternalError(`relay:${version}`, err, 'RELAY_PROBE_FAILED');
+        if (directErrInfo?.code === 'FIXTURE_MISMATCH') {
+          relayErrInfo = { phase: `relay:${version}`, status: null, code: 'PREFLIGHT_ABORTED', summary: `relay:${version}:PREFLIGHT_ABORTED` };
+        } else {
+          try {
+            relayResult = await runRelayPathProbe({
+              version,
+              relaySession: resolvedRelaySessions.get(version),
+              username: target.username,
+              password: target.password,
+              modules,
+              fixtures: versionFixtures,
+            });
+          } catch (err) {
+            relayErrInfo = summarizeExternalError(`relay:${version}`, err, 'RELAY_PROBE_FAILED');
+          }
         }
       }
 

@@ -67,7 +67,8 @@ node scripts/e2e/compat-matrix-runner.mjs --mode=offline
      - `memoryPending` (`v1.1.2`): `{ approveId, discardId }` (two distinct disposable pending IDs)
      - `revokedSkillName` (`v1.1.2`, pre-seeded in `skills/.hub/lock.json` **before** booting `v1.1.2` Webapp)
      - `resume` (`v1.1.2`): `{ sessionId, gapEventsUrl }` (awaitable local harness endpoint emitting known gap events while disconnected; empty `[]` or missing seq fails)
-   - All cron jobs and uploaded files (`.wav` and `.bin`) are deleted via `DELETE /api/cron/jobs/:id` and `DELETE /api/files` (`{ path }` JSON body) and read-back verified in `finally` in both offline and live modes.
+   - All cron jobs and uploaded files (`.wav` and `.bin`) are deleted via `DELETE /api/cron/jobs/:id` and `DELETE /api/files` (`{ path }` JSON body) and verified absent in `finally` (via `/api/cron/jobs` array/object read-back, extension-agnostic `GET /api/fs/stat` returning `404`, and parent-scoped `GET /api/fs/list?path=<parent>` confirming renamed files restored).
+   - Live mode mutates **only** manifest targets (unknown-ID negative writes are offline-only), validates all manifest fields and distinct `v1.1.2` POP tickets (`ticketMintUrl` or two distinct tickets) upfront before any write, and aborts Relay writes if direct preflight fails.
 2. **Invoke the runner with explicit env vars (never commit secrets or embed URL userinfo)**:
    ```bash
    COMPAT_MATRIX_URL_V112=http://127.0.0.1.nip.io:18712 \

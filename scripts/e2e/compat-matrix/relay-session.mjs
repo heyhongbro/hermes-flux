@@ -1,5 +1,5 @@
 /**
- * Real RelayTunnelClient execution (3-arg fetch, fresh POP + WS ticket reconnect resume)
+ * Real RelayTunnelClient execution (3-arg fetch, mandatory distinct fresh POP + WS tickets on v1.1.2)
  * and 1B GatewayCapabilityStore Part A (transport-switch) & Part B (pure version-only downgrade).
  * (scripts/e2e/compat-matrix/relay-session.mjs)
  */
@@ -9,17 +9,15 @@ import { MatrixConfigError, validateStrictUrl } from './config.mjs';
 
 function decodeKeyBytes(raw, expectedLen, fieldName) {
   if (raw instanceof Uint8Array) {
-    if (expectedLen && raw.length !== expectedLen) {
-      throw new MatrixConfigError(`Invalid byte length for ${fieldName}`, 'INVALID_RELAY_SESSION');
-    }
+    if (expectedLen && raw.length !== expectedLen) throw new MatrixConfigError(`Invalid byte length for ${fieldName}`, 'INVALID_RELAY_SESSION');
+    if (!expectedLen && raw.length === 0) throw new MatrixConfigError(`Empty bytes for ${fieldName}`, 'INVALID_RELAY_SESSION');
     return raw;
   }
   const str = typeof raw === 'string' ? raw.trim() : '';
   if (!str) throw new MatrixConfigError(`Missing required Relay session field ${fieldName}`, 'MISSING_RELAY_SESSION');
   const buf = /^[0-9a-f]+$/i.test(str) && str.length % 2 === 0 ? Buffer.from(str, 'hex') : Buffer.from(str, 'base64');
-  if (expectedLen && buf.length !== expectedLen) {
-    throw new MatrixConfigError(`Invalid decoded length for ${fieldName}`, 'INVALID_RELAY_SESSION');
-  }
+  if (expectedLen && buf.length !== expectedLen) throw new MatrixConfigError(`Invalid decoded length for ${fieldName}`, 'INVALID_RELAY_SESSION');
+  if (!expectedLen && buf.length === 0) throw new MatrixConfigError(`Empty decoded bytes for ${fieldName}`, 'INVALID_RELAY_SESSION');
   return new Uint8Array(buf);
 }
 
@@ -43,12 +41,33 @@ export function resolveRelaySessionForVersion(version, relayConfig) {
     ? validateStrictUrl(ticketMintUrlRaw, ['http:', 'https:'], `Relay ticketMintUrl (${version})`, 'INVALID_RELAY_SESSION')
     : '';
   const staticTicketRaw = entry.popTicketBase64 ?? entry.popTicketHex ?? entry.popTicket ?? '';
-  const ticketQueue = Array.isArray(entry.popTickets) ? [...entry.popTickets] : [];
-  if (!ticketMintUrl && !staticTicketRaw && ticketQueue.length === 0) {
+  const reconnectTicketRaw = entry.reconnectPopTicketBase64 ?? entry.reconnectPopTicketHex ?? entry.reconnectPopTicket ?? '';
+  const ticketQueue = Array.isArray(entry.popTickets)
+    ? entry.popTickets.map((t, idx) => decodeKeyBytes(t, 0, `popTickets[${idx}]`))
+    : staticTicketRaw
+      ? [decodeKeyBytes(staticTicketRaw, 0, 'popTicket'), ...(reconnectTicketRaw ? [decodeKeyBytes(reconnectTicketRaw, 0, 'reconnectPopTicket')] : [])]
+      : [];
+
+  if (!ticketMintUrl && ticketQueue.length === 0) {
     throw new MatrixConfigError(`Relay session for ${version} requires ticketMintUrl, popTickets[], or popTicket`, 'MISSING_RELAY_SESSION');
+  }
+  // v1.1.2 reconnect MUST have either a mint endpoint or >=2 distinct non-empty POP tickets upfront!
+  if (version === 'v1.1.2' && !ticketMintUrl) {
+    if (ticketQueue.length < 2) {
+      throw new MatrixConfigError(
+        'v1.1.2 Relay session requires ticketMintUrl or two distinct POP tickets (popTickets[0..1] or popTicket + reconnectPopTicket)',
+        'INSUFFICIENT_POP_TICKETS',
+      );
+    }
+    const hex0 = Buffer.from(ticketQueue[0]).toString('hex');
+    const hex1 = Buffer.from(ticketQueue[1]).toString('hex');
+    if (hex0 === hex1) {
+      throw new MatrixConfigError('v1.1.2 Relay session initial and reconnect POP tickets must be distinct', 'DUPLICATE_POP_TICKETS');
+    }
   }
 
   let mintCount = 0;
+  const remainingQueue = [...ticketQueue];
   const mintPopTicket = async () => {
     mintCount += 1;
     if (ticketMintUrl) {
@@ -62,19 +81,13 @@ export function resolveRelaySessionForVersion(version, relayConfig) {
       const json = await res.json();
       return decodeKeyBytes(json.popTicketBase64 ?? json.popTicketHex ?? json.ticket, 0, 'mintedPopTicket');
     }
-    if (ticketQueue.length > 0) return decodeKeyBytes(ticketQueue.shift(), 0, 'popTicket');
-    return decodeKeyBytes(staticTicketRaw, 0, 'popTicket');
+    if (remainingQueue.length === 0) {
+      throw new Error(`No remaining POP ticket for ${version} attempt ${mintCount}`);
+    }
+    return remainingQueue.shift();
   };
 
-  return {
-    instanceId,
-    popWsUrl,
-    clientPrivKey,
-    clientPubKey,
-    gwPubKey,
-    hasFreshTicketSource: Boolean(ticketMintUrl || ticketQueue.length >= 2),
-    mintPopTicket,
-  };
+  return { instanceId, popWsUrl, clientPrivKey, clientPubKey, gwPubKey, mintPopTicket };
 }
 
 function openRelayRpcSession(client, wsTicket, version, deadlineMs) {
@@ -132,9 +145,7 @@ async function emitGapEventsViaConfig({ resumeSessionId, gapEventsUrl, onEmitGap
     assert.ok(seqs.length > 0, 'Gap event producer must emit at least one event');
     return seqs;
   }
-  if (!gapEventsUrl) {
-    throw new Error(`Missing awaitable gap event producer for ${version} reconnect resume`);
-  }
+  if (!gapEventsUrl) throw new Error(`Missing awaitable gap event producer for ${version} reconnect resume`);
   const safeUrl = validateStrictUrl(gapEventsUrl, ['http:', 'https:'], 'fixtures.resume.gapEventsUrl', 'INVALID_FIXTURE_URL');
   const res = await fetch(safeUrl, {
     method: 'POST',
@@ -181,7 +192,7 @@ async function authenticateRelayClient(client, { version, username, password, de
 
 /**
  * Execute real RelayTunnelClient traffic using exact 3-arg fetch(path, query, init),
- * and on v1.1.2 perform real disconnect + fresh POP & WS ticket reconnect resume.
+ * and on v1.1.2 perform real disconnect + mandatory distinct fresh POP & WS ticket reconnect resume.
  */
 export async function runRelayPathProbe({
   version,
@@ -206,8 +217,8 @@ export async function runRelayPathProbe({
       ...(transportFactory ? { transportFactory } : {}),
     });
 
-  let popTicketsMinted = 1;
-  let wsTicketsMinted = 0;
+  let popMintCount = 1;
+  let wsMintCount = 0;
   let authStatus = null;
   let readyPayload1 = null;
   let wsTicket1 = '';
@@ -216,7 +227,7 @@ export async function runRelayPathProbe({
     const first = await authenticateRelayClient(client1, { version, username, password, deadlineMs });
     authStatus = first.authStatus;
     wsTicket1 = first.wsTicket;
-    wsTicketsMinted += 1;
+    wsMintCount += 1;
     const rpc1 = openRelayRpcSession(client1, wsTicket1, version, deadlineMs);
     readyPayload1 = await rpc1.readyPromise;
     rpc1.sock.close();
@@ -237,14 +248,16 @@ export async function runRelayPathProbe({
       deadlineMs,
     });
     const popTicket2 = await relaySession.mintPopTicket();
-    popTicketsMinted += 1;
-    if (relaySession.hasFreshTicketSource) {
-      assert.notEqual(Buffer.from(popTicket2).toString('hex'), Buffer.from(popTicket1).toString('hex'), 'Relay reconnect must use a fresh POP ticket');
-    }
+    popMintCount += 1;
+    assert.notEqual(
+      Buffer.from(popTicket2).toString('hex'),
+      Buffer.from(popTicket1).toString('hex'),
+      'Relay reconnect MUST receive a distinct fresh POP ticket',
+    );
     const client2 = makeClient(popTicket2);
     try {
       const second = await authenticateRelayClient(client2, { version, username, password, deadlineMs });
-      wsTicketsMinted += 1;
+      wsMintCount += 1;
       assert.notEqual(second.wsTicket, wsTicket1, 'Relay reconnect must use a fresh WS ticket');
       const rpc2 = openRelayRpcSession(client2, second.wsTicket, version, deadlineMs);
       await rpc2.readyPromise;
@@ -278,8 +291,8 @@ export async function runRelayPathProbe({
     installIdPresent: Boolean(authStatus?.install_id),
     leakedRawSetCookies: 0,
     wsReadyReceived: Boolean(readyPayload1),
-    popMintCount: popTicketsMinted,
-    wsMintCount: wsTicketsMinted,
+    popMintCount,
+    wsMintCount,
     resumedSeqs,
   };
 }
@@ -292,11 +305,9 @@ function assertCapturedSnapshot(snap, label) {
 }
 
 /**
- * Verify 1B GatewayCapabilityStore invariants using REAL captured authenticated snapshots:
- * - Part A: real direct -> relay transport-switch on v1.1.2 (first asserts fsRename=supported,
- *   replayPaging=true & negativeCache populated; does NOT assert fsRename === 'legacy')
- * - Part B: pure version-only downgrade v1.1.2 -> v0.22.5 (fixed transport/client/socket/identity;
- *   runs ONLY when a real v0.22.5 snapshot is provided; asserts fsRename === 'legacy' ONLY in Part B)
+ * Verify 1B GatewayCapabilityStore invariants using REAL captured authenticated snapshots,
+ * aligning verbatim with 1B capabilities.ts:583-585,627-634,1029-1038 (negativeCache stores
+ * error reason 'unknown method', while features.groupWorkspace stores 'unsupported').
  */
 export function runCapabilityStoreChecks({
   capabilityStore,
@@ -309,7 +320,6 @@ export function runCapabilityStoreChecks({
   const v112Meta = v112Snapshot.statusMetadata ?? {};
   const v112Ready = v112Snapshot.readyCapabilities ?? {};
 
-  // Part A: populate real v1.1.2 direct snapshot + WS ready + negative cache, then switch direct -> relay
   capabilityStore.invalidateGateway(gatewayId, 'manual', {
     clientInstanceId: 'client-part-a',
     socketGeneration: 1,
@@ -355,7 +365,9 @@ export function runCapabilityStoreChecks({
     }),
     true,
   );
-  assert.equal(capabilityStore.getProfile(gatewayId).negativeCache.groupWorkspace, 'unsupported', 'Part A negativeCache must be populated before switch');
+  const preSwitchProfile = capabilityStore.getProfile(gatewayId);
+  assert.equal(preSwitchProfile.negativeCache.groupWorkspace, 'unknown method', 'Part A negativeCache must store exact error reason');
+  assert.equal(preSwitchProfile.features.groupWorkspace, 'unsupported', 'Part A features.groupWorkspace must be unsupported');
 
   const invBeforeSwitch = capabilityStore.getInvalidationVersion(gatewayId);
   if (typeof triggerTransportSwitch === 'function') {
@@ -376,6 +388,7 @@ export function runCapabilityStoreChecks({
   const afterSwitch = capabilityStore.getProfile(gatewayId);
   assert.ok(afterSwitch.invalidationVersion > invBeforeSwitch, 'Part A transport-switch must increment invalidationVersion');
   assert.deepEqual(afterSwitch.negativeCache, {}, 'Part A transport-switch must clear negativeCache');
+  assert.equal(afterSwitch.features.groupWorkspace, 'unknown', 'Part A transport-switch must reset features.groupWorkspace');
   assert.equal(capabilityStore.isFenceValid(fenceDirect), false, 'Part A stale direct fence must be invalid');
   assert.equal(capabilityStore.recordProbeResult(fenceDirect, { capability: 'foldedHello', ok: true }), false, 'Part A stale direct write must be rejected');
   assert.equal(afterSwitch.transport.relayAllowsNativeAuth, false);
@@ -385,7 +398,6 @@ export function runCapabilityStoreChecks({
     return { partATransportSwitchOk: true, partBVersionOnlyDowngradeOk: null, crossVersionVerified: false, partBFsRename: null };
   }
 
-  // Part B: pure version-only downgrade v1.1.2 -> v0.22.5 (fixed transport, client, socket, installId)
   assertCapturedSnapshot(v0225Snapshot, 'v0.22.5');
   const v0225Meta = v0225Snapshot.statusMetadata ?? {};
   const fixedCtx = { clientInstanceId: 'client-part-b-fixed', socketGeneration: 7, transportKind: 'relay', installId: v112Snapshot.installId };
@@ -408,7 +420,9 @@ export function runCapabilityStoreChecks({
     }),
     true,
   );
-  assert.equal(capabilityStore.getProfile(gatewayId).negativeCache.groupWorkspace, 'unsupported', 'Part B negativeCache must be populated before downgrade');
+  const preDownProfile = capabilityStore.getProfile(gatewayId);
+  assert.equal(preDownProfile.negativeCache.groupWorkspace, 'unknown method', 'Part B negativeCache must store exact error reason');
+  assert.equal(preDownProfile.features.groupWorkspace, 'unsupported', 'Part B features.groupWorkspace must be unsupported');
 
   const invBeforeDowngrade = capabilityStore.getInvalidationVersion(gatewayId);
   capabilityStore.applyStatusSnapshot(gatewayId, {
@@ -423,6 +437,7 @@ export function runCapabilityStoreChecks({
   const profileCaps = capabilityStore.getProfileCapabilities(gatewayId, 'default');
   assert.ok(afterDowngrade.invalidationVersion > invBeforeDowngrade, 'Part B version-only downgrade must increment invalidationVersion');
   assert.deepEqual(afterDowngrade.negativeCache, {}, 'Part B version-only downgrade must clear negativeCache');
+  assert.equal(afterDowngrade.features.groupWorkspace, 'unknown', 'Part B downgrade must reset features.groupWorkspace');
   assert.equal(capabilityStore.isFenceValid(fenceV112), false, 'Part B stale v1.1.2 fence must be invalid');
   assert.equal(capabilityStore.recordProbeResult(fenceV112, { capability: 'foldedHello', ok: true }), false, 'Part B late write with stale fence must be rejected');
   assert.equal(profileCaps.fsRename, 'legacy', 'Part B pure version-only downgrade to v0.22.5 must resolve fsRename === legacy');

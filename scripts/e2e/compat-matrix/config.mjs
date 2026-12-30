@@ -1,5 +1,5 @@
 /**
- * 3-version Hermes compatibility matrix CLI/env config, strict URL validation,
+ * 3-version Hermes compatibility matrix CLI/env config, strict upfront manifest/URL validation,
  * and recursive output/error redactor (free-text credentials, base64, userinfo URLs, upstream detail).
  * (scripts/e2e/compat-matrix/config.mjs)
  */
@@ -31,32 +31,23 @@ export class MatrixConfigError extends Error {
 
 export function collectKnownSecrets(config) {
   const secrets = new Set();
-  const add = (val) => {
-    if (typeof val !== 'string') return;
-    const t = val.trim();
-    if (t.length >= 4) secrets.add(t);
-  };
+  const add = (val) => { if (typeof val === 'string' && val.trim().length >= 4) secrets.add(val.trim()); };
   for (const target of Object.values(config?.targets ?? {})) add(target?.password);
-  const sessions = config?.relay?.sessions ?? {};
-  for (const entry of Object.values(sessions)) {
+  for (const entry of Object.values(config?.relay?.sessions ?? {})) {
     if (!entry || typeof entry !== 'object') continue;
-    for (const k of ['clientPrivKeyHex', 'clientPrivKey', 'popTicketBase64', 'popTicketHex', 'popTicket']) {
-      add(entry[k]);
-    }
+    for (const k of ['clientPrivKeyHex', 'clientPrivKey', 'popTicketBase64', 'popTicketHex', 'popTicket', 'reconnectPopTicket']) add(entry[k]);
+    if (Array.isArray(entry.popTickets)) for (const t of entry.popTickets) add(t);
   }
   return [...secrets];
 }
 
-function escapeRegExp(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export function sanitizeErrorText(input, knownSecrets = []) {
   let out = String(input ?? '');
   for (const raw of knownSecrets) {
     if (typeof raw !== 'string' || raw.length < 4) continue;
-    const forms = [raw, encodeURIComponent(raw), Buffer.from(raw, 'utf8').toString('base64'), Buffer.from(raw, 'utf8').toString('base64url')];
-    for (const form of new Set(forms)) {
+    for (const form of new Set([raw, encodeURIComponent(raw), Buffer.from(raw, 'utf8').toString('base64'), Buffer.from(raw, 'utf8').toString('base64url')])) {
       if (form.length >= 4) out = out.replace(new RegExp(escapeRegExp(form), 'g'), '<REDACTED>');
     }
   }
@@ -77,20 +68,16 @@ export function sanitizeErrorText(input, knownSecrets = []) {
   return out;
 }
 
-/** Recursively redact secrets, keys, cookies, tickets, bearer/base64 tokens, and non-loopback IPv4[:port]. */
 export function sanitizeMatrixReport(value, knownSecrets = []) {
   if (value === null || value === undefined) return value;
   if (typeof value === 'string') return sanitizeErrorText(value, knownSecrets);
   if (typeof value !== 'object') return value;
   if (Array.isArray(value)) return value.map((item) => sanitizeMatrixReport(item, knownSecrets));
   const out = {};
-  for (const [k, v] of Object.entries(value)) {
-    out[k] = SENSITIVE_KEY_RE.test(k) ? '<REDACTED>' : sanitizeMatrixReport(v, knownSecrets);
-  }
+  for (const [k, v] of Object.entries(value)) out[k] = SENSITIVE_KEY_RE.test(k) ? '<REDACTED>' : sanitizeMatrixReport(v, knownSecrets);
   return out;
 }
 
-/** Replace raw external/upstream error text (such as ipc.ts detail) with an allowlisted { phase, status, code } summary. */
 export function summarizeExternalError(phase, err, fallbackCode = 'PROBE_ERROR') {
   const rawMsg = err instanceof Error ? err.message : String(err ?? '');
   const httpMatch = /\bHTTP\s+(\d{3})\b/i.exec(rawMsg);
@@ -106,6 +93,50 @@ export function summarizeExternalError(phase, err, fallbackCode = 'PROBE_ERROR')
   return { phase, status, code, summary: status !== null && code !== `HTTP_${status}` ? `${phase}:${code}:HTTP_${status}` : `${phase}:${code}` };
 }
 
+export function validateStrictUrl(rawUrl, allowedProtocols, fieldLabel, code) {
+  let parsed;
+  try { parsed = new URL(rawUrl); } catch { throw new MatrixConfigError(`Invalid URL format for ${fieldLabel}`, code); }
+  if (!allowedProtocols.includes(parsed.protocol)) throw new MatrixConfigError(`Unsupported URL protocol for ${fieldLabel} (expected ${allowedProtocols.join(' or ')})`, code);
+  if (parsed.username || parsed.password) throw new MatrixConfigError(`URL with embedded credentials is not permitted for ${fieldLabel}`, 'URL_CREDENTIALS_FORBIDDEN');
+  return parsed.toString().replace(/\/+$/, '');
+}
+
+/** Fail-closed upfront schema validation for per-version fixture manifest (zero writes before pass). */
+export function validateVersionManifest(version, fixtures, { allowCallbackGapProducer = false } = {}) {
+  if (!fixtures || typeof fixtures !== 'object' || Array.isArray(fixtures)) throw new MatrixConfigError(`Missing fixture manifest for ${version}`, 'MISSING_FIXTURES_MANIFEST');
+  const profile = typeof fixtures.profile === 'string' && fixtures.profile.trim() ? fixtures.profile.trim() : 'default';
+  const desktopNodeId = typeof fixtures.learning?.desktopNodeId === 'string' ? fixtures.learning.desktopNodeId.trim() : '';
+  const mobileNodeId = typeof fixtures.learning?.mobileNodeId === 'string' ? fixtures.learning.mobileNodeId.trim() : '';
+  if (!desktopNodeId || !mobileNodeId || desktopNodeId === mobileNodeId) throw new MatrixConfigError(`Manifest for ${version} requires distinct learning.desktopNodeId and learning.mobileNodeId`, 'INVALID_FIXTURE_MANIFEST');
+  const noAgentScript = typeof fixtures.cron?.noAgentScript === 'string' ? fixtures.cron.noAgentScript.trim() : '';
+  if (!noAgentScript || /[\r\n\0]/.test(noAgentScript) || noAgentScript.includes('..')) throw new MatrixConfigError(`Manifest for ${version} requires a valid single-line cron.noAgentScript`, 'INVALID_FIXTURE_MANIFEST');
+  let rename = null;
+  if (version !== 'v0.22.5') {
+    const sourcePath = typeof fixtures.rename?.sourcePath === 'string' ? fixtures.rename.sourcePath.trim() : '';
+    const targetName = typeof fixtures.rename?.targetName === 'string' ? fixtures.rename.targetName.trim() : '';
+    const conflictName = typeof fixtures.rename?.conflictName === 'string' ? fixtures.rename.conflictName.trim() : '';
+    if (!sourcePath || !targetName || !conflictName || targetName === conflictName || /[\\/]/.test(targetName) || /[\\/]/.test(conflictName)) throw new MatrixConfigError(`Manifest for ${version} requires valid rename { sourcePath, targetName, conflictName }`, 'INVALID_FIXTURE_MANIFEST');
+    rename = { sourcePath, targetName, conflictName };
+  }
+  let memoryPending = null;
+  let revokedSkillName = null;
+  let resume = null;
+  if (version === 'v1.1.2') {
+    const approveId = typeof fixtures.memoryPending?.approveId === 'string' ? fixtures.memoryPending.approveId.trim() : '';
+    const discardId = typeof fixtures.memoryPending?.discardId === 'string' ? fixtures.memoryPending.discardId.trim() : '';
+    if (!approveId || !discardId || approveId === discardId) throw new MatrixConfigError('Manifest for v1.1.2 requires distinct memoryPending.approveId and memoryPending.discardId', 'INVALID_FIXTURE_MANIFEST');
+    memoryPending = { approveId, discardId };
+    revokedSkillName = typeof fixtures.revokedSkillName === 'string' ? fixtures.revokedSkillName.trim() : '';
+    if (!revokedSkillName) throw new MatrixConfigError('Manifest for v1.1.2 requires explicit revokedSkillName', 'INVALID_FIXTURE_MANIFEST');
+    const sessionId = typeof fixtures.resume?.sessionId === 'string' ? fixtures.resume.sessionId.trim() : '';
+    const gapEventsUrlRaw = typeof fixtures.resume?.gapEventsUrl === 'string' ? fixtures.resume.gapEventsUrl.trim() : '';
+    if (!sessionId) throw new MatrixConfigError('Manifest for v1.1.2 requires resume.sessionId', 'INVALID_FIXTURE_MANIFEST');
+    if (!gapEventsUrlRaw && !allowCallbackGapProducer) throw new MatrixConfigError('Manifest for v1.1.2 requires resume.gapEventsUrl', 'INVALID_FIXTURE_MANIFEST');
+    resume = { sessionId, gapEventsUrl: gapEventsUrlRaw ? validateStrictUrl(gapEventsUrlRaw, ['http:', 'https:'], 'fixtures.v1.1.2.resume.gapEventsUrl', 'INVALID_FIXTURE_URL') : '' };
+  }
+  return { profile, learning: { desktopNodeId, mobileNodeId }, cron: { noAgentScript }, rename, memoryPending, revokedSkillName, resume };
+}
+
 function parseRawArgs(argv) {
   const parsed = new Map();
   const flags = new Set();
@@ -118,9 +149,7 @@ function parseRawArgs(argv) {
     const key = raw.slice(2);
     if (key === 'require-1b' || key === 'help') { flags.add(key); continue; }
     const next = argv[i + 1];
-    if (next === undefined || String(next).startsWith('--')) {
-      throw new MatrixConfigError(`Missing value for flag --${key}`, 'MISSING_FLAG_VALUE');
-    }
+    if (next === undefined || String(next).startsWith('--')) throw new MatrixConfigError(`Missing value for flag --${key}`, 'MISSING_FLAG_VALUE');
     parsed.set(key, String(next));
     i += 1;
   }
@@ -134,9 +163,7 @@ function parseVersions(raw) {
   for (const piece of String(raw).split(',')) {
     const v = piece.trim();
     if (!v) continue;
-    if (!SUPPORTED_VERSIONS.includes(v)) {
-      throw new MatrixConfigError(`Unsupported version in --versions (supported: ${SUPPORTED_VERSIONS.join(', ')})`, 'UNSUPPORTED_VERSION');
-    }
+    if (!SUPPORTED_VERSIONS.includes(v)) throw new MatrixConfigError(`Unsupported version in --versions (supported: ${SUPPORTED_VERSIONS.join(', ')})`, 'UNSUPPORTED_VERSION');
     if (!seen.has(v)) { seen.add(v); out.push(v); }
   }
   if (out.length === 0) throw new MatrixConfigError('At least one version must be specified in --versions', 'EMPTY_VERSIONS');
@@ -144,22 +171,6 @@ function parseVersions(raw) {
 }
 
 const trimEnv = (env, key) => (typeof env?.[key] === 'string' ? env[key].trim() : '');
-
-export function validateStrictUrl(rawUrl, allowedProtocols, fieldLabel, code) {
-  let parsed;
-  try {
-    parsed = new URL(rawUrl);
-  } catch {
-    throw new MatrixConfigError(`Invalid URL format for ${fieldLabel}`, code);
-  }
-  if (!allowedProtocols.includes(parsed.protocol)) {
-    throw new MatrixConfigError(`Unsupported URL protocol for ${fieldLabel} (expected ${allowedProtocols.join(' or ')})`, code);
-  }
-  if (parsed.username || parsed.password) {
-    throw new MatrixConfigError(`URL with embedded credentials is not permitted for ${fieldLabel}`, 'URL_CREDENTIALS_FORBIDDEN');
-  }
-  return parsed.toString().replace(/\/+$/, '');
-}
 
 function loadOptionalJsonObject(filePath, envJson, fieldLabel) {
   const sourceText = filePath
@@ -174,23 +185,16 @@ function loadOptionalJsonObject(filePath, envJson, fieldLabel) {
     const parsed = JSON.parse(sourceText);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not object');
     return parsed;
-  } catch {
-    throw new MatrixConfigError(`Invalid JSON object in ${fieldLabel}`, filePath ? 'INVALID_JSON_FILE' : 'INVALID_JSON_ENV');
-  }
+  } catch { throw new MatrixConfigError(`Invalid JSON object in ${fieldLabel}`, filePath ? 'INVALID_JSON_FILE' : 'INVALID_JSON_ENV'); }
 }
 
-/** Parse and fail-closed validate CLI arguments + env vars without echoing secret values. */
 export function parseMatrixConfig(argv = process.argv.slice(2), env = process.env, defaultFluxRoot = DEFAULT_FLUX_ROOT) {
   const { parsed, flags } = parseRawArgs(argv);
-  for (const key of parsed.keys()) {
-    if (!KNOWN_VALUE_FLAGS.has(key)) throw new MatrixConfigError(`Unknown flag --${key}`, 'UNKNOWN_FLAG');
-  }
+  for (const key of parsed.keys()) if (!KNOWN_VALUE_FLAGS.has(key)) throw new MatrixConfigError(`Unknown flag --${key}`, 'UNKNOWN_FLAG');
   const mode = (parsed.get('mode') ?? 'offline').trim().toLowerCase();
   if (mode !== 'offline' && mode !== 'live') throw new MatrixConfigError('Invalid --mode (expected offline or live)', 'INVALID_MODE');
   const relayMode = (parsed.get('relay-mode') ?? 'none').trim().toLowerCase();
-  if (relayMode !== 'none' && relayMode !== 'direct-and-relay') {
-    throw new MatrixConfigError('Invalid --relay-mode (expected none or direct-and-relay)', 'INVALID_RELAY_MODE');
-  }
+  if (relayMode !== 'none' && relayMode !== 'direct-and-relay') throw new MatrixConfigError('Invalid --relay-mode (expected none or direct-and-relay)', 'INVALID_RELAY_MODE');
 
   const versions = parseVersions(parsed.get('versions'));
   const fluxRoot = path.resolve(parsed.get('flux-root') || defaultFluxRoot);
@@ -223,26 +227,20 @@ export function parseMatrixConfig(argv = process.argv.slice(2), env = process.en
     if (!relayPopUrlRaw) missing.push('--relay-pop-url / COMPAT_MATRIX_RELAY_POP_URL');
     if (missing.length > 0) throw new MatrixConfigError(`Missing required Relay inputs: ${missing.join(', ')}`, 'MISSING_RELAY_CONFIG');
     relayPopUrl = validateStrictUrl(relayPopUrlRaw, ['ws:', 'wss:'], '--relay-pop-url', 'INVALID_RELAY_POP_URL');
-    relaySessions = loadOptionalJsonObject(
-      (parsed.get('relay-session-file') || '').trim(),
-      trimEnv(env, 'COMPAT_MATRIX_RELAY_SESSION_JSON'),
-      '--relay-session-file / COMPAT_MATRIX_RELAY_SESSION_JSON',
-    );
-    if (!relaySessions) {
-      throw new MatrixConfigError('Missing required Relay session provisioning (--relay-session-file or COMPAT_MATRIX_RELAY_SESSION_JSON)', 'MISSING_RELAY_SESSION');
-    }
+    relaySessions = loadOptionalJsonObject((parsed.get('relay-session-file') || '').trim(), trimEnv(env, 'COMPAT_MATRIX_RELAY_SESSION_JSON'), '--relay-session-file / COMPAT_MATRIX_RELAY_SESSION_JSON');
+    if (!relaySessions) throw new MatrixConfigError('Missing required Relay session provisioning (--relay-session-file or COMPAT_MATRIX_RELAY_SESSION_JSON)', 'MISSING_RELAY_SESSION');
   }
 
   const fixtures = !help
     ? loadOptionalJsonObject((parsed.get('fixtures-file') || '').trim(), trimEnv(env, 'COMPAT_MATRIX_FIXTURES_JSON'), '--fixtures-file / COMPAT_MATRIX_FIXTURES_JSON')
     : null;
-  if (mode === 'live' && !help && !fixtures) {
-    throw new MatrixConfigError('Missing required live fixture manifest (--fixtures-file or COMPAT_MATRIX_FIXTURES_JSON)', 'MISSING_FIXTURES_MANIFEST');
+  if (mode === 'live' && !help) {
+    if (!fixtures) throw new MatrixConfigError('Missing required live fixture manifest (--fixtures-file or COMPAT_MATRIX_FIXTURES_JSON)', 'MISSING_FIXTURES_MANIFEST');
+    for (const ver of versions) validateVersionManifest(ver, fixtures[ver], { allowCallbackGapProducer: false });
   }
 
   return {
-    help, mode, relayMode, versions, fluxRoot, require1b, reportOut, username, targets,
-    fixtures: fixtures ?? {},
+    help, mode, relayMode, versions, fluxRoot, require1b, reportOut, username, targets, fixtures: fixtures ?? {},
     relay: { pluginDir: pluginDir ? path.resolve(pluginDir) : null, sidecarBin: sidecarBin ? path.resolve(sidecarBin) : null, relayPopUrl, sessions: relaySessions },
   };
 }

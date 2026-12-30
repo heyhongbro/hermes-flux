@@ -11,6 +11,11 @@ import path from 'node:path';
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const ALLOWED_STREAM_EXTS = new Set(['.wav', '.mp3', '.ogg', '.png', '.jpg', '.jpeg', '.webp', '.pdf', '.txt']);
 
+function normalizePosix(p) {
+  const norm = path.posix.normalize(String(p || '').replace(/\\/g, '/'));
+  return norm.startsWith('/') ? norm : `/${norm}`;
+}
+
 function encodeWsTextFrame(text) {
   const payload = Buffer.from(String(text), 'utf8');
   const len = payload.length;
@@ -121,27 +126,29 @@ function parseMultipartFile(bodyBuf, contentType) {
   };
 }
 
-export async function startMock3VerGateway(version, { readyEnvelope = 'event', failFileDelete = false, failModelOptionsDetail = null } = {}) {
+export async function startMock3VerGateway(version, { readyEnvelope = 'event', cronListFormat = 'object', failFileDelete = false, silentKeepUploadedFile = false, failFsStatStatus = 0, failModelOptionsDetail = null, seedCollisionSentinels = false } = {}) {
   const installId = `inst-mock-${version.replace(/\./g, '-')}-01`;
   const username = 'admin';
   const password = `compat-pass-${version}`;
   const validCookie = `hermes_sess_${version.replace(/\./g, '')}`;
   const tickets = new Set();
-  // Unrelated business records deliberately placed FIRST to prove strict manifest-only mutation.
   const learningNodes = new Map([
     ['memory:memory:0:unrelated-first', { id: 'memory:memory:0:unrelated-first', content: 'do not delete' }],
+    ...(seedCollisionSentinels ? [['compat-unknown-node-id', { id: 'compat-unknown-node-id', content: 'unrelated sentinel' }]] : []),
     ['memory:memory:1:compat-desktop', { id: 'memory:memory:1:compat-desktop', content: 'desktop note' }],
     ['memory:memory:1:compat-mobile', { id: 'memory:memory:1:compat-mobile', content: 'mobile note' }],
   ]);
   const cronJobs = new Map();
   const cronPutLog = [];
   const fsPaths = new Set([
-    'workspace/unrelated-first.txt',
-    'workspace/src-desktop.txt',
-    'workspace/existing.txt',
+    '/workspace/unrelated-first.txt',
+    '/workspace/src-desktop.txt',
+    '/workspace/existing.txt',
+    '/workspace/nested/other.txt',
   ]);
   const pendingMemories = new Map([
     ['mem-unrelated-0', { id: 'mem-unrelated-0', text: 'do not touch' }],
+    ...(seedCollisionSentinels ? [['missing-id', { id: 'missing-id', text: 'unrelated sentinel' }]] : []),
     ['mem-d1', { id: 'mem-d1', text: 'desktop pending 1' }],
     ['mem-d2', { id: 'mem-d2', text: 'desktop pending 2' }],
   ]);
@@ -150,11 +157,20 @@ export async function startMock3VerGateway(version, { readyEnvelope = 'event', f
   const sessionEvents = new Map([['sess-resume-1', [{ seq: 1, eventId: 'ev-1', kind: 'message.delta', payload: { text: 'initial' } }]]]);
   const activeSockets = new Set();
   let wsConnectionCount = 0;
+  let gapEmitCount = 0;
   let nextGapSeq = 2;
   let originUrl = '';
 
   const isAuthed = (req) => String(req.headers.cookie || '').includes(`hermes_session=${validCookie}`);
   const isOriginValid = (req) => version === 'v0.22.5' || String(req.headers.origin || '').trim() === originUrl;
+
+  const formatCronListRow = (job) => {
+    if (cronListFormat === 'array') {
+      const { paused, ...rest } = job;
+      return { ...rest, enabled: !paused, state: paused ? 'paused' : 'active', paused_at: paused ? '2026-12-30T00:00:00Z' : null };
+    }
+    return job;
+  };
 
   const server = http.createServer(async (req, res) => {
     const urlObj = new URL(req.url || '/', originUrl || 'http://127.0.0.1');
@@ -162,6 +178,7 @@ export async function startMock3VerGateway(version, { readyEnvelope = 'event', f
     const method = (req.method || 'GET').toUpperCase();
 
     if (method === 'POST' && pathname === '/__compat/emit-gap') {
+      gapEmitCount += 1;
       const body = (await readJsonBody(req)) ?? {};
       const sid = String(body.sessionId || 'sess-resume-1');
       const list = sessionEvents.get(sid) ?? [{ seq: 1, eventId: 'ev-1', kind: 'message.delta', payload: { text: 'initial' } }];
@@ -203,13 +220,18 @@ export async function startMock3VerGateway(version, { readyEnvelope = 'event', f
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || typeof parsed.id !== 'string') {
         return sendJson(res, 422, { detail: [{ type: 'missing', loc: ['body'], msg: 'Field required' }] });
       }
-      if (!learningNodes.has(parsed.id)) return sendJson(res, 404, { detail: 'Learning node not found' });
+      if (!learningNodes.has(parsed.id)) {
+        const isPrefixed = parsed.id.includes(':');
+        return sendJson(res, isPrefixed ? 404 : 400, { detail: isPrefixed ? 'Learning node not found' : 'Invalid learning node id' });
+      }
       learningNodes.delete(parsed.id);
       return sendJson(res, 200, { ok: true, id: parsed.id });
     }
     if (method === 'GET' && pathname === '/api/cron/jobs') {
       if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
-      return sendJson(res, 200, { jobs: [...cronJobs.values()] });
+      const rows = [...cronJobs.values()].map(formatCronListRow);
+      if (cronListFormat === 'invalid') return sendJson(res, 200, { unexpected: true });
+      return sendJson(res, 200, cronListFormat === 'array' ? rows : { jobs: rows });
     }
     if (method === 'POST' && pathname === '/api/cron/jobs') {
       if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
@@ -221,7 +243,7 @@ export async function startMock3VerGateway(version, { readyEnvelope = 'event', f
       const id = `job_${crypto.randomBytes(4).toString('hex')}`;
       const job = { id, ...body, paused: Boolean(body.paused), last_run_at: null };
       cronJobs.set(id, job);
-      return sendJson(res, 200, { job });
+      return sendJson(res, 200, { job: formatCronListRow(job) });
     }
     const cronMatch = /^\/api\/cron\/jobs\/([^/]+)(?:\/(run|trigger|pause|resume))?$/.exec(pathname);
     if (cronMatch) {
@@ -239,14 +261,27 @@ export async function startMock3VerGateway(version, { readyEnvelope = 'event', f
           return sendJson(res, 400, { detail: 'Cron job field(s) cannot be updated: continuity' });
         }
         Object.assign(existing, updates);
-        return sendJson(res, 200, existing);
+        return sendJson(res, 200, formatCronListRow(existing));
       }
-      if (method === 'POST' && action === 'trigger') { existing.last_run_at = new Date().toISOString(); return sendJson(res, 200, existing); }
-      if (method === 'POST' && (action === 'pause' || action === 'resume')) { existing.paused = action === 'pause'; return sendJson(res, 200, existing); }
+      if (method === 'POST' && action === 'trigger') { existing.last_run_at = new Date().toISOString(); return sendJson(res, 200, formatCronListRow(existing)); }
+      if (method === 'POST' && (action === 'pause' || action === 'resume')) { existing.paused = action === 'pause'; return sendJson(res, 200, formatCronListRow(existing)); }
     }
     if (method === 'GET' && pathname === '/api/fs/list') {
       if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
-      return sendJson(res, 200, { entries: [...fsPaths].map((p) => ({ path: p, name: path.posix.basename(p) })) });
+      const rawDir = urlObj.searchParams.get('path');
+      if (!rawDir || !rawDir.trim()) return sendJson(res, 422, { detail: 'Missing required path query parameter' });
+      const targetDir = normalizePosix(rawDir);
+      const matched = [...fsPaths].filter((p) => path.posix.dirname(p) === targetDir);
+      return sendJson(res, 200, { path: targetDir, entries: matched.map((p) => ({ path: p, name: path.posix.basename(p) })) });
+    }
+    if (method === 'GET' && pathname === '/api/fs/stat') {
+      if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
+      if (failFsStatStatus) return sendJson(res, failFsStatStatus, { detail: `Simulated stat HTTP ${failFsStatStatus}` });
+      const rawPath = urlObj.searchParams.get('path');
+      if (!rawPath || !rawPath.trim()) return sendJson(res, 422, { detail: 'Missing required path query parameter' });
+      const norm = normalizePosix(rawPath);
+      if (uploads.has(rawPath) || uploads.has(norm) || fsPaths.has(norm)) return sendJson(res, 200, { exists: true, path: rawPath });
+      return sendJson(res, 404, { detail: 'Path not found' });
     }
     if (method === 'POST' && pathname === '/api/fs/rename') {
       if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
@@ -260,11 +295,12 @@ export async function startMock3VerGateway(version, { readyEnvelope = 'event', f
       if (!cleanName || cleanName.includes('/') || cleanName.includes('\\') || cleanName === '.' || cleanName === '..') {
         return sendJson(res, 422, { detail: 'Invalid basename in name' });
       }
-      if (!fsPaths.has(body.path)) return sendJson(res, 404, { detail: 'Source not found' });
-      const dir = path.posix.dirname(body.path);
-      const dst = dir === '.' ? cleanName : `${dir}/${cleanName}`;
+      const normSrc = normalizePosix(body.path);
+      if (!fsPaths.has(normSrc)) return sendJson(res, 404, { detail: 'Source not found' });
+      const dir = path.posix.dirname(normSrc);
+      const dst = dir === '/' ? `/${cleanName}` : `${dir}/${cleanName}`;
       if (fsPaths.has(dst)) return sendJson(res, 409, { detail: 'Target already exists', code: 'TARGET_EXISTS' });
-      fsPaths.delete(body.path);
+      fsPaths.delete(normSrc);
       fsPaths.add(dst);
       return sendJson(res, 200, { ok: true, path: dst });
     }
@@ -302,7 +338,7 @@ export async function startMock3VerGateway(version, { readyEnvelope = 'event', f
       if (version === 'v0.22.5') return sendJson(res, 404, { detail: 'Not found' });
       const part = parseMultipartFile(await readBodyBuffer(req), String(req.headers['content-type'] || ''));
       if (!part || part.fieldName !== 'file' || !part.filename) return sendJson(res, 400, { detail: 'Missing multipart file field' });
-      const storedPath = `uploads/${part.filename}`;
+      const storedPath = `/uploads/${part.filename}`;
       uploads.set(storedPath, part.data);
       return sendJson(res, 200, { ok: true, path: storedPath, bytes: part.data.length });
     }
@@ -315,7 +351,7 @@ export async function startMock3VerGateway(version, { readyEnvelope = 'event', f
         return sendJson(res, 422, { detail: 'ManagedFileDelete JSON body { path } required' });
       }
       if (!uploads.has(body.path)) return sendJson(res, 404, { detail: 'File not found' });
-      uploads.delete(body.path);
+      if (!silentKeepUploadedFile) uploads.delete(body.path);
       return sendJson(res, 200, { ok: true, path: body.path });
     }
     if (method === 'POST' && pathname === '/api/files/ticket') {
@@ -411,7 +447,7 @@ export async function startMock3VerGateway(version, { readyEnvelope = 'event', f
     profile: 'default',
     learning: { desktopNodeId: 'memory:memory:1:compat-desktop', mobileNodeId: 'memory:memory:1:compat-mobile' },
     cron: { noAgentScript: 'compat-noop.sh' },
-    ...(version !== 'v0.22.5' ? { rename: { sourcePath: 'workspace/src-desktop.txt', targetName: 'dst-desktop.txt', conflictName: 'existing.txt' } } : {}),
+    ...(version !== 'v0.22.5' ? { rename: { sourcePath: '/workspace/src-desktop.txt', targetName: 'dst-desktop.txt', conflictName: 'existing.txt' } } : {}),
     ...(version === 'v1.1.2' ? {
       memoryPending: { approveId: 'mem-d1', discardId: 'mem-d2' },
       revokedSkillName: 'compat-revoked-test',
@@ -421,13 +457,8 @@ export async function startMock3VerGateway(version, { readyEnvelope = 'event', f
   return {
     version, url: originUrl, installId, username, password, fixtures,
     getState: () => ({
-      cronJobCount: cronJobs.size,
-      uploadCount: uploads.size,
-      learningNodeIds: [...learningNodes.keys()],
-      pendingMemoryIds: [...pendingMemories.keys()],
-      fsPaths: [...fsPaths],
-      cronPutLog: [...cronPutLog],
-      wsConnectionCount,
+      cronJobCount: cronJobs.size, uploadCount: uploads.size, learningNodeIds: [...learningNodes.keys()],
+      pendingMemoryIds: [...pendingMemories.keys()], fsPaths: [...fsPaths], cronPutLog: [...cronPutLog], wsConnectionCount, gapEmitCount,
     }),
     emitSessionEvent: (sessionId, ev) => { const list = sessionEvents.get(sessionId) ?? []; list.push(ev); sessionEvents.set(sessionId, list); },
     close: async () => { for (const s of activeSockets) s.destroy(); await new Promise((resolve) => server.close(() => resolve())); },
