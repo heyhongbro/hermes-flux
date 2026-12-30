@@ -460,17 +460,33 @@ test('R20-P2-2 (Shipped Web Production Bootstrap & Clean 401 Retry): window.herm
       assert.equal(r.cookie, '', `shipped web bridge after ws:// purge leaked cookie on ${req.path}: ${r.cookie}`);
     }
 
-    // 4. Bonus: clean cookie-free 401 suppresses proxies across reload but allows corrected-password retry!
+    // 4. R21-Gap-1: browser web without native cleaner fails closed on 401 across reload (Fetch hides Set-Cookie),
+    // while native CapacitorCookies cleaner clears on 401 and allows corrected-password retry!
     const bad401 = await bridge2.authenticateGateway({ url: url401, username: 'u', password: 'wrong-pw' });
     assert.equal(bad401.ok, false);
     const bridge3 = loadShippedWebBridgeInVm({ fetchImpl: wrappedFetch, localStorage: sharedStorage });
     const sessWhile401 = await bridge3.httpProxy({ baseUrl: url401, path: '/api/sessions', method: 'GET' });
     assert.equal(sessWhile401.cookie, '');
+    const blockedRetry401 = await bridge3.authenticateGateway({ url: url401, username: 'u', password: 'correct-pw' });
+    assert.equal(blockedRetry401.ok, false, 'browser without native cleaner must stay fail-closed on 401');
 
-    const fixed401 = await bridge3.authenticateGateway({ url: url401, username: 'u', password: 'correct-pw' });
-    assert.equal(fixed401.ok, true, `corrected-password retry after clean 401 must succeed: ${fixed401.message}`);
+    const { androidFetch: nativeFetch401, jar: jar401 } = createFaithfulAndroidNativeFetch(origFetch);
+    globalThis.fetch = nativeFetch401;
+    const nativeBridge401 = createCapacitorPlatformBridge({
+      platform: 'android',
+      isPluginAvailable: () => false,
+      cookies: {
+        async clearCookies(opts) {
+          if (opts?.url) jar401.delete(new URL(opts.url).origin.toLowerCase());
+        },
+      },
+    });
+    const nativeBad401 = await nativeBridge401.authenticateGateway({ url: url401, username: 'u', password: 'wrong-pw' });
+    assert.equal(nativeBad401.ok, false);
+    const fixed401 = await nativeBridge401.authenticateGateway({ url: url401, username: 'u', password: 'correct-pw' });
+    assert.equal(fixed401.ok, true, `native corrected-password retry after 401 must succeed: ${fixed401.message}`);
     assert.equal(fixed401.ticket, 'ticket:hermes_session=recovered_401');
-    const sessAfter401 = await bridge3.httpProxy({ baseUrl: url401, path: '/api/sessions', method: 'GET' });
+    const sessAfter401 = await nativeBridge401.httpProxy({ baseUrl: url401, path: '/api/sessions', method: 'GET' });
     assert.equal(sessAfter401.cookie, 'hermes_session=recovered_401');
   } finally {
     globalThis.fetch = origFetch;

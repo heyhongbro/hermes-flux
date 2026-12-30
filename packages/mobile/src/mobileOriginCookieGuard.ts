@@ -5,36 +5,43 @@
  * 【设计意图 (Why)】
  * 移动端直连（WebView / Chromium / CapacitorHttp）共享同一源的底层 `HttpOnly` Cookie Jar：
  * 1. `withOriginAuthLock` 对同源完整 `authenticateGateway`（从 pre-login `/api/status` 到
- *    `POST /auth/password-login`、响应校验与 `POST /api/auth/ws-ticket`）实施严格 FIFO 串行互斥
- *    并尊重每个调用方自身 deadline，杜绝并发 Alice/Bob 拿到同一人票据（R20-P1-1）及交错合法登录
- *    在 `/api/status` 阶段被误杀（R20-P2-3），同时保持无关并发 `httpProxy` 严格隔离；
+ *    `POST /auth/password-login`、`POST /api/auth/ws-ticket` 与 post-login `/api/status`）实施严格 FIFO 串行互斥，
+ *    通过 `purgeEpoch` + 全阶段 `authController` 令 `clearGatewayCookie` 立即中止在途及排队登录（R20-P1-1 / R20-P2-3 / R21-Gap-4）；
  * 2. 区分真实原生 `CapacitorCookies`（仅 `Capacitor.isNativePlatform() === true` 或显式测试覆盖）与
- *    `@capacitor/core` Web `document.cookie` 假实现（R20-P2-2），区分硬污染 `cookieJarDirty` 与
- *    干净无 Cookie `401/403` 的软抑制 `proxySuppressed`；
- * 3. 追踪未结束的原生 `POST /auth/password-login`（Android `native-bridge.js:515-521` 忽略 `AbortSignal`），
- *    在 purge/超时后保持源阻塞直至全部在途原生写排空并执行最终 post-drain `clearCookies`（R20-P2-4）；
- * 4. 以 `inFlightNativeClear` 单飞协调器统筹所有原生 `clearCookies`，绝不并发叠加或放行新登录，
- *    彻底杜绝超时清理的延迟删除误伤后续新会话（R20-P2-5）。
+ *    `@capacitor/core` Web `document.cookie` 假实现（R20-P2-2）；由于浏览器 Fetch 隐藏 `Set-Cookie`，
+ *    无原生清理器时任何失败登录（含 `401`/`403`）均按硬污染 `cookieJarDirty` 持久化 fail-closed（R21-Gap-1）；
+ * 3. `trackNativeOriginFetch` 追踪认证链路全部 4 跳原生请求（pre-login `/api/status`、`password-login`、
+ *    `ws-ticket`、post-login `/api/status`），任何超时/中止后仍在途的原生写均自动触发 `needsPostDrainClear`
+ *    并在排空后执行单飞 post-drain `clearCookies`（R20-P2-4 / R21-Gap-2）；
+ * 4. 以 `while (true)` + `inFlightNativeClear` 单飞协调器统筹所有原生 `clearCookies`，多个唤醒调用方
+ *    绝不并发叠加删除或放行新登录，彻底消除超时清理的延迟删除误伤新会话（R20-P2-5 / R21-Gap-3）。
  */
 
 import {
   buildGatewayAuthHttpFailureResult,
   coreT,
   parseWsTicketAuthResponse,
+  refreshAuthenticatedGatewayStatus,
   runWithDeadline,
   verifyCompletedLoginResponse,
   type GatewayAuthResult,
+  type ParsedGatewayStatus,
 } from '@hermes-flux/core';
 
 export const TAINTED_ORIGINS_STORAGE_KEY = 'hermes_mobile_tainted_cookie_origins_v1';
 
 export type CookieGuardStorageLike = Pick<Storage, 'getItem' | 'setItem'>;
 
+export interface MobileOriginAuthLockContext {
+  readonly signal: AbortSignal;
+  isPurged(): boolean;
+}
+
 export interface MobileDirectLoginContext {
   readonly signal: AbortSignal;
   isCurrentEpoch(): boolean;
   commitLogin(): boolean;
-  cleanupFailedLogin(remainingMs: number, opts?: { softProxySuppressOnly?: boolean }): Promise<boolean>;
+  cleanupFailedLogin(remainingMs: number): Promise<boolean>;
 }
 
 export interface MobileOriginCookieGuard {
@@ -45,12 +52,12 @@ export interface MobileOriginCookieGuard {
   isBlocked(urlOrOrigin: string): boolean;
   prepareNonLoginFetch(url: string, init: RequestInit): RequestInit;
   prepareRetryOrigin(urlOrOrigin: string, timeoutMs: number): Promise<boolean>;
-  trackNativeLoginWrite(urlOrOrigin: string, fetchPromise: Promise<unknown>): void;
+  trackNativeOriginFetch<T>(urlOrOrigin: string, fetchPromise: Promise<T>, signal?: AbortSignal): Promise<T>;
   withOriginAuthLock<T>(
     urlOrOrigin: string,
     timeoutMs: number,
-    executor: () => Promise<T>,
-    onTimeout: (reason: string) => T,
+    executor: (authCtx: MobileOriginAuthLockContext) => Promise<T>,
+    onAbortedOrTimeout: (reason: string) => T,
   ): Promise<T>;
   runLoginAttempt<T>(
     urlOrOrigin: string,
@@ -109,25 +116,34 @@ export function mergeAbortSignals(
 }
 
 function raceWithAbortSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) {
-    void promise.then(() => undefined, () => undefined);
-    return Promise.reject(signal.reason instanceof Error ? signal.reason : new Error('Request aborted'));
-  }
   return new Promise<T>((resolve, reject) => {
-    const onAbort = () => {
-      reject(signal.reason instanceof Error ? signal.reason : new Error('Request aborted'));
+    let settled = false;
+    const rejectAborted = () => {
+      queueMicrotask(() => {
+        if (settled) return;
+        settled = true;
+        reject(signal.reason instanceof Error ? signal.reason : new Error('Request aborted'));
+      });
     };
-    signal.addEventListener('abort', onAbort, { once: true });
     promise.then(
       (val) => {
-        signal.removeEventListener('abort', onAbort);
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', rejectAborted);
         resolve(val);
       },
       (err) => {
-        signal.removeEventListener('abort', onAbort);
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', rejectAborted);
         reject(err);
       },
     );
+    if (signal.aborted) {
+      rejectAborted();
+    } else {
+      signal.addEventListener('abort', rejectAborted, { once: true });
+    }
   });
 }
 
@@ -159,16 +175,6 @@ function raceBooleanWithTimeout(
       },
     );
   });
-}
-
-function hasExplicitSetCookieHeader(res: Response): boolean {
-  const maybeHeaders = res.headers as Headers & { getSetCookie?: () => string[] };
-  if (typeof maybeHeaders?.getSetCookie === 'function') {
-    const list = maybeHeaders.getSetCookie();
-    if (Array.isArray(list) && list.length > 0) return true;
-  }
-  const single = res.headers?.get?.('set-cookie');
-  return typeof single === 'string' && single.trim().length > 0;
 }
 
 function resolveDefaultStorage(): CookieGuardStorageLike | null {
@@ -203,23 +209,24 @@ export function createMobileOriginCookieGuard(options?: {
       : 3_000;
 
   const cookieJarDirty = new Set<string>();
-  const proxySuppressed = new Set<string>();
   const needsPostDrainClear = new Set<string>();
   const pendingCounts = new Map<string, number>();
   const inFlightNativeWrites = new Map<string, Set<Promise<unknown>>>();
   const nativeWriteDrainWaiters = new Map<string, Set<() => void>>();
   const inFlightNativeClear = new Map<string, { promise: Promise<boolean>; epoch: number }>();
   const rejectionEpochs = new Map<string, number>();
+  const purgeEpochs = new Map<string, number>();
   const activeControllers = new Map<string, Set<AbortController>>();
+  const activeAuthControllers = new Map<string, Set<AbortController>>();
   const authMutexHeld = new Set<string>();
   const authMutexQueues = new Map<string, Array<{ wake: () => void; cancelled: boolean }>>();
 
-  const addOriginsFromArray = (target: Set<string>, entries: unknown): void => {
+  const addOriginsFromArray = (entries: unknown): void => {
     if (!Array.isArray(entries)) return;
     for (const entry of entries) {
       if (typeof entry !== 'string') continue;
       const origin = normalizeCookieOrigin(entry);
-      if (origin) target.add(origin);
+      if (origin) cookieJarDirty.add(origin);
     }
   };
 
@@ -230,13 +237,13 @@ export function createMobileOriginCookieGuard(options?: {
       if (!raw) return;
       const parsed: unknown = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        addOriginsFromArray(cookieJarDirty, parsed);
+        addOriginsFromArray(parsed);
         return;
       }
       if (parsed && typeof parsed === 'object') {
         const record = parsed as { dirty?: unknown; suppressed?: unknown };
-        addOriginsFromArray(cookieJarDirty, record.dirty);
-        addOriginsFromArray(proxySuppressed, record.suppressed);
+        addOriginsFromArray(record.dirty);
+        addOriginsFromArray(record.suppressed);
       }
     // gate-degrade: 持久化污染表损坏或不可读时降级为当前会话内存态
     } catch {
@@ -247,11 +254,7 @@ export function createMobileOriginCookieGuard(options?: {
   const persistState = (): void => {
     if (!storage) return;
     try {
-      const payload = JSON.stringify({
-        dirty: Array.from(cookieJarDirty),
-        suppressed: Array.from(proxySuppressed),
-      });
-      storage.setItem(TAINTED_ORIGINS_STORAGE_KEY, payload);
+      storage.setItem(TAINTED_ORIGINS_STORAGE_KEY, JSON.stringify(Array.from(cookieJarDirty)));
     // gate-degrade: 持久化写入失败时保留内存污染态不中断主链路
     } catch {
       return;
@@ -266,27 +269,26 @@ export function createMobileOriginCookieGuard(options?: {
     rejectionEpochs.set(origin, next);
     return next;
   };
+  const getPurgeEpoch = (origin: string): number => purgeEpochs.get(origin) ?? 0;
+  const bumpPurgeEpoch = (origin: string): number => {
+    const next = getPurgeEpoch(origin) + 1;
+    purgeEpochs.set(origin, next);
+    return next;
+  };
   const hasOutstandingNativeWrites = (origin: string): boolean => (inFlightNativeWrites.get(origin)?.size ?? 0) > 0;
   const markHardDirty = (origin: string): void => {
     cookieJarDirty.add(origin);
-    proxySuppressed.delete(origin);
     persistState();
   };
-  const markSoftSuppressed = (origin: string): void => {
-    if (!cookieJarDirty.has(origin)) {
-      proxySuppressed.add(origin);
-      persistState();
-    }
-  };
   const clearAllDirtyFlags = (origin: string): void => {
-    const changed = cookieJarDirty.delete(origin) || proxySuppressed.delete(origin);
+    const changed = cookieJarDirty.delete(origin);
     needsPostDrainClear.delete(origin);
     if (changed) persistState();
   };
-  const abortOriginControllers = (origin: string, reason: Error): void => {
-    const set = activeControllers.get(origin);
+  const abortControllerMap = (map: Map<string, Set<AbortController>>, origin: string, reason: Error): void => {
+    const set = map.get(origin);
     if (!set) return;
-    activeControllers.delete(origin);
+    map.delete(origin);
     for (const ctrl of set) ctrl.abort(reason);
   };
   const notifyNativeWritesDrained = (origin: string): void => {
@@ -321,6 +323,10 @@ export function createMobileOriginCookieGuard(options?: {
     return !hasOutstandingNativeWrites(origin);
   };
 
+  /**
+   * Single-flight native clear coordinator (`while (true)` loop ensures two callers waking
+   * from a failing/older clear NEVER spawn overlapping `clearCookies` invocations).
+   */
   const runSingleFlightNativeClear = async (
     origin: string,
     timeoutMs: number,
@@ -334,17 +340,51 @@ export function createMobileOriginCookieGuard(options?: {
     const deadlineAt = Date.now() + Math.max(1, Math.floor(timeoutMs));
     const remainingMs = () => Math.max(1, deadlineAt - Date.now());
 
-    // Step 1: Never overlap with an already in-flight native clearCookies (R20-P2-5)
-    const existing = inFlightNativeClear.get(origin);
-    if (existing) {
-      const waited = await raceBooleanWithTimeout(existing.promise, remainingMs());
-      if (waited.timedOut) {
-        return false;
+    while (true) {
+      const existing = inFlightNativeClear.get(origin);
+      if (existing) {
+        const waited = await raceBooleanWithTimeout(existing.promise, remainingMs());
+        if (waited.timedOut) {
+          return false;
+        }
+        const postDrainSatisfied = allowClearingPostDrain || !needsPostDrainClear.has(origin);
+        if (
+          waited.value &&
+          existing.epoch === fenceEpoch &&
+          !hasOutstandingNativeWrites(origin) &&
+          postDrainSatisfied &&
+          getRejectionEpoch(origin) === fenceEpoch
+        ) {
+          clearAllDirtyFlags(origin);
+          return true;
+        }
+        if (deadlineAt - Date.now() <= 0) {
+          return false;
+        }
+        continue;
       }
+
+      // Synchronously register single-flight clear BEFORE any await; only deleted in `.finally()`
+      const rawClear = Promise.resolve()
+        .then(() => clearNativeCookies(origin))
+        .then(
+          () => true,
+          // gate-degrade: 原生 CapacitorCookies.clearCookies 异常时保持 dirty 状态并返回 false
+          () => false,
+        );
+      const entry = { promise: rawClear, epoch: fenceEpoch };
+      inFlightNativeClear.set(origin, entry);
+      void rawClear.finally(() => {
+        if (inFlightNativeClear.get(origin) === entry) {
+          inFlightNativeClear.delete(origin);
+        }
+      });
+
+      const outcome = await raceBooleanWithTimeout(rawClear, remainingMs());
       const postDrainSatisfied = allowClearingPostDrain || !needsPostDrainClear.has(origin);
       if (
-        waited.value &&
-        existing.epoch === fenceEpoch &&
+        !outcome.timedOut &&
+        outcome.value &&
         !hasOutstandingNativeWrites(origin) &&
         postDrainSatisfied &&
         getRejectionEpoch(origin) === fenceEpoch
@@ -352,44 +392,11 @@ export function createMobileOriginCookieGuard(options?: {
         clearAllDirtyFlags(origin);
         return true;
       }
-      // Prior clear finished (either failed or older epoch); check remaining budget before fresh clear
-      if (deadlineAt - Date.now() <= 0) {
-        return false;
-      }
+      return false;
     }
-
-    // Step 2: Spawn ONE single-flight native clearCookies
-    const rawClear = Promise.resolve()
-      .then(() => clearNativeCookies(origin))
-      .then(
-        () => true,
-        // gate-degrade: 原生 CapacitorCookies.clearCookies 异常时保持 dirty 状态并返回 false
-        () => false,
-      );
-    const entry = { promise: rawClear, epoch: fenceEpoch };
-    inFlightNativeClear.set(origin, entry);
-    void rawClear.finally(() => {
-      if (inFlightNativeClear.get(origin) === entry) {
-        inFlightNativeClear.delete(origin);
-      }
-    });
-
-    const outcome = await raceBooleanWithTimeout(rawClear, remainingMs());
-    const postDrainSatisfied = allowClearingPostDrain || !needsPostDrainClear.has(origin);
-    if (
-      !outcome.timedOut &&
-      outcome.value &&
-      !hasOutstandingNativeWrites(origin) &&
-      postDrainSatisfied &&
-      getRejectionEpoch(origin) === fenceEpoch
-    ) {
-      clearAllDirtyFlags(origin);
-      return true;
-    }
-    return false;
   };
 
-  const trackNativeLoginWrite = (urlOrOrigin: string, fetchPromise: Promise<unknown>): void => {
+  const trackNativeWritePromise = (urlOrOrigin: string, fetchPromise: Promise<unknown>): void => {
     if (!hasNativeCookieCleaner) return;
     const origin = normalizeCookieOrigin(urlOrOrigin);
     if (!origin) return;
@@ -430,10 +437,7 @@ export function createMobileOriginCookieGuard(options?: {
 
   const isTainted = (urlOrOrigin: string): boolean => {
     const origin = normalizeCookieOrigin(urlOrOrigin);
-    return (
-      origin !== null &&
-      (cookieJarDirty.has(origin) || proxySuppressed.has(origin) || needsPostDrainClear.has(origin))
-    );
+    return origin !== null && (cookieJarDirty.has(origin) || needsPostDrainClear.has(origin));
   };
 
   const isPending = (urlOrOrigin: string): boolean => {
@@ -469,8 +473,11 @@ export function createMobileOriginCookieGuard(options?: {
     async clearOrigin(urlOrOrigin: string, clearOpts?: { timeoutMs?: number }): Promise<boolean> {
       const origin = normalizeCookieOrigin(urlOrOrigin);
       if (!origin) return false;
+      bumpPurgeEpoch(origin);
       const nextEpoch = bumpRejectionEpoch(origin);
-      abortOriginControllers(origin, new Error('Gateway session cookies cleared'));
+      const purgeErr = new Error('Gateway session cookies cleared');
+      abortControllerMap(activeAuthControllers, origin, purgeErr);
+      abortControllerMap(activeControllers, origin, purgeErr);
       if (hasNativeCookieCleaner && hasOutstandingNativeWrites(origin)) {
         needsPostDrainClear.add(origin);
       }
@@ -484,7 +491,11 @@ export function createMobileOriginCookieGuard(options?: {
     isTainted,
     isPending,
     isBlocked,
-    trackNativeLoginWrite,
+
+    trackNativeOriginFetch<T>(urlOrOrigin: string, fetchPromise: Promise<T>, signal?: AbortSignal): Promise<T> {
+      trackNativeWritePromise(urlOrOrigin, fetchPromise);
+      return signal ? raceWithAbortSignal(fetchPromise, signal) : fetchPromise;
+    },
 
     prepareNonLoginFetch(url: string, init: RequestInit): RequestInit {
       if (!isBlocked(url)) return init;
@@ -503,31 +514,57 @@ export function createMobileOriginCookieGuard(options?: {
     async withOriginAuthLock<T>(
       urlOrOrigin: string,
       timeoutMs: number,
-      executor: () => Promise<T>,
-      onTimeout: (reason: string) => T,
+      executor: (authCtx: MobileOriginAuthLockContext) => Promise<T>,
+      onAbortedOrTimeout: (reason: string) => T,
     ): Promise<T> {
       const origin = normalizeCookieOrigin(urlOrOrigin);
-      if (!origin) return await executor();
+      if (!origin) {
+        const fallbackCtrl = new AbortController();
+        return await executor({ signal: fallbackCtrl.signal, isPurged: () => false });
+      }
+
+      const startPurgeEpoch = getPurgeEpoch(origin);
+      const authController = new AbortController();
+      let authSet = activeAuthControllers.get(origin);
+      if (!authSet) {
+        authSet = new Set();
+        activeAuthControllers.set(origin, authSet);
+      }
+      authSet.add(authController);
+      const isPurged = () => getPurgeEpoch(origin) !== startPurgeEpoch || authController.signal.aborted;
+
+      const unregisterAuthController = () => {
+        const set = activeAuthControllers.get(origin);
+        if (set) {
+          set.delete(authController);
+          if (set.size === 0) activeAuthControllers.delete(origin);
+        }
+      };
 
       if (authMutexHeld.has(origin)) {
         const boundedMs = Math.max(1, Math.floor(timeoutMs));
-        const acquired = await new Promise<boolean>((resolve) => {
+        const waitOutcome = await new Promise<'acquired' | 'purged' | 'timeout'>((resolve) => {
           let settled = false;
-          const waiter = {
-            cancelled: false,
-            wake: () => {
-              if (settled) return;
-              settled = true;
-              clearTimeout(timer);
-              resolve(true);
-            },
-          };
-          const timer = setTimeout(() => {
+          const finish = (outcome: 'acquired' | 'purged' | 'timeout') => {
             if (settled) return;
             settled = true;
+            clearTimeout(timer);
+            authController.signal.removeEventListener('abort', onPurgeAbort);
+            resolve(outcome);
+          };
+          const waiter = {
+            cancelled: false,
+            wake: () => finish('acquired'),
+          };
+          const onPurgeAbort = () => {
             waiter.cancelled = true;
-            resolve(false);
+            finish('purged');
+          };
+          const timer = setTimeout(() => {
+            waiter.cancelled = true;
+            finish('timeout');
           }, boundedMs);
+          authController.signal.addEventListener('abort', onPurgeAbort, { once: true });
           let queue = authMutexQueues.get(origin);
           if (!queue) {
             queue = [];
@@ -535,16 +572,34 @@ export function createMobileOriginCookieGuard(options?: {
           }
           queue.push(waiter);
         });
-        if (!acquired) {
-          return onTimeout('Authentication timed out waiting for prior login');
+        if (waitOutcome === 'purged' || (waitOutcome === 'acquired' && isPurged())) {
+          unregisterAuthController();
+          if (waitOutcome === 'acquired') releaseAuthLock(origin);
+          return onAbortedOrTimeout('Gateway session cookies cleared');
+        }
+        if (waitOutcome === 'timeout') {
+          unregisterAuthController();
+          return onAbortedOrTimeout('Authentication timed out waiting for prior login');
         }
       } else {
         authMutexHeld.add(origin);
       }
 
       try {
-        return await executor();
+        if (isPurged()) {
+          return onAbortedOrTimeout('Gateway session cookies cleared');
+        }
+        return await executor({ signal: authController.signal, isPurged });
       } finally {
+        unregisterAuthController();
+        // If any tracked native auth hop (pre-login status, login, ws-ticket, or post-login status)
+        // is still unsettled on exit (e.g. timed out or aborted on Android), keep the origin blocked
+        // until it drains and completes post-drain clear before handing off the mutex!
+        if (hasNativeCookieCleaner && hasOutstandingNativeWrites(origin)) {
+          needsPostDrainClear.add(origin);
+          markHardDirty(origin);
+          bumpRejectionEpoch(origin);
+        }
         releaseAuthLock(origin);
       }
     },
@@ -602,13 +657,10 @@ export function createMobileOriginCookieGuard(options?: {
             return false;
           }
           committed = true;
-          if (proxySuppressed.delete(origin)) {
-            persistState();
-          }
           releasePending();
           return true;
         },
-        async cleanupFailedLogin(cleanupMs: number, opts?: { softProxySuppressOnly?: boolean }): Promise<boolean> {
+        async cleanupFailedLogin(cleanupMs: number): Promise<boolean> {
           cleanupHandled = true;
           releasePending();
           if (hasNativeCookieCleaner && hasOutstandingNativeWrites(origin)) {
@@ -618,11 +670,7 @@ export function createMobileOriginCookieGuard(options?: {
             return false;
           }
           const failEpoch = bumpRejectionEpoch(origin);
-          abortOriginControllers(origin, new Error('Concurrent gateway login rejected'));
-          if (!hasNativeCookieCleaner && opts?.softProxySuppressOnly && !cookieJarDirty.has(origin)) {
-            markSoftSuppressed(origin);
-            return true;
-          }
+          abortControllerMap(activeControllers, origin, new Error('Concurrent gateway login rejected'));
           return await runSingleFlightNativeClear(origin, cleanupMs, failEpoch, false);
         },
       };
@@ -732,8 +780,61 @@ export async function executeRelayGatewayLogin(params: {
   });
 }
 
+export async function fetchTrackedDirectStatus(
+  guard: MobileOriginCookieGuard,
+  baseUrl: string,
+  authCtx: MobileOriginAuthLockContext,
+  timeoutMs: number,
+): Promise<Response> {
+  const url = `${baseUrl}/api/status`;
+  const timeoutCtrl = new AbortController();
+  const timer = setTimeout(() => timeoutCtrl.abort(), Math.max(1, timeoutMs));
+  const merged = mergeAbortSignals(timeoutCtrl.signal, authCtx.signal);
+  try {
+    return await guard.trackNativeOriginFetch(
+      baseUrl,
+      fetch(url, guard.prepareNonLoginFetch(url, { headers: { Accept: 'application/json' }, signal: merged.signal })),
+      merged.signal,
+    );
+  } finally {
+    clearTimeout(timer);
+    merged.cleanup();
+  }
+}
+
+export async function refreshTrackedDirectStatus(params: {
+  guard: MobileOriginCookieGuard;
+  baseUrl: string;
+  preLogin: ParsedGatewayStatus;
+  timeoutMs: number;
+  authCtx?: MobileOriginAuthLockContext;
+  fetchAuth: (url: string, init: RequestInit, signal: AbortSignal) => Promise<Response>;
+}): Promise<ParsedGatewayStatus> {
+  const cleanups: Array<() => void> = [];
+  try {
+    return await refreshAuthenticatedGatewayStatus({
+      baseUrl: params.baseUrl,
+      preLogin: params.preLogin,
+      timeoutMs: params.timeoutMs,
+      fetchStatus: (url, headers, signal) => {
+        if (!params.authCtx) return params.fetchAuth(url, { headers }, signal);
+        const merged = mergeAbortSignals(signal, params.authCtx.signal);
+        cleanups.push(merged.cleanup);
+        return params.guard.trackNativeOriginFetch(
+          params.baseUrl,
+          params.fetchAuth(url, { headers }, merged.signal),
+          merged.signal,
+        );
+      },
+    });
+  } finally {
+    for (const fn of cleanups) fn();
+  }
+}
+
 export async function executeDirectGatewayLogin(params: {
   guard: MobileOriginCookieGuard;
+  authCtx?: MobileOriginAuthLockContext;
   baseUrl: string;
   username: string;
   password: string;
@@ -741,7 +842,7 @@ export async function executeDirectGatewayLogin(params: {
   remainingAuthMs: () => number;
   fetchAuth: (url: string, init: RequestInit, signal: AbortSignal) => Promise<Response>;
 }): Promise<{ ok: true; ticket: string } | { ok: false; result: GatewayAuthResult }> {
-  const { guard, baseUrl, username, password, latency, remainingAuthMs, fetchAuth } = params;
+  const { guard, authCtx, baseUrl, username, password, latency, remainingAuthMs, fetchAuth } = params;
   const loginUrl = `${baseUrl}/auth/password-login`;
   const loginInit: RequestInit = {
     method: 'POST',
@@ -752,18 +853,23 @@ export async function executeDirectGatewayLogin(params: {
     baseUrl,
     remainingAuthMs(),
     async (guardCtx) => {
+      if (authCtx?.isPurged()) {
+        return {
+          ok: false as const,
+          result: { ok: false, message: coreT('gateway.networkFailed', { error: 'Gateway session cookies cleared' }), latency },
+        };
+      }
       let loginFailed: GatewayAuthResult | null = null;
-      let softProxySuppressOnly = false;
       try {
         loginFailed = await runWithDeadline(remainingAuthMs(), async (deadlineSignal) => {
           const merged = mergeAbortSignals(deadlineSignal, guardCtx.signal);
           try {
-            const rawFetchPromise = fetch(loginUrl, { ...loginInit, signal: merged.signal });
-            guard.trackNativeLoginWrite(baseUrl, rawFetchPromise);
-            const loginRes = await raceWithAbortSignal(rawFetchPromise, merged.signal);
+            const loginRes = await guard.trackNativeOriginFetch(
+              baseUrl,
+              fetch(loginUrl, { ...loginInit, signal: merged.signal }),
+              merged.signal,
+            );
             if (!loginRes.ok) {
-              softProxySuppressOnly =
-                !hasExplicitSetCookieHeader(loginRes) && (loginRes.status === 401 || loginRes.status === 403);
               return await buildGatewayAuthHttpFailureResult(loginRes, 'login', latency, undefined, {
                 signal: merged.signal,
                 timeoutMs: remainingAuthMs(),
@@ -774,7 +880,7 @@ export async function executeDirectGatewayLogin(params: {
               timeoutMs: remainingAuthMs(),
             });
             if (!completed.ok) return completed.result;
-            if (!guardCtx.commitLogin()) {
+            if (!guardCtx.commitLogin() || authCtx?.isPurged()) {
               return { ok: false, message: coreT('gateway.networkFailed', { error: 'Login attempt superseded' }), latency };
             }
             return null;
@@ -787,13 +893,14 @@ export async function executeDirectGatewayLogin(params: {
         throw err;
       }
       if (loginFailed) {
-        await guardCtx.cleanupFailedLogin(remainingAuthMs(), { softProxySuppressOnly });
+        await guardCtx.cleanupFailedLogin(remainingAuthMs());
         return { ok: false as const, result: loginFailed };
       }
       const minted = await runWithDeadline(remainingAuthMs(), async (deadlineSignal) => {
         const merged = mergeAbortSignals(deadlineSignal, guardCtx.signal);
         try {
-          const ticketRes = await raceWithAbortSignal(
+          const ticketRes = await guard.trackNativeOriginFetch(
+            baseUrl,
             fetchAuth(
               `${baseUrl}/api/auth/ws-ticket`,
               { method: 'POST', headers: { Accept: 'application/json', Origin: baseUrl } },
@@ -809,7 +916,7 @@ export async function executeDirectGatewayLogin(params: {
           merged.cleanup();
         }
       });
-      if (!guardCtx.isCurrentEpoch()) {
+      if (!guardCtx.isCurrentEpoch() || authCtx?.isPurged()) {
         return {
           ok: false as const,
           result: { ok: false, message: coreT('gateway.networkFailed', { error: 'Login attempt superseded' }), latency },

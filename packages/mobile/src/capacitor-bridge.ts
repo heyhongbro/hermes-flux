@@ -25,7 +25,7 @@
  */
 
 import { Capacitor, CapacitorCookies, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
-import { createBridgeOriginCookieGuard, createMobileOriginCookieGuard, executeDirectGatewayLogin, executeRelayGatewayLogin, mergeAbortSignals, normalizeCookieOrigin, TAINTED_ORIGINS_STORAGE_KEY, type CookieGuardStorageLike } from './mobileOriginCookieGuard.js';
+import { createBridgeOriginCookieGuard, createMobileOriginCookieGuard, executeDirectGatewayLogin, executeRelayGatewayLogin, fetchTrackedDirectStatus, mergeAbortSignals, normalizeCookieOrigin, refreshTrackedDirectStatus, TAINTED_ORIGINS_STORAGE_KEY, type CookieGuardStorageLike, type MobileOriginAuthLockContext } from './mobileOriginCookieGuard.js';
 export { createMobileOriginCookieGuard, mergeAbortSignals, normalizeCookieOrigin, TAINTED_ORIGINS_STORAGE_KEY };
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Clipboard } from '@capacitor/clipboard';
@@ -56,7 +56,6 @@ import {
   detectPreviewBinaryMimeFromRequestPath,
   formatGatewayAuthSuccessMessage,
   parseGatewayStatusSnapshot,
-  refreshAuthenticatedGatewayStatus,
   toGatewayAuthStatusFields,
   type BinaryWsTransportFactory,
   type GatewayAuthResult,
@@ -499,14 +498,15 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       const isRelayTarget = relayRuntime.isRelayUrl(baseUrl);
       const authDeadlineAt = start + effectiveTimeoutMs;
       const remainingAuthMs = () => Math.max(1, authDeadlineAt - Date.now());
-      const runAuthenticateFlow = async (): Promise<GatewayAuthResult> => {
+      const runAuthenticateFlow = async (authCtx?: MobileOriginAuthLockContext): Promise<GatewayAuthResult> => {
+        const purgedFailure = (): GatewayAuthResult => ({ ok: false, message: coreT('gateway.networkFailed', { error: 'Gateway session cookies cleared' }), latency: Date.now() - start });
         try {
-          // 第一跳：探测 /api/status
-          const statusRes = await fetchWithTimeout(
-            `${baseUrl}/api/status`,
-            { headers: { Accept: 'application/json' } },
-            remainingAuthMs(),
-          );
+          if (authCtx?.isPurged()) return purgedFailure();
+          // 第一跳：探测 /api/status（直连追踪原生在途请求并受 purge 信号中止）
+          const statusRes = authCtx
+            ? await fetchTrackedDirectStatus(originCookieGuard, baseUrl, authCtx, remainingAuthMs())
+            : await fetchWithTimeout(`${baseUrl}/api/status`, { headers: { Accept: 'application/json' } }, remainingAuthMs());
+          if (authCtx?.isPurged()) return purgedFailure();
           const latency = Date.now() - start;
           if (!statusRes.ok) {
             await (statusRes as { body?: { cancel?: () => Promise<unknown> } }).body?.cancel?.().catch((e) => console.debug(e));
@@ -520,6 +520,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
           }
 
           const statusData = readJsonObject(await statusRes.json().catch(() => ({})) as unknown);
+          if (authCtx?.isPurged()) return purgedFailure();
           const preLoginStatus = parseGatewayStatusSnapshot(statusData);
           const { authRequired } = preLoginStatus;
 
@@ -582,6 +583,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
               })
             : await executeDirectGatewayLogin({
                 guard: originCookieGuard,
+                authCtx,
                 baseUrl,
                 username: options.username,
                 password: options.password,
@@ -589,14 +591,18 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
                 remainingAuthMs,
                 fetchAuth,
               });
+          if (authCtx?.isPurged()) return purgedFailure();
           if (!ticketOutcome.ok) return ticketOutcome.result;
           const ticket = ticketOutcome.ticket;
-          const finalStatus = await refreshAuthenticatedGatewayStatus({
+          const finalStatus = await refreshTrackedDirectStatus({
+            guard: originCookieGuard,
             baseUrl,
             preLogin: preLoginStatus,
             timeoutMs: effectiveTimeoutMs,
-            fetchStatus: (url, headers, signal) => fetchAuth(url, { headers }, signal),
+            authCtx,
+            fetchAuth,
           });
+          if (authCtx?.isPurged()) return purgedFailure();
           return {
             ok: true,
             ticket,
@@ -616,11 +622,11 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
         return await originCookieGuard.withOriginAuthLock(
           baseUrl,
           remainingAuthMs(),
-          async () => {
+          async (authCtx) => {
             if (originCookieGuard.hasNativeCookieCleaner && !(await originCookieGuard.prepareRetryOrigin(baseUrl, remainingAuthMs()))) {
               return { ok: false, message: coreT('gateway.networkFailed', { error: 'Failed to clear rejected session cookie' }), latency: Date.now() - start };
             }
-            return await runAuthenticateFlow();
+            return await runAuthenticateFlow(authCtx);
           },
           (reason) => ({ ok: false, message: coreT('gateway.networkFailed', { error: reason }), latency: Date.now() - start }),
         );
