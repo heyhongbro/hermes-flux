@@ -9,11 +9,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  collectKnownSecrets,
   EXIT_CODES,
   MatrixConfigError,
   parseMatrixConfig,
   sanitizeErrorText,
   sanitizeMatrixReport,
+  summarizeExternalError,
 } from './compat-matrix/config.mjs';
 import { startMock3VerGateway, startMockProxyAndHitCounter } from './compat-matrix/mock-3ver-gateways.mjs';
 import { loadClientModules, runProxyBoundaryProbes, runVersionProbes } from './compat-matrix/probes.mjs';
@@ -34,7 +36,7 @@ const USAGE = [
   '  --sidecar-bin=<abs-path>               Sidecar binary path (COMPAT_MATRIX_SIDECAR_BIN)',
   '  --relay-pop-url=<ws(s)://...>          Loopback POP WS URL (COMPAT_MATRIX_RELAY_POP_URL)',
   '  --relay-session-file=<abs-path>        Relay session JSON (or COMPAT_MATRIX_RELAY_SESSION_JSON)',
-  '  --fixtures-file=<abs-path>             Optional live fixtures JSON (or COMPAT_MATRIX_FIXTURES_JSON)',
+  '  --fixtures-file=<abs-path>             Per-version fixture manifest JSON (required in live mode)',
   '  --report-out=<abs-path>                Optional redacted JSON report path',
 ].join('\n');
 
@@ -47,11 +49,9 @@ function validateLiveRelayArtifacts(relay) {
   }
 }
 
-function formatSummaryTable(report) {
-  const safe = sanitizeMatrixReport(report);
-  const lines = [
-    `Compat Matrix Runner [${safe.mode} | relay=${safe.relayMode}] -> ${safe.ok ? 'PASS' : 'FAIL'}`,
-  ];
+export function formatSummaryTable(report, knownSecrets = []) {
+  const safe = sanitizeMatrixReport(report, knownSecrets);
+  const lines = [`Compat Matrix Runner [${safe.mode} | relay=${safe.relayMode}] -> ${safe.ok ? 'PASS' : 'FAIL'}`];
   for (const check of safe.checks ?? []) {
     lines.push(`  ${check.ok ? 'PASS' : 'FAIL'}  ${check.id}${check.error ? ` (${check.error})` : ''}`);
   }
@@ -81,9 +81,8 @@ export async function runCompatMatrix(argv = process.argv.slice(2), env = proces
     throw err;
   }
 
-  if (config.help) {
-    return { exitCode: EXIT_CODES.OK, helpText: USAGE, report: null };
-  }
+  if (config.help) return { exitCode: EXIT_CODES.OK, helpText: USAGE, report: null };
+  const knownSecrets = collectKnownSecrets(config);
 
   let modules;
   const resolvedRelaySessions = new Map();
@@ -97,20 +96,14 @@ export async function runCompatMatrix(argv = process.argv.slice(2), env = proces
     modules = await loadClientModules(config.fluxRoot, { require1b: config.require1b });
   } catch (err) {
     if (err instanceof MatrixConfigError) {
-      const safeMsg = sanitizeErrorText(err.message);
+      const safeMsg = sanitizeErrorText(err.message, knownSecrets);
       return {
         exitCode: EXIT_CODES.CONFIG_ERROR,
         error: safeMsg,
-        report: sanitizeMatrixReport({
-          schemaVersion: 1,
-          redacted: true,
-          ok: false,
-          mode: config.mode,
-          relayMode: config.relayMode,
-          errorCode: err.code,
-          error: safeMsg,
-          checks: [],
-        }),
+        report: sanitizeMatrixReport(
+          { schemaVersion: 1, redacted: true, ok: false, mode: config.mode, relayMode: config.relayMode, errorCode: err.code, error: safeMsg, checks: [] },
+          knownSecrets,
+        ),
       };
     }
     throw err;
@@ -125,13 +118,12 @@ export async function runCompatMatrix(argv = process.argv.slice(2), env = proces
     try {
       const target =
         config.mode === 'offline'
-          ? ((mockGw = await startMock3VerGateway(version)),
-            { url: mockGw.url, username: mockGw.username, password: mockGw.password })
+          ? ((mockGw = await startMock3VerGateway(version)), { url: mockGw.url, username: mockGw.username, password: mockGw.password })
           : config.targets[version];
+      const versionFixtures = config.mode === 'offline' ? mockGw.fixtures : (config.fixtures?.[version] ?? null);
 
-      const versionFixtures = config.fixtures?.[version] ?? config.fixtures?.default ?? {};
       let directResult = null;
-      let directError = null;
+      let directErrInfo = null;
       try {
         directResult = await runVersionProbes({
           version,
@@ -141,22 +133,14 @@ export async function runCompatMatrix(argv = process.argv.slice(2), env = proces
           modules,
           mode: config.mode,
           fixtures: versionFixtures,
-          onEmitGapEvents: mockGw
-            ? (sid) => {
-                mockGw.emitSessionEvent(sid, { seq: 2, eventId: 'ev-2', kind: 'message.delta', payload: { text: 'gap-1' } });
-                mockGw.emitSessionEvent(sid, { seq: 3, eventId: 'ev-3', kind: 'message.delta', payload: { text: 'gap-2' } });
-              }
-            : undefined,
         });
-        if (directResult?.statusSnapshot) {
-          snapshotsByVersion.set(version, directResult.statusSnapshot);
-        }
+        if (directResult?.statusSnapshot) snapshotsByVersion.set(version, directResult.statusSnapshot);
       } catch (err) {
-        directError = sanitizeErrorText(err instanceof Error ? err.message : String(err));
+        directErrInfo = summarizeExternalError(`direct:${version}`, err, 'DIRECT_PROBE_FAILED');
       }
 
       let relayResult = null;
-      let relayError = null;
+      let relayErrInfo = null;
       if (config.relayMode === 'direct-and-relay') {
         try {
           relayResult = await runRelayPathProbe({
@@ -165,97 +149,87 @@ export async function runCompatMatrix(argv = process.argv.slice(2), env = proces
             username: target.username,
             password: target.password,
             modules,
+            fixtures: versionFixtures,
           });
         } catch (err) {
-          relayError = sanitizeErrorText(err instanceof Error ? err.message : String(err));
+          relayErrInfo = summarizeExternalError(`relay:${version}`, err, 'RELAY_PROBE_FAILED');
         }
       }
 
       const versionOk =
         Boolean(directResult?.ok) &&
-        !directError &&
-        (config.relayMode !== 'direct-and-relay' || (Boolean(relayResult?.ok) && !relayError));
+        !directErrInfo &&
+        (config.relayMode !== 'direct-and-relay' || (Boolean(relayResult?.ok) && !relayErrInfo));
       if (!versionOk) allPassed = false;
 
       checks.push({
         id: `matrix-${version}`,
         ok: versionOk,
-        direct: directError ? { ok: false, error: directError } : directResult,
+        direct: directErrInfo ? { ok: false, errorInfo: directErrInfo } : directResult,
         ...(config.relayMode === 'direct-and-relay'
-          ? { relay: relayError ? { ok: false, error: relayError } : relayResult }
+          ? { relay: relayErrInfo ? { ok: false, errorInfo: relayErrInfo } : relayResult }
           : {}),
-        ...(directError || relayError
-          ? { error: [directError && `direct: ${directError}`, relayError && `relay: ${relayError}`].filter(Boolean).join('; ') }
+        ...(directErrInfo || relayErrInfo
+          ? { error: [directErrInfo?.summary, relayErrInfo?.summary].filter(Boolean).join('; ') }
           : {}),
       });
     } finally {
-      if (mockGw) {
-        await mockGw.close();
-      }
+      if (mockGw) await mockGw.close();
     }
   }
 
-  if (modules.has1b && snapshotsByVersion.has('v1.1.2') && snapshotsByVersion.has('v0.22.5')) {
+  if (modules.has1b && snapshotsByVersion.has('v1.1.2')) {
     try {
       const store = modules.core.createGatewayCapabilityStore();
       const capDetail = runCapabilityStoreChecks({
         capabilityStore: store,
         gatewayId: 'gw-compat-1d',
-        v112Status: snapshotsByVersion.get('v1.1.2'),
-        v0225Status: snapshotsByVersion.get('v0.22.5'),
+        v112Snapshot: snapshotsByVersion.get('v1.1.2'),
+        v0225Snapshot: snapshotsByVersion.get('v0.22.5') ?? null,
       });
       checks.push({ id: 'capability-store-1b-switch-and-downgrade', ok: true, detail: capDetail });
     } catch (err) {
       allPassed = false;
-      checks.push({
-        id: 'capability-store-1b-switch-and-downgrade',
-        ok: false,
-        error: sanitizeErrorText(err instanceof Error ? err.message : String(err)),
-      });
+      const errInfo = summarizeExternalError('capability-store', err, 'CAPABILITY_CHECK_FAILED');
+      checks.push({ id: 'capability-store-1b-switch-and-downgrade', ok: false, errorInfo: errInfo, error: errInfo.summary });
     }
   }
 
   if (config.mode === 'offline') {
     const mockProxy = await startMockProxyAndHitCounter();
     try {
-      const proxyDetail = await runProxyBoundaryProbes({
-        proxyUrl: mockProxy.proxyUrl,
-        getStats: mockProxy.getStats,
-      });
+      const proxyDetail = await runProxyBoundaryProbes({ proxyUrl: mockProxy.proxyUrl, getStats: mockProxy.getStats });
       checks.push({ id: 'proxy-boundary-offline', ok: true, detail: proxyDetail });
     } catch (err) {
       allPassed = false;
-      checks.push({
-        id: 'proxy-boundary-offline',
-        ok: false,
-        error: sanitizeErrorText(err instanceof Error ? err.message : String(err)),
-      });
+      const errInfo = summarizeExternalError('proxy-boundary', err, 'PROXY_BOUNDARY_FAILED');
+      checks.push({ id: 'proxy-boundary-offline', ok: false, errorInfo: errInfo, error: errInfo.summary });
     } finally {
       await mockProxy.close();
     }
   }
 
-  const report = sanitizeMatrixReport({
-    schemaVersion: 1,
-    redacted: true,
-    generatedAtUtc: new Date().toISOString(),
-    mode: config.mode,
-    relayMode: config.relayMode,
-    versions: config.versions,
-    has1bExports: modules.has1b,
-    ok: allPassed,
-    checks,
-  });
+  const report = sanitizeMatrixReport(
+    {
+      schemaVersion: 1,
+      redacted: true,
+      generatedAtUtc: new Date().toISOString(),
+      mode: config.mode,
+      relayMode: config.relayMode,
+      versions: config.versions,
+      has1bExports: modules.has1b,
+      ok: allPassed,
+      checks,
+    },
+    knownSecrets,
+  );
 
   if (config.reportOut) {
     fs.mkdirSync(path.dirname(config.reportOut), { recursive: true });
     fs.writeFileSync(config.reportOut, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
   }
 
-  return {
-    exitCode: allPassed ? EXIT_CODES.OK : EXIT_CODES.PROBE_FAIL,
-    report,
-  };
+  return { exitCode: allPassed ? EXIT_CODES.OK : EXIT_CODES.PROBE_FAIL, report };
 }
 
 function isMainEntry() {
@@ -268,17 +242,14 @@ function isMainEntry() {
 if (isMainEntry()) {
   runCompatMatrix(process.argv.slice(2), process.env)
     .then((res) => {
-      if (res.helpText) {
-        console.log(res.helpText);
-      } else if (res.report && Array.isArray(res.report.checks) && res.report.checks.length > 0) {
-        console.log(formatSummaryTable(res.report));
-      } else if (res.error) {
-        console.error(`[compat-matrix] ${sanitizeErrorText(res.error)}`);
-      }
+      if (res.helpText) console.log(res.helpText);
+      else if (res.report && Array.isArray(res.report.checks) && res.report.checks.length > 0) console.log(formatSummaryTable(res.report));
+      else if (res.error) console.error(`[compat-matrix] ${sanitizeErrorText(res.error)}`);
       process.exitCode = res.exitCode;
     })
     .catch((err) => {
-      console.error(`[compat-matrix] fatal: ${sanitizeErrorText(err instanceof Error ? err.message : String(err))}`);
+      const info = summarizeExternalError('runner', err, 'RUNNER_FATAL');
+      console.error(`[compat-matrix] fatal: ${info.summary}`);
       process.exitCode = EXIT_CODES.PROBE_FAIL;
     });
 }

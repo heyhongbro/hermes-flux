@@ -1,5 +1,6 @@
 /**
- * 3-version Hermes compatibility matrix CLI/env config & recursive output/error redactor.
+ * 3-version Hermes compatibility matrix CLI/env config, strict URL validation,
+ * and recursive output/error redactor (free-text credentials, base64, userinfo URLs, upstream detail).
  * (scripts/e2e/compat-matrix/config.mjs)
  */
 
@@ -28,31 +29,81 @@ export class MatrixConfigError extends Error {
   }
 }
 
-export function sanitizeErrorText(input) {
+export function collectKnownSecrets(config) {
+  const secrets = new Set();
+  const add = (val) => {
+    if (typeof val !== 'string') return;
+    const t = val.trim();
+    if (t.length >= 4) secrets.add(t);
+  };
+  for (const target of Object.values(config?.targets ?? {})) add(target?.password);
+  const sessions = config?.relay?.sessions ?? {};
+  for (const entry of Object.values(sessions)) {
+    if (!entry || typeof entry !== 'object') continue;
+    for (const k of ['clientPrivKeyHex', 'clientPrivKey', 'popTicketBase64', 'popTicketHex', 'popTicket']) {
+      add(entry[k]);
+    }
+  }
+  return [...secrets];
+}
+
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function sanitizeErrorText(input, knownSecrets = []) {
   let out = String(input ?? '');
+  for (const raw of knownSecrets) {
+    if (typeof raw !== 'string' || raw.length < 4) continue;
+    const forms = [raw, encodeURIComponent(raw), Buffer.from(raw, 'utf8').toString('base64'), Buffer.from(raw, 'utf8').toString('base64url')];
+    for (const form of new Set(forms)) {
+      if (form.length >= 4) out = out.replace(new RegExp(escapeRegExp(form), 'g'), '<REDACTED>');
+    }
+  }
   out = out.replace(/-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----/g, '<REDACTED_PEM>');
+  out = out.replace(/\b((?:https?|wss?|ftp):\/\/)[^/\s:@]+(?::[^/\s@]+)?@/gi, '$1<REDACTED>@');
   out = out.replace(/\bhf_pre_[A-Za-z0-9_-]+/g, '<REDACTED>');
   out = out.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer <REDACTED>');
+  out = out.replace(/("(?:password|passwd|secret|token|ticket|popTicket|wsTicket|clientPrivKey|private_?key|authorization|cookie)"\s*:\s*")[^"]*(")/gi, '$1<REDACTED>$2');
   out = out.replace(/([?&](?:ticket|popticket|wsticket|token|password|pass|secret|key|auth)=)[^&\s"'<>]+/gi, '$1<REDACTED>');
   out = out.replace(/(set-cookie|cookie|authorization)\s*:\s*[^\r\n]+/gi, '$1: <REDACTED>');
+  out = out.replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)?\b/g, '<REDACTED_JWT>');
   out = out.replace(/\b[0-9a-f]{64,}\b/gi, '<REDACTED_HEX>');
+  out = out.replace(/(?<![A-Za-z0-9+/_.-])[A-Za-z0-9+/]{24,}={1,2}(?![A-Za-z0-9+/=])/g, '<REDACTED_B64>');
+  out = out.replace(/(?<![A-Za-z0-9+/_.-])(?=[A-Za-z0-9+/]{40,}(?![A-Za-z0-9+/=]))(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])[A-Za-z0-9+/]{40,}(?![A-Za-z0-9+/=])/g, '<REDACTED_B64>');
   out = out.replace(/\b(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(:\d{1,5})?\b/g, (match, ip) =>
     ip === '127.0.0.1' || ip === '0.0.0.0' ? match : '<REDACTED_HOST>',
   );
   return out;
 }
 
-/** Recursively redact secrets, keys, cookies, tickets, bearer tokens, and non-loopback IPv4[:port]. */
-export function sanitizeMatrixReport(value) {
+/** Recursively redact secrets, keys, cookies, tickets, bearer/base64 tokens, and non-loopback IPv4[:port]. */
+export function sanitizeMatrixReport(value, knownSecrets = []) {
   if (value === null || value === undefined) return value;
-  if (typeof value === 'string') return sanitizeErrorText(value);
+  if (typeof value === 'string') return sanitizeErrorText(value, knownSecrets);
   if (typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map((item) => sanitizeMatrixReport(item));
+  if (Array.isArray(value)) return value.map((item) => sanitizeMatrixReport(item, knownSecrets));
   const out = {};
   for (const [k, v] of Object.entries(value)) {
-    out[k] = SENSITIVE_KEY_RE.test(k) ? '<REDACTED>' : sanitizeMatrixReport(v);
+    out[k] = SENSITIVE_KEY_RE.test(k) ? '<REDACTED>' : sanitizeMatrixReport(v, knownSecrets);
   }
   return out;
+}
+
+/** Replace raw external/upstream error text (such as ipc.ts detail) with an allowlisted { phase, status, code } summary. */
+export function summarizeExternalError(phase, err, fallbackCode = 'PROBE_ERROR') {
+  const rawMsg = err instanceof Error ? err.message : String(err ?? '');
+  const httpMatch = /\bHTTP\s+(\d{3})\b/i.exec(rawMsg);
+  const status = typeof err?.status === 'number' ? err.status : httpMatch ? Number(httpMatch[1]) : null;
+  let code = fallbackCode;
+  if (typeof err?.code === 'string' && /^[A-Z0-9_]{2,48}$/.test(err.code)) code = err.code;
+  else if (status !== null) code = `HTTP_${status}`;
+  else if (/timed?\s*out|aborted|TimeoutError/i.test(rawMsg)) code = 'TIMEOUT';
+  else if (/ECONNREFUSED|ECONNRESET|ENOTFOUND|fetch failed|disconnected/i.test(rawMsg)) code = 'NETWORK_ERROR';
+  else if (/cleanup/i.test(rawMsg)) code = 'CLEANUP_FAILED';
+  else if (/manifest|fixture/i.test(rawMsg)) code = 'FIXTURE_MISMATCH';
+  else if (err?.name === 'AssertionError') code = 'ASSERTION_FAILED';
+  return { phase, status, code, summary: status !== null && code !== `HTTP_${status}` ? `${phase}:${code}:HTTP_${status}` : `${phase}:${code}` };
 }
 
 function parseRawArgs(argv) {
@@ -63,15 +114,9 @@ function parseRawArgs(argv) {
     if (!raw) continue;
     if (!raw.startsWith('--')) throw new MatrixConfigError('Unexpected positional argument', 'UNEXPECTED_ARG');
     const eqIdx = raw.indexOf('=');
-    if (eqIdx > 2) {
-      parsed.set(raw.slice(2, eqIdx), raw.slice(eqIdx + 1));
-      continue;
-    }
+    if (eqIdx > 2) { parsed.set(raw.slice(2, eqIdx), raw.slice(eqIdx + 1)); continue; }
     const key = raw.slice(2);
-    if (key === 'require-1b' || key === 'help') {
-      flags.add(key);
-      continue;
-    }
+    if (key === 'require-1b' || key === 'help') { flags.add(key); continue; }
     const next = argv[i + 1];
     if (next === undefined || String(next).startsWith('--')) {
       throw new MatrixConfigError(`Missing value for flag --${key}`, 'MISSING_FLAG_VALUE');
@@ -92,10 +137,7 @@ function parseVersions(raw) {
     if (!SUPPORTED_VERSIONS.includes(v)) {
       throw new MatrixConfigError(`Unsupported version in --versions (supported: ${SUPPORTED_VERSIONS.join(', ')})`, 'UNSUPPORTED_VERSION');
     }
-    if (!seen.has(v)) {
-      seen.add(v);
-      out.push(v);
-    }
+    if (!seen.has(v)) { seen.add(v); out.push(v); }
   }
   if (out.length === 0) throw new MatrixConfigError('At least one version must be specified in --versions', 'EMPTY_VERSIONS');
   return out;
@@ -103,7 +145,7 @@ function parseVersions(raw) {
 
 const trimEnv = (env, key) => (typeof env?.[key] === 'string' ? env[key].trim() : '');
 
-function validateUrlProtocol(rawUrl, allowedProtocols, fieldLabel, code) {
+export function validateStrictUrl(rawUrl, allowedProtocols, fieldLabel, code) {
   let parsed;
   try {
     parsed = new URL(rawUrl);
@@ -112,6 +154,9 @@ function validateUrlProtocol(rawUrl, allowedProtocols, fieldLabel, code) {
   }
   if (!allowedProtocols.includes(parsed.protocol)) {
     throw new MatrixConfigError(`Unsupported URL protocol for ${fieldLabel} (expected ${allowedProtocols.join(' or ')})`, code);
+  }
+  if (parsed.username || parsed.password) {
+    throw new MatrixConfigError(`URL with embedded credentials is not permitted for ${fieldLabel}`, 'URL_CREDENTIALS_FORBIDDEN');
   }
   return parsed.toString().replace(/\/+$/, '');
 }
@@ -165,7 +210,7 @@ export function parseMatrixConfig(argv = process.argv.slice(2), env = process.en
       const password = trimEnv(env, `COMPAT_MATRIX_PASS_${suffix}`);
       if (!rawUrl) throw new MatrixConfigError(`Missing required env COMPAT_MATRIX_URL_${suffix}`, 'MISSING_LIVE_URL');
       if (!password) throw new MatrixConfigError(`Missing required env COMPAT_MATRIX_PASS_${suffix}`, 'MISSING_LIVE_PASSWORD');
-      targets[ver] = { url: validateUrlProtocol(rawUrl, ['http:', 'https:'], `COMPAT_MATRIX_URL_${suffix}`, 'INVALID_LIVE_URL'), username, password };
+      targets[ver] = { url: validateStrictUrl(rawUrl, ['http:', 'https:'], `COMPAT_MATRIX_URL_${suffix}`, 'INVALID_LIVE_URL'), username, password };
     }
   }
 
@@ -177,7 +222,7 @@ export function parseMatrixConfig(argv = process.argv.slice(2), env = process.en
     if (!sidecarBin) missing.push('--sidecar-bin / COMPAT_MATRIX_SIDECAR_BIN');
     if (!relayPopUrlRaw) missing.push('--relay-pop-url / COMPAT_MATRIX_RELAY_POP_URL');
     if (missing.length > 0) throw new MatrixConfigError(`Missing required Relay inputs: ${missing.join(', ')}`, 'MISSING_RELAY_CONFIG');
-    relayPopUrl = validateUrlProtocol(relayPopUrlRaw, ['ws:', 'wss:'], '--relay-pop-url', 'INVALID_RELAY_POP_URL');
+    relayPopUrl = validateStrictUrl(relayPopUrlRaw, ['ws:', 'wss:'], '--relay-pop-url', 'INVALID_RELAY_POP_URL');
     relaySessions = loadOptionalJsonObject(
       (parsed.get('relay-session-file') || '').trim(),
       trimEnv(env, 'COMPAT_MATRIX_RELAY_SESSION_JSON'),
@@ -191,17 +236,12 @@ export function parseMatrixConfig(argv = process.argv.slice(2), env = process.en
   const fixtures = !help
     ? loadOptionalJsonObject((parsed.get('fixtures-file') || '').trim(), trimEnv(env, 'COMPAT_MATRIX_FIXTURES_JSON'), '--fixtures-file / COMPAT_MATRIX_FIXTURES_JSON')
     : null;
+  if (mode === 'live' && !help && !fixtures) {
+    throw new MatrixConfigError('Missing required live fixture manifest (--fixtures-file or COMPAT_MATRIX_FIXTURES_JSON)', 'MISSING_FIXTURES_MANIFEST');
+  }
 
   return {
-    help,
-    mode,
-    relayMode,
-    versions,
-    fluxRoot,
-    require1b,
-    reportOut,
-    username,
-    targets,
+    help, mode, relayMode, versions, fluxRoot, require1b, reportOut, username, targets,
     fixtures: fixtures ?? {},
     relay: { pluginDir: pluginDir ? path.resolve(pluginDir) : null, sidecarBin: sidecarBin ? path.resolve(sidecarBin) : null, relayPopUrl, sessions: relaySessions },
   };

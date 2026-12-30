@@ -12,15 +12,15 @@
 | :--- | :--- | :--- | :--- | :--- |
 | Unauth `GET /api/status` (loopback `Host`) | 31 keys (`install_id` present) | 11 keys (`install_id` omitted) | 12 keys (`peer_access: 0`, `install_id` omitted) | Stage 1A/1B/1C Verified + Offline CI |
 | Post-login Auth `GET /api/status` | 31 keys (`install_id` present) | 41 keys (`install_id`, `fs_rename`, `config_unset`) | 42 keys (+ `profile_import`) | Stage 1A/1B/1C Verified + Offline CI |
-| `DELETE /api/learning/node` (JSON object body) | `200` (single JSON encode; `404` unknown ID) | `200` | `200` | Stage 1A/1C Verified + Offline CI |
+| `DELETE /api/learning/node` (JSON object body) | `200` (manifest-only IDs; `404` unknown ID) | `200` | `200` | Stage 1A/1C Verified + Offline CI |
 | `GET /api/model/options` (`normalizeModelCatalog`) | `200` | `200` | `200` | Stage 1A/1C Verified + Offline CI |
-| `PUT /api/cron/jobs/:id` (`continuity` stripped) & `/trigger` | `200` | `200` (`400` if `continuity` sent) | `200` (`400` if `continuity` sent) | Stage 1A/1C Verified + Offline CI |
-| `POST /api/fs/rename` (`{ path, name }` basename) | `404` -> verified `legacy` fallback only | `200` / `409 TARGET_EXISTS` (`0` shell calls) | `200` / `409` / `501` (`denied`, `0` shell calls) | Stage 1B/1C Verified + Offline CI |
-| `GET/POST /api/memory/pending` (`approve`/`discard`) | N/A (`404`) | N/A (`404`) | `200` (`404` on missing ID) | Stage 1C Verified + Offline CI |
+| `PUT /api/cron/jobs/:id` (`continuity` stripped, `no_agent` + `script`, paused) | `200` | `200` (`400` if `continuity` sent) | `200` (`400` if `continuity` sent) | Stage 1A/1C Verified + Offline CI |
+| `POST /api/fs/rename` (`{ path, name }` basename, restored in `finally`) | `404` -> verified `legacy` fallback only | `200` / `409 TARGET_EXISTS` (`0` shell calls) | `200` / `409` / `501` (`denied`, `0` shell calls) | Stage 1B/1C Verified + Offline CI |
+| `GET/POST /api/memory/pending` (`approve`/`discard` manifest IDs) | N/A (`404`) | N/A (`404`) | `200` (`404` on missing ID) | Stage 1C Verified + Offline CI |
 | Revoked skill `PUT /api/skills/toggle` & `skills.sh` search | Legacy (`200`) | Legacy (`200`) | `409` revoked / `400` `skills.sh` / RPC `5031` | Stage 1B/1C Verified + Offline CI |
 | `WS /api/ws` `gateway.ready` (`event` / direct envelope) | 4 keys (`change_events`, `heartbeat`, `replay_epoch`, `skin`) | 10 keys (+ `reply_surface`, `resumed_handshake`, `session_authority`) | 12 keys (+ boolean `hud_origin`, `replay_paging`) | Stage 1A/1B/1C Verified + Offline CI |
-| `client.hello` RPC | `-32601` (unsupported) | `SessionResumedResult` (`4001` on `replay_budget_bytes`) | `SessionResumedResult` (accepts `replay_budget_bytes`) | Stage 1A/1B Verified + Offline CI |
-| `/api/chat/file-upload` + `/api/files/ticket` + `/api/files/stream` (`Range` `206`/`416`) | N/A (`404`) | `.wav` `206`/`416`; `.bin` staged `200` -> stream `415` | `.wav` `206`/`416`; `.bin` staged `200` -> stream `415` | Offline CI Verified · Live Relay `VPS-1D-06` Pending Stage 1D-E |
+| `client.hello` RPC & reconnect `session.events.since` | `-32601` (unsupported) | `SessionResumedResult` (`4001` on `replay_budget_bytes`) | `SessionResumedResult` + fresh POP/WS ticket non-empty `seq` replay | Stage 1A/1B Verified + Offline CI |
+| `/api/chat/file-upload` + `/api/files/ticket` + `/api/files/stream` (`Range` `206`/`416`) | N/A (`404`) | `.wav` `206`/`416`; `.bin` staged `200` -> stream `415`; `DELETE /api/files` JSON `{ path }` | `.wav` `206`/`416`; `.bin` staged `200` -> stream `415`; `DELETE /api/files` JSON `{ path }` | Offline CI Verified · Live Relay `VPS-1D-06` Pending Stage 1D-E |
 | Combined 1B-over-1C Relay (`VPS-1D-01`..`VPS-1D-09`: route switch, version-only downgrade, streaming, `3xx -> 502`, `X-Hermes-Login-Id`) | Target matrix included | Target matrix included (`HERMES_GATEWAY_ADDR` unset) | Target matrix included (`HERMES_GATEWAY_ADDR` unset) | Pending Stage 1D-E Live VPS Run |
 
 ---
@@ -34,7 +34,7 @@
    - Converts upstream `3xx` redirects to `502 upstream redirect blocked` (`0` redirect follows) and intercepts `Set-Cookie` inside per-`remote_static` memory-only `CookieJarMap` (`0` raw `Set-Cookie` forwarded to clients).
 4. **Streaming & Upload Boundary**:
    - Upstream `/api/chat/file-upload` stages arbitrary files (`200`), while media extension validation (`415` for `.bin`) is enforced on `GET /api/files/stream`. Upload valid `.wav` as multipart `Uint8Array` with an explicit matching `boundary` (not `FormData`, which drops bodies through `RelayTunnelClient`).
-   - `/api/files/stream` optional query params (`profile`, `session_id`) must strictly match those passed to `/api/files/ticket` (when minted with `{"route":"stream","path"}` only, send only `path` and `ticket`).
+   - `/api/files/stream` optional query params (`profile`, `session_id`) must strictly match those passed to `/api/files/ticket` (when minted with `{"route":"stream","path"}` only, send only `path` and `ticket`). Uploaded files are deleted via `DELETE /api/files` with JSON body `{ "path": "..." }` (`ManagedFileDelete`) and verified absent.
    - 256 KiB live `.wav` streaming checks verify bounded streaming and `Range` `206`/`416` integrity (not constant upload memory for 16 MiB payloads, as Rust buffers uploads prior to forwarding).
 5. **Low-RAM VPS Sequential Execution**: On 1 GiB RAM hosts (`<SLC-VPS-HOST>`), run strictly **1 active compat gateway at a time** via `~/flux-compat-matrix/manage.sh` and always cross-compile the static `x86_64-unknown-linux-musl` sidecar off-host (never compile Rust on the VPS).
 
@@ -56,13 +56,19 @@ node scripts/e2e/compat-matrix-runner.mjs --mode=offline
   npm run build && npm run gates:changed && node scripts/verify/test-quality-diff.mjs --base=origin/main && node scripts/gates/census-targets.mjs && npm run gates:commit-msg
   ```
 
-### 3.2 Live Fixture Preparation, Execution & Guaranteed Cleanup
+### 3.2 Live Fixture Manifest, Execution & Guaranteed Cleanup
 
-1. **Prepare isolated disposable fixtures before starting each gateway**:
-   - Seed disposable learning nodes (e.g., `~/flux-compat-matrix/manage.sh seed-learning <ver>`), separate Desktop/Mobile rename target files, and (for `v1.1.2`) 2 disposable `memory/pending` rows per client plus a backup of `skills/.hub/lock.json` pre-seeded with `"install_path": "compat-revoked-test"` **before** booting `v1.1.2` Webapp.
-   - Pass explicit fixture IDs/paths via `--fixtures-file=<path>` or `COMPAT_MATRIX_FIXTURES_JSON` (or let the runner discover disposable nodes from `/api/learning/graph` and `/api/fs/list`).
-   - All cron probe jobs are created paused with `no_agent: true` (`compat-1d-probe-<hex>`) and deleted in `finally` alongside any staged uploads (`.wav` and `.bin`).
-2. **Invoke the runner with explicit env vars (never commit secrets)**:
+1. **Prepare an explicit isolated fixture manifest (`--fixtures-file` or `COMPAT_MATRIX_FIXTURES_JSON`, REQUIRED in live mode)**:
+   - The runner **never** guesses or mutates the first records in lists. Before any write, it verifies every declared ID/path exists on the target gateway and fails closed (`0` writes) on any mismatch.
+   - Per-version manifest schema:
+     - `learning`: `{ desktopNodeId, mobileNodeId }` (two distinct disposable IDs)
+     - `cron`: `{ noAgentScript }` (safe no-side-effect script for `no_agent: true` paused probe job)
+     - `rename` (`v1.0.7` / `v1.1.2`): `{ sourcePath, targetName, conflictName }` (renamed back to original path and verified in `finally`)
+     - `memoryPending` (`v1.1.2`): `{ approveId, discardId }` (two distinct disposable pending IDs)
+     - `revokedSkillName` (`v1.1.2`, pre-seeded in `skills/.hub/lock.json` **before** booting `v1.1.2` Webapp)
+     - `resume` (`v1.1.2`): `{ sessionId, gapEventsUrl }` (awaitable local harness endpoint emitting known gap events while disconnected; empty `[]` or missing seq fails)
+   - All cron jobs and uploaded files (`.wav` and `.bin`) are deleted via `DELETE /api/cron/jobs/:id` and `DELETE /api/files` (`{ path }` JSON body) and read-back verified in `finally` in both offline and live modes.
+2. **Invoke the runner with explicit env vars (never commit secrets or embed URL userinfo)**:
    ```bash
    COMPAT_MATRIX_URL_V112=http://127.0.0.1.nip.io:18712 \
    COMPAT_MATRIX_PASS_V112="<REDACTED>" \
@@ -76,9 +82,11 @@ node scripts/e2e/compat-matrix-runner.mjs --mode=offline
      --sidecar-bin=/path/to/hermes-flux-relay-sidecar \
      --relay-pop-url=ws://127.0.0.1:<pop-port> \
      --relay-session-file=/path/to/relay-session.json \
+     --fixtures-file=/path/to/fixtures-manifest.json \
      --report-out=/path/to/redacted-report.json
    ```
-   - `--relay-pop-url` must use `ws:` or `wss:` (other protocols exit `2`); missing Relay session config (`--relay-session-file` or `COMPAT_MATRIX_RELAY_SESSION_JSON`) exits `2`; tunnel failure exits `1` and never falls back to direct.
+   - URLs with embedded userinfo (`user:pass@`), non-`http(s)` gateway URLs, non-`ws(s)` POP URLs, missing `--fixtures-file`, or missing `--relay-session-file` exit `2` without echoing raw values.
+   - Tunnel failure or reconnect resume failure exits `1` and never falls back to direct.
 3. **Post-run hygiene & complete redaction checklist**:
    - Restore `skills/.hub/lock.json`, stop all compat gateways (`~/flux-compat-matrix/manage.sh stop all`), verify `Active compat listeners: 0`, and confirm all 5 pre-existing production services (`hermes-gateway`, `hermes-serve`, `hermes-relay-pop`, `nginx`, `cliproxyapi`) kept identical PIDs and start timestamps.
-   - All outputs (JSON report, return value, stdout summary, and stderr config errors) pass through `sanitizeMatrixReport` / `sanitizeErrorText` — verify `redacted: true` and zero raw non-loopback `IPv4[:port]`, passwords, cookies, tickets, bearer tokens, or private keys.
+   - External/upstream error details are replaced by allowlisted `{ phase, status, code }` summaries, and all outputs (report JSON, return value, stdout summary, stderr) are redacted by `sanitizeMatrixReport` / `sanitizeErrorText` (zero raw non-loopback `IPv4[:port]`, passwords, base64 tokens, userinfo URLs, cookies, tickets, or private keys).
