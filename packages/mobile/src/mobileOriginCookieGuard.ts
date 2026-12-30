@@ -21,6 +21,7 @@ import {
   buildGatewayAuthHttpFailureResult,
   coreT,
   parseWsTicketAuthResponse,
+  readBoundedResponseJson,
   refreshAuthenticatedGatewayStatus,
   runWithDeadline,
   verifyCompletedLoginResponse,
@@ -46,6 +47,7 @@ export interface MobileDirectLoginContext {
 
 export interface MobileOriginCookieGuard {
   readonly hasNativeCookieCleaner: boolean;
+  capturePurgeEpoch(urlOrOrigin: string): number;
   clearOrigin(urlOrOrigin: string, options?: { timeoutMs?: number }): Promise<boolean>;
   isTainted(urlOrOrigin: string): boolean;
   isPending(urlOrOrigin: string): boolean;
@@ -58,6 +60,7 @@ export interface MobileOriginCookieGuard {
     timeoutMs: number,
     executor: (authCtx: MobileOriginAuthLockContext) => Promise<T>,
     onAbortedOrTimeout: (reason: string) => T,
+    initialPurgeEpoch?: number,
   ): Promise<T>;
   runLoginAttempt<T>(
     urlOrOrigin: string,
@@ -470,6 +473,11 @@ export function createMobileOriginCookieGuard(options?: {
   return {
     hasNativeCookieCleaner,
 
+    capturePurgeEpoch(urlOrOrigin: string): number {
+      const origin = normalizeCookieOrigin(urlOrOrigin);
+      return origin ? getPurgeEpoch(origin) : 0;
+    },
+
     async clearOrigin(urlOrOrigin: string, clearOpts?: { timeoutMs?: number }): Promise<boolean> {
       const origin = normalizeCookieOrigin(urlOrOrigin);
       if (!origin) return false;
@@ -516,6 +524,7 @@ export function createMobileOriginCookieGuard(options?: {
       timeoutMs: number,
       executor: (authCtx: MobileOriginAuthLockContext) => Promise<T>,
       onAbortedOrTimeout: (reason: string) => T,
+      initialPurgeEpoch?: number,
     ): Promise<T> {
       const origin = normalizeCookieOrigin(urlOrOrigin);
       if (!origin) {
@@ -523,7 +532,11 @@ export function createMobileOriginCookieGuard(options?: {
         return await executor({ signal: fallbackCtrl.signal, isPurged: () => false });
       }
 
-      const startPurgeEpoch = getPurgeEpoch(origin);
+      const startPurgeEpoch =
+        typeof initialPurgeEpoch === 'number' ? initialPurgeEpoch : getPurgeEpoch(origin);
+      if (getPurgeEpoch(origin) !== startPurgeEpoch) {
+        return onAbortedOrTimeout('Gateway session cookies cleared');
+      }
       const authController = new AbortController();
       let authSet = activeAuthControllers.get(origin);
       if (!authSet) {
@@ -780,22 +793,74 @@ export async function executeRelayGatewayLogin(params: {
   });
 }
 
-export async function fetchTrackedDirectStatus(
-  guard: MobileOriginCookieGuard,
-  baseUrl: string,
-  authCtx: MobileOriginAuthLockContext,
-  timeoutMs: number,
-): Promise<Response> {
+export async function fetchTrackedDirectStatus(params: {
+  guard: MobileOriginCookieGuard;
+  baseUrl: string;
+  authCtx?: MobileOriginAuthLockContext;
+  start: number;
+  remainingAuthMs: () => number;
+  fetchAuth: (url: string, init: RequestInit, signal: AbortSignal) => Promise<Response>;
+}): Promise<{ ok: true; data: Record<string, unknown>; latency: number } | { ok: false; result: GatewayAuthResult }> {
+  const { guard, baseUrl, authCtx, start, remainingAuthMs, fetchAuth } = params;
   const url = `${baseUrl}/api/status`;
+  const purgedFailure = (): { ok: false; result: GatewayAuthResult } => ({
+    ok: false,
+    result: {
+      ok: false,
+      message: coreT('gateway.networkFailed', { error: 'Gateway session cookies cleared' }),
+      latency: Date.now() - start,
+    },
+  });
+  if (authCtx?.isPurged()) return purgedFailure();
+
   const timeoutCtrl = new AbortController();
-  const timer = setTimeout(() => timeoutCtrl.abort(), Math.max(1, timeoutMs));
-  const merged = mergeAbortSignals(timeoutCtrl.signal, authCtx.signal);
+  const timer = setTimeout(() => timeoutCtrl.abort(new Error('Status request timed out')), Math.max(1, remainingAuthMs()));
+  const merged = authCtx
+    ? mergeAbortSignals(timeoutCtrl.signal, authCtx.signal)
+    : { signal: timeoutCtrl.signal, cleanup: () => {} };
   try {
-    return await guard.trackNativeOriginFetch(
-      baseUrl,
-      fetch(url, guard.prepareNonLoginFetch(url, { headers: { Accept: 'application/json' }, signal: merged.signal })),
-      merged.signal,
-    );
+    const reqInit: RequestInit = { headers: { Accept: 'application/json' } };
+    const rawFetch = fetchAuth(url, reqInit, merged.signal);
+    const statusRes = authCtx
+      ? await guard.trackNativeOriginFetch(baseUrl, rawFetch, merged.signal)
+      : await rawFetch;
+    if (authCtx?.isPurged()) {
+      await (statusRes as { body?: { cancel?: () => Promise<unknown> } }).body?.cancel?.().catch(() => undefined);
+      return purgedFailure();
+    }
+    const latency = Date.now() - start;
+    if (!statusRes.ok) {
+      await (statusRes as { body?: { cancel?: () => Promise<unknown> } }).body?.cancel?.().catch(() => undefined);
+      const isAuthStatus = statusRes.status === 401 || statusRes.status === 403;
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          ...(isAuthStatus ? { authError: true } : {}),
+          message: coreT('gateway.httpError', { status: statusRes.status }),
+          latency,
+        },
+      };
+    }
+    const parsed = await readBoundedResponseJson(statusRes, {
+      signal: merged.signal,
+      timeoutMs: remainingAuthMs(),
+    });
+    if (authCtx?.isPurged()) return purgedFailure();
+    if (!parsed.ok) {
+      if (parsed.aborted || timeoutCtrl.signal.aborted || merged.signal.aborted) {
+        return {
+          ok: false,
+          result: {
+            ok: false,
+            message: coreT('gateway.networkFailed', { error: parsed.errorMessage || 'Status request aborted' }),
+            latency: Date.now() - start,
+          },
+        };
+      }
+      return { ok: true, data: {}, latency };
+    }
+    return { ok: true, data: parsed.data, latency };
   } finally {
     clearTimeout(timer);
     merged.cleanup();
@@ -811,24 +876,49 @@ export async function refreshTrackedDirectStatus(params: {
   fetchAuth: (url: string, init: RequestInit, signal: AbortSignal) => Promise<Response>;
 }): Promise<ParsedGatewayStatus> {
   const cleanups: Array<() => void> = [];
+  let activeRes: Response | undefined;
+  const authSignal = params.authCtx?.signal;
+  const work = refreshAuthenticatedGatewayStatus({
+    baseUrl: params.baseUrl,
+    preLogin: params.preLogin,
+    timeoutMs: params.timeoutMs,
+    fetchStatus: async (url, headers, signal) => {
+      if (!params.authCtx) {
+        const res = await params.fetchAuth(url, { headers }, signal);
+        activeRes = res;
+        return res;
+      }
+      const merged = mergeAbortSignals(signal, params.authCtx.signal);
+      cleanups.push(merged.cleanup);
+      const res = await params.guard.trackNativeOriginFetch(
+        params.baseUrl,
+        params.fetchAuth(url, { headers }, merged.signal),
+        merged.signal,
+      );
+      activeRes = res;
+      return res;
+    },
+  });
   try {
-    return await refreshAuthenticatedGatewayStatus({
-      baseUrl: params.baseUrl,
-      preLogin: params.preLogin,
-      timeoutMs: params.timeoutMs,
-      fetchStatus: (url, headers, signal) => {
-        if (!params.authCtx) return params.fetchAuth(url, { headers }, signal);
-        const merged = mergeAbortSignals(signal, params.authCtx.signal);
-        cleanups.push(merged.cleanup);
-        return params.guard.trackNativeOriginFetch(
-          params.baseUrl,
-          params.fetchAuth(url, { headers }, merged.signal),
-          merged.signal,
-        );
-      },
+    if (!authSignal) return await work;
+    const cancelOnPurge = new Promise<ParsedGatewayStatus>((resolve) => {
+      const onPurge = () => {
+        void (activeRes as { body?: { cancel?: () => Promise<unknown> } } | undefined)?.body
+          ?.cancel?.()
+          .catch(() => undefined);
+        resolve(params.preLogin);
+      };
+      if (authSignal.aborted) {
+        onPurge();
+      } else {
+        authSignal.addEventListener('abort', onPurge, { once: true });
+        cleanups.push(() => authSignal.removeEventListener('abort', onPurge));
+      }
     });
+    return await Promise.race([work, cancelOnPurge]);
   } finally {
     for (const fn of cleanups) fn();
+    void work.then(() => undefined, () => undefined);
   }
 }
 

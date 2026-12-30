@@ -95,7 +95,6 @@ export { createMobileUpdater, type MobileUpdateState } from './mobileUpdater.js'
 import {
   dedupeBatchFileNames,
   describeError,
-  readJsonObject,
   readOptionalString,
   resolveCssKeyboardHeight,
   resolveMobileFileWriteDataHelper,
@@ -484,6 +483,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       baseUrl = baseUrl.replace(/\/+$/, '');
 
       const effectiveTimeoutMs = options.timeoutMs ?? (options.probeOnly ? 1_200 : authTimeoutMs);
+      const initialPurgeEpoch = originCookieGuard.capturePurgeEpoch(baseUrl);
       const relayCheck = await relayRuntime.ensureRelayConnected(baseUrl);
       if (!relayCheck.ok) {
         const errMsg = relayCheck.error || coreT('gateway.relayTunnelFailed');
@@ -498,29 +498,24 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
       const isRelayTarget = relayRuntime.isRelayUrl(baseUrl);
       const authDeadlineAt = start + effectiveTimeoutMs;
       const remainingAuthMs = () => Math.max(1, authDeadlineAt - Date.now());
+      const fetchAuth = (url: string, init: RequestInit, signal: AbortSignal): Promise<Response> =>
+        relayRuntime.isRelayUrl(url)
+          ? relayRuntime.fetchRelay(url, init, signal)
+          : fetch(url, originCookieGuard.prepareNonLoginFetch(url, { ...init, signal }));
       const runAuthenticateFlow = async (authCtx?: MobileOriginAuthLockContext): Promise<GatewayAuthResult> => {
         const purgedFailure = (): GatewayAuthResult => ({ ok: false, message: coreT('gateway.networkFailed', { error: 'Gateway session cookies cleared' }), latency: Date.now() - start });
         try {
-          if (authCtx?.isPurged()) return purgedFailure();
-          // 第一跳：探测 /api/status（直连追踪原生在途请求并受 purge 信号中止）
-          const statusRes = authCtx
-            ? await fetchTrackedDirectStatus(originCookieGuard, baseUrl, authCtx, remainingAuthMs())
-            : await fetchWithTimeout(`${baseUrl}/api/status`, { headers: { Accept: 'application/json' } }, remainingAuthMs());
-          if (authCtx?.isPurged()) return purgedFailure();
-          const latency = Date.now() - start;
-          if (!statusRes.ok) {
-            await (statusRes as { body?: { cancel?: () => Promise<unknown> } }).body?.cancel?.().catch((e) => console.debug(e));
-            const isAuthStatus = statusRes.status === 401 || statusRes.status === 403;
-            return {
-              ok: false,
-              ...(isAuthStatus ? { authError: true } : {}),
-              message: coreT('gateway.httpError', { status: statusRes.status }),
-              latency,
-            };
-          }
-
-          const statusData = readJsonObject(await statusRes.json().catch(() => ({})) as unknown);
-          if (authCtx?.isPurged()) return purgedFailure();
+          // 第一跳：探测 /api/status（限时并保持 purge 信号贯通完整响应体消费）
+          const statusOutcome = await fetchTrackedDirectStatus({
+            guard: originCookieGuard,
+            baseUrl,
+            authCtx,
+            start,
+            remainingAuthMs,
+            fetchAuth,
+          });
+          if (!statusOutcome.ok) return statusOutcome.result;
+          const { data: statusData, latency } = statusOutcome;
           const preLoginStatus = parseGatewayStatusSnapshot(statusData);
           const { authRequired } = preLoginStatus;
 
@@ -564,11 +559,6 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
             };
           }
 
-          const fetchAuth = (url: string, init: RequestInit, signal: AbortSignal): Promise<Response> =>
-            relayRuntime.isRelayUrl(url)
-              ? relayRuntime.fetchRelay(url, init, signal)
-              : fetch(url, originCookieGuard.prepareNonLoginFetch(url, { ...init, signal }));
-
           // 第二/三跳：密码登录 + WS Ticket（直连经由 originCookieGuard 限时/代际围栏与清理）
           const ticketOutcome = isRelayTarget
             ? await executeRelayGatewayLogin({
@@ -598,7 +588,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
             guard: originCookieGuard,
             baseUrl,
             preLogin: preLoginStatus,
-            timeoutMs: effectiveTimeoutMs,
+            timeoutMs: remainingAuthMs(),
             authCtx,
             fetchAuth,
           });
@@ -629,6 +619,7 @@ export function createCapacitorPlatformBridge(overrides?: CapacitorBridgePluginO
             return await runAuthenticateFlow(authCtx);
           },
           (reason) => ({ ok: false, message: coreT('gateway.networkFailed', { error: reason }), latency: Date.now() - start }),
+          initialPurgeEpoch,
         );
       }
       return await runAuthenticateFlow();
