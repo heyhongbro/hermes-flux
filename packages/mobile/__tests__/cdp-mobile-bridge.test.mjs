@@ -41,12 +41,16 @@ function sendWsTextFrame(socket, text) {
   socket.write(Buffer.concat([header, payload]));
 }
 
-function attachSimpleWsServer(httpServer, onJsonMessage) {
+function attachSimpleWsServer(httpServer, onJsonMessage, activeSockets = null) {
   httpServer.on('upgrade', (req, socket) => {
     const key = req.headers['sec-websocket-key'];
     if (!key) {
       socket.destroy();
       return;
+    }
+    if (activeSockets) {
+      activeSockets.add(socket);
+      socket.once('close', () => activeSockets.delete(socket));
     }
     const accept = crypto
       .createHash('sha1')
@@ -118,8 +122,80 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
     last_active: Math.floor(Date.now() / 1000) - idx * 60,
   }));
 
+  // Register idempotent, null-safe teardown before starting any server so early
+  // listen/browser/CDP failures always close every started listener without leaking.
+  let gatewayServer = null;
+  let badAuthServer = null;
+  let webServer = null;
+  let browserInstance = null;
+  let ws = null;
+  const activeWsSockets = new Set();
+  let cleanupPromise = null;
+
+  const listenServer = (srv) =>
+    new Promise((resolve, reject) => {
+      const onError = (err) => {
+        srv.off('listening', onListening);
+        reject(err);
+      };
+      const onListening = () => {
+        srv.off('error', onError);
+        resolve();
+      };
+      srv.once('error', onError);
+      srv.once('listening', onListening);
+      srv.listen(0, '127.0.0.1');
+    });
+
+  const closeHttpServer = async (srv) => {
+    if (!srv) return;
+    try {
+      if (typeof srv.closeAllConnections === 'function') {
+        srv.closeAllConnections();
+      }
+      if (srv.listening) {
+        await new Promise((resolve) => srv.close(() => resolve()));
+      }
+    // gate-degrade: teardown best-effort close for mock HTTP server
+    } catch {}
+  };
+
+  const cleanup = () => {
+    if (cleanupPromise) return cleanupPromise;
+    cleanupPromise = (async () => {
+      const currentBrowser = browserInstance;
+      const currentWs = ws;
+      browserInstance = null;
+      ws = null;
+      if (currentBrowser) {
+        try {
+          await currentBrowser.close(currentWs);
+        // gate-degrade: teardown best-effort browser close
+        } catch {}
+      } else if (currentWs) {
+        try {
+          currentWs.close();
+        // gate-degrade: teardown best-effort CDP socket close
+        } catch {}
+      }
+      for (const sock of activeWsSockets) {
+        try {
+          sock.destroy();
+        // gate-degrade: teardown best-effort upgraded WS socket destroy
+        } catch {}
+      }
+      activeWsSockets.clear();
+      await closeHttpServer(webServer);
+      await closeHttpServer(gatewayServer);
+      await closeHttpServer(badAuthServer);
+    })();
+    return cleanupPromise;
+  };
+
+  t.after(cleanup);
+
   // 1. 启动真实的 Mock Gateway HTTP 服务
-  const gatewayServer = http.createServer((req, res) => {
+  gatewayServer = http.createServer((req, res) => {
     const url = req.url?.split('?')[0] || '';
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, DELETE');
@@ -260,14 +336,14 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
     } else {
       sendReply({ jsonrpc: '2.0', id, result: {} });
     }
-  });
+  }, activeWsSockets);
 
-  await new Promise(r => gatewayServer.listen(0, '127.0.0.1', r));
+  await listenServer(gatewayServer);
   const gwPort = gatewayServer.address().port;
   const gwUrl = `http://127.0.0.1:${gwPort}`;
 
   // 独立环回源用于 401 错密码负向验证，避免触发 R21-Gap-1 浏览器同源 fail-closed 污染主 gwUrl
-  const badAuthServer = http.createServer((req, res) => {
+  badAuthServer = http.createServer((req, res) => {
     const url = req.url?.split('?')[0] || '';
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -285,12 +361,12 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
     res.writeHead(401, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }));
   });
-  await new Promise(r => badAuthServer.listen(0, '127.0.0.1', r));
+  await listenServer(badAuthServer);
   const badAuthUrl = `http://127.0.0.1:${badAuthServer.address().port}`;
 
   // 2. 启动托管 packages/mobile/dist 的静态 Web 服务器
   const mobileDist = path.resolve('packages/mobile/dist');
-  const webServer = http.createServer((req, res) => {
+  webServer = http.createServer((req, res) => {
     let reqPath = decodeURIComponent(req.url?.split('?')[0] || '/');
     if (reqPath === '/') reqPath = '/index.html';
     const filePath = path.join(mobileDist, reqPath);
@@ -312,27 +388,17 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
     fs.createReadStream(filePath).pipe(res);
   });
 
-  await new Promise(r => webServer.listen(0, '127.0.0.1', r));
+  await listenServer(webServer);
   const webPort = webServer.address().port;
   const webUrl = `http://127.0.0.1:${webPort}/`;
 
   // 3. 启动无头浏览器，配置 Android 移动视口与 UA
-  const browserInstance = await launchCdpBrowser({
+  browserInstance = await launchCdpBrowser({
     executablePath: browser.executablePath,
     url: webUrl,
     windowSize: '390,844',
     userDataDirPrefix: 'mobile-cdp',
   });
-
-  let ws = null;
-  const cleanup = async () => {
-    try { await browserInstance.close(ws); } catch {}
-    try { await new Promise(r => webServer.close(r)); } catch {}
-    try { await new Promise(r => gatewayServer.close(r)); } catch {}
-    try { await new Promise(r => badAuthServer.close(r)); } catch {}
-  };
-
-  t.after(cleanup);
 
   try {
     // 4. 等待 CDP 端口开放并发现页面
@@ -340,9 +406,21 @@ test('Capacitor Mobile PlatformBridge - Live Headless Mobile CDP & Gateway Test'
   assert.ok(pageTab?.webSocketDebuggerUrl, 'Must locate a valid page target');
 
   ws = new WebSocket(pageTab.webSocketDebuggerUrl);
-  await new Promise((resolve) => {
-    if (ws.readyState === 1) resolve();
-    else ws.addEventListener('open', resolve, { once: true });
+  await new Promise((resolve, reject) => {
+    if (ws.readyState === 1) {
+      resolve();
+      return;
+    }
+    const onOpen = () => {
+      ws.removeEventListener('error', onError);
+      resolve();
+    };
+    const onError = (evt) => {
+      ws.removeEventListener('open', onOpen);
+      reject(evt?.error || new Error('CDP WebSocket failed to open'));
+    };
+    ws.addEventListener('open', onOpen, { once: true });
+    ws.addEventListener('error', onError, { once: true });
   });
 
   let msgId = 1;
