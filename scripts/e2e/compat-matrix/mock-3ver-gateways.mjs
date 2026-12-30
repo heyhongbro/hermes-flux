@@ -126,7 +126,7 @@ function parseMultipartFile(bodyBuf, contentType) {
   };
 }
 
-export async function startMock3VerGateway(version, { readyEnvelope = 'event', cronListFormat = 'object', failFileDelete = false, silentKeepUploadedFile = false, failFsStatStatus = 0, failFsListStatus = 0, hangFsList = false, failModelOptionsDetail = null, seedCollisionSentinels = false } = {}) {
+export async function startMock3VerGateway(version, { readyEnvelope = 'event', cronListFormat = 'object', failFileDelete = false, silentKeepUploadedFile = false, failFsStatStatus = 0, failFsListStatus = 0, hangFsList = false, untypedScriptStat = false, failModelOptionsDetail = null, seedCollisionSentinels = false } = {}) {
   const installId = `inst-mock-${version.replace(/\./g, '-')}-01`;
   const username = 'admin';
   const password = `compat-pass-${version}`;
@@ -285,7 +285,7 @@ export async function startMock3VerGateway(version, { readyEnvelope = 'event', c
       if (!rawPath || !rawPath.trim()) return sendJson(res, 422, { detail: 'Missing required path query parameter' });
       if (failFsStatStatus && rawPath.startsWith('/uploads/')) return sendJson(res, failFsStatStatus, { detail: `Simulated stat HTTP ${failFsStatStatus}` });
       const scriptEntry = resolveScriptEntry(rawPath);
-      if (scriptEntry) return sendJson(res, 200, { exists: true, path: rawPath, type: scriptEntry.type, is_file: scriptEntry.type === 'file', is_dir: scriptEntry.type === 'directory' });
+      if (scriptEntry) return sendJson(res, 200, untypedScriptStat ? {} : { exists: true, path: rawPath, type: scriptEntry.type, is_file: scriptEntry.type === 'file', is_dir: scriptEntry.type === 'directory' });
       const norm = normalizePosix(rawPath);
       if (uploads.has(rawPath) || uploads.has(norm) || fsPaths.has(norm)) return sendJson(res, 200, { exists: true, path: rawPath, type: 'file', is_file: true, is_dir: false });
       return sendJson(res, 404, { detail: 'Path not found' });

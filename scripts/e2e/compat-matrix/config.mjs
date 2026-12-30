@@ -22,10 +22,7 @@ const KNOWN_VALUE_FLAGS = new Set([
 
 export class MatrixConfigError extends Error {
   constructor(message, code = 'INVALID_CONFIG') {
-    super(sanitizeErrorText(message));
-    this.name = 'MatrixConfigError';
-    this.code = code;
-    this.exitCode = EXIT_CODES.CONFIG_ERROR;
+    super(sanitizeErrorText(message)); this.name = 'MatrixConfigError'; this.code = code; this.exitCode = EXIT_CODES.CONFIG_ERROR;
   }
 }
 
@@ -102,6 +99,8 @@ export function validateStrictUrl(rawUrl, allowedProtocols, fieldLabel, code) {
 }
 
 /** Fail-closed upfront schema validation for per-version fixture manifest (zero writes before pass). */
+const normScriptPath = (s) => path.posix.normalize(String(s || '').trim().replace(/\\/g, '/'));
+
 export function validateVersionManifest(version, fixtures, { allowCallbackGapProducer = false } = {}) {
   if (!fixtures || typeof fixtures !== 'object' || Array.isArray(fixtures)) throw new MatrixConfigError(`Missing fixture manifest for ${version}`, 'MISSING_FIXTURES_MANIFEST');
   const profile = typeof fixtures.profile === 'string' && fixtures.profile.trim() ? fixtures.profile.trim() : 'default';
@@ -111,7 +110,12 @@ export function validateVersionManifest(version, fixtures, { allowCallbackGapPro
   const noAgentScript = typeof fixtures.cron?.noAgentScript === 'string' ? fixtures.cron.noAgentScript.trim() : '';
   if (!noAgentScript || /[\r\n\0]/.test(noAgentScript) || noAgentScript.includes('..')) throw new MatrixConfigError(`Manifest for ${version} requires a valid single-line cron.noAgentScript`, 'INVALID_FIXTURE_MANIFEST');
   const noAgentScriptPath = typeof fixtures.cron?.noAgentScriptPath === 'string' ? fixtures.cron.noAgentScriptPath.trim() : '';
-  if (noAgentScriptPath && (/[\r\n\0]/.test(noAgentScriptPath) || noAgentScriptPath.includes('..'))) throw new MatrixConfigError(`Manifest for ${version} has invalid cron.noAgentScriptPath`, 'INVALID_FIXTURE_MANIFEST');
+  if (noAgentScriptPath) {
+    if (/[\r\n\0]/.test(noAgentScriptPath) || noAgentScriptPath.includes('..')) throw new MatrixConfigError(`Manifest for ${version} has invalid cron.noAgentScriptPath`, 'INVALID_FIXTURE_MANIFEST');
+    const nScript = normScriptPath(noAgentScript), nPath = normScriptPath(noAgentScriptPath);
+    const matches = nScript.startsWith('/') ? nPath === nScript : (nPath === nScript || nPath.endsWith(`/${nScript}`));
+    if (!matches) throw new MatrixConfigError(`Manifest for ${version} has mismatched cron.noAgentScript and cron.noAgentScriptPath`, 'INVALID_FIXTURE_MANIFEST');
+  }
   let rename = null;
   if (version !== 'v0.22.5') {
     const sourcePath = typeof fixtures.rename?.sourcePath === 'string' ? fixtures.rename.sourcePath.trim() : '';
@@ -175,13 +179,12 @@ function parseVersions(raw) {
 const trimEnv = (env, key) => (typeof env?.[key] === 'string' ? env[key].trim() : '');
 
 function loadOptionalJsonObject(filePath, envJson, fieldLabel) {
-  const sourceText = filePath
-    ? (() => {
-        const abs = path.resolve(filePath);
-        if (!fs.existsSync(abs)) throw new MatrixConfigError(`Configured file missing for ${fieldLabel}`, 'MISSING_JSON_FILE');
-        return fs.readFileSync(abs, 'utf8');
-      })()
-    : envJson || '';
+  let sourceText = envJson || '';
+  if (filePath) {
+    const abs = path.resolve(filePath);
+    if (!fs.existsSync(abs)) throw new MatrixConfigError(`Configured file missing for ${fieldLabel}`, 'MISSING_JSON_FILE');
+    sourceText = fs.readFileSync(abs, 'utf8');
+  }
   if (!sourceText) return null;
   try {
     const parsed = JSON.parse(sourceText);
@@ -240,9 +243,5 @@ export function parseMatrixConfig(argv = process.argv.slice(2), env = process.en
     if (!fixtures) throw new MatrixConfigError('Missing required live fixture manifest (--fixtures-file or COMPAT_MATRIX_FIXTURES_JSON)', 'MISSING_FIXTURES_MANIFEST');
     for (const ver of versions) validateVersionManifest(ver, fixtures[ver], { allowCallbackGapProducer: false });
   }
-
-  return {
-    help, mode, relayMode, versions, fluxRoot, require1b, reportOut, username, targets, fixtures: fixtures ?? {},
-    relay: { pluginDir: pluginDir ? path.resolve(pluginDir) : null, sidecarBin: sidecarBin ? path.resolve(sidecarBin) : null, relayPopUrl, sessions: relaySessions },
-  };
+  return { help, mode, relayMode, versions, fluxRoot, require1b, reportOut, username, targets, fixtures: fixtures ?? {}, relay: { pluginDir: pluginDir ? path.resolve(pluginDir) : null, sidecarBin: sidecarBin ? path.resolve(sidecarBin) : null, relayPopUrl, sessions: relaySessions } };
 }

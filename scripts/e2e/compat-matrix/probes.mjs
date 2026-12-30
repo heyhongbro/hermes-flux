@@ -151,8 +151,9 @@ async function preflightVerifyManifestExists({ version, baseUrl, origin, cookieH
   if (scriptStatRes.status === 404) throw makeFixtureMismatch(`Fixture manifest mismatch on ${version}: cron.noAgentScript missing before writes`);
   if (!scriptStatRes.ok) { const err = new Error(`GET /api/fs/stat failed with HTTP ${scriptStatRes.status}`); err.status = scriptStatRes.status; throw err; }
   const scriptStat = await scriptStatRes.json();
-  const isDir = scriptStat?.is_dir === true || scriptStat?.isDir === true || scriptStat?.type === 'directory' || scriptStat?.type === 'dir';
-  if (!scriptStat || typeof scriptStat !== 'object' || scriptStat.exists === false || scriptStat.is_file === false || scriptStat.isFile === false || isDir) throw makeFixtureMismatch(`Fixture manifest mismatch on ${version}: cron.noAgentScript must be an existing regular file`);
+  const hasFileProof = scriptStat && typeof scriptStat === 'object' && (scriptStat.is_file === true || scriptStat.isFile === true || scriptStat.type === 'file' || scriptStat.kind === 'file');
+  const isRegularFile = hasFileProof && scriptStat.exists !== false && scriptStat.is_dir !== true && scriptStat.isDir !== true && scriptStat.isDirectory !== true;
+  if (!isRegularFile) throw makeFixtureMismatch(`Fixture manifest mismatch on ${version}: cron.noAgentScript must be an existing regular file`);
   if (manifest.rename) {
     const normSrc = normalizePosix(manifest.rename.sourcePath);
     const parentDir = path.posix.dirname(normSrc);
@@ -379,7 +380,7 @@ export async function runVersionProbes({ version, baseUrl, username, password, m
     const models = await desktopAuto.readOptions('model', manifest.profile);
     assert.ok(models.length >= 2);
     const probeJobName = `compat-1d-probe-${crypto.randomBytes(4).toString('hex')}`;
-    const cronOpts = { no_agent: true, script: manifest.cron.noAgentScript };
+    const cronOpts = { no_agent: true, script: manifest.cron.noAgentScriptPath || manifest.cron.noAgentScript };
     const jobId = await desktopAuto.save({ profile: manifest.profile, name: probeJobName, prompt: 'compat probe initial', deliver: 'local', schedule: '0 4 * * *', continuity: false, paused: true, options: cronOpts });
     assert.ok(jobId);
     cleanup.cronJobIds.push(jobId);
