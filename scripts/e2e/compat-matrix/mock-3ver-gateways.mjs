@@ -6,34 +6,24 @@
 
 import crypto from 'node:crypto';
 import http from 'node:http';
+import path from 'node:path';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const ALLOWED_STREAM_EXTS = new Set(['.wav', '.mp3', '.ogg', '.png', '.jpg', '.jpeg', '.webp', '.pdf', '.txt']);
 
 function encodeWsTextFrame(text) {
   const payload = Buffer.from(String(text), 'utf8');
   const len = payload.length;
   let header;
-  if (len < 126) {
-    header = Buffer.from([0x81, len]);
-  } else if (len < 65536) {
-    header = Buffer.alloc(4);
-    header[0] = 0x81;
-    header[1] = 126;
-    header.writeUInt16BE(len, 2);
-  } else {
-    header = Buffer.alloc(10);
-    header[0] = 0x81;
-    header[1] = 127;
-    header.writeBigUInt64BE(BigInt(len), 2);
-  }
+  if (len < 126) header = Buffer.from([0x81, len]);
+  else if (len < 65536) { header = Buffer.alloc(4); header[0] = 0x81; header[1] = 126; header.writeUInt16BE(len, 2); }
+  else { header = Buffer.alloc(10); header[0] = 0x81; header[1] = 127; header.writeBigUInt64BE(BigInt(len), 2); }
   return Buffer.concat([header, payload]);
 }
 
 function encodeWsCloseFrame(code = 1000) {
   const buf = Buffer.alloc(4);
-  buf[0] = 0x88;
-  buf[1] = 2;
-  buf.writeUInt16BE(code, 2);
+  buf[0] = 0x88; buf[1] = 2; buf.writeUInt16BE(code, 2);
   return buf;
 }
 
@@ -45,15 +35,8 @@ function decodeWsClientFrames(chunk, state) {
     const masked = (state.buf[1] & 0x80) !== 0;
     let payloadLen = state.buf[1] & 0x7f;
     let offset = 2;
-    if (payloadLen === 126) {
-      if (state.buf.length < 4) break;
-      payloadLen = state.buf.readUInt16BE(2);
-      offset = 4;
-    } else if (payloadLen === 127) {
-      if (state.buf.length < 10) break;
-      payloadLen = Number(state.buf.readBigUInt64BE(2));
-      offset = 10;
-    }
+    if (payloadLen === 126) { if (state.buf.length < 4) break; payloadLen = state.buf.readUInt16BE(2); offset = 4; }
+    else if (payloadLen === 127) { if (state.buf.length < 10) break; payloadLen = Number(state.buf.readBigUInt64BE(2)); offset = 10; }
     const frameEnd = offset + (masked ? 4 : 0) + payloadLen;
     if (state.buf.length < frameEnd) break;
     const mask = masked ? state.buf.subarray(offset, offset + 4) : null;
@@ -78,37 +61,22 @@ function readBodyBuffer(req) {
 async function readJsonBody(req) {
   const raw = (await readBodyBuffer(req)).toString('utf8').trim();
   if (!raw) return null;
-  try {
-    return JSON.parse(raw);
+  try { return JSON.parse(raw); }
   // gate-degrade: invalid JSON body yields null for caller 400/422 validation
-  } catch {
-    return null;
-  }
+  catch { return null; }
 }
 
 function sendJson(res, status, obj, extraHeaders = {}) {
   const body = JSON.stringify(obj);
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': String(Buffer.byteLength(body)),
-    ...extraHeaders,
-  });
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': String(Buffer.byteLength(body)), ...extraHeaders });
   res.end(body);
 }
 
 function buildStatusPayload(version, installId, authed) {
   const base11 = {
-    auth_flows: ['password'],
-    auth_provider_issuers: {},
-    auth_providers: ['basic'],
-    auth_required: true,
-    bound_host: '127.0.0.1',
-    components: {},
-    gateway_running: true,
-    gateway_state: 'running',
-    overall: 'healthy',
-    release_date: '2026-12-28',
-    version: version.replace(/^v/, ''),
+    auth_flows: ['password'], auth_provider_issuers: {}, auth_providers: ['basic'], auth_required: true,
+    bound_host: '127.0.0.1', components: {}, gateway_running: true, gateway_state: 'running',
+    overall: 'healthy', release_date: '2026-12-28', version: version.replace(/^v/, ''),
   };
   if (version === 'v0.22.5') {
     const legacy = { ...base11, install_id: installId, mode: 'serve', profile: 'default' };
@@ -117,12 +85,8 @@ function buildStatusPayload(version, installId, authed) {
   }
   if (!authed) return version === 'v1.1.2' ? { ...base11, peer_access: 0 } : base11;
   const authedObj = {
-    ...base11,
-    peer_access: 0,
-    install_id: installId,
-    fs_rename: true,
-    config_unset: ['personalities', 'agent.personalities'],
-    ...(version === 'v1.1.2' ? { profile_import: true } : {}),
+    ...base11, peer_access: 0, install_id: installId, fs_rename: true,
+    config_unset: ['personalities', 'agent.personalities'], ...(version === 'v1.1.2' ? { profile_import: true } : {}),
   };
   const targetKeys = version === 'v1.1.2' ? 42 : 41;
   for (let i = Object.keys(authedObj).length; i < targetKeys; i += 1) authedObj[`ext_k_${i}`] = true;
@@ -132,16 +96,8 @@ function buildStatusPayload(version, installId, authed) {
 function buildReadyPayload(version) {
   const v0225 = { change_events: true, heartbeat: true, replay_epoch: `epoch-${version}`, skin: 'default' };
   if (version === 'v0.22.5') return v0225;
-  const v107 = {
-    ...v0225,
-    profile_skins: true,
-    reply_surface: true,
-    resumed_handshake: true,
-    session_authority: true,
-    skin_etag: 'etag-107',
-    skin_profile: 'default',
-  };
-  return version === 'v1.0.7' ? v107 : { ...v107, hud_origin: 'http://127.0.0.1', replay_paging: true };
+  const v107 = { ...v0225, profile_skins: true, reply_surface: true, resumed_handshake: true, session_authority: true, skin_etag: 'etag-107', skin_profile: 'default' };
+  return version === 'v1.0.7' ? v107 : { ...v107, hud_origin: true, replay_paging: true };
 }
 
 function parseMultipartFile(bodyBuf, contentType) {
@@ -165,7 +121,7 @@ function parseMultipartFile(bodyBuf, contentType) {
   };
 }
 
-export async function startMock3VerGateway(version) {
+export async function startMock3VerGateway(version, { readyEnvelope = 'event' } = {}) {
   const installId = `inst-mock-${version.replace(/\./g, '-')}-01`;
   const username = 'admin';
   const password = `compat-pass-${version}`;
@@ -176,34 +132,28 @@ export async function startMock3VerGateway(version) {
     ['memory:memory:1:compat-mobile', { id: 'memory:memory:1:compat-mobile', content: 'mobile note' }],
   ]);
   const cronJobs = new Map();
+  const cronPutLog = [];
   const fsPaths = new Set(['workspace/src-desktop.txt', 'workspace/src-mobile.txt', 'workspace/existing.txt']);
   const pendingMemories = new Map([
     ['mem-d1', { id: 'mem-d1', text: 'desktop pending 1' }],
     ['mem-d2', { id: 'mem-d2', text: 'desktop pending 2' }],
-    ['mem-m1', { id: 'mem-m1', text: 'mobile pending 1' }],
-    ['mem-m2', { id: 'mem-m2', text: 'mobile pending 2' }],
   ]);
   const uploads = new Map();
   const fileTickets = new Map();
-  const sessionEvents = new Map([
-    ['sess-resume-1', [{ seq: 1, eventId: 'ev-1', kind: 'message.delta', payload: { text: 'initial' } }]],
-  ]);
+  const sessionEvents = new Map([['sess-resume-1', [{ seq: 1, eventId: 'ev-1', kind: 'message.delta', payload: { text: 'initial' } }]]]);
   const activeSockets = new Set();
-  let hitCount = 0;
+  let wsConnectionCount = 0;
   let originUrl = '';
 
   const isAuthed = (req) => String(req.headers.cookie || '').includes(`hermes_session=${validCookie}`);
   const isOriginValid = (req) => version === 'v0.22.5' || String(req.headers.origin || '').trim() === originUrl;
 
   const server = http.createServer(async (req, res) => {
-    hitCount += 1;
     const urlObj = new URL(req.url || '/', originUrl || 'http://127.0.0.1');
     const pathname = urlObj.pathname;
     const method = (req.method || 'GET').toUpperCase();
 
-    if (method === 'GET' && pathname === '/api/status') {
-      return sendJson(res, 200, buildStatusPayload(version, installId, isAuthed(req)));
-    }
+    if (method === 'GET' && pathname === '/api/status') return sendJson(res, 200, buildStatusPayload(version, installId, isAuthed(req)));
     if (method === 'POST' && pathname === '/auth/password-login') {
       if (!isOriginValid(req)) return sendJson(res, 403, { detail: 'Origin mismatch for webapp.public_url' });
       const body = (await readJsonBody(req)) ?? {};
@@ -220,21 +170,30 @@ export async function startMock3VerGateway(version) {
     if (method === 'GET' && pathname === '/api/models') return sendJson(res, 404, { detail: 'No such API endpoint: /api/models' });
     if (method === 'GET' && pathname === '/api/model/options') {
       if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
-      return sendJson(res, 200, {
-        providers: [{ slug: 'openai-api', models: [{ id: 'gpt-compat-1', display_name: 'GPT Compat 1' }, { id: 'gpt-compat-2', display_name: 'GPT Compat 2' }] }],
-      });
+      return sendJson(res, 200, { providers: [{ slug: 'openai-api', models: [{ id: 'gpt-compat-1', display_name: 'GPT Compat 1' }, { id: 'gpt-compat-2', display_name: 'GPT Compat 2' }] }] });
+    }
+    if (method === 'GET' && pathname === '/api/learning/graph') {
+      if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
+      return sendJson(res, 200, { nodes: [...learningNodes.values()] });
     }
     if (method === 'DELETE' && pathname === '/api/learning/node') {
       if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
+      if (!isOriginValid(req)) return sendJson(res, 403, { detail: 'Origin mismatch' });
       const parsed = await readJsonBody(req);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || typeof parsed.id !== 'string') {
         return sendJson(res, 422, { detail: [{ type: 'missing', loc: ['body'], msg: 'Field required' }] });
       }
+      if (!learningNodes.has(parsed.id)) return sendJson(res, 404, { detail: 'Learning node not found' });
       learningNodes.delete(parsed.id);
       return sendJson(res, 200, { ok: true, id: parsed.id });
     }
+    if (method === 'GET' && pathname === '/api/cron/jobs') {
+      if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
+      return sendJson(res, 200, { jobs: [...cronJobs.values()] });
+    }
     if (method === 'POST' && pathname === '/api/cron/jobs') {
       if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
+      if (!isOriginValid(req)) return sendJson(res, 403, { detail: 'Origin mismatch' });
       const body = (await readJsonBody(req)) ?? {};
       const id = `job_${crypto.randomBytes(4).toString('hex')}`;
       const job = { id, ...body, last_run_at: null };
@@ -244,36 +203,45 @@ export async function startMock3VerGateway(version) {
     const cronMatch = /^\/api\/cron\/jobs\/([^/]+)(?:\/(run|trigger|pause|resume))?$/.exec(pathname);
     if (cronMatch) {
       if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
+      if (!isOriginValid(req)) return sendJson(res, 403, { detail: 'Origin mismatch' });
       const [, jobId, action] = cronMatch;
       if (method === 'POST' && action === 'run') return sendJson(res, 405, { detail: 'Method Not Allowed' });
       const existing = cronJobs.get(jobId);
       if (!existing) return sendJson(res, 404, { detail: 'Job not found' });
+      if (method === 'DELETE' && !action) { cronJobs.delete(jobId); return sendJson(res, 200, { ok: true, id: jobId }); }
       if (method === 'PUT' && !action) {
         const updates = ((await readJsonBody(req)) ?? {}).updates ?? {};
+        cronPutLog.push({ jobId, updates: { ...updates } });
         if (version !== 'v0.22.5' && Object.prototype.hasOwnProperty.call(updates, 'continuity')) {
           return sendJson(res, 400, { detail: 'Cron job field(s) cannot be updated: continuity' });
         }
         Object.assign(existing, updates);
         return sendJson(res, 200, existing);
       }
-      if (method === 'POST' && action === 'trigger') {
-        existing.last_run_at = new Date().toISOString();
-        return sendJson(res, 200, existing);
-      }
-      if (method === 'POST' && (action === 'pause' || action === 'resume')) {
-        existing.paused = action === 'pause';
-        return sendJson(res, 200, existing);
-      }
+      if (method === 'POST' && action === 'trigger') { existing.last_run_at = new Date().toISOString(); return sendJson(res, 200, existing); }
+      if (method === 'POST' && (action === 'pause' || action === 'resume')) { existing.paused = action === 'pause'; return sendJson(res, 200, existing); }
+    }
+    if (method === 'GET' && pathname === '/api/fs/list') {
+      if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
+      return sendJson(res, 200, { entries: [...fsPaths].map((p) => ({ path: p, name: path.posix.basename(p) })) });
     }
     if (method === 'POST' && pathname === '/api/fs/rename') {
       if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
+      if (!isOriginValid(req)) return sendJson(res, 403, { detail: 'Origin mismatch' });
       if (version === 'v0.22.5') return sendJson(res, 404, { detail: 'Not found' });
       const body = (await readJsonBody(req)) ?? {};
-      const src = String(body.path || body.from || '');
-      const dst = String(body.new_path || body.to || '');
-      if (!fsPaths.has(src)) return sendJson(res, 404, { detail: 'Source not found' });
+      if ('new_path' in body || typeof body.path !== 'string' || typeof body.name !== 'string') {
+        return sendJson(res, 422, { detail: 'Expected { path, name } basename payload (new_path is invalid)' });
+      }
+      const cleanName = body.name.trim();
+      if (!cleanName || cleanName.includes('/') || cleanName.includes('\\') || cleanName === '.' || cleanName === '..') {
+        return sendJson(res, 422, { detail: 'Invalid basename in name' });
+      }
+      if (!fsPaths.has(body.path)) return sendJson(res, 404, { detail: 'Source not found' });
+      const dir = path.posix.dirname(body.path);
+      const dst = dir === '.' ? cleanName : `${dir}/${cleanName}`;
       if (fsPaths.has(dst)) return sendJson(res, 409, { detail: 'Target already exists', code: 'TARGET_EXISTS' });
-      fsPaths.delete(src);
+      fsPaths.delete(body.path);
       fsPaths.add(dst);
       return sendJson(res, 200, { ok: true, path: dst });
     }
@@ -283,6 +251,7 @@ export async function startMock3VerGateway(version) {
       if (method === 'GET' && pathname === '/api/memory/pending') return sendJson(res, 200, { items: [...pendingMemories.values()] });
       const pm = /^\/api\/memory\/pending\/([^/]+)\/(approve|discard)$/.exec(pathname);
       if (method === 'POST' && pm) {
+        if (!isOriginValid(req)) return sendJson(res, 403, { detail: 'Origin mismatch' });
         const [, id, op] = pm;
         if (!pendingMemories.has(id)) return sendJson(res, 404, { detail: 'Pending memory not found' });
         pendingMemories.delete(id);
@@ -291,6 +260,7 @@ export async function startMock3VerGateway(version) {
     }
     if (method === 'PUT' && pathname === '/api/skills/toggle') {
       if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
+      if (!isOriginValid(req)) return sendJson(res, 403, { detail: 'Origin mismatch' });
       const body = (await readJsonBody(req)) ?? {};
       if (version === 'v1.1.2' && body.name === 'compat-revoked-test' && body.enabled === true) {
         return sendJson(res, 409, { detail: "Revoked skill 'compat-revoked-test' will not load: Named in malicious skills campaign" });
@@ -300,28 +270,32 @@ export async function startMock3VerGateway(version) {
     if (method === 'GET' && pathname === '/api/skills/hub/search') {
       if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
       const source = urlObj.searchParams.get('source') || '';
-      if (version === 'v1.1.2' && (source === 'skills.sh' || source === 'clawhub')) {
-        return sendJson(res, 400, { detail: `Hub source ${source} is deprecated` });
-      }
+      if (version === 'v1.1.2' && (source === 'skills.sh' || source === 'clawhub')) return sendJson(res, 400, { detail: `Hub source ${source} is deprecated` });
       return sendJson(res, 200, { items: [] });
     }
     if (method === 'POST' && pathname === '/api/chat/file-upload') {
       if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
+      if (!isOriginValid(req)) return sendJson(res, 403, { detail: 'Origin mismatch' });
       if (version === 'v0.22.5') return sendJson(res, 404, { detail: 'Not found' });
       const part = parseMultipartFile(await readBodyBuffer(req), String(req.headers['content-type'] || ''));
-      if (!part || part.fieldName !== 'file') return sendJson(res, 400, { detail: 'Missing multipart file field' });
-      if (!part.filename.toLowerCase().endsWith('.wav')) return sendJson(res, 415, { detail: `Unsupported media type for ${part.filename}` });
+      if (!part || part.fieldName !== 'file' || !part.filename) return sendJson(res, 400, { detail: 'Missing multipart file field' });
       const storedPath = `uploads/${part.filename}`;
       uploads.set(storedPath, part.data);
       return sendJson(res, 200, { ok: true, path: storedPath, bytes: part.data.length });
     }
+    if (method === 'DELETE' && pathname === '/api/files') {
+      if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
+      const reqPath = urlObj.searchParams.get('path') || '';
+      if (!uploads.has(reqPath)) return sendJson(res, 404, { detail: 'File not found' });
+      uploads.delete(reqPath);
+      return sendJson(res, 200, { ok: true, path: reqPath });
+    }
     if (method === 'POST' && pathname === '/api/files/ticket') {
       if (!isAuthed(req)) return sendJson(res, 401, { detail: 'Unauthorized' });
+      if (!isOriginValid(req)) return sendJson(res, 403, { detail: 'Origin mismatch' });
       if (version === 'v0.22.5') return sendJson(res, 404, { detail: 'Not found' });
       const body = (await readJsonBody(req)) ?? {};
-      if (body.route !== 'stream' || typeof body.path !== 'string' || !uploads.has(body.path)) {
-        return sendJson(res, 400, { detail: 'Invalid stream ticket request' });
-      }
+      if (body.route !== 'stream' || typeof body.path !== 'string' || !uploads.has(body.path)) return sendJson(res, 400, { detail: 'Invalid stream ticket request' });
       const ft = `ft_${crypto.randomBytes(8).toString('hex')}`;
       fileTickets.set(ft, { path: body.path, profile: body.profile ?? null, sessionId: body.session_id ?? null });
       return sendJson(res, 200, { ticket: ft });
@@ -336,19 +310,15 @@ export async function startMock3VerGateway(version) {
       }
       const data = uploads.get(reqPath);
       if (!data) return sendJson(res, 404, { detail: 'File not found' });
+      const ext = path.posix.extname(reqPath).toLowerCase();
+      if (!ALLOWED_STREAM_EXTS.has(ext)) return sendJson(res, 415, { detail: `Unsupported media type for stream: ${ext || 'none'}` });
       const rangeHeader = String(req.headers.range || '');
-      if (!rangeHeader) {
-        res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': String(data.length) });
-        return res.end(data);
-      }
+      if (!rangeHeader) { res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': String(data.length) }); return res.end(data); }
       const rm = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim());
       if (!rm) return sendJson(res, 416, { detail: 'Invalid range' });
       const start = Number(rm[1]);
       const end = rm[2] === '' ? data.length - 1 : Number(rm[2]);
-      if (start >= data.length || end < start || end >= data.length) {
-        res.writeHead(416, { 'content-range': `bytes */${data.length}` });
-        return res.end();
-      }
+      if (start >= data.length || end < start || end >= data.length) { res.writeHead(416, { 'content-range': `bytes */${data.length}` }); return res.end(); }
       const slice = data.subarray(start, end + 1);
       res.writeHead(206, { 'content-type': 'audio/wav', 'content-range': `bytes ${start}-${end}/${data.length}`, 'content-length': String(slice.length) });
       return res.end(slice);
@@ -365,27 +335,26 @@ export async function startMock3VerGateway(version) {
       return;
     }
     tickets.delete(ticket);
+    wsConnectionCount += 1;
     const accept = crypto.createHash('sha1').update(`${req.headers['sec-websocket-key'] || ''}${WS_GUID}`).digest('base64');
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
     activeSockets.add(socket);
     socket.on('close', () => activeSockets.delete(socket));
-    socket.write(encodeWsTextFrame(JSON.stringify({ jsonrpc: '2.0', method: 'gateway.ready', params: buildReadyPayload(version) })));
+
+    const readyPayload = buildReadyPayload(version);
+    const readyFrame = readyEnvelope === 'direct'
+      ? { jsonrpc: '2.0', method: 'gateway.ready', params: readyPayload }
+      : { jsonrpc: '2.0', method: 'event', params: { type: 'gateway.ready', payload: readyPayload } };
+    socket.write(encodeWsTextFrame(JSON.stringify(readyFrame)));
 
     const frameState = { buf: Buffer.alloc(0) };
     socket.on('data', (chunk) => {
       for (const msg of decodeWsClientFrames(chunk, frameState)) {
-        if (msg.type === 'close') {
-          socket.write(encodeWsCloseFrame(1000));
-          socket.end();
-          return;
-        }
+        if (msg.type === 'close') { socket.write(encodeWsCloseFrame(1000)); socket.end(); return; }
         let rpc;
-        try {
-          rpc = JSON.parse(msg.data);
+        try { rpc = JSON.parse(msg.data); }
         // gate-degrade: ignore non-JSON frames in mock WS handler
-        } catch {
-          continue;
-        }
+        catch { continue; }
         if (rpc.method === 'ping' || rpc.method === 'gateway.ping') {
           socket.write(encodeWsTextFrame(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { ok: true } })));
         } else if (rpc.method === 'client.hello') {
@@ -394,7 +363,7 @@ export async function startMock3VerGateway(version) {
           } else if (version === 'v1.0.7' && rpc.params && 'replay_budget_bytes' in rpc.params) {
             socket.write(encodeWsTextFrame(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, error: { code: 4001, message: 'invalid_params: Extra inputs are not permitted: replay_budget_bytes' } })));
           } else {
-            socket.write(encodeWsTextFrame(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { capabilities_result: { accepted: true }, skin_etag: 'etag-ok', per_session_replay: {}, open_requests: [] } })));
+            socket.write(encodeWsTextFrame(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { capabilities_result: { server_requests: ['approval.request'] }, skin_etag: 'etag-ok', per_session_replay: [], open_requests: [] } })));
           }
         } else if (rpc.method === 'session.events.since') {
           const sid = String(rpc.params?.session_id || 'sess-resume-1');
@@ -411,21 +380,10 @@ export async function startMock3VerGateway(version) {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   originUrl = `http://127.0.0.1:${server.address().port}`;
   return {
-    version,
-    url: originUrl,
-    installId,
-    username,
-    password,
-    getHitCount: () => hitCount,
-    emitSessionEvent: (sessionId, ev) => {
-      const list = sessionEvents.get(sessionId) ?? [];
-      list.push(ev);
-      sessionEvents.set(sessionId, list);
-    },
-    close: async () => {
-      for (const s of activeSockets) s.destroy();
-      await new Promise((resolve) => server.close(() => resolve()));
-    },
+    version, url: originUrl, installId, username, password,
+    getState: () => ({ cronJobCount: cronJobs.size, uploadCount: uploads.size, learningNodeCount: learningNodes.size, pendingMemoryCount: pendingMemories.size, cronPutLog: [...cronPutLog], wsConnectionCount }),
+    emitSessionEvent: (sessionId, ev) => { const list = sessionEvents.get(sessionId) ?? []; list.push(ev); sessionEvents.set(sessionId, list); },
+    close: async () => { for (const s of activeSockets) s.destroy(); await new Promise((resolve) => server.close(() => resolve())); },
   };
 }
 
@@ -443,57 +401,34 @@ export async function startMockProxyAndHitCounter(faults = {}) {
   let upstreamTotalHits = 0;
   let upstreamForbiddenHits = 0;
 
-  const redirectTarget = http.createServer((_req, res) => {
-    redirectTargetHits += 1;
-    res.writeHead(200, { 'content-type': 'text/plain' });
-    res.end('redirect-followed');
-  });
+  const redirectTarget = http.createServer((_req, res) => { redirectTargetHits += 1; res.writeHead(200, { 'content-type': 'text/plain' }); res.end('redirect-followed'); });
   await new Promise((resolve) => redirectTarget.listen(0, '127.0.0.1', resolve));
   const redirectPort = redirectTarget.address().port;
 
   const upstream = http.createServer((req, res) => {
     upstreamTotalHits += 1;
     const rawPath = String(req.url || '/');
-    if (isForbiddenRawPath(rawPath)) {
-      upstreamForbiddenHits += 1;
-      return sendJson(res, 200, { forwardedForbidden: true });
-    }
+    if (isForbiddenRawPath(rawPath)) { upstreamForbiddenHits += 1; return sendJson(res, 200, { forwardedForbidden: true }); }
     if (rawPath === '/api/status') return sendJson(res, 200, { gateway_running: true, version: '1.1.2' });
-    if (rawPath === '/api/compat-probe-redirect') {
-      res.writeHead(302, { location: `http://127.0.0.1:${redirectPort}/ssrf` });
-      return res.end();
-    }
-    if (rawPath === '/api/compat-probe-login-id') {
-      return sendJson(res, 200, { ok: true }, { 'x-hermes-login-id': 'login_1d_ok', 'set-cookie': 'sid=mock-secret-cookie; HttpOnly; Path=/' });
-    }
+    if (rawPath === '/api/compat-probe-redirect') { res.writeHead(302, { location: `http://127.0.0.1:${redirectPort}/ssrf` }); return res.end(); }
+    if (rawPath === '/api/compat-probe-login-id') return sendJson(res, 200, { ok: true }, { 'x-hermes-login-id': 'login_1d_ok', 'set-cookie': 'sid=mock-secret-cookie; HttpOnly; Path=/' });
     return sendJson(res, 404, { detail: 'not found' });
   });
-  upstream.on('upgrade', (_req, socket) => {
-    upstreamTotalHits += 1;
-    upstreamForbiddenHits += 1;
-    socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-    socket.destroy();
-  });
+  upstream.on('upgrade', (_req, socket) => { upstreamTotalHits += 1; upstreamForbiddenHits += 1; socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); socket.destroy(); });
   await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
   const upstreamPort = upstream.address().port;
 
   const proxy = http.createServer((req, res) => {
     const rawPath = String(req.url || '/');
-    if (isForbiddenRawPath(rawPath) && !faults.allowForbiddenPath) {
-      res.writeHead(403, { 'content-type': 'text/plain' });
-      return res.end('forbidden path');
-    }
+    if (isForbiddenRawPath(rawPath) && !faults.allowForbiddenPath) { res.writeHead(403, { 'content-type': 'text/plain' }); return res.end('forbidden path'); }
     const fwd = http.request({ host: '127.0.0.1', port: upstreamPort, method: req.method, path: rawPath }, (upRes) => {
       const status = upRes.statusCode || 502;
       if (status >= 300 && status < 400) {
         upRes.resume();
         if (faults.followRedirect && upRes.headers.location) {
           const loc = new URL(upRes.headers.location);
-          const followReq = http.request({ host: loc.hostname, port: loc.port, path: loc.pathname, method: 'GET' }, (fRes) => {
-            res.writeHead(fRes.statusCode || 200);
-            fRes.pipe(res);
-          });
-          followReq.end();
+          const f = http.request({ host: loc.hostname, port: loc.port, path: loc.pathname, method: 'GET' }, (fRes) => { res.writeHead(fRes.statusCode || 200); fRes.pipe(res); });
+          f.end();
           return;
         }
         res.writeHead(502, { 'content-type': 'text/plain' });
@@ -509,19 +444,11 @@ export async function startMockProxyAndHitCounter(faults = {}) {
     });
     req.pipe(fwd);
   });
-
   proxy.on('upgrade', (req, socket) => {
     const rawPath = String(req.url || '/');
-    if (rawPath !== '/api/ws' && !faults.allowForbiddenPath) {
-      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-      socket.destroy();
-      return;
-    }
+    if (rawPath !== '/api/ws' && !faults.allowForbiddenPath) { socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); socket.destroy(); return; }
     const fwd = http.request({ host: '127.0.0.1', port: upstreamPort, path: rawPath, headers: { upgrade: 'websocket', connection: 'Upgrade' } });
-    fwd.on('response', () => {
-      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-      socket.destroy();
-    });
+    fwd.on('response', () => { socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); socket.destroy(); });
     fwd.end();
   });
 
@@ -529,12 +456,6 @@ export async function startMockProxyAndHitCounter(faults = {}) {
   return {
     proxyUrl: `http://127.0.0.1:${proxy.address().port}`,
     getStats: () => ({ redirectTargetHits, upstreamTotalHits, upstreamForbiddenHits }),
-    close: async () => {
-      await Promise.all([
-        new Promise((r) => proxy.close(() => r())),
-        new Promise((r) => upstream.close(() => r())),
-        new Promise((r) => redirectTarget.close(() => r())),
-      ]);
-    },
+    close: async () => { await Promise.all([new Promise((r) => proxy.close(() => r())), new Promise((r) => upstream.close(() => r())), new Promise((r) => redirectTarget.close(() => r()))]); },
   };
 }
