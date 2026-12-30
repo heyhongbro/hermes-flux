@@ -62,7 +62,7 @@ node scripts/e2e/compat-matrix-runner.mjs --mode=offline
    - The runner **never** guesses or mutates the first records in lists. Before any write, it verifies every declared ID/path exists on the target gateway and fails closed (`0` writes) on any mismatch.
    - Per-version manifest schema:
      - `learning`: `{ desktopNodeId, mobileNodeId }` (two distinct disposable IDs)
-     - `cron`: `{ noAgentScript, noAgentScriptPath? }` (existing regular no-side-effect script file verified read-only via `/api/fs/stat` before any write)
+     - `cron`: `{ scriptsDir?, noAgentScript, noAgentScriptPath? }` (`scriptsDir` required when `noAgentScriptPath` is set in live mode; both resolve strictly inside `scriptsDir` and must match exactly before `/api/fs/stat` positive regular-file verification)
      - `rename` (`v1.0.7` / `v1.1.2`): `{ sourcePath, targetName, conflictName }` (renamed back to original path and verified in `finally`)
      - `memoryPending` (`v1.1.2`): `{ approveId, discardId }` (two distinct disposable pending IDs)
      - `revokedSkillName` (`v1.1.2`, pre-seeded in `skills/.hub/lock.json` **before** booting `v1.1.2` Webapp)

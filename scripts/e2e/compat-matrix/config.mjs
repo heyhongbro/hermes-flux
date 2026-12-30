@@ -99,22 +99,31 @@ export function validateStrictUrl(rawUrl, allowedProtocols, fieldLabel, code) {
 }
 
 /** Fail-closed upfront schema validation for per-version fixture manifest (zero writes before pass). */
-const normScriptPath = (s) => path.posix.normalize(String(s || '').trim().replace(/\\/g, '/'));
+const hasUnsafePathChars = (s) => /[\r\n\0]/.test(s) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(s);
+const isInsidePosixDir = (dir, target) => target.startsWith(`${dir}/`) && target.length > dir.length + 1;
 
-export function validateVersionManifest(version, fixtures, { allowCallbackGapProducer = false } = {}) {
+export function validateVersionManifest(version, fixtures, { allowCallbackGapProducer = false, mode = 'live' } = {}) {
   if (!fixtures || typeof fixtures !== 'object' || Array.isArray(fixtures)) throw new MatrixConfigError(`Missing fixture manifest for ${version}`, 'MISSING_FIXTURES_MANIFEST');
   const profile = typeof fixtures.profile === 'string' && fixtures.profile.trim() ? fixtures.profile.trim() : 'default';
   const desktopNodeId = typeof fixtures.learning?.desktopNodeId === 'string' ? fixtures.learning.desktopNodeId.trim() : '';
   const mobileNodeId = typeof fixtures.learning?.mobileNodeId === 'string' ? fixtures.learning.mobileNodeId.trim() : '';
   if (!desktopNodeId || !mobileNodeId || desktopNodeId === mobileNodeId) throw new MatrixConfigError(`Manifest for ${version} requires distinct learning.desktopNodeId and learning.mobileNodeId`, 'INVALID_FIXTURE_MANIFEST');
   const noAgentScript = typeof fixtures.cron?.noAgentScript === 'string' ? fixtures.cron.noAgentScript.trim() : '';
-  if (!noAgentScript || /[\r\n\0]/.test(noAgentScript) || noAgentScript.includes('..')) throw new MatrixConfigError(`Manifest for ${version} requires a valid single-line cron.noAgentScript`, 'INVALID_FIXTURE_MANIFEST');
+  if (!noAgentScript || hasUnsafePathChars(noAgentScript)) throw new MatrixConfigError(`Manifest for ${version} requires a valid single-line cron.noAgentScript`, 'INVALID_FIXTURE_MANIFEST');
+  const rawScriptsDir = typeof fixtures.cron?.scriptsDir === 'string' ? fixtures.cron.scriptsDir.trim() : '';
   const noAgentScriptPath = typeof fixtures.cron?.noAgentScriptPath === 'string' ? fixtures.cron.noAgentScriptPath.trim() : '';
-  if (noAgentScriptPath) {
-    if (/[\r\n\0]/.test(noAgentScriptPath) || noAgentScriptPath.includes('..')) throw new MatrixConfigError(`Manifest for ${version} has invalid cron.noAgentScriptPath`, 'INVALID_FIXTURE_MANIFEST');
-    const nScript = normScriptPath(noAgentScript), nPath = normScriptPath(noAgentScriptPath);
-    const matches = nScript.startsWith('/') ? nPath === nScript : (nPath === nScript || nPath.endsWith(`/${nScript}`));
-    if (!matches) throw new MatrixConfigError(`Manifest for ${version} has mismatched cron.noAgentScript and cron.noAgentScriptPath`, 'INVALID_FIXTURE_MANIFEST');
+  if (rawScriptsDir && (hasUnsafePathChars(rawScriptsDir) || !rawScriptsDir.startsWith('/'))) throw new MatrixConfigError(`Manifest for ${version} requires absolute POSIX cron.scriptsDir`, 'INVALID_FIXTURE_MANIFEST');
+  if (noAgentScriptPath && hasUnsafePathChars(noAgentScriptPath)) throw new MatrixConfigError(`Manifest for ${version} has invalid cron.noAgentScriptPath`, 'INVALID_FIXTURE_MANIFEST');
+  const scriptsDir = rawScriptsDir ? path.posix.normalize(rawScriptsDir.replace(/\\/g, '/')).replace(/\/+$/, '') : (mode === 'offline' ? '/scripts' : '');
+  if (scriptsDir === '/' || (noAgentScriptPath && !scriptsDir)) throw new MatrixConfigError(`Manifest for ${version} requires explicit cron.scriptsDir when cron.noAgentScriptPath is set`, 'INVALID_FIXTURE_MANIFEST');
+  let resolvedScript = noAgentScript;
+  if (scriptsDir) {
+    resolvedScript = path.posix.resolve(scriptsDir, noAgentScript.replace(/\\/g, '/'));
+    if (!isInsidePosixDir(scriptsDir, resolvedScript)) throw new MatrixConfigError(`Manifest for ${version} cron.noAgentScript must stay strictly inside cron.scriptsDir`, 'INVALID_FIXTURE_MANIFEST');
+    if (noAgentScriptPath) {
+      const resolvedOverride = path.posix.resolve(scriptsDir, noAgentScriptPath.replace(/\\/g, '/'));
+      if (!isInsidePosixDir(scriptsDir, resolvedOverride) || resolvedOverride !== resolvedScript) throw new MatrixConfigError(`Manifest for ${version} cron.noAgentScriptPath must exactly match resolved cron.noAgentScript`, 'INVALID_FIXTURE_MANIFEST');
+    }
   }
   let rename = null;
   if (version !== 'v0.22.5') {
@@ -140,12 +149,11 @@ export function validateVersionManifest(version, fixtures, { allowCallbackGapPro
     if (!gapEventsUrlRaw && !allowCallbackGapProducer) throw new MatrixConfigError('Manifest for v1.1.2 requires resume.gapEventsUrl', 'INVALID_FIXTURE_MANIFEST');
     resume = { sessionId, gapEventsUrl: gapEventsUrlRaw ? validateStrictUrl(gapEventsUrlRaw, ['http:', 'https:'], 'fixtures.v1.1.2.resume.gapEventsUrl', 'INVALID_FIXTURE_URL') : '' };
   }
-  return { profile, learning: { desktopNodeId, mobileNodeId }, cron: { noAgentScript, ...(noAgentScriptPath ? { noAgentScriptPath } : {}) }, rename, memoryPending, revokedSkillName, resume };
+  return { profile, learning: { desktopNodeId, mobileNodeId }, cron: { noAgentScript, resolvedScript, ...(scriptsDir ? { scriptsDir } : {}) }, rename, memoryPending, revokedSkillName, resume };
 }
 
 function parseRawArgs(argv) {
-  const parsed = new Map();
-  const flags = new Set();
+  const parsed = new Map(), flags = new Set();
   for (let i = 0; i < argv.length; i += 1) {
     const raw = String(argv[i] ?? '').trim();
     if (!raw) continue;
@@ -156,16 +164,14 @@ function parseRawArgs(argv) {
     if (key === 'require-1b' || key === 'help') { flags.add(key); continue; }
     const next = argv[i + 1];
     if (next === undefined || String(next).startsWith('--')) throw new MatrixConfigError(`Missing value for flag --${key}`, 'MISSING_FLAG_VALUE');
-    parsed.set(key, String(next));
-    i += 1;
+    parsed.set(key, String(next)); i += 1;
   }
   return { parsed, flags };
 }
 
 function parseVersions(raw) {
   if (!raw) return [...SUPPORTED_VERSIONS];
-  const seen = new Set();
-  const out = [];
+  const seen = new Set(), out = [];
   for (const piece of String(raw).split(',')) {
     const v = piece.trim();
     if (!v) continue;
@@ -186,11 +192,8 @@ function loadOptionalJsonObject(filePath, envJson, fieldLabel) {
     sourceText = fs.readFileSync(abs, 'utf8');
   }
   if (!sourceText) return null;
-  try {
-    const parsed = JSON.parse(sourceText);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not object');
-    return parsed;
-  } catch { throw new MatrixConfigError(`Invalid JSON object in ${fieldLabel}`, filePath ? 'INVALID_JSON_FILE' : 'INVALID_JSON_ENV'); }
+  try { const parsed = JSON.parse(sourceText); if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not object'); return parsed; }
+  catch { throw new MatrixConfigError(`Invalid JSON object in ${fieldLabel}`, filePath ? 'INVALID_JSON_FILE' : 'INVALID_JSON_ENV'); }
 }
 
 export function parseMatrixConfig(argv = process.argv.slice(2), env = process.env, defaultFluxRoot = DEFAULT_FLUX_ROOT) {
@@ -201,12 +204,9 @@ export function parseMatrixConfig(argv = process.argv.slice(2), env = process.en
   const relayMode = (parsed.get('relay-mode') ?? 'none').trim().toLowerCase();
   if (relayMode !== 'none' && relayMode !== 'direct-and-relay') throw new MatrixConfigError('Invalid --relay-mode (expected none or direct-and-relay)', 'INVALID_RELAY_MODE');
 
-  const versions = parseVersions(parsed.get('versions'));
-  const fluxRoot = path.resolve(parsed.get('flux-root') || defaultFluxRoot);
-  const require1b = flags.has('require-1b');
-  const help = flags.has('help');
-  const reportOut = parsed.get('report-out') ? path.resolve(parsed.get('report-out')) : null;
-  const username = trimEnv(env, 'COMPAT_MATRIX_USER') || 'admin';
+  const versions = parseVersions(parsed.get('versions')), fluxRoot = path.resolve(parsed.get('flux-root') || defaultFluxRoot);
+  const require1b = flags.has('require-1b'), help = flags.has('help');
+  const reportOut = parsed.get('report-out') ? path.resolve(parsed.get('report-out')) : null, username = trimEnv(env, 'COMPAT_MATRIX_USER') || 'admin';
   const pluginDir = (parsed.get('plugin-dir') || trimEnv(env, 'COMPAT_MATRIX_PLUGIN_PY_DIR')).trim();
   const sidecarBin = (parsed.get('sidecar-bin') || trimEnv(env, 'COMPAT_MATRIX_SIDECAR_BIN')).trim();
   const relayPopUrlRaw = (parsed.get('relay-pop-url') || trimEnv(env, 'COMPAT_MATRIX_RELAY_POP_URL')).trim();
@@ -241,7 +241,7 @@ export function parseMatrixConfig(argv = process.argv.slice(2), env = process.en
     : null;
   if (mode === 'live' && !help) {
     if (!fixtures) throw new MatrixConfigError('Missing required live fixture manifest (--fixtures-file or COMPAT_MATRIX_FIXTURES_JSON)', 'MISSING_FIXTURES_MANIFEST');
-    for (const ver of versions) validateVersionManifest(ver, fixtures[ver], { allowCallbackGapProducer: false });
+    for (const ver of versions) validateVersionManifest(ver, fixtures[ver], { allowCallbackGapProducer: false, mode });
   }
   return { help, mode, relayMode, versions, fluxRoot, require1b, reportOut, username, targets, fixtures: fixtures ?? {}, relay: { pluginDir: pluginDir ? path.resolve(pluginDir) : null, sidecarBin: sidecarBin ? path.resolve(sidecarBin) : null, relayPopUrl, sessions: relaySessions } };
 }

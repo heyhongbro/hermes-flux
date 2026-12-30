@@ -453,7 +453,7 @@ export async function startMock3VerGateway(version, { readyEnvelope = 'event', c
   const fixtures = {
     profile: 'default',
     learning: { desktopNodeId: 'memory:memory:1:compat-desktop', mobileNodeId: 'memory:memory:1:compat-mobile' },
-    cron: { noAgentScript: 'compat-noop.sh' },
+    cron: { scriptsDir: '/scripts', noAgentScript: 'compat-noop.sh' },
     ...(version !== 'v0.22.5' ? { rename: { sourcePath: '/workspace/src-desktop.txt', targetName: 'dst-desktop.txt', conflictName: 'existing.txt' } } : {}),
     ...(version === 'v1.1.2' ? {
       memoryPending: { approveId: 'mem-d1', discardId: 'mem-d2' },

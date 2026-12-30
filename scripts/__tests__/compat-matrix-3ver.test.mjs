@@ -27,8 +27,7 @@ const RUNNER_PATH = path.join(REPO_ROOT, 'scripts/e2e/compat-matrix-runner.mjs')
 function runRunnerCliAsync(args, env) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [RUNNER_PATH, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
+    let stdout = '', stderr = '';
     child.stdout.on('data', (d) => { stdout += String(d); });
     child.stderr.on('data', (d) => { stderr += String(d); });
     child.once('error', reject);
@@ -37,16 +36,14 @@ function runRunnerCliAsync(args, env) {
 }
 
 function makeTempDir(prefix) {
-  const base = process.env.COMPAT_MATRIX_TMP_DIR
-    || (process.platform === 'win32' && fs.existsSync('D:\\') ? path.join('D:\\', 'tmp') : os.tmpdir());
+  const base = process.env.COMPAT_MATRIX_TMP_DIR || (process.platform === 'win32' && fs.existsSync('D:\\') ? path.join('D:\\', 'tmp') : os.tmpdir());
   fs.mkdirSync(base, { recursive: true });
   return fs.mkdtempSync(path.join(base, prefix));
 }
 
 async function getClosedLoopbackPort() {
   return await new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.once('error', reject);
+    const srv = net.createServer(); srv.once('error', reject);
     srv.listen(0, '127.0.0.1', () => { const port = srv.address().port; srv.close(() => resolve(port)); });
   });
 }
@@ -180,7 +177,7 @@ test('OFF-1D-02: real snapshots in Part A/B capability-store (1B negativeCache r
     pool.removeGateway('gw-switch');
   } finally { await gw112.close(); await gw0225.close(); }
 
-  const fixtureRoot = makeTempDir('compat1d-r6-missing-1b-');
+  const fixtureRoot = makeTempDir('compat1d-r7-missing-1b-');
   try {
     const coreDist = path.join(fixtureRoot, 'packages/core/dist');
     fs.mkdirSync(coreDist, { recursive: true });
@@ -363,25 +360,20 @@ test('OFF-1D-08: passing binary-peer dual-path (exit 0), WsOpenAck 403, distinct
   const gwKp = await core.generateX25519KeyPairRaw();
   const gw = await startMock3VerGateway('v1.1.2');
   const peer = await startMockRelayBinaryPeer({ core, upstreamUrl: gw.url, instanceId: 'inst_dual_pass', clientKp, gwKp });
-  const tmpDir = makeTempDir('compat1d-r6-relay-');
+  const tmpDir = makeTempDir('compat1d-r7-relay-');
   const fakeSidecar = path.join(tmpDir, 'sidecar.bin');
   fs.writeFileSync(fakeSidecar, 'stub', 'utf8');
-  const baseKeys = {
-    instanceId: 'inst_dual_pass',
-    clientPrivKeyHex: Buffer.from(clientKp.privateKeyRaw).toString('hex'),
-    clientPubKeyHex: Buffer.from(clientKp.publicKeyRaw).toString('hex'),
-    gwPubKeyHex: Buffer.from(gwKp.publicKeyRaw).toString('hex'),
-  };
+  const baseKeys = { instanceId: 'inst_dual_pass', clientPrivKeyHex: Buffer.from(clientKp.privateKeyRaw).toString('hex'), clientPubKeyHex: Buffer.from(clientKp.publicKeyRaw).toString('hex'), gwPubKeyHex: Buffer.from(gwKp.publicKeyRaw).toString('hex') };
   try {
-    // 1. Passing end-to-end dual-path over real loopback binary-peer POP -> exit 0
+    // 1. Passing end-to-end dual-path over real loopback binary-peer POP (with bound scriptsDir + noAgentScriptPath) -> exit 0
     const sessionJson = JSON.stringify({ 'v1.1.2': { ...baseKeys, ticketMintUrl: peer.ticketMintUrl } });
+    const boundFixtures = { ...gw.fixtures, cron: { scriptsDir: '/scripts', noAgentScript: 'compat-noop.sh', noAgentScriptPath: '/scripts/compat-noop.sh' } };
     const dualRes = await runCompatMatrix(
       ['--mode=live', '--versions=v1.1.2', '--relay-mode=direct-and-relay', `--plugin-dir=${tmpDir}`, `--sidecar-bin=${fakeSidecar}`, `--relay-pop-url=${peer.popWsUrl}`],
-      { COMPAT_MATRIX_URL_V112: gw.url, COMPAT_MATRIX_PASS_V112: gw.password, COMPAT_MATRIX_RELAY_SESSION_JSON: sessionJson, COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': gw.fixtures }) },
+      { COMPAT_MATRIX_URL_V112: gw.url, COMPAT_MATRIX_PASS_V112: gw.password, COMPAT_MATRIX_RELAY_SESSION_JSON: sessionJson, COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': boundFixtures }) },
     );
     assert.equal(dualRes.exitCode, EXIT_CODES.OK);
-    assert.equal(dualRes.report.checks[0].direct.ok, true);
-    assert.equal(dualRes.report.checks[0].relay.ok, true);
+    assert.equal(dualRes.report.checks[0].direct.ok && dualRes.report.checks[0].relay.ok, true);
     assert.equal(dualRes.report.checks[0].relay.popMintCount, 2);
     assert.equal(dualRes.report.checks[0].relay.wsMintCount, 2);
     assert.deepEqual(dualRes.report.checks[0].relay.resumedSeqs, [3, 4, 5]);
@@ -420,26 +412,33 @@ test('OFF-1D-08: passing binary-peer dual-path (exit 0), WsOpenAck 403, distinct
       assert.equal(gw2.getState().gapEmitCount, 0);
       assert.equal(dupPeer.getStats().tunnelConnections, 0);
 
-      // R4-P1-2: mismatched noAgentScript/noAgentScriptPath exits 2 upfront; missing/dir script & untyped {} stat fail closed with 0 writes across direct & relay
+      // R4-P1-2: same-name-different-dir, missing scriptsDir, out-of-root & mismatched paths exit 2 upfront; missing/dir script fail preflight (0 writes across direct & relay)
       const beforeScript = gw2.getState();
-      const mismatchScript = await runCompatMatrix(['--mode=live', '--versions=v1.1.2', '--relay-mode=direct-and-relay', `--plugin-dir=${tmpDir}`, `--sidecar-bin=${fakeSidecar}`, `--relay-pop-url=${dupPeer.popWsUrl}`], {
-        COMPAT_MATRIX_URL_V112: gw2.url, COMPAT_MATRIX_PASS_V112: gw2.password,
-        COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': { ...gw2.fixtures, cron: { noAgentScript: 'compat-missing.sh', noAgentScriptPath: '/scripts/compat-noop.sh' } } }),
-        COMPAT_MATRIX_RELAY_SESSION_JSON: JSON.stringify({ 'v1.1.2': { ...baseKeys, ticketMintUrl: dupPeer.ticketMintUrl } }),
-      });
-      assert.equal(mismatchScript.exitCode, EXIT_CODES.CONFIG_ERROR);
-      assert.equal(mismatchScript.report.errorCode, 'INVALID_FIXTURE_MANIFEST');
+      for (const badCron of [
+        { scriptsDir: '/scripts', noAgentScript: 'other.txt', noAgentScriptPath: '/workspace/nested/other.txt' },
+        { noAgentScript: 'other.txt', noAgentScriptPath: '/workspace/nested/other.txt' },
+        { scriptsDir: '/scripts', noAgentScript: '/workspace/nested/other.txt' },
+        { scriptsDir: '/scripts', noAgentScript: 'compat-missing.sh', noAgentScriptPath: '/scripts/compat-noop.sh' },
+      ]) {
+        const badCfg = await runCompatMatrix(['--mode=live', '--versions=v1.1.2', '--relay-mode=direct-and-relay', `--plugin-dir=${tmpDir}`, `--sidecar-bin=${fakeSidecar}`, `--relay-pop-url=${dupPeer.popWsUrl}`], {
+          COMPAT_MATRIX_URL_V112: gw2.url, COMPAT_MATRIX_PASS_V112: gw2.password,
+          COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': { ...gw2.fixtures, cron: badCron } }),
+          COMPAT_MATRIX_RELAY_SESSION_JSON: JSON.stringify({ 'v1.1.2': { ...baseKeys, ticketMintUrl: dupPeer.ticketMintUrl } }),
+        });
+        assert.equal(badCfg.exitCode, EXIT_CODES.CONFIG_ERROR);
+        assert.equal(badCfg.report.errorCode, 'INVALID_FIXTURE_MANIFEST');
+      }
       for (const badScriptName of ['compat-missing.sh', '/scripts/compat-dir']) {
         const scriptAbort = await runCompatMatrix(['--mode=live', '--versions=v1.1.2', '--relay-mode=direct-and-relay', `--plugin-dir=${tmpDir}`, `--sidecar-bin=${fakeSidecar}`, `--relay-pop-url=${dupPeer.popWsUrl}`], {
           COMPAT_MATRIX_URL_V112: gw2.url, COMPAT_MATRIX_PASS_V112: gw2.password,
-          COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': { ...gw2.fixtures, cron: { noAgentScript: badScriptName } } }),
+          COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': { ...gw2.fixtures, cron: { scriptsDir: '/scripts', noAgentScript: badScriptName } } }),
           COMPAT_MATRIX_RELAY_SESSION_JSON: JSON.stringify({ 'v1.1.2': { ...baseKeys, ticketMintUrl: dupPeer.ticketMintUrl } }),
         });
         assert.equal(scriptAbort.exitCode, EXIT_CODES.PROBE_FAIL);
         assert.equal(scriptAbort.report.checks[0].direct.errorInfo.code, 'FIXTURE_MISMATCH');
         assert.equal(scriptAbort.report.checks[0].relay.errorInfo.code, 'PREFLIGHT_ABORTED');
       }
-      assert.deepEqual(gw2.getState(), beforeScript, 'Mismatched/missing/dir script must produce 0 writes on direct & relay');
+      assert.deepEqual(gw2.getState(), beforeScript, 'Invalid/missing/dir script must produce 0 writes on direct & relay');
       assert.equal(dupPeer.getStats().tunnelConnections, 0);
 
       // R4-P1-1 & R4-P1-2: /api/fs/list 500, read timeout, and untyped {} /api/fs/stat all skip Relay (0 tunnels, 0 gap events, 0 writes)
@@ -471,22 +470,20 @@ test('OFF-1D-08: passing binary-peer dual-path (exit 0), WsOpenAck 403, distinct
     } finally { await dupPeer.close(); await gw2.close(); }
 
     // 4. Refusing POP exits 1 (never falling back to direct)
-    const closedPort = await getClosedLoopbackPort();
     const gw3 = await startMock3VerGateway('v1.1.2');
     try {
-      const refusedPop = await runCompatMatrix(['--mode=live', '--versions=v1.1.2', '--relay-mode=direct-and-relay', `--plugin-dir=${tmpDir}`, `--sidecar-bin=${fakeSidecar}`, `--relay-pop-url=ws://127.0.0.1:${closedPort}`], {
+      const refusedPop = await runCompatMatrix(['--mode=live', '--versions=v1.1.2', '--relay-mode=direct-and-relay', `--plugin-dir=${tmpDir}`, `--sidecar-bin=${fakeSidecar}`, `--relay-pop-url=ws://127.0.0.1:${await getClosedLoopbackPort()}`], {
         COMPAT_MATRIX_URL_V112: gw3.url, COMPAT_MATRIX_PASS_V112: gw3.password, COMPAT_MATRIX_FIXTURES_JSON: JSON.stringify({ 'v1.1.2': gw3.fixtures }),
         COMPAT_MATRIX_RELAY_SESSION_JSON: JSON.stringify({ 'v1.1.2': { ...baseKeys, popTickets: ['01020304', '05060708'] } }),
       });
       assert.equal(refusedPop.exitCode, EXIT_CODES.PROBE_FAIL);
-      assert.equal(refusedPop.report.checks[0].direct.ok, true);
-      assert.equal(refusedPop.report.checks[0].relay.ok, false);
+      assert.equal(refusedPop.report.checks[0].direct.ok && !refusedPop.report.checks[0].relay.ok, true);
     } finally { await gw3.close(); }
   } finally { await peer.close(); await gw.close(); fs.rmSync(tmpDir, { recursive: true, force: true }); }
 });
 
 test('OFF-1D-09: runner offline pass, userinfo URL rejection, and base64/upstream-502 redaction across file, return & CLI stdout/stderr', async () => {
-  const tmpDir = makeTempDir('compat1d-r6-report-');
+  const tmpDir = makeTempDir('compat1d-r7-report-');
   const reportPath = path.join(tmpDir, 'report.json');
   const leakedDetail = 'UPSTREAM_RAW_DETAIL_LEAK_XYZ_987';
   const synthB64 = Buffer.from('SYNTHETIC_SECRET_BASE64_TOKEN_123456').toString('base64');

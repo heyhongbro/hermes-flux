@@ -146,8 +146,7 @@ async function preflightVerifyManifestExists({ version, baseUrl, origin, cookieH
   const graph = await desktopProxy({ baseUrl, path: '/api/learning/graph', method: 'GET', params: { profile: manifest.profile } });
   const nodeIds = new Set((graph?.nodes ?? []).map((n) => n?.id).filter(Boolean));
   if (!nodeIds.has(manifest.learning.desktopNodeId) || !nodeIds.has(manifest.learning.mobileNodeId)) throw makeFixtureMismatch(`Fixture manifest mismatch on ${version}: declared learning node IDs missing before writes`);
-  const scriptPath = manifest.cron.noAgentScriptPath || manifest.cron.noAgentScript;
-  const scriptStatRes = await fetch(`${baseUrl}/api/fs/stat?${new URLSearchParams({ path: scriptPath, profile: manifest.profile })}`, { headers: { origin, cookie: cookieHeader }, signal: AbortSignal.timeout(deadlineMs) });
+  const scriptStatRes = await fetch(`${baseUrl}/api/fs/stat?${new URLSearchParams({ path: manifest.cron.resolvedScript, profile: manifest.profile })}`, { headers: { origin, cookie: cookieHeader }, signal: AbortSignal.timeout(deadlineMs) });
   if (scriptStatRes.status === 404) throw makeFixtureMismatch(`Fixture manifest mismatch on ${version}: cron.noAgentScript missing before writes`);
   if (!scriptStatRes.ok) { const err = new Error(`GET /api/fs/stat failed with HTTP ${scriptStatRes.status}`); err.status = scriptStatRes.status; throw err; }
   const scriptStat = await scriptStatRes.json();
@@ -323,7 +322,7 @@ async function runStreamingRangeChecks({ baseUrl, cookieHeader, deadlineMs, mode
 
 export async function runVersionProbes({ version, baseUrl, username, password, modules, mode = 'offline', fixtures, deadlineMs = 15_000, onEmitGapEvents, injectFailureAfterWrite = false, injectTicketFailure = false }) {
   // Upfront schema validation BEFORE any network call or write!
-  const manifest = validateVersionManifest(version, fixtures, { allowCallbackGapProducer: typeof onEmitGapEvents === 'function' });
+  const manifest = validateVersionManifest(version, fixtures, { allowCallbackGapProducer: typeof onEmitGapEvents === 'function', mode });
   const cleanup = { cronJobIds: [], uploadedPaths: [], renames: [] };
   const unauthJson = await (await fetch(`${baseUrl}/api/status`, { signal: AbortSignal.timeout(deadlineMs) })).json();
   if (version === 'v0.22.5') assert.ok(Boolean(unauthJson.install_id));
@@ -380,7 +379,7 @@ export async function runVersionProbes({ version, baseUrl, username, password, m
     const models = await desktopAuto.readOptions('model', manifest.profile);
     assert.ok(models.length >= 2);
     const probeJobName = `compat-1d-probe-${crypto.randomBytes(4).toString('hex')}`;
-    const cronOpts = { no_agent: true, script: manifest.cron.noAgentScriptPath || manifest.cron.noAgentScript };
+    const cronOpts = { no_agent: true, script: manifest.cron.resolvedScript };
     const jobId = await desktopAuto.save({ profile: manifest.profile, name: probeJobName, prompt: 'compat probe initial', deliver: 'local', schedule: '0 4 * * *', continuity: false, paused: true, options: cronOpts });
     assert.ok(jobId);
     cleanup.cronJobIds.push(jobId);
