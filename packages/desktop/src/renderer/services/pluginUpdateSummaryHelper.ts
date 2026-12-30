@@ -152,10 +152,12 @@ export function createRendererPluginServices(opts: {
     activeRouteKind?: string;
     activeEndpointUrl?: string;
     restProxy?: (req: GatewayRestProxyRequest) => Promise<unknown>;
+    capabilityStore?: import('@hermes-flux/core').GatewayCapabilityStore;
   } | undefined;
   getClient: (gatewayId: string) => {
     request<T = unknown>(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<T>;
   } | null;
+  onGatewayRestartCompleted?: (gatewayId: string) => void;
   onStateChange: () => void;
   showToast: (message: string, durationMs?: number, tone?: 'success' | 'info' | 'warning' | 'error') => void;
   t: (key: I18nKey, params?: Record<string, string | number>) => string;
@@ -168,11 +170,19 @@ export function createRendererPluginServices(opts: {
     if (!s?.restProxy) throw new Error('Gateway slot unavailable');
     return s.restProxy(req);
   };
+  const notifyRestartCompleted = (gatewayId: string): void => {
+    if (opts.onGatewayRestartCompleted) {
+      opts.onGatewayRestartCompleted(gatewayId);
+      return;
+    }
+    opts.getSlot(gatewayId)?.capabilityStore?.recordGatewayRestartCompleted(gatewayId);
+  };
   const pluginUpdateService = createGatewayPluginUpdateService({
     getGateways: () => buildPluginUpdateGatewayDescriptors(opts.getConfigs(), opts.getSlot),
     getClient: opts.getClient,
     restProxy,
     waitForGatewayReady: (gw, ms) => waitForGatewaySlotReady(opts.getSlot, gw, ms),
+    onGatewayRestartCompleted: notifyRestartCompleted,
     fetchLatestManifest: fetchLatestPluginManifestWithBridge,
     onStateChange: opts.onStateChange,
     showToast: opts.showToast,
@@ -202,6 +212,7 @@ export function createRendererPluginServices(opts: {
     restProxy,
     pluginUpdateService,
     waitForGatewayReady: (gw, ms) => waitForGatewaySlotReady(opts.getSlot, gw, ms),
+    onGatewayRestartCompleted: notifyRestartCompleted,
     fetchLatestManifest: fetchLatestPluginManifestWithBridge,
     onStateChange: opts.onStateChange,
     t: opts.t,

@@ -95,6 +95,11 @@ export function MobileBotSubpagePanel({
   const selectedGateway = settingsSnapshot.gateways?.find(
     (gw) => gw.id === settingsSnapshot.selectedGatewayId,
   );
+  const selectedGatewayId = settingsSnapshot.selectedGatewayId ?? selectedGateway?.id;
+  const selectedGatewayVersion =
+    settingsSnapshot.selectedGatewayCapabilityProfile?.rawVersion ??
+    selectedGateway?.version ??
+    null;
   const gatewayConnected = selectedGateway
     ? selectedGateway.status === 'connected'
     : (settingsSnapshot.gateway?.status ?? 'connected') === 'connected';
@@ -105,8 +110,25 @@ export function MobileBotSubpagePanel({
   const dirty = Boolean(activeDetail && draft && isBotDraftDirty(activeDetail, draft));
   const saving = view.status.status === 'saving' || view.isBusy;
 
+  const capOwnerKey = `${subpage ?? ''}::${activeId}`;
   const [avatarOpen, setAvatarOpen] = React.useState(false);
-  const [capSubview, setCapSubview] = React.useState<BotCapabilitySubview>({ kind: 'list' });
+  const [capSubviewState, setCapSubviewState] = React.useState<{
+    ownerKey: string;
+    subview: BotCapabilitySubview;
+  }>({ ownerKey: capOwnerKey, subview: { kind: 'list' } });
+  const capSubview: BotCapabilitySubview =
+    capSubviewState.ownerKey === capOwnerKey ? capSubviewState.subview : { kind: 'list' };
+  const setCapSubview = React.useCallback(
+    (next: BotCapabilitySubview | ((prev: BotCapabilitySubview) => BotCapabilitySubview)) => {
+      setCapSubviewState((prev) => {
+        const currentSubview: BotCapabilitySubview =
+          prev.ownerKey === capOwnerKey ? prev.subview : { kind: 'list' };
+        const resolved = typeof next === 'function' ? next(currentSubview) : next;
+        return { ownerKey: capOwnerKey, subview: resolved };
+      });
+    },
+    [capOwnerKey],
+  );
   const [capBusy, setCapBusy] = React.useState(false);
   const [crossSkillDetail, setCrossSkillDetail] = React.useState<{
     id: string;
@@ -116,13 +138,28 @@ export function MobileBotSubpagePanel({
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const onNestedBackStateChangeRef = React.useRef(onNestedBackStateChange);
   onNestedBackStateChangeRef.current = onNestedBackStateChange;
+  const prevGatewayIdRef = React.useRef(settingsSnapshot.selectedGatewayId);
 
   React.useEffect(() => {
     setAvatarOpen(false);
-    setCapSubview({ kind: 'list' });
+    setCapSubviewState({ ownerKey: capOwnerKey, subview: { kind: 'list' } });
     setCapBusy(false);
     setCrossSkillDetail(null);
-  }, [subpage, activeId, settingsSnapshot.selectedGatewayId]);
+  }, [capOwnerKey]);
+
+  React.useEffect(() => {
+    if (prevGatewayIdRef.current === settingsSnapshot.selectedGatewayId) return;
+    prevGatewayIdRef.current = settingsSnapshot.selectedGatewayId;
+    setAvatarOpen(false);
+    setCapBusy(false);
+    setCrossSkillDetail(null);
+    setCapSubviewState((prev) => {
+      if (prev.ownerKey === capOwnerKey && subpage === 'skills' && prev.subview.kind === 'add') {
+        return prev;
+      }
+      return { ownerKey: capOwnerKey, subview: { kind: 'list' } };
+    });
+  }, [settingsSnapshot.selectedGatewayId, subpage, capOwnerKey]);
 
   const activeCapKind = capKindForSubpage(subpage);
 
@@ -467,6 +504,8 @@ export function MobileBotSubpagePanel({
             botId={activeId}
             botName={displayTitle}
             botAvatar={effectiveAvatar}
+            gatewayId={selectedGatewayId}
+            gatewayVersion={selectedGatewayVersion}
             gatewayName={gatewayName}
             dirty={dirty}
             locked={saving}
@@ -499,6 +538,8 @@ export function MobileBotSubpagePanel({
             botId={activeId}
             botName={displayTitle}
             botAvatar={effectiveAvatar}
+            gatewayId={selectedGatewayId}
+            gatewayVersion={selectedGatewayVersion}
             gatewayName={gatewayName}
             showBotSummary={capSubview.kind === 'list'}
             dirty={dirty}

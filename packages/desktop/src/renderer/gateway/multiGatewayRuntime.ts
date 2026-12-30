@@ -61,6 +61,11 @@ import {
   type ServerRequestFrame,
 } from '@hermes-flux/core';
 import type { HermesDesktopBridge } from '../../preload/index.js';
+import {
+  buildGatewayAuthAttemptResult,
+  createProductionHandshakeInspector,
+  createProductionWsTicketRefresher,
+} from './multiGatewayAuthHelper.js';
 import { resolveGatewayQuotaLimitFromConnectFailure } from './relayGatewayAccessRuntime.js';
 
 export interface SlotSnapshotData {
@@ -97,6 +102,7 @@ export interface MultiGatewayRuntimeDeps {
   readonly onHealthChange?: (summary: GatewayPoolHealthSummary) => void;
   readonly onSlicesUpdated?: (view: AggregatedMultiGatewayView) => void;
   readonly socketFactory?: RpcSocketFactory;
+  readonly wsOrigin?: string | (() => string | undefined | null);
   readonly clientTimeoutMs?: number;
   readonly enableHeartbeat?: boolean;
   readonly enableLifecycleWake?: boolean;
@@ -123,11 +129,9 @@ export interface MultiGatewayRuntime {
   disconnectGateway(gatewayId: GatewayInstanceId, manual?: boolean): boolean;
   disconnectAll(manual?: boolean): void;
   setSlotSlice(gatewayId: GatewayInstanceId, patch: Partial<SlotSnapshotData>): AggregatedMultiGatewayView;
-  mutateSlotSlice(
-    gatewayId: GatewayInstanceId,
-    updater: (prev: SlotSnapshotData) => Partial<SlotSnapshotData> | null,
-  ): AggregatedMultiGatewayView | null;
+  mutateSlotSlice(gatewayId: GatewayInstanceId, updater: (prev: SlotSnapshotData) => Partial<SlotSnapshotData> | null): AggregatedMultiGatewayView | null;
   seedSlotSliceIfEmpty(gatewayId: GatewayInstanceId, patch: Partial<SlotSnapshotData>): boolean;
+  recordGatewayRestartCompleted(gatewayId: GatewayInstanceId): void;
   hasAuthoritativeSlice(gatewayId: GatewayInstanceId): boolean;
   getSliceVersion(): number;
   getClient(gatewayId?: GatewayInstanceId): HermesGatewayClient | null;
@@ -442,6 +446,9 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     return filteredCandidates.length > 0 ? filteredCandidates : allCandidates;
   };
 
+  const resolveHandshakeBaseUrl = (cfg: GatewayInstanceConfig, activeUrl?: string): string =>
+    normalizeEffectiveGatewayUrl(activeUrl || cfg.url);
+
   const pool = new GatewayConnectionPool({
     socketFactory: deps.socketFactory,
     clientTimeoutMs: deps.clientTimeoutMs,
@@ -449,6 +456,15 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
     enableLifecycleWake: deps.enableLifecycleWake,
     clientCapabilities: deps.clientCapabilities,
     resolveSlotTimeouts: (_cfg, routeKind) => resolveRouteTimeouts(routeKind),
+    inspectHandshakeRejection: createProductionHandshakeInspector({
+      getDesktopApi: deps.getDesktopApi,
+      resolveEffectiveBaseUrl: resolveHandshakeBaseUrl,
+      wsOrigin: deps.wsOrigin,
+    }),
+    refreshWsTicket: createProductionWsTicketRefresher({
+      getDesktopApi: deps.getDesktopApi,
+      resolveEffectiveBaseUrl: resolveHandshakeBaseUrl,
+    }),
     authenticateGateway: async (config) => {
       const desktopApi = deps.getDesktopApi();
       if (!desktopApi?.authenticateGateway) {
@@ -560,17 +576,12 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
             });
           }
         }
-        return {
-          ok: res.ok,
-          ticket: res.ticket,
-          latency: res.latency,
-          message: res.message,
-          version: res.version,
-          installId: res.installId,
-          activeRouteKind: routeKind,
-          activeEndpointUrl: effectiveUrl,
+        return buildGatewayAuthAttemptResult({
+          fullRes: res,
+          routeKind,
+          targetUrl: effectiveUrl,
           authError: !res.ok && detectAuthFailureFlag(res),
-        };
+        });
       }
 
       const password = await deps.resolvePassword(config);
@@ -848,11 +859,12 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
           const isAuthErr = detectAuthFailureFlag(fullRes);
           if (isAuthErr) sawAuthRejection = true;
           if (fullRes.message) lastAuthMessage = fullRes.message;
-          if (isAuthErr) {
+          if (isAuthErr || fullRes.originRejected) {
             return {
               ok: false,
               message: lastAuthMessage || 'Authentication failed',
               authError: true,
+              ...(fullRes.originRejected ? { originRejected: true } : {}),
             };
           }
           if (cand.kind !== 'relay') {
@@ -883,18 +895,14 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
             version: discoveredVersion,
           });
         }
-        const finalLatency =
-          typeof fullRes.latency === 'number' ? fullRes.latency : arbResult.latencyMs;
-        return {
-          ok: true,
-          ticket: fullRes.ticket,
-          latency: finalLatency,
-          version: discoveredVersion,
-          installId: discoveredInstallId,
-          activeRouteKind: routeKind,
-          activeEndpointUrl: targetUrl,
+        return buildGatewayAuthAttemptResult({
+          fullRes,
+          probeRes,
+          routeKind,
+          targetUrl,
+          fallbackLatency: arbResult.latencyMs,
           authError: false,
-        };
+        });
       }
 
       if (!sawAuthRejection && (sawRelayQuotaMaxClients || lastRelayQuotaLimit)) {
@@ -1471,13 +1479,11 @@ export function createMultiGatewayRuntime(deps: MultiGatewayRuntimeDeps): MultiG
       return wakeResult;
     },
     markNetworkOffline: () => pool.markNetworkOffline(),
+    recordGatewayRestartCompleted: (gatewayId) => pool.recordGatewayRestartCompleted(gatewayId),
     invalidateRouteCache,
     reprobeGateway,
     disconnectGateway: (gatewayId, manual = true) => pool.disconnectGateway(gatewayId, manual),
-    disconnectAll(manual = true) {
-      activeRouteByGatewayId.clear();
-      pool.disconnectAll(manual);
-    },
+    disconnectAll(manual = true) { activeRouteByGatewayId.clear(); pool.disconnectAll(manual); },
     setSlotSlice,
     mutateSlotSlice,
     seedSlotSliceIfEmpty,

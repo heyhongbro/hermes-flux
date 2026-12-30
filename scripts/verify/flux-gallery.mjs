@@ -34,9 +34,9 @@ try {
     p.setDefaultTimeout(4000);
     const id = key=>p.getByTestId(key);
     const hit = loc=>touch ? loc.tap() : loc.click();
-    const capture = async name=>{
+    const capture = async (name, fullPage = true)=>{
       assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,name);
-      await p.screenshot({path:path.join(dir,name+'-'+width+'.png'),fullPage:true,animations:'disabled'});
+      await p.screenshot({path:path.join(dir,name+'-'+width+'.png'),fullPage,animations:'disabled'});
     };
     await p.context().tracing.start({screenshots:true,snapshots:true});
     try {
@@ -70,7 +70,7 @@ try {
         const card = menu.locator('[data-sheet-card="true"]').first();
         assert.equal(await card.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(25, 26, 30)');
       }
-      await capture('picker');
+      await capture('picker', false);
       await hit(option);
       await menu.waitFor({state:'hidden'});
       assert.equal(await id('menu-target').count(),0);

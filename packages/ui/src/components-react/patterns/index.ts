@@ -17,3 +17,4 @@ export * from './RelaySessionStatusBar.js';
 export * from './mountRelaySessionOverlay.js';
 export * from './LanguagePicker.js';
 export * from './OptionSwitcher.js';
+export * from './CapabilityNotice.js';

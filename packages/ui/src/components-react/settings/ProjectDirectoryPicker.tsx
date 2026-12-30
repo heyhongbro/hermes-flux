@@ -31,20 +31,28 @@ import {
   X,
 } from 'lucide-react';
 import {
+  createGatewayCapabilityStore,
   extractParentDirectoryPath,
   isPathWithinDirectory,
   isProtectedRootDirectory,
   normalizePathForMatch,
   normalizeWorkspacePath,
+  resolveCapabilityFeedback,
+  sanitizeCapabilityNoticeText,
   validateDirectoryName,
   type BrowseProjectDirectoryResult,
+  type CapabilityFeedbackDescriptor,
+  type CapabilityUnavailableReason,
+  type GatewayCapabilityProfile,
   type ProjectDirectoryEntry,
+  type ProjectDirectoryMutationCode,
   type ProjectDirectorySource,
 } from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Tooltip } from '../primitives/Tooltip.js';
+import { CapabilityNotice } from '../patterns/CapabilityNotice.js';
 import type { SettingsActions } from './settingsModel.js';
 
 export interface ProjectDirectoryPickerProps {
@@ -52,9 +60,14 @@ export interface ProjectDirectoryPickerProps {
   disabled?: boolean;
   isConnected?: boolean;
   variant?: 'desktop' | 'mobile';
+  gatewayId?: string;
+  profileName?: string;
+  capabilityProfile?: GatewayCapabilityProfile;
   onBrowse?: SettingsActions['onBrowseProjectDirectory'];
   onCreateDirectory?: SettingsActions['onCreateProjectDirectory'];
   onRenameDirectory?: SettingsActions['onRenameProjectDirectory'];
+  onRefreshCapabilityStatus?: SettingsActions['onRefreshProjectDirectoryCapability'];
+  onReauthenticateGateway?: SettingsActions['onReauthenticateProjectDirectoryGateway'];
   onSelectPath: (path: string, folderName: string) => void;
   onPathRenamed?: (oldPath: string, newPath: string) => void;
 }
@@ -81,6 +94,66 @@ function resolveDepthPaddingClass(depth: number): string {
   return DEPTH_PADDING_CLASSES[safeIdx];
 }
 
+export function mapDirectoryErrorToCapabilityFeedback(
+  rawError: string,
+  meta?: {
+    code?: ProjectDirectoryMutationCode;
+    capabilityReason?: CapabilityUnavailableReason;
+    status?: number;
+    source?: 'gateway' | 'relay';
+    detail?: string;
+    gatewayId?: string;
+    profileName?: string;
+    capabilityProfile?: GatewayCapabilityProfile;
+  },
+): CapabilityFeedbackDescriptor | null {
+  const code = meta?.code;
+  const hasCapabilitySignal =
+    code === 'FS_RENAME_DENIED' ||
+    code === 'FS_RENAME_PENDING' ||
+    code === 'FS_RENAME_UNKNOWN' ||
+    rawError === 'FS_RENAME_UNSUPPORTED_BACKEND' ||
+    rawError === 'FS_RENAME_PENDING' ||
+    rawError === 'FS_RENAME_CAPABILITY_UNKNOWN' ||
+    meta?.capabilityReason !== undefined ||
+    meta?.source === 'relay' ||
+    meta?.status === 401 ||
+    meta?.status === 403 ||
+    meta?.status === 501 ||
+    meta?.status === 502;
+  if (!hasCapabilitySignal) return null;
+
+  const gwId = meta?.gatewayId?.trim() || meta?.capabilityProfile?.gatewayId || 'default';
+  const profileName = meta?.profileName?.trim() || 'default';
+  const effectiveProfile =
+    meta?.capabilityProfile ?? createGatewayCapabilityStore().getProfile(gwId);
+
+  const normalizedCode =
+    code ??
+    (rawError === 'FS_RENAME_UNSUPPORTED_BACKEND'
+      ? 'FS_RENAME_DENIED'
+      : rawError === 'FS_RENAME_PENDING'
+        ? 'FS_RENAME_PENDING'
+        : rawError === 'FS_RENAME_CAPABILITY_UNKNOWN'
+          ? 'FS_RENAME_UNKNOWN'
+          : undefined);
+
+  const resolved = resolveCapabilityFeedback(effectiveProfile, 'fsRename', {
+    profileName,
+    error: {
+      ...(meta?.status !== undefined ? { status: meta.status } : {}),
+      ...(meta?.source ? { source: meta.source } : {}),
+      ...(normalizedCode ? { code: normalizedCode } : {}),
+      ...(meta?.detail ? { detail: meta.detail } : {}),
+      message: rawError,
+    },
+  });
+  return {
+    ...resolved,
+    gatewayId: gwId,
+  };
+}
+
 function mapDirectoryError(rawError: string): string {
   switch (rawError) {
     case 'INVALID_DIR_NAME:empty':
@@ -98,8 +171,17 @@ function mapDirectoryError(rawError: string): string {
     case 'PATH_OUTSIDE_LOCKED_ROOT':
     case 'PATH_OUTSIDE_ROOT':
       return t('settings.dirPickerErrOutsideRoot');
-    default:
-      return t('settings.dirPickerErrLoadFailed', { error: rawError });
+    case 'RECOVERY_AUTH_FAILED':
+    case 'RECOVERY_RECONNECT_FAILED':
+    case 'RECOVERY_STATUS_FAILED':
+    case 'RECOVERY_STATUS_ABORTED':
+      return t('settings.loadFailed');
+    default: {
+      const safeError = sanitizeCapabilityNoticeText(rawError);
+      return safeError
+        ? t('settings.dirPickerErrLoadFailed', { error: safeError })
+        : t('settings.loadFailed');
+    }
   }
 }
 
@@ -141,27 +223,82 @@ export function ProjectDirectoryPicker({
   disabled = false,
   isConnected = true,
   variant = 'desktop',
+  gatewayId,
+  profileName,
+  capabilityProfile,
   onBrowse,
   onCreateDirectory,
   onRenameDirectory,
+  onRefreshCapabilityStatus,
+  onReauthenticateGateway,
   onSelectPath,
   onPathRenamed,
 }: ProjectDirectoryPickerProps): React.ReactElement | null {
   const isMobile = variant === 'mobile';
+  const effectiveGatewayId = gatewayId?.trim() || capabilityProfile?.gatewayId || 'default';
+  const effectiveProfileName = profileName?.trim() || 'default';
+  const scopeKey = `${effectiveGatewayId}::${effectiveProfileName}`;
   const [rootMeta, setRootMeta] = React.useState<RootDirectoryMeta | null>(null);
   const [childrenByPath, setChildrenByPath] = React.useState<Record<string, ProjectDirectoryEntry[]>>({});
   const [expandedPaths, setExpandedPaths] = React.useState<string[]>([]);
   const [loadingPaths, setLoadingPaths] = React.useState<string[]>([]);
   const [filterText, setFilterText] = React.useState('');
   const [errorText, setErrorText] = React.useState<string | null>(null);
+  const [capabilityFeedback, setCapabilityFeedback] = React.useState<CapabilityFeedbackDescriptor | null>(null);
+  const [liveCapabilityProfile, setLiveCapabilityProfile] = React.useState<GatewayCapabilityProfile | undefined>(
+    capabilityProfile,
+  );
   const [inlineMode, setInlineMode] = React.useState<InlineEditMode | null>(null);
   const [inlineDraft, setInlineDraft] = React.useState('');
   const [inlineBusy, setInlineBusy] = React.useState(false);
 
   const mountedRef = React.useRef(true);
   const loadSeqRef = React.useRef(0);
+  const inlineSeqRef = React.useRef(0);
   const valueRef = React.useRef(value);
   valueRef.current = value;
+  const scopeKeyRef = React.useRef(scopeKey);
+  const inlineModeRef = React.useRef(inlineMode);
+  inlineModeRef.current = inlineMode;
+  const draftsByScopeRef = React.useRef<
+    Map<
+      string,
+      {
+        inlineMode: InlineEditMode | null;
+        inlineDraft: string;
+        capabilityFeedback: CapabilityFeedbackDescriptor | null;
+      }
+    >
+  >(new Map());
+
+  React.useEffect(() => {
+    setLiveCapabilityProfile(capabilityProfile);
+  }, [capabilityProfile]);
+
+  React.useEffect(() => {
+    draftsByScopeRef.current.set(scopeKeyRef.current, {
+      inlineMode,
+      inlineDraft,
+      capabilityFeedback,
+    });
+  }, [inlineMode, inlineDraft, capabilityFeedback]);
+
+  React.useEffect(() => {
+    if (scopeKeyRef.current === scopeKey) return;
+    scopeKeyRef.current = scopeKey;
+    loadSeqRef.current += 1;
+    inlineSeqRef.current += 1;
+    const saved = draftsByScopeRef.current.get(scopeKey);
+    setRootMeta(null);
+    setChildrenByPath({});
+    setExpandedPaths([]);
+    setLoadingPaths([]);
+    setErrorText(null);
+    setInlineBusy(false);
+    setInlineMode(saved?.inlineMode ?? null);
+    setInlineDraft(saved?.inlineDraft ?? '');
+    setCapabilityFeedback(saved?.capabilityFeedback ?? null);
+  }, [scopeKey]);
 
   React.useEffect(() => {
     mountedRef.current = true;
@@ -177,9 +314,8 @@ export function ProjectDirectoryPicker({
       setChildrenByPath({});
       setExpandedPaths([]);
       setLoadingPaths([]);
-      setInlineMode(null);
-      setInlineDraft('');
       setErrorText(null);
+      // 保留当前 (gatewayId, profile, path) 的重命名草稿与能力提示，断连恢复后无损续作
     }
     prevConnectedRef.current = isConnected;
   }, [isConnected]);
@@ -190,13 +326,14 @@ export function ProjectDirectoryPicker({
       options?: { expand?: boolean; expandInitialTarget?: boolean },
     ): Promise<BrowseProjectDirectoryResult | null> => {
       if (!onBrowse) return null;
+      const targetScope = scopeKeyRef.current;
       const reqId = ++loadSeqRef.current;
       const loadingKey = normalizeWorkspacePath(dirPath) || '__root__';
       setLoadingPaths((prev) => (prev.includes(loadingKey) ? prev : [...prev, loadingKey]));
       setErrorText(null);
       try {
         const result = await onBrowse(dirPath || undefined);
-        if (!mountedRef.current) return null;
+        if (!mountedRef.current || scopeKeyRef.current !== targetScope) return null;
         if (!result.ok) {
           setErrorText(mapDirectoryError(result.error));
           return result;
@@ -227,9 +364,9 @@ export function ProjectDirectoryPicker({
             (ancestor) => ancestor !== currentPath && ancestor !== normalizeWorkspacePath(valueRef.current || ''),
           );
           for (const ancestor of ancestors) {
-            if (!mountedRef.current) break;
+            if (!mountedRef.current || scopeKeyRef.current !== targetScope) break;
             const subRes = await onBrowse(ancestor);
-            if (!mountedRef.current) break;
+            if (!mountedRef.current || scopeKeyRef.current !== targetScope) break;
             if (subRes.ok) {
               const normSub = normalizeWorkspacePath(subRes.currentPath || ancestor);
               setChildrenByPath((prev) => ({ ...prev, [normSub]: subRes.entries }));
@@ -239,12 +376,12 @@ export function ProjectDirectoryPicker({
         }
         return result;
       } catch (err) {
-        if (mountedRef.current) {
+        if (mountedRef.current && scopeKeyRef.current === targetScope) {
           setErrorText(mapDirectoryError(err instanceof Error ? err.message : String(err)));
         }
         return null;
       } finally {
-        if (mountedRef.current) {
+        if (mountedRef.current && scopeKeyRef.current === targetScope) {
           setLoadingPaths((prev) => prev.filter((item) => item !== loadingKey));
         }
       }
@@ -299,7 +436,8 @@ export function ProjectDirectoryPicker({
 
   const handleStartCreate = (parentPath: string): void => {
     const normParent = normalizeWorkspacePath(parentPath);
-    if (!normParent || disabled) return;
+    if (!normParent || disabled || inlineBusy) return;
+    inlineSeqRef.current += 1;
     setErrorText(null);
     setInlineMode({ type: 'create', parentPath: normParent });
     setInlineDraft('');
@@ -309,7 +447,8 @@ export function ProjectDirectoryPicker({
   };
 
   const handleStartRename = (entry: ProjectDirectoryEntry): void => {
-    if (disabled) return;
+    if (disabled || inlineBusy) return;
+    inlineSeqRef.current += 1;
     setErrorText(null);
     setInlineMode({ type: 'rename', targetPath: entry.path, originalName: entry.name });
     setInlineDraft(entry.name);
@@ -323,8 +462,29 @@ export function ProjectDirectoryPicker({
       return;
     }
 
+    const targetScope = scopeKeyRef.current;
+    const targetEditPath =
+      inlineMode.type === 'rename' ? inlineMode.targetPath : inlineMode.parentPath;
+    const reqSeq = ++inlineSeqRef.current;
+    const isPostCommitStale = (): boolean =>
+      !mountedRef.current || scopeKeyRef.current !== targetScope || inlineSeqRef.current !== reqSeq;
+    const isStale = (): boolean => {
+      if (isPostCommitStale()) {
+        return true;
+      }
+      const curMode = inlineModeRef.current;
+      const curEditPath =
+        curMode?.type === 'rename'
+          ? curMode.targetPath
+          : curMode?.type === 'create'
+            ? curMode.parentPath
+            : null;
+      return curEditPath !== targetEditPath;
+    };
+
     setInlineBusy(true);
     setErrorText(null);
+    setCapabilityFeedback(null);
     try {
       if (inlineMode.type === 'create') {
         if (!onCreateDirectory) return;
@@ -332,6 +492,7 @@ export function ProjectDirectoryPicker({
           source: rootMeta?.source,
           lockedRoot: rootMeta?.lockedRoot ?? null,
         });
+        if (isStale()) return;
         if (!res.ok) {
           setErrorText(mapDirectoryError(res.error));
           return;
@@ -339,6 +500,7 @@ export function ProjectDirectoryPicker({
         setInlineMode(null);
         setInlineDraft('');
         await loadDirectory(inlineMode.parentPath, { expand: true });
+        if (isPostCommitStale()) return;
         onSelectPath(res.path, check.name);
       } else {
         if (!onRenameDirectory) return;
@@ -347,8 +509,23 @@ export function ProjectDirectoryPicker({
           source: rootMeta?.source,
           lockedRoot: rootMeta?.lockedRoot ?? null,
         });
+        if (isStale()) return;
         if (!res.ok) {
-          setErrorText(mapDirectoryError(res.error));
+          const capFeedback = mapDirectoryErrorToCapabilityFeedback(res.error, {
+            code: res.code,
+            capabilityReason: res.capabilityReason,
+            status: res.status,
+            source: res.source,
+            detail: res.detail,
+            gatewayId: effectiveGatewayId,
+            profileName: effectiveProfileName,
+            capabilityProfile: liveCapabilityProfile,
+          });
+          if (capFeedback) {
+            setCapabilityFeedback(capFeedback);
+          } else {
+            setErrorText(mapDirectoryError(res.error));
+          }
           return;
         }
         const newPath = normalizeWorkspacePath(res.path);
@@ -367,14 +544,17 @@ export function ProjectDirectoryPicker({
         setInlineMode(null);
         setInlineDraft('');
         await loadDirectory(parentPath, { expand: true });
+        if (isPostCommitStale()) return;
         onPathRenamed?.(oldPath, newPath);
       }
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && inlineSeqRef.current === reqSeq) {
         setInlineBusy(false);
       }
     }
   };
+
+  const controlDensity = isMobile ? 'mobile' : 'desktop';
 
   const renderInlineCreateRow = (parentPath: string, depth: number): React.ReactElement | null => {
     if (inlineMode?.type !== 'create' || inlineMode.parentPath !== parentPath) {
@@ -388,6 +568,7 @@ export function ProjectDirectoryPicker({
         <FolderPlus size={14} aria-hidden="true" className="shrink-0 text-primary" />
         <Input
           size={isMobile ? 'default' : 'sm'}
+          density={controlDensity}
           className="flex-1"
           value={inlineDraft}
           disabled={inlineBusy}
@@ -411,6 +592,7 @@ export function ProjectDirectoryPicker({
         <Button
           type="button"
           size={isMobile ? 'icon' : 'icon-xs'}
+          density={controlDensity}
           className="shrink-0"
           disabled={inlineBusy || !inlineDraft.trim()}
           aria-label={t('settings.dirPickerConfirm')}
@@ -423,6 +605,7 @@ export function ProjectDirectoryPicker({
           type="button"
           variant="ghost"
           size={isMobile ? 'icon' : 'icon-xs'}
+          density={controlDensity}
           className="shrink-0"
           disabled={inlineBusy}
           aria-label={t('settings.dirPickerCancel')}
@@ -466,7 +649,7 @@ export function ProjectDirectoryPicker({
           return (
             <div key={entry.path} data-dir-entry={entry.path}>
               <div
-                className={`group flex items-center gap-1 rounded-card pr-1 transition-colors ${resolveDepthPaddingClass(depth)} ${
+                className={`group flex items-center ${isMobile ? 'gap-2' : 'gap-1'} rounded-card pr-1 transition-colors ${resolveDepthPaddingClass(depth)} ${
                   isSelected ? 'bg-card-active text-foreground' : 'hover:bg-card-hover'
                 }`}
               >
@@ -474,6 +657,7 @@ export function ProjectDirectoryPicker({
                   type="button"
                   variant="ghost"
                   size={isMobile ? 'icon' : 'icon-xs'}
+                  density={controlDensity}
                   className="shrink-0"
                   disabled={disabled || isLoadingNode}
                   aria-expanded={isExpanded}
@@ -489,9 +673,13 @@ export function ProjectDirectoryPicker({
                 </Button>
 
                 {isRenamingThis ? (
-                  <div className="flex min-w-0 flex-1 items-center gap-1 py-1">
+                  <div
+                    data-testid="dir-picker-inline-rename"
+                    className={`flex min-w-0 flex-1 items-center ${isMobile ? 'gap-2' : 'gap-1'} py-1`}
+                  >
                     <Input
                       size={isMobile ? 'default' : 'sm'}
+                      density={controlDensity}
                       className="flex-1"
                       value={inlineDraft}
                       disabled={inlineBusy}
@@ -515,6 +703,7 @@ export function ProjectDirectoryPicker({
                     <Button
                       type="button"
                       size={isMobile ? 'icon' : 'icon-xs'}
+                      density={controlDensity}
                       className="shrink-0"
                       disabled={inlineBusy || !inlineDraft.trim()}
                       aria-label={t('settings.dirPickerConfirm')}
@@ -527,6 +716,7 @@ export function ProjectDirectoryPicker({
                       type="button"
                       variant="ghost"
                       size={isMobile ? 'icon' : 'icon-xs'}
+                      density={controlDensity}
                       className="shrink-0"
                       disabled={inlineBusy}
                       aria-label={t('settings.dirPickerCancel')}
@@ -537,13 +727,16 @@ export function ProjectDirectoryPicker({
                   </div>
                 ) : (
                   <>
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size={isMobile ? 'default' : 'sm'}
+                      density={controlDensity}
                       disabled={disabled}
                       data-dir-select={entry.path}
-                      className={`appearance-none border-0 bg-transparent flex min-w-0 flex-1 items-center gap-2 rounded-card px-2 py-1 text-left transition-colors ${
-                        isMobile ? 'text-body' : 'min-h-8 text-aux'
-                      } ${isSelected ? 'font-medium text-foreground' : 'text-foreground'}`}
+                      className={`min-w-0 flex-1 justify-start gap-2 px-2 py-1 text-left ${
+                        isMobile ? 'min-h-11 text-body after:content-none after:inset-y-0' : 'text-aux'
+                      } ${isSelected ? 'font-medium' : 'font-normal'}`}
                       onClick={() => {
                         setErrorText(null);
                         onSelectPath(entry.path, entry.name);
@@ -558,10 +751,10 @@ export function ProjectDirectoryPicker({
                       {isLoadingNode ? (
                         <span className="shrink-0 text-caption text-muted-foreground">…</span>
                       ) : null}
-                    </button>
+                    </Button>
 
                     <div
-                      className={`flex shrink-0 items-center gap-1 transition-opacity ${
+                      className={`flex shrink-0 items-center ${isMobile ? 'gap-2' : 'gap-1'} transition-opacity ${
                         isMobile ? 'opacity-100' : 'opacity-75 group-hover:opacity-100 focus-within:opacity-100'
                       }`}
                     >
@@ -572,7 +765,8 @@ export function ProjectDirectoryPicker({
                               type="button"
                               variant="ghost"
                               size={isMobile ? 'icon' : 'icon-xs'}
-                              disabled={disabled}
+                              density={controlDensity}
+                              disabled={disabled || inlineBusy}
                               aria-label={t('settings.dirPickerCreateSubfolder')}
                               data-dir-create={entry.path}
                               onClick={() => handleStartCreate(entry.path)}
@@ -589,7 +783,8 @@ export function ProjectDirectoryPicker({
                               type="button"
                               variant="ghost"
                               size={isMobile ? 'icon' : 'icon-xs'}
-                              disabled={disabled}
+                              density={controlDensity}
+                              disabled={disabled || inlineBusy}
                               aria-label={t('settings.dirPickerRenameFolder')}
                               data-dir-rename={entry.path}
                               onClick={() => handleStartRename(entry)}
@@ -622,22 +817,33 @@ export function ProjectDirectoryPicker({
       data-variant={variant}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div
+          data-testid="dir-picker-header-meta"
+          className={
+            isMobile
+              ? 'flex min-w-0 w-full flex-col gap-1'
+              : 'flex min-w-0 flex-1 items-center gap-2'
+          }
+        >
           <span className="shrink-0 text-caption font-medium text-muted-foreground">
             {t('settings.dirPickerTitle')}
           </span>
           {rootPath ? (
-            <span className="truncate font-code text-caption text-muted-foreground">
+            <span
+              data-testid="dir-picker-root-path"
+              className="truncate font-code text-caption text-muted-foreground"
+            >
               {rootPath}
             </span>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className={`flex shrink-0 items-center ${isMobile ? 'w-full justify-end gap-2' : 'gap-1'}`}>
           {createSupported && rootPath ? (
             <Button
               type="button"
               variant="outline"
               size={isMobile ? 'default' : 'sm'}
+              density={controlDensity}
               disabled={disabled || !isConnected}
               data-testid="dir-picker-new-root-folder"
               onClick={() => handleStartCreate(resolveActiveCreateParent())}
@@ -652,6 +858,7 @@ export function ProjectDirectoryPicker({
                 type="button"
                 variant="outline"
                 size={isMobile ? 'icon' : 'icon-sm'}
+                density={controlDensity}
                 disabled={disabled || !isConnected || rootLoading}
                 aria-label={t('settings.dirPickerRefresh')}
                 data-testid="dir-picker-refresh"
@@ -666,6 +873,7 @@ export function ProjectDirectoryPicker({
 
       <Input
         size={isMobile ? 'default' : 'sm'}
+        density={controlDensity}
         value={filterText}
         disabled={disabled || !isConnected}
         placeholder={t('settings.dirPickerFilterPlaceholder')}
@@ -673,6 +881,90 @@ export function ProjectDirectoryPicker({
         data-testid="dir-picker-filter"
         onChange={(e) => setFilterText(e.currentTarget.value)}
       />
+
+      {capabilityFeedback ? (
+        <CapabilityNotice
+          feedback={capabilityFeedback}
+          density={isMobile ? 'mobile' : 'desktop'}
+          testId="dir-picker-capability-notice"
+          onAction={
+            capabilityFeedback.actionKind === 'reauthenticate'
+              ? () => {
+                  const targetScope = scopeKeyRef.current;
+                  const reqSeq = ++inlineSeqRef.current;
+                  const isCurrentRecovery = (): boolean =>
+                    mountedRef.current &&
+                    scopeKeyRef.current === targetScope &&
+                    inlineSeqRef.current === reqSeq;
+                  if (onReauthenticateGateway) {
+                    void Promise.resolve(
+                      onReauthenticateGateway({
+                        gatewayId: effectiveGatewayId,
+                        profile: effectiveProfileName,
+                      }),
+                    ).then((res) => {
+                      if (!isCurrentRecovery()) return;
+                      if (res && typeof res === 'object' && 'ok' in res && res.ok === false) {
+                        setErrorText(t('settings.loadFailed'));
+                        return;
+                      }
+                      setCapabilityFeedback(null);
+                      if (res && typeof res === 'object' && 'capabilityProfile' in res && res.capabilityProfile) {
+                        setLiveCapabilityProfile(res.capabilityProfile);
+                      }
+                    });
+                  } else if (onRefreshCapabilityStatus) {
+                    void Promise.resolve(
+                      onRefreshCapabilityStatus({
+                        gatewayId: effectiveGatewayId,
+                        profile: effectiveProfileName,
+                      }),
+                    ).then((res) => {
+                      if (!isCurrentRecovery()) return;
+                      if (res && typeof res === 'object' && 'ok' in res && res.ok === false) return;
+                      setCapabilityFeedback(null);
+                      if (res && typeof res === 'object' && 'capabilityProfile' in res && res.capabilityProfile) {
+                        setLiveCapabilityProfile(res.capabilityProfile);
+                      }
+                    });
+                  }
+                }
+              : capabilityFeedback.actionKind === 'retry' ||
+                  capabilityFeedback.actionKind === 'refresh-status'
+                ? () => {
+                    const targetScope = scopeKeyRef.current;
+                    const reqSeq = ++inlineSeqRef.current;
+                    const isCurrentRecovery = (): boolean =>
+                      mountedRef.current &&
+                      scopeKeyRef.current === targetScope &&
+                      inlineSeqRef.current === reqSeq;
+                    if (onRefreshCapabilityStatus) {
+                      void Promise.resolve(
+                        onRefreshCapabilityStatus({
+                          gatewayId: effectiveGatewayId,
+                          profile: effectiveProfileName,
+                        }),
+                      ).then((res) => {
+                        if (!isCurrentRecovery()) return;
+                        if (res && typeof res === 'object' && 'ok' in res && res.ok === false) {
+                          setErrorText(t('settings.loadFailed'));
+                          return;
+                        }
+                        setCapabilityFeedback(null);
+                        if (res && typeof res === 'object' && 'capabilityProfile' in res && res.capabilityProfile) {
+                          setLiveCapabilityProfile(res.capabilityProfile);
+                        }
+                      });
+                    } else {
+                      setCapabilityFeedback(null);
+                      void loadDirectory(rootPath || '', { expand: true });
+                    }
+                  }
+                : undefined
+          }
+          onDismiss={() => setCapabilityFeedback(null)}
+        />
+      ) : null}
 
       {errorText ? (
         <div
@@ -684,6 +976,7 @@ export function ProjectDirectoryPicker({
           <Button
             type="button"
             size={isMobile ? 'default' : 'sm'}
+            density={controlDensity}
             variant="ghost"
             className="shrink-0"
             onClick={() => void loadDirectory(rootPath || '', { expand: true })}

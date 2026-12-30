@@ -1,12 +1,20 @@
 import * as React from 'react';
 import { Check, Download, Search } from 'lucide-react';
-import type { SkillHubSearchResult } from '@hermes-flux/core';
+import {
+  compareGatewaySemver,
+  coreT,
+  sanitizeCapabilityNoticeText,
+  type CapabilityFeedbackDescriptor,
+  type ClassifiedSkillsError,
+  type SkillHubSearchResult,
+} from '@hermes-flux/core';
 import { t } from '../../i18n/index.js';
 import { cn } from '../../lib/utils.js';
 import { Badge } from '../primitives/Badge.js';
 import { Button } from '../primitives/Button.js';
 import { Input } from '../primitives/Input.js';
 import { Surface } from '../primitives/Surface.js';
+import { CapabilityNotice } from '../patterns/CapabilityNotice.js';
 import { EmptyState } from '../patterns/EmptyState.js';
 import { ModalShell } from '../patterns/ModalShell.js';
 import type { SettingsActionResult } from './settingsModel.js';
@@ -29,6 +37,8 @@ export interface SkillInstallDialogProps {
   open: boolean;
   presentation?: 'dialog' | 'page';
   pageDensity?: 'desktop' | 'mobile';
+  gatewayId?: string;
+  gatewayVersion?: string | null;
   targetProfile: string;
   installedNames: ReadonlySet<string>;
   onClose: () => void;
@@ -37,15 +47,93 @@ export interface SkillInstallDialogProps {
     profile: string,
     query: string,
     page?: number,
-  ) => Promise<{ ok: boolean; data?: SkillHubSearchResult; message?: string }>;
+  ) => Promise<{
+    ok: boolean;
+    data?: SkillHubSearchResult;
+    message?: string;
+    skillsError?: ClassifiedSkillsError;
+  }>;
   onInstallSkill?: (profile: string, name: string) => Promise<SettingsActionResult>;
   onNotify: (message: string) => void;
 }
+
+export function buildSkillsCapabilityNotice(
+  skillsError?: ClassifiedSkillsError,
+  context?: { gatewayId?: string; currentVersion?: string | null },
+): CapabilityFeedbackDescriptor | undefined {
+  if (!skillsError || skillsError.kind === 'other') return undefined;
+  const gatewayId = context?.gatewayId?.trim() || 'default';
+  const currentVersion = context?.currentVersion?.trim() || null;
+
+  if (skillsError.kind === 'hub-source-deprecated') {
+    const sourceLabel =
+      skillsError.deprecatedSource === 'clawhub'
+        ? 'ClawHub'
+        : skillsError.deprecatedSource === 'skills.sh'
+          ? 'skills.sh'
+          : 'hub';
+    return {
+      capabilityId: 'skillsRevoked',
+      gatewayId,
+      reason: 'backend-disabled',
+      currentVersion,
+      minRequiredVersion: null,
+      upgradeHint: null,
+      titleKey: 'capability.backendDisabledTitle',
+      bodyKey: 'skills.hubDeprecated',
+      actionKind: 'none',
+      preserveDrafts: true,
+      detail: sourceLabel,
+      message: coreT('skills.hubDeprecated', { source: sourceLabel }),
+    };
+  }
+
+  const safeMessage = sanitizeCapabilityNoticeText(skillsError.userMessage) || skillsError.userMessage;
+
+  if (skillsError.kind === 'method-unsupported') {
+    const cmp0216 = compareGatewaySemver(currentVersion, '0.21.6');
+    const isBelowMethodIntro = cmp0216 !== null && cmp0216 < 0;
+    return {
+      capabilityId: 'skillsManage',
+      gatewayId,
+      reason: isBelowMethodIntro ? 'low-gateway-version' : 'backend-disabled',
+      currentVersion,
+      minRequiredVersion: isBelowMethodIntro ? '0.21.6' : null,
+      upgradeHint: isBelowMethodIntro ? 'hermes update' : null,
+      titleKey: isBelowMethodIntro ? 'capability.lowVersionTitle' : 'capability.backendDisabledTitle',
+      bodyKey: isBelowMethodIntro ? 'capability.lowVersionBody' : 'capability.backendDisabledBody',
+      actionKind: isBelowMethodIntro ? 'upgrade-guide' : 'none',
+      preserveDrafts: true,
+      detail: safeMessage,
+      message: safeMessage,
+    };
+  }
+
+  return {
+    capabilityId: 'skillsRevoked',
+    gatewayId,
+    reason: 'backend-disabled',
+    currentVersion,
+    minRequiredVersion: null,
+    upgradeHint: null,
+    titleKey: 'capability.backendDisabledTitle',
+    bodyKey: 'capability.backendDisabledBody',
+    actionKind: 'none',
+    preserveDrafts: true,
+    detail: safeMessage,
+    message: safeMessage,
+  };
+}
+
+const EMPTY_SEARCH_RESULT: SkillHubSearchResult = { rows: [], page: 1, totalPages: 1, total: 0 };
+const EMPTY_INSTALLED_SET: ReadonlySet<string> = new Set();
 
 export function SkillInstallDialog({
   open,
   presentation = 'dialog',
   pageDensity = 'mobile',
+  gatewayId,
+  gatewayVersion,
   targetProfile,
   installedNames,
   onClose,
@@ -56,19 +144,42 @@ export function SkillInstallDialog({
 }: SkillInstallDialogProps): React.ReactElement | null {
   const isPage = presentation === 'page';
   const controlDensity = isPage ? pageDensity : 'desktop';
-  const [query, setQuery] = React.useState('');
+  const normalizedProfile = targetProfile.trim() || 'default';
+  const scopeKey = `${gatewayId?.trim() || 'default'}::${normalizedProfile}`;
+  const [queryState, setQueryState] = React.useState<{ profile: string; value: string }>(() => ({
+    profile: normalizedProfile,
+    value: '',
+  }));
+  const effectiveQuery = queryState.profile === normalizedProfile ? queryState.value : '';
   const [page, setPage] = React.useState(1);
   const [state, setState] = React.useState<{
+    scopeKey: string;
     loading: boolean;
     data: SkillHubSearchResult;
     error?: string;
+    capabilityNotice?: CapabilityFeedbackDescriptor;
   }>({
+    scopeKey,
     loading: false,
-    data: { rows: [], page: 1, totalPages: 1, total: 0 },
+    data: EMPTY_SEARCH_RESULT,
   });
-  const [installingId, setInstallingId] = React.useState<string | null>(null);
-  const [sessionInstalled, setSessionInstalled] = React.useState<Set<string>>(() => new Set());
+  const [installingState, setInstallingId] = React.useState<{
+    scopeKey: string;
+    skillRef: string;
+  } | null>(null);
+  const [sessionInstalled, setSessionInstalled] = React.useState<{
+    scopeKey: string;
+    names: Set<string>;
+  }>(() => ({ scopeKey, names: new Set() }));
+  const mountedRef = React.useRef(true);
   const seqRef = React.useRef(0);
+  const wasOpenRef = React.useRef(false);
+  const liveScopeKeyRef = React.useRef(scopeKey);
+  liveScopeKeyRef.current = scopeKey;
+  const effectScopeKeyRef = React.useRef(scopeKey);
+  const effectProfileRef = React.useRef(normalizedProfile);
+  const queryRef = React.useRef(effectiveQuery);
+  queryRef.current = effectiveQuery;
   const onBusyChangeRef = React.useRef(onBusyChange);
   onBusyChangeRef.current = onBusyChange;
   const busyRef = React.useRef(false);
@@ -82,103 +193,213 @@ export function SkillInstallDialog({
   const runSearch = React.useCallback(
     async (nextQuery: string, nextPage: number) => {
       if (!onSearchSkills) return;
+      const targetScope = liveScopeKeyRef.current;
       const seq = ++seqRef.current;
-      setState((prev) => ({ ...prev, loading: true, error: undefined }));
+      setState((prev) => ({
+        scopeKey: targetScope,
+        loading: true,
+        data: prev.scopeKey === targetScope ? prev.data : EMPTY_SEARCH_RESULT,
+        error: undefined,
+        capabilityNotice: undefined,
+      }));
       try {
         const result = await onSearchSkills(targetProfile, nextQuery, nextPage);
-        if (seq !== seqRef.current) return;
+        if (!mountedRef.current || seq !== seqRef.current || liveScopeKeyRef.current !== targetScope) {
+          return;
+        }
         if (!result.ok || !result.data) {
+          const notice = buildSkillsCapabilityNotice(result.skillsError, {
+            gatewayId,
+            currentVersion: gatewayVersion,
+          });
+          const safeError = sanitizeCapabilityNoticeText(result.message) || t('settings.loadFailed');
           setState((prev) => ({
-            ...prev,
+            scopeKey: targetScope,
             loading: false,
-            error: result.message || t('settings.loadFailed'),
+            data: prev.scopeKey === targetScope ? prev.data : EMPTY_SEARCH_RESULT,
+            error: notice ? undefined : safeError,
+            capabilityNotice: notice,
           }));
           return;
         }
         setPage(result.data.page);
-        setState({ loading: false, data: result.data });
+        setState({ scopeKey: targetScope, loading: false, data: result.data });
       } catch (err) {
-        if (seq !== seqRef.current) return;
+        if (!mountedRef.current || seq !== seqRef.current || liveScopeKeyRef.current !== targetScope) {
+          return;
+        }
+        const safeError =
+          sanitizeCapabilityNoticeText(err instanceof Error ? err.message : undefined) ||
+          t('settings.loadFailed');
         setState((prev) => ({
-          ...prev,
+          scopeKey: targetScope,
           loading: false,
-          error: err instanceof Error && err.message ? err.message : t('settings.loadFailed'),
+          data: prev.scopeKey === targetScope ? prev.data : EMPTY_SEARCH_RESULT,
+          error: safeError,
         }));
       }
     },
-    [onSearchSkills, targetProfile],
+    [onSearchSkills, targetProfile, gatewayId, gatewayVersion],
   );
 
   React.useEffect(() => {
-    if (!open) {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       seqRef.current += 1;
       installSeqRef.current += 1;
+      notifyBusy(false);
+    };
+  }, [notifyBusy]);
+
+  React.useEffect(() => {
+    if (!open) {
+      wasOpenRef.current = false;
+      seqRef.current += 1;
+      installSeqRef.current += 1;
+      setQueryState({ profile: normalizedProfile, value: '' });
       setInstallingId(null);
       notifyBusy(false);
       return;
     }
-    setQuery('');
-    setPage(1);
-    setSessionInstalled(new Set());
-    setInstallingId(null);
-    notifyBusy(false);
-    void runSearch('', 1);
-  }, [open, runSearch]);
-
-  React.useEffect(() => () => {
-    seqRef.current += 1;
-    installSeqRef.current += 1;
-    notifyBusy(false);
-  }, []);
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      effectScopeKeyRef.current = scopeKey;
+      effectProfileRef.current = normalizedProfile;
+      setQueryState({ profile: normalizedProfile, value: '' });
+      setPage(1);
+      setSessionInstalled({ scopeKey, names: new Set() });
+      setInstallingId(null);
+      notifyBusy(false);
+      setState({
+        scopeKey,
+        loading: Boolean(onSearchSkills),
+        data: EMPTY_SEARCH_RESULT,
+      });
+      void runSearch('', 1);
+      return;
+    }
+    if (effectScopeKeyRef.current !== scopeKey) {
+      const isSameProfile = effectProfileRef.current === normalizedProfile;
+      effectScopeKeyRef.current = scopeKey;
+      effectProfileRef.current = normalizedProfile;
+      seqRef.current += 1;
+      installSeqRef.current += 1;
+      setPage(1);
+      setSessionInstalled({ scopeKey, names: new Set() });
+      setInstallingId(null);
+      notifyBusy(false);
+      if (!isSameProfile) {
+        setQueryState({ profile: normalizedProfile, value: '' });
+        queryRef.current = '';
+      }
+      setState({
+        scopeKey,
+        loading: Boolean(onSearchSkills),
+        data: EMPTY_SEARCH_RESULT,
+        error: undefined,
+        capabilityNotice: undefined,
+      });
+      void runSearch(isSameProfile ? queryRef.current : '', 1);
+    }
+  }, [open, scopeKey, normalizedProfile, onSearchSkills, runSearch, notifyBusy]);
 
   if (!open) return null;
 
-  const handleInstall = async (skillRef: string, displayName: string): Promise<void> => {
-    if (!onInstallSkill || installingId) return;
+  const isScopeSynced = state.scopeKey === scopeKey;
+  const effectiveLoading = !isScopeSynced || state.loading;
+  const data = isScopeSynced ? state.data : EMPTY_SEARCH_RESULT;
+  const visibleError = isScopeSynced ? state.error : undefined;
+  const visibleCapabilityNotice = isScopeSynced ? state.capabilityNotice : undefined;
+  const visibleSessionInstalled =
+    sessionInstalled.scopeKey === scopeKey ? sessionInstalled.names : EMPTY_INSTALLED_SET;
+  const installingId =
+    installingState && installingState.scopeKey === scopeKey ? installingState.skillRef : null;
+
+  const handleInstall = async (
+    skillRef: string,
+    displayName: string,
+    rowScopeKey: string,
+  ): Promise<void> => {
+    if (
+      !onInstallSkill ||
+      installingId ||
+      effectiveLoading ||
+      rowScopeKey !== scopeKey ||
+      rowScopeKey !== liveScopeKeyRef.current
+    ) {
+      return;
+    }
+    const targetScope = rowScopeKey;
     const installSeq = ++installSeqRef.current;
-    setInstallingId(skillRef);
+    setInstallingId({ scopeKey: targetScope, skillRef });
     notifyBusy(true);
     try {
       const result = await onInstallSkill(targetProfile, skillRef);
-      if (installSeq !== installSeqRef.current) return;
+      if (
+        !mountedRef.current ||
+        installSeq !== installSeqRef.current ||
+        liveScopeKeyRef.current !== targetScope
+      ) {
+        return;
+      }
       if (!result.ok) {
+        const notice = buildSkillsCapabilityNotice(result.skillsError, {
+          gatewayId,
+          currentVersion: gatewayVersion,
+        });
+        const safeError = sanitizeCapabilityNoticeText(result.message) || t('settings.loadFailed');
         setState((prev) => ({
-          ...prev,
-          error: t('bot.skillInstallFailed', { message: result.message || t('settings.loadFailed') }),
+          scopeKey: targetScope,
+          loading: false,
+          data: prev.scopeKey === targetScope ? prev.data : EMPTY_SEARCH_RESULT,
+          error: notice ? undefined : t('bot.skillInstallFailed', { message: safeError }),
+          capabilityNotice: notice,
         }));
         return;
       }
       setSessionInstalled((prev) => {
-        const next = new Set(prev);
+        const next = new Set(prev.scopeKey === targetScope ? prev.names : undefined);
         next.add(skillRef);
         next.add(displayName);
-        return next;
+        return { scopeKey: targetScope, names: next };
       });
       onNotify(t('bot.skillInstalled', { name: displayName }));
     } catch (err) {
-      if (installSeq !== installSeqRef.current) return;
+      if (
+        !mountedRef.current ||
+        installSeq !== installSeqRef.current ||
+        liveScopeKeyRef.current !== targetScope
+      ) {
+        return;
+      }
+      const safeError =
+        sanitizeCapabilityNoticeText(err instanceof Error ? err.message : undefined) ||
+        t('settings.loadFailed');
       setState((prev) => ({
-        ...prev,
-        error: t('bot.skillInstallFailed', {
-          message: err instanceof Error && err.message ? err.message : t('settings.loadFailed'),
-        }),
+        scopeKey: targetScope,
+        loading: false,
+        data: prev.scopeKey === targetScope ? prev.data : EMPTY_SEARCH_RESULT,
+        error: t('bot.skillInstallFailed', { message: safeError }),
       }));
     } finally {
-      setInstallingId(null);
-      if (installSeq === installSeqRef.current) {
+      if (
+        mountedRef.current &&
+        liveScopeKeyRef.current === targetScope &&
+        installSeq === installSeqRef.current
+      ) {
+        setInstallingId(null);
         notifyBusy(false);
       }
     }
   };
-
-  const { data } = state;
 
   const searchForm = (
     <form
       className="flex items-center gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        void runSearch(query, 1);
+        void runSearch(effectiveQuery, 1);
       }}
     >
       <div className="relative min-w-0 flex-1">
@@ -187,8 +408,8 @@ export function SkillInstallDialog({
           size={isPage ? 'default' : 'sm'}
           density={controlDensity}
           disabled={Boolean(installingId)}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          value={effectiveQuery}
+          onChange={(event) => setQueryState({ profile: normalizedProfile, value: event.target.value })}
           placeholder={t('bot.skillHubSearchPlaceholder')}
           aria-label={t('bot.skillHubSearchPlaceholder')}
           className="pl-8"
@@ -199,7 +420,7 @@ export function SkillInstallDialog({
         variant="outline"
         size={isPage ? 'default' : 'sm'}
         density={controlDensity}
-        disabled={state.loading || Boolean(installingId)}
+        disabled={effectiveLoading || Boolean(installingId)}
       >
         {t('bot.skillHubSearchAction')}
       </Button>
@@ -213,9 +434,9 @@ export function SkillInstallDialog({
         variant="outline"
         size={isPage ? 'sm' : 'xs'}
         density={controlDensity}
-        disabled={state.loading || Boolean(installingId) || page <= 1}
+        disabled={effectiveLoading || Boolean(installingId) || page <= 1}
         onClick={() => {
-          void runSearch(query, page - 1);
+          void runSearch(effectiveQuery, page - 1);
         }}
       >
         {t('bot.skillHubPrev')}
@@ -228,9 +449,9 @@ export function SkillInstallDialog({
         variant="outline"
         size={isPage ? 'sm' : 'xs'}
         density={controlDensity}
-        disabled={state.loading || Boolean(installingId) || page >= data.totalPages}
+        disabled={effectiveLoading || Boolean(installingId) || page >= data.totalPages}
         onClick={() => {
-          void runSearch(query, page + 1);
+          void runSearch(effectiveQuery, page + 1);
         }}
       >
         {t('bot.skillHubNext')}
@@ -240,7 +461,28 @@ export function SkillInstallDialog({
 
   const listBody = (
     <div className="flex flex-col gap-3">
-      {state.error ? (
+      {visibleCapabilityNotice ? (
+        <CapabilityNotice
+          feedback={visibleCapabilityNotice}
+          density={controlDensity}
+          testId="skill-hub-capability-notice"
+          onAction={
+            visibleCapabilityNotice.actionKind === 'upgrade-guide'
+              ? () => {
+                  const cmd = visibleCapabilityNotice.upgradeHint || 'hermes update';
+                  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                    void navigator.clipboard.writeText(cmd).catch(() => {
+                      // gate-degrade: 非安全上下文剪贴板受限时回退至通知提示
+                    });
+                  }
+                  onNotify(cmd);
+                }
+              : undefined
+          }
+          onDismiss={() => setState((prev) => ({ ...prev, capabilityNotice: undefined }))}
+        />
+      ) : null}
+      {visibleError ? (
         <Surface
           level={isPage ? 'card' : 'raised'}
           padding="none"
@@ -249,11 +491,11 @@ export function SkillInstallDialog({
           role="alert"
           className="px-3 py-2"
         >
-          <p className="text-caption text-destructive">{state.error}</p>
+          <p className="text-caption text-destructive">{visibleError}</p>
         </Surface>
       ) : null}
 
-      {state.loading ? (
+      {effectiveLoading ? (
         isPage ? (
           <Surface level="card" padding="normal" bordered>
             <p className="py-8 text-center text-caption text-muted-foreground">{t('bot.skillHubLoading')}</p>
@@ -262,7 +504,7 @@ export function SkillInstallDialog({
           <p className="py-8 text-center text-caption text-muted-foreground">{t('bot.skillHubLoading')}</p>
         )
       ) : data.rows.length === 0 ? (
-        isPage ? (
+        visibleCapabilityNotice || visibleError ? null : isPage ? (
           <Surface level="card" padding="normal" bordered>
             <EmptyState size="compact" title={t('bot.skillHubEmpty')} />
           </Surface>
@@ -283,8 +525,8 @@ export function SkillInstallDialog({
               row.installed ||
               installedNames.has(row.name) ||
               (row.identifier ? installedNames.has(row.identifier) : false) ||
-              sessionInstalled.has(row.name) ||
-              sessionInstalled.has(refId);
+              visibleSessionInstalled.has(row.name) ||
+              visibleSessionInstalled.has(refId);
             const busyHere = installingId === refId;
             return (
               <div
@@ -305,9 +547,9 @@ export function SkillInstallDialog({
                   size={isPage ? 'sm' : 'xs'}
                   density={controlDensity}
                   variant={installed ? 'ghost' : 'outline'}
-                  disabled={installed || Boolean(installingId) || !onInstallSkill}
+                  disabled={installed || effectiveLoading || Boolean(installingId) || !onInstallSkill}
                   onClick={() => {
-                    void handleInstall(refId, row.name);
+                    void handleInstall(refId, row.name, scopeKey);
                   }}
                 >
                   {installed ? (

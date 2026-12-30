@@ -26,6 +26,7 @@ import type {
   RelayGatewayQuotaLimitInfo,
 } from '../relay/accountClient.js';
 import type { CredentialRef } from './credential.js';
+import type { WsHandshakeRejectionDecision } from './wsHandshakeRejection.js';
 
 export type GatewayInstanceId = string;
 
@@ -94,6 +95,7 @@ export interface GatewaySlotHealth {
   installId?: string;
   version?: string;
   protocolMode?: GatewayProtocolMode;
+  handshakeRejection?: WsHandshakeRejectionDecision;
 }
 
 export interface GatewayPoolHealthSummary {

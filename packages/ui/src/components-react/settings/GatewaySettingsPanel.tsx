@@ -42,6 +42,7 @@ import { GatewayManageSubpage } from './GatewayManageSubpage.js';
 import { GatewayDevicesSubpage } from './GatewayDevicesSubpage.js';
 import { GatewayRelayAccessSubpage } from './GatewayRelayAccessSubpage.js';
 import { GatewaySettingsDialogs } from './GatewaySettingsDialogs.js';
+import { GatewayHandshakeNotice } from './GatewayHandshakeNotice.js';
 import {
   isGatewayTestStale,
   resolveActiveRouteInfo,
@@ -1157,7 +1158,7 @@ export function GatewaySettingsPanel({
                             ) : null}
                           </div>
 
-                          {isEnabled && item.error && (item.status === 'offline' || item.status === 'auth_error') ? (
+                          {isEnabled && !item.handshakeRejection && item.error && (item.status === 'offline' || item.status === 'auth_error') ? (
                             <span
                               className={cn(
                                 'truncate text-micro',
@@ -1220,6 +1221,10 @@ export function GatewaySettingsPanel({
                         />
                       </div>
                     </div>
+
+                    {isEnabled && item.handshakeRejection && (item.status === 'offline' || item.status === 'auth_error') ? (
+                      <GatewayHandshakeNotice gatewayId={item.id} decision={item.handshakeRejection} embedded compact className={isMobileShell ? '' : 'mt-2 pl-12 pr-2'} />
+                    ) : null}
 
                     {isMobileShell &&
                     ((isEnabled && (item.status === 'auth_error' || item.status === 'offline')) ||

@@ -386,11 +386,16 @@ export function ProjectsPanel({
           open={createOpen}
           variant="desktop"
           isConnected={isConnected}
+          gatewayId={snapshot.selectedGatewayId}
+          profileName={snapshot.scopedProfile || snapshot.gateway.profileName || 'default'}
+          capabilityProfile={snapshot.selectedGatewayCapabilityProfile}
           onClose={() => setCreateOpen(false)}
           onCreateProject={actions.onCreateProject}
           onBrowseProjectDirectory={actions.onBrowseProjectDirectory}
           onCreateProjectDirectory={actions.onCreateProjectDirectory}
           onRenameProjectDirectory={actions.onRenameProjectDirectory}
+          onRefreshCapabilityStatus={actions.onRefreshProjectDirectoryCapability}
+          onReauthenticateGateway={actions.onReauthenticateProjectDirectoryGateway}
         />
       ) : null}
     </div>

@@ -27,8 +27,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { REPO_ROOT, SUITES, listSuiteFiles } from './lib/test-targets.mjs';
+
+const CENSUS_SCRIPT_PATH = fileURLToPath(import.meta.url);
 
 /**
  * 允许存在的 skip 数量上限。
@@ -204,12 +208,114 @@ export function parseTapFailures(output, limit = 12) {
   return failures;
 }
 
+export const DEFAULT_MAX_CMD_CHARS = 16_000;
+
+function estimateArgCmdChars(arg) {
+  return String(arg).length + 3;
+}
+
+export function estimateCommandLength(execPath, baseArgs, files) {
+  return (
+    estimateArgCmdChars(execPath) +
+    baseArgs.reduce((acc, arg) => acc + estimateArgCmdChars(arg), 0) +
+    files.reduce((acc, file) => acc + estimateArgCmdChars(file), 0) +
+    64
+  );
+}
+
+function buildCensusBaseArgs(concurrency, lcovDestination) {
+  const args = lcovDestination
+    ? [
+        '--test',
+        '--experimental-test-coverage',
+        '--test-reporter=tap',
+        '--test-reporter-destination=stdout',
+        '--test-reporter=lcov',
+        `--test-reporter-destination=${lcovDestination}`,
+      ]
+    : ['--test', '--test-reporter=tap'];
+  if (concurrency) args.push(`--test-concurrency=${concurrency}`);
+  return args;
+}
+
+/**
+ * 单进程清单执行器（通过 `--run-manifest=<json>` 调用）：
+ * 在单一 Node 进程内调用 `node:test` 的 `run({ files, concurrency, isolation: 'process', coverage })`，
+ * 由 V8 原生覆盖率收集器按原始字节偏移合并全部文件的行/分支/函数覆盖，再直接输出单一原生 LCOV 与 TAP，
+ * 既彻底避免 Windows CreateProcess 32,767 字符命令行溢出（ENAMETOOLONG），又杜绝有损 LCOV 文本拼接。
+ */
+async function runManifestFile(manifestPath) {
+  const raw = fs.readFileSync(manifestPath, 'utf8');
+  const cfg = JSON.parse(raw);
+  const { run } = await import('node:test');
+  const { tap, lcov } = await import('node:test/reporters');
+
+  const files = Array.isArray(cfg.files) ? cfg.files : [];
+  const lcovOut = typeof cfg.lcovOut === 'string' && cfg.lcovOut.trim() ? cfg.lcovOut.trim() : null;
+  const runOpts = {
+    files,
+    isolation: 'process',
+    coverage: Boolean(lcovOut),
+    ...(typeof cfg.concurrency === 'number' && cfg.concurrency > 0 ? { concurrency: cfg.concurrency } : {}),
+  };
+
+  const stream = run(runOpts);
+  let hadFailure = false;
+  let finalSummarySuccess = null;
+
+  const tapInput = new PassThrough({ objectMode: true });
+  const lcovInput = lcovOut ? new PassThrough({ objectMode: true }) : null;
+
+  const tapOut = tapInput.compose(tap);
+  const tapDone = new Promise((resolve, reject) => {
+    tapOut.on('end', resolve);
+    tapOut.on('error', reject);
+  });
+  tapOut.pipe(process.stdout);
+
+  let lcovDone = Promise.resolve();
+  if (lcovOut && lcovInput) {
+    fs.mkdirSync(path.dirname(lcovOut), { recursive: true });
+    const lcovFileStream = fs.createWriteStream(lcovOut, 'utf8');
+    lcovDone = new Promise((resolve, reject) => {
+      lcovFileStream.on('finish', resolve);
+      lcovFileStream.on('error', reject);
+    });
+    lcovInput.compose(lcov).pipe(lcovFileStream);
+  }
+
+  stream.on('data', (event) => {
+    if (event?.type === 'test:fail') {
+      const isTodoFailure = event.data?.todo !== undefined && event.data?.todo !== false;
+      if (!isTodoFailure) {
+        hadFailure = true;
+      }
+    } else if (event?.type === 'test:summary' && event.data?.file === undefined) {
+      finalSummarySuccess = event.data?.success === true;
+    }
+    tapInput.write(event);
+    if (lcovInput) lcovInput.write(event);
+  });
+  stream.on('end', () => {
+    tapInput.end();
+    if (lcovInput) lcovInput.end();
+  });
+  stream.on('error', (err) => {
+    hadFailure = true;
+    tapInput.destroy(err);
+    if (lcovInput) lcovInput.destroy(err);
+  });
+
+  await Promise.all([tapDone, lcovDone]);
+  if (hadFailure || finalSummarySuccess === false) process.exitCode = 1;
+}
+
 /**
  * 执行一个套件并断言其执行量。
  *
  * @param {string} suiteName SUITES 中的键
- * @param {{concurrency?: number, timeoutMs?: number}} [opts]
- * @returns {{ok: boolean, suite: string, files: number, summary: object|null, problems: string[]}}
+ * @param {{concurrency?: number, timeoutMs?: number, lcovOut?: string, maxCmdChars?: number, spawnImpl?: typeof spawnSync}} [opts]
+ * @returns {{ok: boolean, suite: string, files: number, batches: number, usedManifest: boolean, elapsedMs: number, summary: object|null, problems: string[], failures: Array<{name: string, details: string[]}>}}
  */
 export function runCensus(suiteName, opts = {}) {
   const suite = SUITES[suiteName];
@@ -230,25 +336,25 @@ export function runCensus(suiteName, opts = {}) {
   }
 
   const lcovOut = typeof opts.lcovOut === 'string' && opts.lcovOut.trim() ? opts.lcovOut.trim() : null;
-  let args;
-  if (lcovOut) {
-    const resolvedLcov = path.isAbsolute(lcovOut) ? lcovOut : path.resolve(REPO_ROOT, lcovOut);
+  const resolvedLcov = lcovOut
+    ? (path.isAbsolute(lcovOut) ? lcovOut : path.resolve(REPO_ROOT, lcovOut))
+    : null;
+  if (resolvedLcov) {
     fs.mkdirSync(path.dirname(resolvedLcov), { recursive: true });
-    args = [
-      '--test',
-      '--experimental-test-coverage',
-      '--test-reporter=tap',
-      '--test-reporter-destination=stdout',
-      '--test-reporter=lcov',
-      `--test-reporter-destination=${resolvedLcov}`,
-    ];
-  } else {
-    args = ['--test', '--test-reporter=tap'];
   }
-  if (opts.concurrency) args.push(`--test-concurrency=${opts.concurrency}`);
-  args.push(...files);
+
+  const limit =
+    typeof opts.maxCmdChars === 'number' && Number.isFinite(opts.maxCmdChars) && opts.maxCmdChars > 0
+      ? opts.maxCmdChars
+      : DEFAULT_MAX_CMD_CHARS;
+  const directBaseArgs = buildCensusBaseArgs(opts.concurrency, resolvedLcov);
+  const directCmdLen = estimateCommandLength(process.execPath, directBaseArgs, files);
+  const usedManifest = files.length > 0 && directCmdLen > limit;
 
   const startedAt = Date.now();
+  const totalTimeoutMs = opts.timeoutMs ?? 30 * 60 * 1000;
+  const spawnImpl = typeof opts.spawnImpl === 'function' ? opts.spawnImpl : spawnSync;
+
   /**
    * 【防范的历史坑 (Pitfall)】先剥掉 `NODE_TEST_CONTEXT` 再 spawn。
    * 若 census 本身是在 node:test 里被调起（例如自证测试或嵌套 runner），该变量
@@ -258,14 +364,53 @@ export function runCensus(suiteName, opts = {}) {
   const childEnv = { ...process.env, FORCE_COLOR: '0' };
   delete childEnv.NODE_TEST_CONTEXT;
 
-  const result = spawnSync(process.execPath, args, {
-    cwd: REPO_ROOT,
-    encoding: 'utf8',
-    timeout: opts.timeoutMs ?? 30 * 60 * 1000,
-    maxBuffer: 256 * 1024 * 1024,
-    env: childEnv,
-  });
+  let manifestPath = null;
+  let result;
+  try {
+    let spawnArgs;
+    if (usedManifest) {
+      manifestPath = path.join(
+        os.tmpdir(),
+        `flux-census-manifest-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.json`,
+      );
+      fs.writeFileSync(
+        manifestPath,
+        JSON.stringify({
+          files,
+          ...(opts.concurrency ? { concurrency: opts.concurrency } : {}),
+          ...(resolvedLcov ? { lcovOut: resolvedLcov } : {}),
+        }),
+        'utf8',
+      );
+      spawnArgs = [CENSUS_SCRIPT_PATH, `--run-manifest=${manifestPath}`];
+    } else {
+      spawnArgs = [...directBaseArgs, ...files];
+    }
+
+    result = spawnImpl(process.execPath, spawnArgs, {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      timeout: totalTimeoutMs,
+      maxBuffer: 256 * 1024 * 1024,
+      env: childEnv,
+    });
+  } finally {
+    if (manifestPath) {
+      try {
+        if (fs.existsSync(manifestPath)) fs.unlinkSync(manifestPath);
+      // gate-degrade: 临时测试清单清理失败不影响主流程结果
+      } catch {
+        // ignore cleanup error
+      }
+    }
+  }
+
   const elapsedMs = Date.now() - startedAt;
+  if (result.error) {
+    const code = result.error.code ? `${result.error.code}: ` : '';
+    problems.push(`测试进程启动失败（${code}${result.error.message}）`);
+  }
+
   const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
   const summary = parseTapSummary(output);
   const failures = (summary.fail ?? 0) > 0 ? parseTapFailures(output) : [];
@@ -297,13 +442,17 @@ export function runCensus(suiteName, opts = {}) {
   }
 
   if (result.status !== 0 && problems.length === 0) {
-    problems.push(`测试进程退出码 ${result.status}，但汇总行显示全部通过（退出码与结果不一致）`);
+    problems.push(
+      `测试进程非零退出（退出码 ${result.status ?? result.signal ?? 'null'}），但汇总行显示全部通过（退出码与结果不一致）`,
+    );
   }
 
   return {
     ok: problems.length === 0,
     suite: suite.label,
     files: files.length,
+    batches: 1,
+    usedManifest,
     elapsedMs,
     summary,
     problems,
@@ -470,5 +619,13 @@ function main() {
 }
 
 if (SKIP_CLI_FLAGS.has(process.argv[1]?.split(/[\\/]/).pop() ?? '')) {
-  main();
+  const manifestArg = process.argv.slice(2).find((a) => a.startsWith('--run-manifest='));
+  if (manifestArg) {
+    runManifestFile(manifestArg.slice('--run-manifest='.length)).catch((err) => {
+      console.error(err);
+      process.exitCode = 1;
+    });
+  } else {
+    main();
+  }
 }

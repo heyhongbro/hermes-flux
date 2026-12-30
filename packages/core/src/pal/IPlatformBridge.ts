@@ -38,6 +38,15 @@ export interface GatewayVerifiedStatusMetadata {
   readonly configUnset?: readonly string[];
 }
 
+export interface GatewayStatusCapabilityExtras {
+  readonly profileImport?: boolean;
+  readonly privateLaunch?: boolean;
+  readonly launchLink?: boolean;
+  readonly boundHost?: string;
+  readonly authProviders?: readonly string[];
+  readonly authFlows?: readonly string[];
+}
+
 export interface GatewayAuthResult {
   ok: boolean;
   message: string;
@@ -48,9 +57,12 @@ export interface GatewayAuthResult {
   versionSource?: GatewayVersionSource;
   installId?: string;
   authError?: boolean;
+  originRejected?: boolean;
   authRequired?: boolean;
   hasReusableSession?: boolean;
+  statusVerified?: boolean;
   statusMetadata?: GatewayVerifiedStatusMetadata;
+  statusExtras?: GatewayStatusCapabilityExtras;
 }
 
 export interface GatewayProcessStatus {
@@ -149,6 +161,7 @@ export interface IPlatformBridge {
     ticket?: string;
     body?: unknown;
     params?: unknown;
+    headers?: Readonly<Record<string, string>>;
     maxInlineBytes?: number;
     noRetry?: boolean;
   }): Promise<unknown>;

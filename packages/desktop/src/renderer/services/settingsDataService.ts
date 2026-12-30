@@ -47,7 +47,7 @@ import { createSettingsController } from '../settingsController.js';
 import { createBotManagementController, createBotWizardController } from '../botManagementController.js';
 import { loadProviderCatalog } from '../providerCatalog.js';
 import { loadGatewayConfigs, saveGatewayConfigs } from '../gateway/gatewayRegistryStore.js';
-import { createProjectDirectoryActions } from './projectDirectoryActions.js';
+import { createFencedProjectDirectoryWiring } from './gatewayProfileStatusHelper.js';
 import { createMcpOAuthActions } from './mcpOAuthService.js';
 import { createSettingsGatewayController } from './settingsGatewayActions.js';
 import { createSettingsRelayController } from './settingsRelayActions.js';
@@ -830,6 +830,8 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
     const rawGateways = gatewayController.getItems();
     const gateways = attachPluginUpdatesToSettingsGateways(rawGateways, deps.pluginUpdateService?.getStatesMap(), deps.relayInstallService);
     const selectedGatewayId = resolveSelectedGatewayId();
+    const selectedSlot = deps.getGatewaySlot?.(selectedGatewayId || undefined);
+    const selectedGatewayCapabilityProfile = selectedSlot?.capabilityStore?.getProfile(selectedSlot.gatewayId);
     const roster = botRoster(selectedGatewayId);
     const selectedGw = gateways.find((gw) => gw.id === selectedGatewayId) ?? gateways[0];
     const pluginUpdateSummary = deps.pluginUpdateService?.getSummary();
@@ -874,6 +876,7 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       section: state.settingsSection,
       ...(gateways.length > 0 ? { gateways } : {}),
       ...(selectedGatewayId ? { selectedGatewayId } : {}),
+      ...(selectedGatewayCapabilityProfile ? { selectedGatewayCapabilityProfile } : {}),
       theme: state.theme,
       locale: state.lang,
       fontPrefs: deps.getFontPreferences(),
@@ -1018,13 +1021,18 @@ export function createSettingsDataService(deps: SettingsDataDeps): SettingsDataS
       onCreateProject: deps.createProject ? (p) => deps.createProject!(p, resolveSelectedGatewayId() || undefined) : undefined,
       onUpdateProject: deps.updateProject ? (id, patch) => deps.updateProject!(id, patch, resolveSelectedGatewayId() || undefined) : undefined,
       onDeleteProject: deps.deleteProject ? (id) => deps.deleteProject!(id, resolveSelectedGatewayId() || undefined) : undefined,
-      ...createProjectDirectoryActions({
+      ...createFencedProjectDirectoryWiring({
         getState: deps.getState,
+        resolveSelectedGatewayId,
+        resolveTargetProfile: (gwId) => scopedProfileName(gwId) || gatewayController.getProfileNameForGateway(gwId),
+        getGatewaySlot: deps.getGatewaySlot,
         getGatewayClient: resolveSettingsClient,
         getGatewayUrl: resolveSettingsGatewayUrl,
         isGatewayConnected: isSettingsGatewayConnected,
         getDesktopApi: deps.getDesktopApi,
         getEffectiveUrl: deps.getEffectiveUrl,
+        connectGatewayInstance: deps.connectGatewayInstance,
+        renderSettingsSurface,
       }),
       onRefreshProfiles: () => { void getBotManagementController().loadRoster(true); },
       onScopeProfileChange: (profile) => {

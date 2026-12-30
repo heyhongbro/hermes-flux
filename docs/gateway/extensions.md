@@ -5,15 +5,15 @@
 
 | Method | Params (Contract) | Result (Contract) | Call Sites | Live Probe |
 | --- | --- | --- | --- | --- |
-| `mcp.catalog` | `profile` | `servers` | `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:60` | Skipped: MCP catalog lookup RPC is explicitly skipped in offline probes without .env and guarded by the contract allowlist plus core/desktop unit tests; run probe:gateway against a live gateway to record. |
-| `mcp.servers.add` | `profile` `name` `preset` `config` `bearer_token` | `ok` `name` `server` | `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:81` | Skipped: MCP server creation write operation is explicitly skipped in offline probes without .env and guarded by the contract allowlist plus parameter-construction unit tests; run probe:gateway against a live gateway to record. |
-| `mcp.servers.remove` | `profile` `name` | `ok` `removed` | `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:105` | Skipped: MCP server removal write operation is explicitly skipped in offline probes without .env and guarded by the contract allowlist plus controller unit tests; run probe:gateway against a live gateway to record. |
+| `mcp.catalog` | `profile` | `servers` | `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:62` | Skipped: MCP catalog lookup RPC is explicitly skipped in offline probes without .env and guarded by the contract allowlist plus core/desktop unit tests; run probe:gateway against a live gateway to record. |
+| `mcp.servers.add` | `profile` `name` `preset` `config` `bearer_token` | `ok` `name` `server` | `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:83` | Skipped: MCP server creation write operation is explicitly skipped in offline probes without .env and guarded by the contract allowlist plus parameter-construction unit tests; run probe:gateway against a live gateway to record. |
+| `mcp.servers.remove` | `profile` `name` | `ok` `removed` | `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:107` | Skipped: MCP server removal write operation is explicitly skipped in offline probes without .env and guarded by the contract allowlist plus controller unit tests; run probe:gateway against a live gateway to record. |
 | `mcp.servers.status` | `profile` | `servers` `checked_at` | `packages/desktop/src/renderer/services/settingsDataService.ts:556`<br>`packages/desktop/src/renderer/settingsController.ts:221` | ✅ 0.21.6 |
-| `mcp.servers.test` | `profile` `name` `refresh` | `ok` `tools` `error` `prompts` `resources` `oauth_needed` `oauth_tokens_present` | `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:131` | Skipped: MCP server health-check RPC is explicitly skipped in offline probes without .env and guarded by the contract allowlist plus result-normalization unit tests; run probe:gateway against a live gateway to record. |
-| `plugins.list` | — | `plugins` `toolsets` `portable_mcp_servers` | `packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:264`<br>`packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:282` | Skipped: Legacy read-only plugin listing fallback (pre-plugins.manage gateways); explicitly skipped in offline probes and guarded by gatewayPluginUpdateService unit tests. |
-| `plugins.manage` | `profile` `action` `key` `name` `enable` `identifier` `repo` `catalog_name` `force` `ref` `inspected_sha` `capability_consent` `accept_capabilities` `values` `names` | `plugins` `user_count` `bundled_count` `ok` `unchanged` `restart_required` `gateway_reloaded` `platforms_restarted` `activation` `cleared_memory_provider` `name` `plugin` `plugin_name` `warnings` `missing_env` `python_dependencies` `capabilities` `known_issues` `after_install_path` `enabled` `sha` `consent_required` `delta` `delta_lines` `scan_blocked` `scan_verdict` `scan_findings` `error` `written` `onboarding` `presence` `agent` `desktop` `agent_name` `desktop_name` `insecure` `path` `paired_with_agent` `unpaired_from` `results` `skipped` `current` `check_results` `auto_apply` `check_hours` | `packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:253`<br>`packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:409`<br>`packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:763`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:207`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:244`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:380`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:607`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:646`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:704`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:734`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:744`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:807`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:947` | Skipped: Plugin lifecycle management (list/check/update) inspects or mutates plugin installation directories and performs remote Git/catalog network checks on a live gateway; explicitly skipped in offline probes and guarded by pluginUpdate unit tests, contract allowlist, and live Docker nousresearch/hermes-agent verification. |
-| `skills.manage` | `profile` `action` `query` `page` `page_size` | `skills` `results` `installed` `name` `items` `page` `total_pages` `total` `info` | `packages/desktop/src/renderer/services/learningService.ts:313`<br>`packages/desktop/src/renderer/services/settingsDataService.ts:510`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:155`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:162`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:190`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:231`<br>`packages/desktop/src/renderer/settingsController.ts:222` | ✅ 0.21.6 |
-| `skills.reload` | `session_id` `profile` | `output` `result` | `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:199`<br>`packages/desktop/src/renderer/settingsController.ts:269` | ✅ 0.21.6 |
+| `mcp.servers.test` | `profile` `name` `refresh` | `ok` `tools` `error` `prompts` `resources` `oauth_needed` `oauth_tokens_present` | `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:133` | Skipped: MCP server health-check RPC is explicitly skipped in offline probes without .env and guarded by the contract allowlist plus result-normalization unit tests; run probe:gateway against a live gateway to record. |
+| `plugins.list` | — | `plugins` `toolsets` `portable_mcp_servers` | `packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:265`<br>`packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:283` | Skipped: Legacy read-only plugin listing fallback (pre-plugins.manage gateways); explicitly skipped in offline probes and guarded by gatewayPluginUpdateService unit tests. |
+| `plugins.manage` | `profile` `action` `key` `name` `enable` `identifier` `repo` `catalog_name` `force` `ref` `inspected_sha` `capability_consent` `accept_capabilities` `values` `names` | `plugins` `user_count` `bundled_count` `ok` `unchanged` `restart_required` `gateway_reloaded` `platforms_restarted` `activation` `cleared_memory_provider` `name` `plugin` `plugin_name` `warnings` `missing_env` `python_dependencies` `capabilities` `known_issues` `after_install_path` `enabled` `sha` `consent_required` `delta` `delta_lines` `scan_blocked` `scan_verdict` `scan_findings` `error` `written` `onboarding` `presence` `agent` `desktop` `agent_name` `desktop_name` `insecure` `path` `paired_with_agent` `unpaired_from` `results` `skipped` `current` `check_results` `auto_apply` `check_hours` | `packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:254`<br>`packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:410`<br>`packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:766`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:208`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:245`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:381`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:608`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:647`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:705`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:735`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:745`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:808`<br>`packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:948` | Skipped: Plugin lifecycle management (list/check/update) inspects or mutates plugin installation directories and performs remote Git/catalog network checks on a live gateway; explicitly skipped in offline probes and guarded by pluginUpdate unit tests, contract allowlist, and live Docker nousresearch/hermes-agent verification. |
+| `skills.manage` | `profile` `action` `query` `page` `page_size` | `skills` `results` `installed` `name` `items` `page` `total_pages` `total` `info` | `packages/desktop/src/renderer/services/learningService.ts:313`<br>`packages/desktop/src/renderer/services/settingsDataService.ts:510`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:157`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:164`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:199`<br>`packages/desktop/src/renderer/services/settingsExtensionsActions.ts:247`<br>`packages/desktop/src/renderer/settingsController.ts:222` | ✅ 0.21.6 |
+| `skills.reload` | `session_id` `profile` | `output` `result` | `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:208`<br>`packages/desktop/src/renderer/settingsController.ts:269` | ✅ 0.21.6 |
 
 ## Details
 
@@ -23,7 +23,7 @@
 - Result type: `McpCatalogResult`
 - Live probe: Skipped — MCP catalog lookup RPC is explicitly skipped in offline probes without .env and guarded by the contract allowlist plus core/desktop unit tests; run probe:gateway against a live gateway to record.
 - Call sites:
-  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:60`
+  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:62`
 
 ### `mcp.servers.add`
 
@@ -31,7 +31,7 @@
 - Result type: `McpServersAddResult`
 - Live probe: Skipped — MCP server creation write operation is explicitly skipped in offline probes without .env and guarded by the contract allowlist plus parameter-construction unit tests; run probe:gateway against a live gateway to record.
 - Call sites:
-  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:81`
+  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:83`
 
 ### `mcp.servers.remove`
 
@@ -39,7 +39,7 @@
 - Result type: `McpServersRemoveResult`
 - Live probe: Skipped — MCP server removal write operation is explicitly skipped in offline probes without .env and guarded by the contract allowlist plus controller unit tests; run probe:gateway against a live gateway to record.
 - Call sites:
-  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:105`
+  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:107`
 
 ### `mcp.servers.status`
 
@@ -57,7 +57,7 @@
 - Result type: `McpServersTestResult`
 - Live probe: Skipped — MCP server health-check RPC is explicitly skipped in offline probes without .env and guarded by the contract allowlist plus result-normalization unit tests; run probe:gateway against a live gateway to record.
 - Call sites:
-  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:131`
+  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:133`
 
 ### `plugins.list`
 
@@ -65,8 +65,8 @@
 - Result type: `PluginsListResult`
 - Live probe: Skipped — Legacy read-only plugin listing fallback (pre-plugins.manage gateways); explicitly skipped in offline probes and guarded by gatewayPluginUpdateService unit tests.
 - Call sites:
-  - `packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:264`
-  - `packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:282`
+  - `packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:265`
+  - `packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:283`
 
 ### `plugins.manage`
 
@@ -74,19 +74,19 @@
 - Result type: `PluginsManageResult`
 - Live probe: Skipped — Plugin lifecycle management (list/check/update) inspects or mutates plugin installation directories and performs remote Git/catalog network checks on a live gateway; explicitly skipped in offline probes and guarded by pluginUpdate unit tests, contract allowlist, and live Docker nousresearch/hermes-agent verification.
 - Call sites:
-  - `packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:253`
-  - `packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:409`
-  - `packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:763`
-  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:207`
-  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:244`
-  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:380`
-  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:607`
-  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:646`
-  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:704`
-  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:734`
-  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:744`
-  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:807`
-  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:947`
+  - `packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:254`
+  - `packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:410`
+  - `packages/desktop/src/renderer/services/gatewayPluginUpdateService.ts:766`
+  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:208`
+  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:245`
+  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:381`
+  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:608`
+  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:647`
+  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:705`
+  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:735`
+  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:745`
+  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:808`
+  - `packages/desktop/src/renderer/services/gatewayRelayInstallService.ts:948`
 
 ### `skills.manage`
 
@@ -97,10 +97,10 @@
 - Call sites:
   - `packages/desktop/src/renderer/services/learningService.ts:313`
   - `packages/desktop/src/renderer/services/settingsDataService.ts:510`
-  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:155`
-  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:162`
-  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:190`
-  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:231`
+  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:157`
+  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:164`
+  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:199`
+  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:247`
   - `packages/desktop/src/renderer/settingsController.ts:222`
 
 ### `skills.reload`
@@ -110,6 +110,6 @@
 - Live probe: Passed (Gateway 0.21.6, recorded at 2026-11-08T13:18:53.038Z)
 - Note: Recorded against local loopback gateway; remaining main baseline entries recorded against 0.22.5.
 - Call sites:
-  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:199`
+  - `packages/desktop/src/renderer/services/settingsExtensionsActions.ts:208`
   - `packages/desktop/src/renderer/settingsController.ts:269`
 

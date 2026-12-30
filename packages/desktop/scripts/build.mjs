@@ -413,6 +413,7 @@ async function buildAll() {
     nodeModuleTask('src/renderer/services/relaySessionLimitController.ts', 'dist/renderer/services/relaySessionLimitController.mjs'),
     nodeModuleTask('src/renderer/services/relaySessionOverlaySync.ts', 'dist/renderer/services/relaySessionOverlaySync.mjs'),
     nodeModuleTask('src/renderer/gateway/gatewayPurgeService.ts', 'dist/renderer/gateway/gatewayPurgeService.mjs'),
+    nodeModuleTask('src/renderer/gateway/multiGatewayAuthHelper.ts', 'dist/renderer/gateway/multiGatewayAuthHelper.mjs'),
     nodeModuleTask('src/renderer/gateway/multiGatewayRuntime.ts', 'dist/renderer/gateway/multiGatewayRuntime.mjs'),
     nodeModuleTask('src/renderer/gateway/relayGatewayAccessRuntime.ts', 'dist/renderer/gateway/relayGatewayAccessRuntime.mjs'),
     nodeModuleTask('src/renderer/gateway/multiGatewayCoordinator.ts', 'dist/renderer/gateway/multiGatewayCoordinator.mjs'),
@@ -445,6 +446,25 @@ async function buildAll() {
         __HERMES_BUILD_ID__: JSON.stringify(resolveBuildId(repoDir)),
       },
     },
+    {
+      entryPoints: [path.join(repoDir, 'packages/mobile/src/capacitor-bridge.ts')],
+      outfile: path.join(repoDir, 'packages/mobile/dist/capacitor-bridge.js'),
+      bundle: true,
+      platform: 'browser',
+      target: 'es2022',
+      format: 'iife',
+      minify: false,
+      sourcemap: true,
+      nodePaths: [path.join(repoDir, 'packages/mobile/node_modules'), path.join(repoDir, 'node_modules')],
+      define: {
+        __HERMES_APP_VERSION__: JSON.stringify(
+          String(JSON.parse(fs.readFileSync(path.join(repoDir, 'package.json'), 'utf8')).version || '0.1.0')
+            .trim()
+            .replace(/^v/, ''),
+        ),
+        __HERMES_BUILD_ID__: JSON.stringify(resolveBuildId(repoDir)),
+      },
+    },
 
     // 模型下拉与全局热键控制器
     nodeModuleTask('src/renderer/dropdownKeybindController.ts', 'dist/renderer/dropdownKeybindController.mjs'),
@@ -453,6 +473,7 @@ async function buildAll() {
     ...[
       'projectOperationService',
       'projectDirectoryActions',
+      'gatewayProfileStatusHelper',
       'groupOperationService',
       'profileManagementService',
       'botWarmHistoryHelper',

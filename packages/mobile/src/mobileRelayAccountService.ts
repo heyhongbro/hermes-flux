@@ -186,7 +186,13 @@ export interface MobileRelayRuntime {
   readonly accountService: MobileRelayAccountService;
   readonly secretStorageBackend: 'native_secure' | 'sandbox_file';
   isRelayUrl(rawUrl?: string): boolean;
-  fetchRelay(url: string, init: RequestInit, signal: AbortSignal): Promise<Response>;
+  fetchRelay(
+    url: string,
+    init: RequestInit,
+    signal: AbortSignal,
+    opts?: { deferCookieCapture?: boolean },
+  ): Promise<Response>;
+  commitRelayResponseCookies(url: string, res: Response): void;
   ensureRelayConnected(urlOrOrigin: string, opts?: { forceRefreshPop?: boolean }): Promise<{ ok: boolean; error?: string }>;
   readonly bridgeMethods: {
     clearGatewayCookie(originOrUrl: string): Promise<boolean>;
@@ -1385,7 +1391,7 @@ export function createMobileRelayRuntime(deps: {
     accountService: activeService,
     secretStorageBackend,
     isRelayUrl: (rawUrl) => mobileRelayBridge.isRelayUrl(rawUrl),
-    async fetchRelay(url, init, signal) {
+    async fetchRelay(url, init, signal, opts) {
       const parsedRelay = parseRelaySyntheticOrigin(url);
       if (!parsedRelay) {
         return mobileRelayBridge.fetchImpl(url, { ...init, signal });
@@ -1411,9 +1417,12 @@ export function createMobileRelayRuntime(deps: {
         }
       }
       const res = await mobileRelayBridge.fetchImpl(url, { ...init, headers: headerMap, signal });
-      captureCookies(url, res);
+      if (!opts?.deferCookieCapture) {
+        captureCookies(url, res);
+      }
       return res;
     },
+    commitRelayResponseCookies: captureCookies,
     ensureRelayConnected: (urlOrOrigin, opts) => activeService.ensureConnected(urlOrOrigin, opts),
     bridgeMethods: {
       async clearGatewayCookie(originOrUrl) {

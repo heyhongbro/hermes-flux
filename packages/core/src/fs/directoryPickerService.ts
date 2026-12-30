@@ -18,6 +18,8 @@
  */
 
 import type { IPlatformBridge } from '../pal/IPlatformBridge.js';
+import type { FsRenameCapabilityState } from '../gateway/capabilities.js';
+import type { CapabilityUnavailableReason } from '../gateway/capabilityFeedback.js';
 import { isPathWithinDirectory, normalizePathForMatch } from '../organization/pathMatch.js';
 import { isSpaFallbackHtml } from './fileService.js';
 import {
@@ -53,9 +55,22 @@ export type BrowseProjectDirectoryResult =
       error: string;
     };
 
+export type ProjectDirectoryMutationCode =
+  | 'FS_RENAME_DENIED'
+  | 'FS_RENAME_PENDING'
+  | 'FS_RENAME_UNKNOWN';
+
 export type ProjectDirectoryMutationResult =
   | { ok: true; path: string }
-  | { ok: false; error: string };
+  | {
+      ok: false;
+      error: string;
+      code?: ProjectDirectoryMutationCode;
+      capabilityReason?: CapabilityUnavailableReason;
+      status?: number;
+      source?: 'gateway' | 'relay';
+      detail?: string;
+    };
 
 export interface DirectoryNameValidationResult {
   ok: true;
@@ -76,6 +91,8 @@ export interface ProjectDirectoryServiceOptions {
   profile?: string;
   source?: ProjectDirectorySource;
   lockedRoot?: string | null;
+  fsRenameCapability?: FsRenameCapabilityState;
+  onFsRenameCapabilityUpdate?: (nextState: FsRenameCapabilityState, reason?: string) => void;
   execShell?: (
     command: string,
     profile?: string,
@@ -331,11 +348,18 @@ export async function browseProjectDirectory(
           entries: toDirectoryEntries(parsed),
           source: 'gateway_api',
           canCreate: true,
-          canRename: Boolean(options.execShell || (isLoopback && bridge.renameDirectory)),
+          canRename: Boolean(
+            options.fsRenameCapability !== undefined ||
+              options.execShell ||
+              (isLoopback && bridge.renameDirectory),
+          ),
         };
       }
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
+      if (lastError === 'GATEWAY_SWITCHED') {
+        return { ok: false, error: 'GATEWAY_SWITCHED' };
+      }
     }
 
     try {
@@ -363,11 +387,19 @@ export async function browseProjectDirectory(
           entries: toDirectoryEntries(parsed),
           source: 'gateway_api',
           canCreate: true,
-          canRename: Boolean(options.execShell || (isLoopback && bridge.renameDirectory)),
+          canRename: Boolean(
+            options.fsRenameCapability !== undefined ||
+              options.execShell ||
+              (isLoopback && bridge.renameDirectory),
+          ),
         };
       }
     } catch (err) {
-      if (!lastError) lastError = err instanceof Error ? err.message : String(err);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (errMsg === 'GATEWAY_SWITCHED') {
+        return { ok: false, error: 'GATEWAY_SWITCHED' };
+      }
+      if (!lastError) lastError = errMsg;
     }
   }
 
@@ -471,7 +503,7 @@ export async function createProjectDirectory(
       proxyError = validated.error;
     } catch (err) {
       proxyError = err instanceof Error ? err.message : String(err);
-      if (!isLoopback || !bridge?.createDirectory) {
+      if (proxyError === 'GATEWAY_SWITCHED' || !isLoopback || !bridge?.createDirectory) {
         return { ok: false, error: proxyError };
       }
     }
@@ -548,12 +580,192 @@ export async function renameProjectDirectory(
     }
   }
 
+  const fsCap: FsRenameCapabilityState = options.fsRenameCapability ?? 'unknown';
+  const targetProfile = (options.profile || 'default').trim() || 'default';
+
+  if (fsCap === 'supported') {
+    if (!bridge?.httpProxy || !gatewayUrl) {
+      return { ok: false, error: 'Gateway proxy unavailable' };
+    }
+    try {
+      const raw = await bridge.httpProxy({
+        baseUrl: gatewayUrl,
+        path: '/api/fs/rename',
+        method: 'POST',
+        params: { profile: targetProfile },
+        body: { path: normDir, name: validation.name },
+      });
+      if (typeof raw === 'string' && isSpaFallbackHtml(raw, '/api/fs/rename')) {
+        return { ok: false, error: 'Gateway returned HTML fallback page for /api/fs/rename' };
+      }
+      const obj = parseJsonObjectSafely(raw, '/api/fs/rename');
+      if (!obj) {
+        return { ok: false, error: 'Gateway returned invalid /api/fs/rename response' };
+      }
+      const codeStr = typeof obj.code === 'string' ? obj.code.trim() : '';
+      const bodyStatus =
+        typeof obj.status === 'number' && Number.isFinite(obj.status)
+          ? obj.status
+          : typeof obj.statusCode === 'number' && Number.isFinite(obj.statusCode)
+            ? obj.statusCode
+            : undefined;
+      if (
+        bodyStatus === 501 &&
+        (codeStr === 'atomic_rename_unsupported' || codeStr === 'rename_backend_unsupported')
+      ) {
+        const errText =
+          (typeof obj.detail === 'string' && obj.detail.trim()) ||
+          (typeof obj.error === 'string' && obj.error.trim()) ||
+          codeStr;
+        options.onFsRenameCapabilityUpdate?.('denied', errText);
+        return {
+          ok: false,
+          error: 'FS_RENAME_UNSUPPORTED_BACKEND',
+          code: 'FS_RENAME_DENIED',
+          capabilityReason: 'backend-disabled',
+          status: 501,
+          source: 'gateway',
+          detail: errText,
+        };
+      }
+      if (obj.ok === false || typeof obj.error === 'string' || typeof obj.detail === 'string') {
+        const errText =
+          (typeof obj.detail === 'string' && obj.detail.trim()) ||
+          (typeof obj.error === 'string' && obj.error.trim()) ||
+          'Failed to rename directory';
+        return {
+          ok: false,
+          error: errText,
+          ...(bodyStatus !== undefined ? { status: bodyStatus } : {}),
+          detail: errText,
+        };
+      }
+      if (obj.ok !== true || typeof obj.path !== 'string' || !obj.path.trim()) {
+        return { ok: false, error: 'Gateway returned invalid /api/fs/rename response' };
+      }
+      const returnedPath = normalizeWorkspacePath(obj.path);
+      if (
+        options.lockedRoot &&
+        !isPathWithinDirectory(normalizePathForMatch(returnedPath), normalizePathForMatch(options.lockedRoot))
+      ) {
+        return { ok: false, error: 'PATH_OUTSIDE_LOCKED_ROOT' };
+      }
+      return { ok: true, path: returnedPath };
+    } catch (err) {
+      const rec = err && typeof err === 'object' ? (err as Record<string, unknown>) : null;
+      const rawMsg =
+        err instanceof Error
+          ? err.message
+          : typeof rec?.detail === 'string'
+            ? rec.detail
+            : typeof rec?.message === 'string'
+              ? rec.message
+              : String(err);
+      let status = typeof rec?.status === 'number' ? rec.status : 0;
+      if (status === 0) {
+        const m = /(?:\bHTTP(?:\/\d(?:\.\d)?)?\s+|\bstatus(?:\s*code)?\s*[:=]\s*)([45]\d{2})\b/i.exec(rawMsg);
+        if (m) status = Number.parseInt(m[1]!, 10);
+      }
+      let detail = typeof rec?.detail === 'string' ? rec.detail.trim() : '';
+      let errCode = typeof rec?.code === 'string' ? rec.code.trim() : '';
+      if (!detail || !errCode) {
+        const jsonStart = rawMsg.indexOf('{');
+        const jsonEnd = rawMsg.lastIndexOf('}');
+        if (jsonStart >= 0 && jsonEnd > jsonStart) {
+          const parsedBody = parseJsonObjectSafely(rawMsg.slice(jsonStart, jsonEnd + 1), '/api/fs/rename');
+          if (!detail && typeof parsedBody?.detail === 'string') detail = parsedBody.detail.trim();
+          if (!errCode && typeof parsedBody?.code === 'string') errCode = parsedBody.code.trim();
+        }
+      }
+      const effectiveDetail = detail || rawMsg;
+      const explicitRelay =
+        rec?.source === 'relay' ||
+        /relay sidecar|relay proxy|upstream redirect blocked/i.test(rawMsg);
+      if (explicitRelay || status === 502) {
+        return {
+          ok: false,
+          error: effectiveDetail,
+          capabilityReason: 'relay-blocked',
+          ...(status > 0 ? { status } : {}),
+          source: 'relay',
+          detail: effectiveDetail,
+        };
+      }
+      if (status === 401 || status === 403) {
+        return {
+          ok: false,
+          error: effectiveDetail,
+          capabilityReason: 'auth-or-unknown',
+          status,
+          source: 'gateway',
+          detail: effectiveDetail,
+        };
+      }
+      const isTimeoutOrNetwork =
+        rec?.timeout === true ||
+        /\b(?:timed?\s*out|timeout|aborted|ECONNREFUSED|ECONNRESET|ENOTFOUND|network\s+error|fetch\s+failed)\b/i.test(
+          rawMsg,
+        );
+      if (isTimeoutOrNetwork) {
+        return { ok: false, error: effectiveDetail, ...(status > 0 ? { status } : {}), detail: effectiveDetail };
+      }
+      if (status === 408 || status === 429 || status === 500 || status === 503 || status === 504) {
+        return { ok: false, error: effectiveDetail, status, detail: effectiveDetail };
+      }
+      if (status === 409 || /TARGET_EXISTS|already exists/i.test(effectiveDetail)) {
+        return { ok: false, error: 'TARGET_EXISTS', status: status || 409, detail: effectiveDetail };
+      }
+      // 仅对明确 HTTP 501 标记 fsRename 为 denied；严禁 404/507/其他非 501 状态或纯文本错误误判
+      if (status === 501) {
+        options.onFsRenameCapabilityUpdate?.('denied', effectiveDetail);
+        return {
+          ok: false,
+          error: 'FS_RENAME_UNSUPPORTED_BACKEND',
+          code: 'FS_RENAME_DENIED',
+          capabilityReason: 'backend-disabled',
+          status: 501,
+          source: 'gateway',
+          detail: effectiveDetail,
+        };
+      }
+      return { ok: false, error: effectiveDetail, ...(status > 0 ? { status } : {}), detail: effectiveDetail };
+    }
+  }
+
+  if (fsCap === 'denied') {
+    return {
+      ok: false,
+      error: 'FS_RENAME_UNSUPPORTED_BACKEND',
+      code: 'FS_RENAME_DENIED',
+      capabilityReason: 'backend-disabled',
+    };
+  }
+
+  if (fsCap === 'pending') {
+    return {
+      ok: false,
+      error: 'FS_RENAME_PENDING',
+      code: 'FS_RENAME_PENDING',
+      capabilityReason: 'backend-disabled',
+    };
+  }
+
+  if (fsCap !== 'legacy') {
+    return {
+      ok: false,
+      error: 'FS_RENAME_CAPABILITY_UNKNOWN',
+      code: 'FS_RENAME_UNKNOWN',
+      capabilityReason: 'auth-or-unknown',
+    };
+  }
+
+  // fsCap === 'legacy': 仅当已验证 Layer 1B /api/status 确认为无 fs_rename 的旧版网关（如 v0.22.5）才允许回退 shell.exec
   if (options.execShell) {
     try {
       const oldQuoted = posixQuoteShellArg(normDir);
       const newQuoted = posixQuoteShellArg(targetPath);
       const command = `if [ -e ${newQuoted} -o -L ${newQuoted} ]; then echo "TARGET_EXISTS" >&2; exit 17; fi; mv -- ${oldQuoted} ${newQuoted}`;
-      const result = await options.execShell(command, options.profile || 'default');
+      const result = await options.execShell(command, targetProfile);
       if (result.code === 0) {
         return { ok: true, path: targetPath };
       }

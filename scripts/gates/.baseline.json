@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "frozenAt": "2026-12-28",
+  "frozenAt": "2026-12-29",
   "note": "存量债务冻结清单。新增违规一律阻断；本文件只允许收缩（--update-baseline 仅在人工确认清偿后使用）。",
   "entries": {
     "visual/no-raw-dialog-or-menu::packages/ui/src/components-react/ConfirmModal.tsx::65d4eedfe7a0": 1,
@@ -103,7 +103,6 @@
     "visual/no-raw-button::packages/ui/src/components-react/settings/GatewaySettingsPanel.tsx::3ee301544aa5": 1,
     "visual/no-raw-button::packages/ui/src/components-react/settings/MobileRoutePickerSheet.tsx::3ee301544aa5": 3,
     "visual/no-raw-button::packages/ui/src/components-react/settings/ModelPicker.tsx::3ee301544aa5": 3,
-    "visual/no-raw-button::packages/ui/src/components-react/settings/ProjectDirectoryPicker.tsx::3ee301544aa5": 1,
     "visual/no-raw-button::packages/ui/src/components-react/settings/ProviderDirectory.tsx::3ee301544aa5": 1,
     "visual/no-raw-button::packages/ui/src/components-react/settings/ProviderDirectory.tsx::a311b91b207c": 1,
     "visual/no-raw-button::packages/ui/src/components-react/settings/ProvidersAdminPanel.tsx::50d898f1d87a": 1,

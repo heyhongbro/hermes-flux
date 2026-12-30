@@ -185,6 +185,7 @@ test('createProjectDirectory / renameProjectDirectory: 远程 mkdir / shell.exec
     gatewayUrl: 'https://hermes.example.com',
     profile: 'default',
     lockedRoot: '/opt/data',
+    fsRenameCapability: 'legacy',
     execShell: async (command, profile) => {
       shellCommands.push({ command, profile });
       return { code: 0, stdout: '', stderr: '' };
@@ -197,6 +198,7 @@ test('createProjectDirectory / renameProjectDirectory: 远程 mkdir / shell.exec
   const renameConflict = await renameProjectDirectory('/opt/data/workspace/old', 'existing', {
     gatewayUrl: 'https://hermes.example.com',
     lockedRoot: '/opt/data',
+    fsRenameCapability: 'legacy',
     execShell: async () => ({ code: 17, stderr: 'TARGET_EXISTS\n', stdout: '' }),
   });
   assert.deepEqual(renameConflict, { ok: false, error: 'TARGET_EXISTS' });
@@ -266,6 +268,7 @@ test('createProjectDirectory / renameProjectDirectory: 远程 mkdir / shell.exec
     gatewayUrl: 'https://hermes.example.com',
     source: 'local_fs',
     lockedRoot: '/opt/data',
+    fsRenameCapability: 'legacy',
     platformBridge: {
       renameDirectory: async () => {
         remoteLeakRename = true;
@@ -302,10 +305,90 @@ test('createProjectDirectory / renameProjectDirectory: 远程 mkdir / shell.exec
   await renameProjectDirectory('/opt/data/ws/old', 'next', {
     gatewayUrl: 'https://hermes.example.com',
     lockedRoot: '/opt/data',
+    fsRenameCapability: 'legacy',
     execShell: async (cmd) => {
       capturedCmd = cmd;
       return { code: 0, stdout: '', stderr: '' };
     },
   });
   assert.ok(capturedCmd.includes('-o -L'));
+
+  // canRename matrix: fsRenameCapability vs execShell vs loopback renameDirectory
+  const remoteNoRename = await browseProjectDirectory('/opt/data/ws', {
+    gatewayUrl: 'https://hermes.example.com',
+    platformBridge: {
+      httpProxy: async () => ({ path: '/opt/data/ws', entries: [] }),
+      renameDirectory: async () => ({ ok: true, path: '/opt/data/ws/x' }),
+    },
+  });
+  assert.equal(remoteNoRename.ok, true);
+  assert.equal(remoteNoRename.canRename, false);
+
+  const remoteWithCap = await browseProjectDirectory('/opt/data/ws', {
+    gatewayUrl: 'https://hermes.example.com',
+    fsRenameCapability: 'supported',
+    platformBridge: {
+      httpProxy: async () => ({ path: '/opt/data/ws', entries: [] }),
+    },
+  });
+  assert.equal(remoteWithCap.ok, true);
+  assert.equal(remoteWithCap.canRename, true);
+
+  const loopbackWithRename = await browseProjectDirectory('/opt/data/ws', {
+    gatewayUrl: 'http://127.0.0.1:9119',
+    platformBridge: {
+      httpProxy: async () => ({ path: '/opt/data/ws', entries: [] }),
+      renameDirectory: async () => ({ ok: true, path: '/opt/data/ws/x' }),
+    },
+  });
+  assert.equal(loopbackWithRename.ok, true);
+  assert.equal(loopbackWithRename.canRename, true);
+
+  // /api/fs/list fallback canRename matrix (remote no rename, fsRenameCapability, execShell, loopback renameDirectory, loopback without renameDirectory)
+  const fsListOnlyProxy = async (req) => {
+    if (req.path.startsWith('/api/files')) throw new Error('HTTP 404');
+    return { path: '/opt/data/ws', entries: [] };
+  };
+  const fsListRemoteNoRename = await browseProjectDirectory('/opt/data/ws', {
+    gatewayUrl: 'https://hermes.example.com',
+    platformBridge: {
+      httpProxy: fsListOnlyProxy,
+      renameDirectory: async () => ({ ok: true, path: '/opt/data/ws/x' }),
+    },
+  });
+  assert.equal(fsListRemoteNoRename.ok, true);
+  assert.equal(fsListRemoteNoRename.canRename, false);
+
+  const fsListRemoteCap = await browseProjectDirectory('/opt/data/ws', {
+    gatewayUrl: 'https://hermes.example.com',
+    fsRenameCapability: 'supported',
+    platformBridge: { httpProxy: fsListOnlyProxy },
+  });
+  assert.equal(fsListRemoteCap.ok, true);
+  assert.equal(fsListRemoteCap.canRename, true);
+
+  const fsListRemoteShell = await browseProjectDirectory('/opt/data/ws', {
+    gatewayUrl: 'https://hermes.example.com',
+    execShell: async () => ({ code: 0 }),
+    platformBridge: { httpProxy: fsListOnlyProxy },
+  });
+  assert.equal(fsListRemoteShell.ok, true);
+  assert.equal(fsListRemoteShell.canRename, true);
+
+  const fsListLoopbackRename = await browseProjectDirectory('/opt/data/ws', {
+    gatewayUrl: 'http://127.0.0.1:9119',
+    platformBridge: {
+      httpProxy: fsListOnlyProxy,
+      renameDirectory: async () => ({ ok: true, path: '/opt/data/ws/x' }),
+    },
+  });
+  assert.equal(fsListLoopbackRename.ok, true);
+  assert.equal(fsListLoopbackRename.canRename, true);
+
+  const fsListLoopbackNoRename = await browseProjectDirectory('/opt/data/ws', {
+    gatewayUrl: 'http://127.0.0.1:9119',
+    platformBridge: { httpProxy: fsListOnlyProxy },
+  });
+  assert.equal(fsListLoopbackNoRename.ok, true);
+  assert.equal(fsListLoopbackNoRename.canRename, false);
 });

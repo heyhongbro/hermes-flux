@@ -246,4 +246,74 @@ test('HermesGatewayClient probeOrWake & handshake hardening unit suite', async (
       restore();
     }
   });
+
+  await t.test('onSocketClosed reports per-socket wasConnected, resets on replacement socket, and honors shouldDeferReconnectOnClose / resumeReconnectAfterClose', async () => {
+    const sockets = [];
+    const restore = withMockWebSocket((s) => sockets.push(s));
+    try {
+      let defer = false;
+      const deferCalls = [];
+      const client = new HermesGatewayClient({
+        url: 'ws://127.0.0.1:9119/api/ws',
+        heartbeatTimeoutMs: 40,
+        reconnectBaseMs: 500,
+        enableHeartbeat: false,
+        enableLifecycleWake: false,
+        shouldDeferReconnectOnClose: (info) => {
+          deferCalls.push(info);
+          return defer;
+        },
+      });
+      const closed = [];
+      client.onSocketClosed((_gen, info) => closed.push(info));
+
+      // 1. Socket 1 completes handshake -> wasConnected: true
+      client.connect();
+      const s1 = sockets[0];
+      s1.readyState = 1;
+      s1._onSend = (raw) => {
+        const m = JSON.parse(raw);
+        if (m.method === 'ping' && m.id != null) {
+          s1.onmessage({ data: JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { pong: true } }) });
+        }
+      };
+      s1.onopen();
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(client.getState(), 'CONNECTED');
+      s1.onclose({ code: 1006, reason: '' });
+      assert.equal(closed[0]?.wasConnected, true);
+      assert.equal(closed[0]?.code, 1006);
+      assert.notEqual(client['reconnectTimer'], null);
+
+      // 2. Replacement socket 2 closes BEFORE handshake with defer=true -> wasConnected reset to false, no timer scheduled
+      client.disconnect();
+      assert.equal(client['reconnectTimer'], null);
+      defer = true;
+      client.connect();
+      const s2 = sockets[sockets.length - 1];
+      s2.onclose({ code: 4403, reason: 'Origin rejected' });
+      assert.equal(closed[closed.length - 1]?.wasConnected, false);
+      assert.equal(closed[closed.length - 1]?.code, 4403);
+      assert.equal(closed[closed.length - 1]?.reason, 'Origin rejected');
+      assert.equal(deferCalls[deferCalls.length - 1]?.wasConnected, false);
+      assert.equal(client.getState(), 'RECONNECTING');
+      assert.equal(client['reconnectTimer'], null);
+
+      // 3. resumeReconnectAfterClose schedules reconnect when disconnected unintentionally with no timer
+      client.resumeReconnectAfterClose();
+      const firstTimer = client['reconnectTimer'];
+      assert.notEqual(firstTimer, null);
+      // Calling resumeReconnectAfterClose again while timer exists must not replace it
+      client.resumeReconnectAfterClose();
+      assert.equal(client['reconnectTimer'], firstTimer);
+
+      // 4. After disconnect (intentionalClose), resumeReconnectAfterClose is a no-op
+      client.disconnect();
+      assert.equal(client['reconnectTimer'], null);
+      client.resumeReconnectAfterClose();
+      assert.equal(client['reconnectTimer'], null);
+    } finally {
+      restore();
+    }
+  });
 });

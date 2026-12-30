@@ -7,10 +7,12 @@
  */
 
 import {
+  classifySkillsRpcError,
   normalizeMcpCatalog,
   normalizeMcpTestResult,
   normalizeSkillInspectResult,
   normalizeSkillSearchResults,
+  sanitizeCapabilityNoticeText,
   type BotDetailData,
   type HermesGatewayClient,
   type McpServerAddRpcParams,
@@ -176,7 +178,14 @@ export function createSettingsExtensionsActions(
         }
         return { ok: true, data: normalizeSkillSearchResults(result, installed) };
       } catch (error) {
-        return { ok: false, message: deps.describeRpcError(error) };
+        const skillsError = classifySkillsRpcError(error);
+        const safeFallback =
+          sanitizeCapabilityNoticeText(deps.describeRpcError(error)) || skillsError.userMessage;
+        return {
+          ok: false,
+          message: skillsError.kind !== 'other' ? skillsError.userMessage : safeFallback,
+          ...(skillsError.kind !== 'other' ? { skillsError } : {}),
+        };
       }
     },
 
@@ -212,7 +221,14 @@ export function createSettingsExtensionsActions(
         ]);
         return { ok: true };
       } catch (error) {
-        return { ok: false, message: deps.describeRpcError(error) };
+        const skillsError = classifySkillsRpcError(error);
+        const safeFallback =
+          sanitizeCapabilityNoticeText(deps.describeRpcError(error)) || skillsError.userMessage;
+        return {
+          ok: false,
+          message: skillsError.kind !== 'other' ? skillsError.userMessage : safeFallback,
+          ...(skillsError.kind !== 'other' ? { skillsError } : {}),
+        };
       }
     },
 

@@ -7,10 +7,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  buildGatewayAuthHttpFailureResult,
   formatGatewayAuthSuccessMessage,
   mergeGatewayStatusSnapshots,
   parseGatewayStatusSnapshot,
+  readBoundedResponseText,
   refreshAuthenticatedGatewayStatus,
+  runWithDeadline,
   toGatewayAuthStatusFields,
 } from '../../dist/index.js';
 
@@ -114,6 +117,7 @@ test('mergeGatewayStatusSnapshots & toGatewayAuthStatusFields preserve pre-login
   });
 
   assert.deepEqual(toGatewayAuthStatusFields(merged), {
+    authRequired: true,
     version: '1.1.2',
     rawVersion: '1.1.2',
     versionSource: 'status',
@@ -159,6 +163,7 @@ test('mergeGatewayStatusSnapshots & toGatewayAuthStatusFields preserve pre-login
   assert.equal(fallbackOnly.versionSource, 'fallback');
   assert.equal(fallbackOnly.installId, 'inst-no-ver');
   assert.deepEqual(toGatewayAuthStatusFields(fallbackOnly), {
+    authRequired: true,
     version: undefined,
     rawVersion: null,
     versionSource: 'fallback',
@@ -215,6 +220,7 @@ test('refreshAuthenticatedGatewayStatus sends cookies/origin, merges verified st
     },
   ]);
   assert.equal(refreshed.installId, 'inst-refreshed');
+  assert.equal(refreshed.statusVerified, true);
   assert.deepEqual(refreshed.statusMetadata, { fsRename: true, configUnset: ['terminal'] });
 
   // 2. Non-OK response cancels body (even if cancel rejects) and preserves preLogin
@@ -343,4 +349,91 @@ test('refreshAuthenticatedGatewayStatus enforces end-to-end deadline across stal
   } finally {
     t.mock.timers.reset();
   }
+});
+
+test('readBoundedResponseText and runWithDeadline cover maxBytes truncation, pre-aborted signal, text/json/empty fallbacks, and error degrade', async () => {
+  // 1. maxBytes truncation cancels reader and returns exact prefix
+  let canceledOnCap = false;
+  const encoder = new TextEncoder();
+  const capped = await readBoundedResponseText(
+    {
+      status: 403,
+      body: {
+        getReader() {
+          let step = 0;
+          return {
+            async read() {
+              if (step === 0) {
+                step += 1;
+                return { done: false, value: encoder.encode('0123456789abcdef') };
+              }
+              return { done: true, value: undefined };
+            },
+            async cancel() {
+              canceledOnCap = true;
+            },
+            releaseLock() {},
+          };
+        },
+      },
+    },
+    { maxBytes: 10, timeoutMs: 500 },
+  );
+  assert.equal(capped, '0123456789');
+  assert.equal(canceledOnCap, true);
+
+  // 2. Pre-aborted signal cancels body immediately and returns empty string
+  const preAborted = new AbortController();
+  preAborted.abort();
+  let canceledOnPreAbort = false;
+  const emptyAborted = await readBoundedResponseText(
+    {
+      status: 403,
+      body: {
+        async cancel() {
+          canceledOnPreAbort = true;
+        },
+      },
+    },
+    { signal: preAborted.signal },
+  );
+  assert.equal(emptyAborted, '');
+  assert.equal(canceledOnPreAbort, true);
+
+  // 3. text()-only, json()-only, throwing, and empty mock responses
+  assert.equal(
+    await readBoundedResponseText({ status: 403, text: async () => 'hello-world' }, { maxBytes: 5 }),
+    'hello',
+  );
+  assert.equal(
+    await readBoundedResponseText({ status: 403, json: async () => ({ detail: 'origin_mismatch' }) }),
+    '{"detail":"origin_mismatch"}',
+  );
+  assert.equal(
+    await readBoundedResponseText({
+      status: 403,
+      text: async () => {
+        throw new Error('stream broken');
+      },
+    }),
+    '',
+  );
+  assert.equal(await readBoundedResponseText({ status: 403 }), '');
+
+  // 4. Non-JSON 403 raw text still matches origin_mismatch via buildGatewayAuthHttpFailureResult
+  const raw403 = await buildGatewayAuthHttpFailureResult(
+    { status: 403, text: async () => 'Forbidden: origin_mismatch' },
+    'login',
+    5,
+    'en',
+  );
+  assert.equal(raw403.ok, false);
+  assert.equal(raw403.originRejected, true);
+
+  // 5. runWithDeadline clears timer and falls back to default on invalid timeoutMs
+  const val = await runWithDeadline(0, async (sig) => {
+    assert.equal(sig.aborted, false);
+    return 'ok';
+  });
+  assert.equal(val, 'ok');
 });

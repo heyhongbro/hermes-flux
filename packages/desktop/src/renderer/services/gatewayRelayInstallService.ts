@@ -72,6 +72,7 @@ export interface GatewayRelayInstallServiceDeps {
   readonly restProxy: (gatewayId: string, request: GatewayRestProxyRequest) => Promise<unknown>;
   readonly pluginUpdateService?: Pick<GatewayPluginUpdateService, 'getState' | 'checkGateway'>;
   readonly waitForGatewayReady?: (gatewayId: string, timeoutMs: number) => Promise<boolean>;
+  readonly onGatewayRestartCompleted?: (gatewayId: string) => void;
   readonly fetchLatestManifest?: () => Promise<PluginLatestManifestInfo | null>;
   readonly onStateChange: () => void;
   readonly t: (key: I18nKey, params?: Record<string, string | number>) => string;
@@ -1199,6 +1200,7 @@ export function createGatewayRelayInstallService(
           technicalLog: appendLog(current.technicalLog, 'gateway restart ready (/status 200)'),
           updatedAtMs: nowFn(),
         });
+        deps.onGatewayRestartCompleted?.(initialGw.id);
         if (deps.waitForGatewayReady) {
           await deps.waitForGatewayReady(initialGw.id, Math.min(restartPollBudgetMs, 15_000));
           if (disposed) return undefined;

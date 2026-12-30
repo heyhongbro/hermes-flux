@@ -52,6 +52,8 @@ export interface BotCapabilityWorkbenchProps {
   readonly botId: string;
   readonly botName: string;
   readonly botAvatar?: string;
+  readonly gatewayId?: string;
+  readonly gatewayVersion?: string | null;
   readonly gatewayName?: string;
   readonly showBotSummary?: boolean;
   readonly isVisible?: boolean;
@@ -159,6 +161,8 @@ export function BotCapabilityWorkbench({
   botId,
   botName,
   botAvatar,
+  gatewayId,
+  gatewayVersion,
   gatewayName,
   showBotSummary = false,
   isVisible = true,
@@ -436,6 +440,8 @@ export function BotCapabilityWorkbench({
           open
           presentation="page"
           pageDensity={density}
+          gatewayId={gatewayId}
+          gatewayVersion={gatewayVersion}
           targetProfile={botId}
           installedNames={installedNames}
           onClose={() => onSubviewChange({ kind: 'list' })}

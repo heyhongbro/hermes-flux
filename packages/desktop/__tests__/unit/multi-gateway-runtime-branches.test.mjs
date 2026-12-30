@@ -1156,3 +1156,303 @@ test('multiGatewayRuntime relayConnectInstance passes allowDisplacedReclaim:fals
     runtime.dispose();
   }
 });
+
+test('multiGatewayRuntime forwards verified statusMetadata, statusExtras, statusVerified, and authRequired into capabilityStore when probeRes lacks them', async () => {
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => ({
+      authenticateGateway: async (req) => {
+        if (req.probeOnly) {
+          return {
+            ok: true,
+            latency: 10,
+            version: '1.1.2',
+            rawVersion: '1.1.2',
+            versionSource: 'status',
+          };
+        }
+        return {
+          ok: true,
+          ticket: 'tk-cap-112',
+          latency: 12,
+          version: '1.1.2',
+          rawVersion: '1.1.2',
+          versionSource: 'status',
+          installId: 'inst-cap-112',
+          authRequired: true,
+          statusVerified: true,
+          statusMetadata: { fsRename: true, configUnset: ['personalities'] },
+          statusExtras: { profileImport: true, authFlows: ['native_pkce'] },
+        };
+      },
+    }),
+    resolvePassword: async () => 'secret',
+    socketFactory: () => ({
+      readyState: 0,
+      onopen: null,
+      onmessage: null,
+      onerror: null,
+      onclose: null,
+      send() {},
+      close() {},
+    }),
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+
+  try {
+    runtime.syncGateways([
+      {
+        id: 'gw-cap-fwd',
+        name: 'CapForward',
+        url: 'http://192.168.1.90:9119',
+        enabled: true,
+        routeKind: 'direct',
+        routePolicy: 'auto',
+        endpoints: [
+          { id: 'ep-lan', kind: 'lan', url: 'http://192.168.1.90:9119', priority: 1, enabled: true },
+          { id: 'ep-pub', kind: 'public', url: 'https://gw.example.com:9119', priority: 2, enabled: true },
+        ],
+      },
+    ]);
+    assert.equal(await runtime.connectGateway('gw-cap-fwd'), true);
+    const cap = runtime.getSlot('gw-cap-fwd')?.capabilityStore?.getProfile('gw-cap-fwd');
+    assert.ok(cap);
+    assert.equal(cap.auth.required, true);
+    assert.equal(cap.statusVerified, true);
+    assert.equal(cap.byProfile.default.fsRename, 'supported');
+    assert.equal(cap.features.profileImport, 'supported');
+  } finally {
+    runtime.dispose();
+  }
+});
+
+test('multiGatewayRuntime handshake inspector and ticket refresher target activeEndpointUrl over stale config.url', async () => {
+  const seenProxyUrls = [];
+  const sockets = [];
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => ({
+      authenticateGateway: async (opts) => {
+        if (opts.url.includes('win.example.com')) {
+          return {
+            ok: true,
+            ticket: 'tk-win-1',
+            version: '1.1.2',
+            rawVersion: '1.1.2',
+            authRequired: true,
+            statusVerified: true,
+            latency: 5,
+          };
+        }
+        return { ok: false, message: 'unreachable' };
+      },
+      httpProxy: async (opts) => {
+        seenProxyUrls.push(`${opts.method}:${opts.baseUrl}${opts.path}`);
+        if (opts.path === '/api/status') {
+          if (!opts.baseUrl.includes('win.example.com')) throw new Error('wrong host');
+          return { auth_required: true, version: '1.1.2' };
+        }
+        if (opts.path === '/api/auth/ws-ticket') {
+          if (!opts.baseUrl.includes('win.example.com')) throw new Error('wrong host');
+          return { ticket: 'tk-win-refreshed' };
+        }
+        return {};
+      },
+    }),
+    resolvePassword: async () => 'secret',
+    socketFactory: (url) => {
+      const s = {
+        url,
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send() {},
+        close() {
+          this.readyState = 3;
+        },
+      };
+      sockets.push(s);
+      return s;
+    },
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+
+  try {
+    runtime.syncGateways([
+      {
+        id: 'gw-hs-win',
+        name: 'WinHost',
+        url: 'https://stale.example.com',
+        enabled: true,
+        routeKind: 'direct',
+        routePolicy: 'auto',
+        endpoints: [
+          { id: 'ep-stale', kind: 'public', url: 'https://stale.example.com', priority: 2, enabled: true },
+          { id: 'ep-win', kind: 'lan', url: 'https://win.example.com', priority: 1, enabled: true },
+        ],
+      },
+    ]);
+    assert.equal(await runtime.connectGateway('gw-hs-win'), true);
+    assert.equal(sockets.length, 1);
+    sockets[0].onclose?.({ code: 1006, reason: '' });
+    for (let i = 0; i < 20 && sockets.length < 2; i += 1) {
+      await Promise.resolve();
+    }
+    assert.ok(seenProxyUrls.includes('GET:https://win.example.com/api/status'));
+    assert.ok(seenProxyUrls.includes('POST:https://win.example.com/api/auth/ws-ticket'));
+    assert.equal(sockets.length, 2);
+  } finally {
+    runtime.dispose();
+  }
+});
+
+test('P2-02: multiGatewayRuntime multi-candidate fallback preserves full status capabilities and direct<->relay switch invalidates capability store', async () => {
+  const sockets = [];
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => ({
+      authenticateGateway: async (opts) => {
+        if (opts.probeOnly) {
+          return { ok: true, latency: opts.url.includes('win') ? 5 : 20, version: '1.1.2' };
+        }
+        // Winner fails full auth transiently -> falls back to 2nd candidate with verified metadata!
+        if (opts.url.includes('win')) {
+          return { ok: false, message: 'connect ECONNRESET', authError: false };
+        }
+        return {
+          ok: true,
+          ticket: 'tk-fb',
+          latency: 22,
+          version: '1.1.2',
+          rawVersion: '1.1.2',
+          versionSource: 'status',
+          installId: 'inst-fb',
+          authRequired: true,
+          statusVerified: true,
+          statusMetadata: { fsRename: true, configUnset: ['model'] },
+          statusExtras: { profileImport: true },
+        };
+      },
+      relayConnectInstance: async () => ({
+        ok: true,
+        gatewayUrl: 'https://inst-fb.relay.hermes.internal',
+      }),
+    }),
+    resolvePassword: async () => 'secret',
+    socketFactory: (url) => {
+      const s = {
+        url,
+        readyState: 1,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send() {},
+        close() {
+          this.readyState = 3;
+        },
+      };
+      sockets.push(s);
+      return s;
+    },
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+
+  try {
+    const baseCfg = {
+      id: 'gw-fb-switch',
+      name: 'FallbackGW',
+      url: 'https://fb.example.com',
+      enabled: true,
+      routeKind: 'direct',
+      routePolicy: 'auto',
+      endpoints: [
+        { id: 'ep-win', kind: 'lan', url: 'https://win.example.com', priority: 1, enabled: true },
+        { id: 'ep-fb', kind: 'public', url: 'https://fb.example.com', priority: 2, enabled: true },
+      ],
+      relay: { instanceId: 'inst-fb', gwPubKey: 'ab'.repeat(32) },
+    };
+    runtime.syncGateways([baseCfg]);
+    assert.equal(await runtime.connectGateway('gw-fb-switch'), true);
+    const slot = runtime.getSlot('gw-fb-switch');
+    assert.equal(slot.capabilityStore.getProfile('gw-fb-switch').statusVerified, true);
+    assert.equal(slot.capabilityStore.getProfile('gw-fb-switch').features.profileImport, 'supported');
+    assert.equal(slot.capabilityStore.getProfileCapabilities('gw-fb-switch', 'default').fsRename, 'supported');
+    const directFence = slot.capabilityStore.captureWriteFence('gw-fb-switch', 'default');
+
+    // Switch policy from direct/auto to relay-only -> invalidates direct capability fence immediately
+    runtime.syncGateways([{ ...baseCfg, routePolicy: 'relay-only' }]);
+    assert.equal(
+      slot.capabilityStore.isFenceValid(directFence),
+      false,
+      'direct -> relay switch must invalidate prior direct capability fence',
+    );
+  } finally {
+    runtime.dispose();
+  }
+});
+
+test('multiGatewayRuntime.disconnectAll clears active route map and forwards manual flag (default true and explicit false)', async () => {
+  const { socketFactory } = createFakeSocketEnv();
+  const proxyUrls = [];
+  const runtime = createMultiGatewayRuntime({
+    getDesktopApi: () => ({
+      authenticateGateway: async (req) => ({
+        ok: true,
+        ticket: 'tk-disc',
+        latency: 5,
+        version: '1.1.2',
+        installId: 'inst-disc',
+        activeEndpointUrl: req.url,
+      }),
+      httpProxy: async (opts) => {
+        proxyUrls.push(opts.baseUrl);
+        return { ok: true };
+      },
+    }),
+    resolvePassword: async () => 'pw',
+    socketFactory,
+    enableHeartbeat: false,
+    enableLifecycleWake: false,
+  });
+
+  try {
+    runtime.syncGateways([
+      {
+        id: 'gw-disc',
+        name: 'DiscGW',
+        url: 'https://fallback.example.com',
+        enabled: true,
+        routeKind: 'direct',
+        routePolicy: 'pinned:ep-lan',
+        endpoints: [
+          { id: 'ep-lan', kind: 'lan', url: 'https://lan.example.com', priority: 1, enabled: true },
+        ],
+      },
+    ]);
+    assert.equal(await runtime.connectGateway('gw-disc'), true);
+    const slot = runtime.getSlot('gw-disc');
+    assert.ok(slot);
+
+    // Before disconnectAll: restProxy uses active route (lan.example.com)
+    await slot.restProxy?.({ path: '/api/ping', method: 'GET' });
+    assert.equal(proxyUrls[0], 'https://lan.example.com');
+
+    // disconnectAll(false): disconnects pool with manual=false and clears active route
+    runtime.disconnectAll(false);
+    assert.equal(slot.phase, 'offline');
+    assert.equal(slot.manualDisconnected, false);
+    await slot.restProxy?.({ path: '/api/ping', method: 'GET' });
+    assert.equal(proxyUrls[1], 'https://fallback.example.com', 'disconnectAll must clear activeRouteByGatewayId');
+
+    // Reconnect then disconnectAll() with default manual=true
+    assert.equal(await runtime.connectGateway('gw-disc'), true);
+    runtime.disconnectAll();
+    assert.equal(slot.phase, 'offline');
+    assert.equal(slot.manualDisconnected, true, 'disconnectAll() default must mark manualDisconnected=true');
+  } finally {
+    runtime.dispose();
+  }
+});

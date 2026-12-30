@@ -26,14 +26,19 @@ import {
   type ElectronAutoUpdaterLike,
 } from './appUpdater';
 import {
+  applyAllowedProxyHeaders,
+  buildGatewayAuthHttpFailureResult,
   coreT,
   DEFAULT_UPDATE_ORIGIN,
   formatGatewayAuthSuccessMessage,
   isTrustedDownloadUrl,
   parseGatewayStatusSnapshot,
   parseRelaySyntheticOrigin,
+  parseWsTicketAuthResponse,
   refreshAuthenticatedGatewayStatus,
+  runWithDeadline,
   toGatewayAuthStatusFields,
+  verifyCompletedLoginResponse,
   type UpdateLocale,
 } from '@hermes-flux/core';
 import {
@@ -752,70 +757,57 @@ export function registerIpcHandlers(
           };
         }
 
-        // Password login in Node environment
-        const loginRes = await fetchWithTimeout(
-          `${baseUrl}/auth/password-login`,
-          {
+        // Password login in Node environment (deadline covers headers + full 403 body read)
+        const loginOutcome = await runWithDeadline(remainingFetchMs, async (signal) => {
+          const loginRes = await relayBridge.fetchImpl(`${baseUrl}/auth/password-login`, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               Accept: 'application/json',
               Origin: baseUrl,
             },
-            body: JSON.stringify({
-              username: options.username,
-              password: options.password,
-              provider: 'basic',
-            }),
-          },
-          10_000,
-          relayBridge.fetchImpl,
-        );
-
-        if (loginRes.status === 401 || loginRes.status === 403) {
-          await cancelResponseBody(loginRes);
-          cookiePool.clear(baseUrl);
-          return { ok: false, authError: true, message: coreT('gateway.authFailed', { status: loginRes.status }, getDesktopActiveLang()), latency };
-        }
-        if (!loginRes.ok) {
-          await cancelResponseBody(loginRes);
-          cookiePool.clear(baseUrl);
-          return { ok: false, message: coreT('gateway.loginError', { status: loginRes.status }, getDesktopActiveLang()), latency };
-        }
-
-        // 仅保留 name=value 段，避免把 Path/HttpOnly/SameSite 属性带入后续 Cookie 请求头
-        const cookies = extractCookieHeader(loginRes.headers);
-        await cancelResponseBody(loginRes);
+            body: JSON.stringify({ username: options.username, password: options.password, provider: 'basic' }),
+            signal,
+          });
+          if (!loginRes.ok) {
+            cookiePool.clear(baseUrl);
+            return {
+              failed: await buildGatewayAuthHttpFailureResult(loginRes, 'login', latency, getDesktopActiveLang(), {
+                signal,
+                timeoutMs: remainingFetchMs,
+              }),
+            };
+          }
+          // 先校验 HTTP 2xx 登录响应体完整（含声明 JSON 的语法校验），通过后再提取并提交 Cookie
+          const completed = await verifyCompletedLoginResponse(loginRes, latency, getDesktopActiveLang(), {
+            signal,
+            timeoutMs: remainingFetchMs,
+          });
+          if (!completed.ok) {
+            cookiePool.clear(baseUrl);
+            return { failed: completed.result };
+          }
+          const cookies = extractCookieHeader(loginRes.headers);
+          return { cookies };
+        });
+        if ('failed' in loginOutcome && loginOutcome.failed) return loginOutcome.failed;
+        const cookies = loginOutcome.cookies;
         cookiePool.set(baseUrl, cookies);
 
-        // Mint WS Ticket
-        const ticketRes = await fetchWithTimeout(
-          `${baseUrl}/api/auth/ws-ticket`,
-          {
+        // Mint WS Ticket (deadline covers headers + full 403/JSON body read; never silently accepts empty/aborted ticket)
+        const ticketOutcome = await runWithDeadline(remainingFetchMs, async (signal) => {
+          const ticketRes = await relayBridge.fetchImpl(`${baseUrl}/api/auth/ws-ticket`, {
             method: 'POST',
-            headers: {
-              Accept: 'application/json',
-              Cookie: cookies,
-              Origin: baseUrl,
-            },
-          },
-          10_000,
-          relayBridge.fetchImpl,
-        );
-
-        if (!ticketRes.ok) {
-          await cancelResponseBody(ticketRes);
-          return {
-            ok: false,
-            ...(ticketRes.status === 401 || ticketRes.status === 403 ? { authError: true } : {}),
-            message: coreT('gateway.ticketFailed', { status: ticketRes.status }, getDesktopActiveLang()),
-            latency,
-          };
-        }
-
-        // gate-degrade: 文件预览读取失败时由调用方渲染"无法预览"错误态
-        const ticketData = asRecord(await ticketRes.json().catch(() => ({})));
-        const ticket = typeof ticketData.ticket === 'string' ? ticketData.ticket : undefined;
+            headers: { Accept: 'application/json', Cookie: cookies, Origin: baseUrl },
+            signal,
+          });
+          return parseWsTicketAuthResponse(ticketRes, latency, getDesktopActiveLang(), {
+            signal,
+            timeoutMs: remainingFetchMs,
+          });
+        });
+        if (!ticketOutcome.ok) return ticketOutcome.result;
+        const ticket = ticketOutcome.ticket;
         const finalStatus = await refreshAuthenticatedGatewayStatus({
           baseUrl,
           preLogin: preLoginStatus,
@@ -894,13 +886,7 @@ export function registerIpcHandlers(
     if (options.ticket) {
       headers['X-WS-Ticket'] = options.ticket;
     }
-    if (options.headers && typeof options.headers === 'object') {
-      for (const [k, v] of Object.entries(options.headers)) {
-        if (k.toLowerCase() === 'x-hermes-flux-enroll' && typeof v === 'string' && v.trim() === '1') {
-          headers['X-Hermes-Flux-Enroll'] = '1';
-        }
-      }
-    }
+    applyAllowedProxyHeaders(headers, options.path, options.headers);
 
     const httpMethod = (options.method || 'GET').trim().toUpperCase();
     const isIdempotentMethod = httpMethod === 'GET' || httpMethod === 'HEAD' || httpMethod === 'OPTIONS';

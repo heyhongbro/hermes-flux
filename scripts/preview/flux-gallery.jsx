@@ -14,6 +14,7 @@ import { EmptyState } from '../../packages/ui/src/components-react/patterns/Empt
 import { FilterTabs } from '../../packages/ui/src/components-react/patterns/FilterTabs.js';
 import { SegmentedControl } from '../../packages/ui/src/components-react/patterns/SegmentedControl.js';
 import { GatewayScopeGuard, GatewaySwitcher } from '../../packages/ui/src/components-react/patterns/GatewaySwitcher.js';
+import { CapabilityNotice } from '../../packages/ui/src/components-react/patterns/CapabilityNotice.js';
 import { ConversationTrace } from '../../packages/ui/src/components-react/conversation/ConversationTrace.js';
 
 setLocale('zh');
@@ -98,6 +99,80 @@ function GatewayPage(){
           <div className="record"><Cpu/>{boundGateway.id==='lab'?'GPT-4o Mini':'Sonnet 4.5'}</div>
         </GatewayScopeGuard>
       ) : null}
+    </Panel>
+    <Panel title="能力不可用提示" name="CapabilityNotice · 4 态归因" id="capability-notice-demo" hint="入口照常展示，触发不支持能力时就地明确区分版本过低、后端禁用、Relay 拦截与未核验。">
+      <div className="flex flex-col gap-2">
+        <CapabilityNotice
+          density={density}
+          testId="gallery-capability-low-version"
+          feedback={{
+            capabilityId: 'fileVersionRollback',
+            gatewayId: 'lab',
+            reason: 'low-gateway-version',
+            currentVersion: '0.22.5',
+            minRequiredVersion: '1.1.2',
+            upgradeHint: 'hermes update',
+            titleKey: 'capability.lowVersionTitle',
+            bodyKey: 'capability.lowVersionBody',
+            actionKind: 'upgrade-guide',
+            preserveDrafts: true,
+            message: '',
+          }}
+        />
+        <CapabilityNotice
+          density={density}
+          testId="gallery-capability-backend-disabled"
+          feedback={{
+            capabilityId: 'fsRename',
+            gatewayId: 'work',
+            reason: 'backend-disabled',
+            currentVersion: '1.1.2',
+            minRequiredVersion: '1.0.7',
+            upgradeHint: null,
+            titleKey: 'capability.backendDisabledTitle',
+            bodyKey: 'capability.fsRenameDeniedBody',
+            actionKind: 'none',
+            preserveDrafts: true,
+            message: '',
+          }}
+        />
+        <CapabilityNotice
+          density={density}
+          testId="gallery-capability-relay-blocked"
+          feedback={{
+            capabilityId: 'nativePkce',
+            gatewayId: 'edge',
+            reason: 'relay-blocked',
+            currentVersion: '1.1.2',
+            minRequiredVersion: '1.1.0',
+            upgradeHint: null,
+            titleKey: 'capability.relayBlockedTitle',
+            bodyKey: 'capability.relayBlockedBody',
+            actionKind: 'switch-direct',
+            preserveDrafts: true,
+            message: '',
+          }}
+          onAction={() => {}}
+        />
+        <CapabilityNotice
+          density={density}
+          testId="gallery-capability-auth-unknown"
+          feedback={{
+            capabilityId: 'fsRename',
+            gatewayId: 'dev',
+            reason: 'auth-or-unknown',
+            currentVersion: null,
+            minRequiredVersion: '1.0.7',
+            upgradeHint: null,
+            titleKey: 'capability.authUnknownTitle',
+            bodyKey: 'capability.authUnknownBody',
+            actionKind: 'reauthenticate',
+            preserveDrafts: true,
+            message: '',
+          }}
+          onAction={() => {}}
+        />
+      </div>
     </Panel>
   </div>;
 }

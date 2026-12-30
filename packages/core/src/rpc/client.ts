@@ -134,10 +134,7 @@ export class ContractViolationError extends Error {
   }
 }
 
-export interface RpcSocketCloseInfo {
-  readonly code?: number;
-  readonly reason?: string;
-}
+export interface RpcSocketCloseInfo { readonly code?: number; readonly reason?: string; readonly wasConnected?: boolean; }
 
 export interface TunnelActivityCheckResult {
   readonly connected: boolean;
@@ -179,6 +176,10 @@ export interface RpcClientOptions {
   enableLifecycleWake?: boolean;
   /** 建连握手阶段声明的客户端反向请求能力，配置后在 HANDSHAKING 阶段自动协商 `client.capabilities` */
   clientCapabilities?: ClientCapabilitiesParams;
+  /** 关闭重连让渡守卫：返回 true 时暂停默认退避重连，交由连接池做握手拒连分类 */
+  shouldDeferReconnectOnClose?: (closeInfo?: RpcSocketCloseInfo) => boolean;
+  /** 唤醒让渡守卫：握手探针在途或已锁存终态拒连时抑制自动/生命周期唤醒 */
+  shouldDeferWake?: () => boolean;
 }
 
 export type ProbeOrWakeResult = 'alive' | 'reconnecting' | 'disconnected';
@@ -212,6 +213,9 @@ export class HermesGatewayClient {
   private serverRequestListeners = new Set<ServerRequestHandler>();
   private socketClosedListeners = new Set<(closedGeneration: number, closeInfo?: RpcSocketCloseInfo) => void>();
   private socketGeneration = 0;
+  private socketReachedConnected?: boolean;
+  private shouldDeferReconnectOnClose?: (closeInfo?: RpcSocketCloseInfo) => boolean;
+  private shouldDeferWake?: () => boolean;
   private clientCapabilities?: ClientCapabilitiesParams;
   private negotiatedCapabilities: ClientCapabilitiesResult | null = null;
   private fsm: WebSocketFsm;
@@ -259,6 +263,8 @@ export class HermesGatewayClient {
     this.checkTunnelActivity = options.checkTunnelActivity;
     this.enableLifecycleWake = options.enableLifecycleWake ?? true;
     this.clientCapabilities = options.clientCapabilities;
+    this.shouldDeferReconnectOnClose = options.shouldDeferReconnectOnClose;
+    this.shouldDeferWake = options.shouldDeferWake;
 
     this.fsm = new WebSocketFsm({
       heartbeatIntervalMs: this.heartbeatIntervalMs,
@@ -509,7 +515,7 @@ export class HermesGatewayClient {
    *   - 必须调用 fsm.resetAttempts() 清空退避累积。
    */
   public wakeImmediately(reason = 'manual'): void {
-    if (this.intentionalClose) return;
+    if (this.intentionalClose || this.shouldDeferWake?.()) return;
     const current = this.fsm.getState();
     if (current === 'CONNECTED' || current === 'HANDSHAKING') {
       return;
@@ -564,6 +570,7 @@ export class HermesGatewayClient {
     opts: { probeTimeoutMs?: number; staleConnectingMs?: number } = {},
   ): Promise<ProbeOrWakeResult> {
     if (this.intentionalClose) return 'disconnected';
+    if (this.shouldDeferWake?.()) return 'reconnecting';
 
     const probeTimeoutMs = opts.probeTimeoutMs ?? this.probeTimeoutMs;
     const staleConnectingMs = opts.staleConnectingMs ?? this.staleConnectingMs;
@@ -873,6 +880,7 @@ export class HermesGatewayClient {
 
   private completeHandshake(socket: IRpcSocket): void {
     if (this.intentionalClose || this.ws !== socket) return;
+    this.socketReachedConnected = true;
     log.info('handshake ok, connected');
     // ping 确认连通即立即完成握手晋升 CONNECTED，能力协商随后异步并发执行，
     // 既避免未实现 client.capabilities 的旧版网关/离线夹具卡死在 CONNECTING 3s，又不影响后续反向请求到达前完成能力声明。
@@ -893,6 +901,7 @@ export class HermesGatewayClient {
   private openWebSocket(targetUrl: string): void {
     this.connectStartedAt = Date.now();
     this.socketGeneration += 1;
+    this.socketReachedConnected = false;
     this.negotiatedCapabilities = null;
     try {
       const socket = this.socketFactory
@@ -953,13 +962,11 @@ export class HermesGatewayClient {
         this.stopHeartbeat();
         this.ws = null;
         const closeEvent = ev as { code?: number; reason?: string } | undefined;
-        const closeInfo: RpcSocketCloseInfo | undefined =
-          closeEvent && (closeEvent.code !== undefined || closeEvent.reason !== undefined)
-            ? {
-                ...(closeEvent.code !== undefined ? { code: closeEvent.code } : {}),
-                ...(closeEvent.reason !== undefined ? { reason: closeEvent.reason } : {}),
-              }
-            : undefined;
+        const closeInfo: RpcSocketCloseInfo = {
+          ...(closeEvent?.code !== undefined ? { code: closeEvent.code } : {}),
+          ...(closeEvent?.reason !== undefined ? { reason: closeEvent.reason } : {}),
+          wasConnected: Boolean(this.socketReachedConnected),
+        };
         this.bumpSocketGeneration(closeInfo);
         this.clearPendingRequests('WebSocket closed');
         const terminalRelayClose =
@@ -968,7 +975,8 @@ export class HermesGatewayClient {
             closeEvent?.code === 4003 ||
             isRelayDeviceIdentityError(closeEvent?.reason, closeEvent?.code));
         if (!this.intentionalClose && !terminalRelayClose) {
-          this.scheduleReconnect();
+          if (this.shouldDeferReconnectOnClose?.(closeInfo)) this.fsm.transitionTo('RECONNECTING');
+          else this.scheduleReconnect();
         } else {
           this.fsm.transitionTo('DISCONNECTED');
         }
@@ -1010,6 +1018,7 @@ export class HermesGatewayClient {
     this.fsm.transitionTo('DISCONNECTED');
   }
 
+  public resumeReconnectAfterClose(): void { if (!this.intentionalClose && !this.ws && !this.reconnectTimer) this.scheduleReconnect(); }
   private scheduleReconnect(): void {
     this.stopHeartbeat();
     this.fsm.transitionTo('RECONNECTING');

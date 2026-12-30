@@ -880,6 +880,31 @@ test('reduceGatewayEvent 变异消杀全边界：side-agent/tool.start/tool.comp
   assert.deepEqual(gr2, [{ type: 'gateway-ready', replayEpoch: 'e2', sessionAuthority: null }]);
   const gr3 = reduceGatewayEvent({ type: 'gateway.ready', payload: { replay_epoch: 'e3', session_authority: 'bad' } }, ctx);
   assert.deepEqual(gr3, [{ type: 'gateway-ready', replayEpoch: 'e3' }]);
+  const gr4 = reduceGatewayEvent(
+    {
+      type: 'gateway.ready',
+      payload: {
+        replay_epoch: 'e4',
+        session_authority: true,
+        resumed_handshake: true,
+        replay_paging: true,
+        hud_origin: true,
+        automatic_turns: false,
+      },
+    },
+    ctx,
+  );
+  assert.deepEqual(gr4, [
+    {
+      type: 'gateway-ready',
+      replayEpoch: 'e4',
+      sessionAuthority: true,
+      resumedHandshake: true,
+      replayPaging: true,
+      hudOrigin: true,
+      automaticTurns: false,
+    },
+  ]);
 
   // 10. notification.show / notification.clear / tool.output_risk 全分支覆盖
   assert.deepEqual(reduceGatewayEvent({ type: 'notification.show', payload: { text: '   ' } }, ctx), []);
